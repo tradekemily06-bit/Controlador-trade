@@ -1307,6 +1307,51 @@ class StandaloneWSGIApplication:
                 request_id,
             )
 
+        if method == "GET" and path == "/api/memory/operation-learning":
+            store = getattr(self.runtime, "operation_learning_store", None)
+            if store is None:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "diário de aprendizagem pós-operação não configurado", "execution_authorized": False},
+                    request_id,
+                )
+            tenant_context = _tenant_context_for_request(environ, reason)
+            if tenant_context is None:
+                return _json_response(
+                    start_response, HTTPStatus.FORBIDDEN,
+                    {"error": "identidade confiável necessária para acessar o diário de aprendizagem", "execution_authorized": False},
+                    request_id,
+                )
+            try:
+                params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
+                limit = int(params.get("limit", ["100"])[-1])
+                if not 1 <= limit <= 500:
+                    raise ValueError("limit deve estar entre 1 e 500")
+                records = store.list_for_owner(tenant_context, limit=limit)
+            except (ValueError, TypeError) as exc:
+                return _json_response(
+                    start_response, HTTPStatus.BAD_REQUEST,
+                    {"error": str(exc), "execution_authorized": False},
+                    request_id,
+                )
+            except RuntimeError:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "integridade do diário de aprendizagem não pôde ser confirmada", "execution_authorized": False},
+                    request_id,
+                )
+            return _json_response(
+                start_response, HTTPStatus.OK,
+                {
+                    "records": records,
+                    "count": len(records),
+                    "scope": "TENANT_AND_SUBJECT",
+                    "learning_policy": "UNVERIFIED_OBSERVATIONS_ARE_INVESTIGATION_ONLY",
+                    "execution_authorized": False,
+                },
+                request_id,
+            )
+
         if method == "GET" and path == "/api/fiscal/summary":
             # The existing fiscal database is bound to one configured local owner.
             # Do not expose it to remote tenants, even when their identity is verified.
