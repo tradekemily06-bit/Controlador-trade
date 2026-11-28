@@ -15,6 +15,7 @@ from core.decision_engine import DecisionResult, FinalDecision
 from core.historical_validation import HistoricalValidationEngine
 from data.models import Candle
 from core.models import Signal
+from analysis.costed_replay_metrics import evaluate_costed_backtest_trades
 
 
 def _utc_timestamp(value: Any, field: str) -> datetime:
@@ -55,6 +56,8 @@ def evaluate_and_record_trial(
     decisions_payload: Sequence[Mapping[str, Any]],
     take_profit_distance: float,
     stop_loss_distance: float,
+    instrument_specification: Mapping[str, Any] | None = None,
+    trade_cost_inputs: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate caller-produced decisions against immutable OHLCV data and record metrics."""
     if phase not in {"SELECTION", "HOLDOUT"}:
@@ -127,6 +130,21 @@ def evaluate_and_record_trial(
         "blocked_decisions": result.blocked,
         "waiting_decisions": result.waiting,
     }
+    costed_trade_metrics = None
+    if instrument_specification is not None or trade_cost_inputs is not None:
+        if instrument_specification is None or trade_cost_inputs is None:
+            raise ValueError("instrument_specification and trade_cost_inputs must be provided together")
+        costed_trade_metrics = evaluate_costed_backtest_trades(
+            trades=backtest.trades,
+            instrument_specification=instrument_specification,
+            trade_cost_inputs=trade_cost_inputs,
+        )
+        # The immutable ledger accepts scalar metrics only. Detailed per-trade
+        # provenance is returned separately and remains caller-attested.
+        for key, value in costed_trade_metrics.items():
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                metrics[key] = value
+
     record = {
         "experiment_id": experiment_id,
         "trial_id": trial_id,
@@ -152,6 +170,8 @@ def evaluate_and_record_trial(
             "decision_stream": "CALLER_SUPPLIED_NOT_INDEPENDENTLY_VERIFIED",
             "chronological_replay": True,
         },
+        "costed_trade_metrics": costed_trade_metrics,
+        "research_limitations": (costed_trade_metrics or {}).get("limitations", []) if costed_trade_metrics else ["Historical trial metrics are gross of execution costs because no complete cost inputs were supplied."],
         "execution_authorized": False,
         "orders_submitted": False,
     }
