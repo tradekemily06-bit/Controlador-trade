@@ -626,3 +626,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Calendar ingestion now rejects non-`OFFICIAL_PRIMARY` publisher tiers at service construction and requires explicit allowed hosts. General media/commentary sources cannot be used as event-calendar authorities.
 - Added `docs/ECONOMIC_CALENDAR_SOURCE_CONFIGURATION.md` with official publisher starting points, event-field requirements, source freshness and real-host acceptance criteria.
 - Live adapters for all institutions and global calendar coverage remain unproven.
+
+
+## Foundation continuation — 28 November 2026 (latest work in this session)
+
+- Corrected the contradictory REAL-authorization statement in `docs/STANDALONE_COMPLETION_ROADMAP.md`. The roadmap now explicitly keeps REAL dispatch, order submission and money movement disabled; no historical note, DEMO test, contract, provisioning step or UI selection can enable REAL. The retroactive audit now records this contradiction as corrected while keeping route-level review open.
+- Hardened `TenantMarketSnapshotStore`: SQLite triggers now reject UPDATE and DELETE for tenant market snapshots. Tests cover both mutation rejections and checksum detection after simulated privileged trigger bypass.
+- Hardened read-only foundation readiness: it now checks that both snapshot immutability triggers exist and reports a missing trigger as an incomplete schema. Added a regression test for a missing delete trigger.
+- Latest branch head: `81a9370d6e39a83a5b16238aa6e4cb6a36f86fdc`. The immediately preceding application-code head `b0076d52405b7c98bee0b4fa30b3639bd47e9745` had CI run [46189541944](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46189541944) and combined CI/test statuses successful. The documentation and snapshot-integrity changes above are newer; no workflow run or commit status is yet visible for the exact latest head. They are committed but must not be called CI-validated until the new run passes.
+- No PR merge, deployment, Lovable UI change, live-provider validation, push activation, order submission, money movement or REAL activation occurred.
