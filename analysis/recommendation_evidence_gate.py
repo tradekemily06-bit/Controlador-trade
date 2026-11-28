@@ -13,6 +13,7 @@ from typing import Any, Mapping
 _ALLOWED_SIGNALS = {"COMPRA", "VENDA", "AGUARDAR"}
 _ALLOWED_COST_STATES = {"NET_VERIFIED", "INCOMPLETE", "GROSS_ONLY"}
 _ALLOWED_NEWS_STATES = {"VERIFIED", "UNVERIFIED", "NO_RELEVANT_EVENT", "NOT_CHECKED"}
+_ALLOWED_CALENDAR_STATES = {"UNVERIFIED", "NO_RELEVANT_EVENT", "NOT_CHECKED"}
 
 
 def _aware_timestamp(value: Any, field: str) -> datetime:
@@ -70,6 +71,9 @@ def assess_recommendation_evidence(
     news_status = evidence.get("news_status")
     if not isinstance(news_status, str) or news_status not in _ALLOWED_NEWS_STATES:
         missing.append("news_status")
+    calendar_status = evidence.get("calendar_status")
+    if not isinstance(calendar_status, str) or calendar_status not in _ALLOWED_CALENDAR_STATES:
+        missing.append("calendar_status")
 
     blockers: list[str] = []
     market_age_seconds = None
@@ -90,6 +94,10 @@ def assess_recommendation_evidence(
         blockers.append("NET_COSTS_NOT_VERIFIED")
     if isinstance(news_status, str) and news_status in {"UNVERIFIED", "NOT_CHECKED"}:
         blockers.append("NEWS_NOT_VERIFIED_OR_NOT_CHECKED")
+    if calendar_status == "UNVERIFIED":
+        blockers.append("CALENDAR_EVENTS_REQUIRE_REVIEW")
+    elif calendar_status == "NOT_CHECKED" or not isinstance(calendar_status, str):
+        blockers.append("CALENDAR_NOT_CHECKED")
     if missing:
         blockers.append("REQUIRED_EVIDENCE_MISSING")
 
@@ -120,6 +128,7 @@ def assess_recommendation_evidence(
         "risk_invalidation": evidence.get("risk_invalidation"),
         "cost_status": cost_status,
         "news_status": news_status,
+        "calendar_status": calendar_status,
         "blockers": sorted(set(blockers)),
         "probability_of_profit": None,
         "probability_status": "NOT_CALIBRATED",
