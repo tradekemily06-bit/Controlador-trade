@@ -91,5 +91,16 @@ class StrategyEngine:
                 confirmed=result.confirmed,
                 symbol=result.symbol,
                 timeframe=result.timeframe,
+                evidence_components=values.copy(),
+                filter_blockers=filter_result.reasons,
             )
-        return result
+        return AnalysisResult(
+            signal=result.signal,
+            score=result.score,
+            reason=result.reason,
+            confirmed=result.confirmed,
+            symbol=result.symbol,
+            timeframe=result.timeframe,
+            evidence_components=values.copy(),
+            filter_blockers=(),
+        )
