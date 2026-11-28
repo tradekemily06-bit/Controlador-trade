@@ -31,7 +31,7 @@ def assess_recommendation_evidence(
     evidence: Mapping[str, Any],
     *,
     now: datetime | None = None,
-    max_market_age_seconds: int = 120,
+    max_market_age_seconds: int,
 ) -> dict[str, Any]:
     """Return a fail-closed, auditable publication assessment.
 
@@ -41,6 +41,8 @@ def assess_recommendation_evidence(
     """
     if not isinstance(evidence, Mapping):
         raise ValueError("evidence must be a mapping")
+    if now is not None and (not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None):
+        raise ValueError("now must be a timezone-aware datetime")
     if isinstance(max_market_age_seconds, bool) or not isinstance(max_market_age_seconds, int) or max_market_age_seconds < 1:
         raise ValueError("max_market_age_seconds must be a positive integer")
 
@@ -74,8 +76,6 @@ def assess_recommendation_evidence(
     else:
         received = _aware_timestamp(evidence.get("market_received_at"), "market_received_at")
         current = now or datetime.now(timezone.utc)
-        if current.tzinfo is None or current.utcoffset() is None:
-            raise ValueError("now must be timezone-aware")
         market_age_seconds = (current.astimezone(timezone.utc) - received).total_seconds()
         if market_age_seconds < 0:
             blockers.append("MARKET_TIMESTAMP_IN_FUTURE")
