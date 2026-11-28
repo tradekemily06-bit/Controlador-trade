@@ -28,3 +28,11 @@ def test_push_client_keeps_permission_and_subscription_calls_inside_explicit_met
     function_index = SCRIPT.index("async function subscribe(")
     assert permission_index > function_index
     assert subscribe_index > function_index
+
+
+def test_push_client_supports_explicit_https_api_origin_for_hosted_frontend():
+    assert "apiBaseUrl" in SCRIPT
+    assert 'base.protocol !== "https:"' in SCRIPT
+    assert 'base.username || base.password || base.search || base.hash' in SCRIPT
+    assert 'endpoint("/api/push/public-key", apiBaseUrl)' in SCRIPT
+    assert 'endpoint("/api/push/subscriptions", apiBaseUrl)' in SCRIPT
