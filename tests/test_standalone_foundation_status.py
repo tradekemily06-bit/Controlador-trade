@@ -167,6 +167,27 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         decision = next(item for item in result["stores"] if item["id"] == "decision_memory")
         self.assertEqual(decision["state"], "UNREADABLE")
 
+    def test_missing_market_snapshot_immutability_triggers_degrades_integrity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshots.sqlite3"
+            with sqlite3.connect(path) as connection:
+                connection.execute(
+                    "CREATE TABLE tenant_market_snapshots (snapshot_id TEXT PRIMARY KEY)"
+                )
+                connection.execute("""
+                    CREATE TRIGGER trg_market_snapshots_no_update
+                    BEFORE UPDATE ON tenant_market_snapshots
+                    BEGIN SELECT RAISE(ABORT, 'market snapshots are immutable'); END
+                """)
+            integrity, missing = _integrity(
+                path, {"tenant_market_snapshots": {"snapshot_id"}}
+            )
+        self.assertEqual(integrity, "ok")
+        self.assertEqual(
+            missing,
+            {"tenant_market_snapshots::<triggers>": ["trg_market_snapshots_no_delete"]},
+        )
+
     def test_foreign_key_violation_is_reported_as_integrity_error(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "broken.sqlite3"
