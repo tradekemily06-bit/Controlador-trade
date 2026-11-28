@@ -510,6 +510,17 @@ class StandaloneRuntime:
                 news_evidence_correlator=news_evidence_correlator,
             )
             self.news_provider = self.ecosystem_service.news
+            def read_cached_news_context(symbol: str) -> dict[str, Any]:
+                # Never trigger ad-hoc network reads from a market-analysis
+                # cycle. The managed worker owns collection; analysis consumes
+                # only its cached, owner-scoped evidence snapshot.
+                if not self.ecosystem_service.news_polling_managed:
+                    return {
+                        "live": False,
+                        "evidence_processing": {"status": "WORKER_NOT_CONFIGURED", "records": []},
+                    }
+                return self.ecosystem_service.news_status(limit=50, symbol=symbol)
+
             self.intelligence = UnifiedIntelligence(
                 senior_context=self.ecosystem_service.senior_context
             )
@@ -564,6 +575,7 @@ class StandaloneRuntime:
                     market_data_provenance=_market_data_provenance_for_provider(selected.provider_id),
                     signal_source_id=f"{selected.provider_id}:{selected.source}",
                     market_snapshot_sink=persist_market_snapshot,
+                    news_context_provider=read_cached_news_context,
                 )
 
                 def publish_market_change(event: dict[str, Any]) -> None:
