@@ -150,3 +150,32 @@ def test_news_evidence_readiness_requires_append_only_triggers(tmp_path):
         "trg_tenant_news_evidence_no_delete",
         "trg_tenant_news_evidence_no_update",
     ]
+
+
+def test_calendar_readiness_requires_append_only_triggers(tmp_path):
+    path = tmp_path / "economic-calendar.sqlite3"
+    _create_table(
+        path,
+        """
+        CREATE TABLE economic_calendar_observations (
+            source_id TEXT NOT NULL,
+            source_event_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            scheduled_at TEXT,
+            scheduled_date TEXT,
+            status TEXT NOT NULL,
+            impact TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY (source_id, source_event_id, observed_at)
+        )
+        """,
+    )
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    calendar = next(item for item in status["stores"] if item["id"] == "economic_calendar")
+
+    assert calendar["state"] == "SCHEMA_INCOMPLETE"
+    assert calendar["missing_schema"]["economic_calendar_observations::<triggers>"] == [
+        "trg_economic_calendar_no_delete",
+        "trg_economic_calendar_no_update",
+    ]
