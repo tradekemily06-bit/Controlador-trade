@@ -16,6 +16,7 @@ def valid_evidence():
         "candle_closed": True,
         "provider_id": "provider-demo",
         "provider_verified": True,
+        "market_data_integrity_safe": True,
         "market_received_at": "2026-11-28T19:59:30+00:00",
         "strategy_version": "technical-pipeline-v1",
         "evidence_for": ["Tendência alinhada", "Momentum positivo"],
