@@ -227,7 +227,18 @@ class TenantStrategyTrialLedger:
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         if len(encoded.encode("utf-8")) > 1_000_000:
             raise ValueError("robustness assessment exceeds the 1 MB persistence limit")
-        record_hash = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        digest_payload = {
+            "tenant_id": owner.tenant_id,
+            "subject_id": owner.subject_id,
+            "experiment_id": experiment_id.strip(),
+            "assessment_id": assessment_id.strip(),
+            "payload": payload,
+        }
+        digest_encoded = json.dumps(
+            digest_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+        record_hash = hashlib.sha256(digest_encoded.encode("utf-8")).hexdigest()
         recorded_at = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -278,17 +289,39 @@ class TenantStrategyTrialLedger:
                 """SELECT assessment_id, payload_json, record_hash, recorded_at
                 FROM tenant_strategy_robustness_assessments
                 WHERE tenant_id=? AND subject_id=? AND experiment_id=?
-                ORDER BY recorded_at DESC, assessment_id DESC LIMIT ?""",
-                (owner.tenant_id, owner.subject_id, experiment_id.strip(), limit),
+                ORDER BY recorded_at ASC, assessment_id ASC""",
+                (owner.tenant_id, owner.subject_id, experiment_id.strip()),
             ).fetchall()
-        return [{
-            "assessment_id": row["assessment_id"],
-            "result": json.loads(row["payload_json"]),
-            "record_hash": row["record_hash"],
-            "recorded_at": row["recorded_at"],
-            "execution_authorized": False,
-            "promotion_allowed": False,
-        } for row in rows]
+        validated = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            digest_payload = {
+                "tenant_id": owner.tenant_id,
+                "subject_id": owner.subject_id,
+                "experiment_id": experiment_id.strip(),
+                "assessment_id": row["assessment_id"],
+                "payload": payload,
+            }
+            digest_encoded = json.dumps(
+                digest_payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            expected_hash = hashlib.sha256(digest_encoded.encode("utf-8")).hexdigest()
+            if (
+                row["record_hash"] != expected_hash
+                or payload.get("execution_authorized") is not False
+                or payload.get("promotion_allowed") is not False
+            ):
+                raise RuntimeError("tenant robustness assessment integrity check failed")
+            validated.append({
+                "assessment_id": row["assessment_id"],
+                "result": payload,
+                "record_hash": row["record_hash"],
+                "recorded_at": row["recorded_at"],
+                "execution_authorized": False,
+                "promotion_allowed": False,
+            })
+        return list(reversed(validated[-limit:]))
 
     def list_experiment(self, context: TenantContext, experiment_id: str) -> list[dict[str, Any]]:
         owner = require_tenant_context(context)
