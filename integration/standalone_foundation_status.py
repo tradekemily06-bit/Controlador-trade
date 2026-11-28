@@ -235,9 +235,15 @@ def _backup_status(runtime: Any) -> dict[str, Any]:
         state = "SCHEDULED_LOCAL_ONLY"
     else:
         state = "SCHEDULER_RUNNING_NO_CONFIRMED_BACKUP"
+    scheduler_view = {
+        **status,
+        "last_backup_status": last_status,
+        "last_backup_at": last_run_at,
+        "worker_running": worker_running,
+    }
     return {
         "state": state,
-        "scheduler": status,
+        "scheduler": scheduler_view,
         "last_backup_status": last_status,
         "last_backup_at": last_run_at,
         "worker_running": worker_running,
