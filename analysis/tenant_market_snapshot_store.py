@@ -97,6 +97,22 @@ class TenantMarketSnapshotStore:
                 ON tenant_market_snapshots
                 (tenant_id, subject_id, source_id, symbol, timeframe, last_candle_at)
             """)
+            # Enforce append-only evidence at the SQLite boundary as well as
+            # in the application API. Checksums still detect privileged tampering.
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_market_snapshots_no_update
+                BEFORE UPDATE ON tenant_market_snapshots
+                BEGIN
+                    SELECT RAISE(ABORT, 'market snapshots are immutable');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_market_snapshots_no_delete
+                BEFORE DELETE ON tenant_market_snapshots
+                BEGIN
+                    SELECT RAISE(ABORT, 'market snapshots are immutable');
+                END
+            """)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database_path, timeout=10)
