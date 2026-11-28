@@ -90,8 +90,10 @@ class TenantForecastAuditStore:
                   OR NEW.forecast_at IS NOT OLD.forecast_at
                   OR NEW.out_of_sample IS NOT OLD.out_of_sample
                   OR NEW.resolved_at IS NULL
-                  OR NEW.outcome IS NULL
-                  OR NEW.provenance IS NULL
+                  OR NEW.outcome NOT IN (0, 1)
+                  OR NEW.provenance NOT IN ('REAL_MARKET_DATA', 'VERIFIED_REAL_EXECUTION')
+                  OR julianday(NEW.resolved_at) IS NULL
+                  OR julianday(NEW.resolved_at) <= julianday(OLD.forecast_at)
                 BEGIN
                     SELECT RAISE(ABORT, 'forecast fields are immutable; only one outcome resolution is allowed');
                 END;
