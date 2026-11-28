@@ -19,7 +19,7 @@ def test_constructor_rejects_non_finite_retry_backoff(tmp_path, value):
         )
 
 
-@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), float("-inf"), "1", 10 ** 10000])
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), float("-inf"), "1", 10 ** 400])
 def test_enqueue_rejects_invalid_clock_values(tmp_path, value):
     outbox = PersistentNotificationOutbox(tmp_path / "outbox.sqlite3")
     with pytest.raises(ValueError, match="now must be a finite number"):
