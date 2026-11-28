@@ -635,3 +635,6 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Hardened read-only foundation readiness: it now checks that both snapshot immutability triggers exist and reports a missing trigger as an incomplete schema. Added a regression test for a missing delete trigger.
 - Latest branch head: `81a9370d6e39a83a5b16238aa6e4cb6a36f86fdc`. The immediately preceding application-code head `b0076d52405b7c98bee0b4fa30b3639bd47e9745` had CI run [46189541944](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46189541944) and combined CI/test statuses successful. The documentation and snapshot-integrity changes above are newer; no workflow run or commit status is yet visible for the exact latest head. They are committed but must not be called CI-validated until the new run passes.
 - No PR merge, deployment, Lovable UI change, live-provider validation, push activation, order submission, money movement or REAL activation occurred.
+
+
+- Follow-up readiness audit found that `tenant_market_snapshots` shares `tenant-signal-evidence.sqlite3` with the operation-learning journal but was not listed in the read-only schema inventory. Added all snapshot columns to the readiness contract and tests for a missing table and missing immutability trigger. This closes the inventory omission in code; the exact latest head remains awaiting CI.
