@@ -262,6 +262,29 @@ class StandaloneMarketAnalysisService:
             f"Filtro técnico bloqueador: {item}"
             for item in result.analysis.filter_blockers
         )
+        candidate_direction = candidate_signal if candidate_signal in {"COMPRA", "VENDA"} else None
+        invalidation_lookback = min(10, len(result.market_data.candles))
+        invalidation_candles = result.market_data.candles[-invalidation_lookback:]
+        candidate_invalidation = None
+        if candidate_direction == "COMPRA":
+            extreme = min(invalidation_candles, key=lambda candle: candle.low)
+            candidate_invalidation = {
+                "direction": candidate_direction,
+                "price_level": float(extreme.low),
+                "reference_candle_at": extreme.timestamp.isoformat(),
+                "method": f"LOWEST_LOW_OF_LAST_{invalidation_lookback}_CANDLES",
+                "status": "UNVALIDATED_CANDIDATE_NOT_RISK_APPROVED",
+            }
+        elif candidate_direction == "VENDA":
+            extreme = max(invalidation_candles, key=lambda candle: candle.high)
+            candidate_invalidation = {
+                "direction": candidate_direction,
+                "price_level": float(extreme.high),
+                "reference_candle_at": extreme.timestamp.isoformat(),
+                "method": f"HIGHEST_HIGH_OF_LAST_{invalidation_lookback}_CANDLES",
+                "status": "UNVALIDATED_CANDIDATE_NOT_RISK_APPROVED",
+            }
+
         technical_component_evidence = {
             "strategy_version": "technical-pipeline-v1",
             "candidate_signal": candidate_signal,
@@ -274,6 +297,8 @@ class StandaloneMarketAnalysisService:
             "evidence_against": evidence_against,
             "interpretation": "MODEL_COMPONENTS_ONLY_NOT_INDEPENDENT_CONFIRMATION",
             "probability_of_profit": None,
+            "candidate_invalidation": candidate_invalidation,
+            "candidate_invalidation_lookback": invalidation_lookback,
         }
 
         # Advisory review only. Provider trust, candle-close attestation,
