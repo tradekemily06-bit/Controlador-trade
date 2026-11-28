@@ -77,7 +77,8 @@ def test_worker_dispatch_persists_redacted_provider_error(tmp_path):
                 "SELECT last_error FROM notification_outbox WHERE idempotency_key=?",
                 ("worker-secret-event",),
             ).fetchone()
-        if row and row[0]:
+        current_status = worker.status()
+        if row and row[0] and current_status["last_result"] is not None and current_status["last_result"]["retried"] == 1:
             error = row[0]
             break
         time.sleep(0.01)
