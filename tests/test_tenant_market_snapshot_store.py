@@ -87,12 +87,33 @@ class TenantMarketSnapshotStoreTests(unittest.TestCase):
                 snapshot=invalid,
             )
 
-    def test_checksum_tampering_is_detected(self):
+    def test_database_rejects_snapshot_update_and_delete(self):
+        self.store.record(
+            self.owner, snapshot_id="snap-immutable", source_id="provider:account",
+            snapshot=snapshot(),
+        )
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "UPDATE tenant_market_snapshots SET payload_json=? WHERE snapshot_id=?",
+                    ('{"tampered":true}', "snap-immutable"),
+                )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "DELETE FROM tenant_market_snapshots WHERE snapshot_id=?",
+                    ("snap-immutable",),
+                )
+        self.assertIsNotNone(self.store.get(self.owner, "snap-immutable"))
+
+    def test_checksum_tampering_is_detected_after_trigger_bypass(self):
         self.store.record(
             self.owner, snapshot_id="snap-1", source_id="provider:account",
             snapshot=snapshot(),
         )
+        # Simulate privileged file-level tampering: the normal SQL API is
+        # protected by triggers, but the read path must still verify the hash.
         with sqlite3.connect(self.path) as db:
+            db.execute("DROP TRIGGER trg_market_snapshots_no_update")
             db.execute(
                 "UPDATE tenant_market_snapshots SET payload_json=? WHERE snapshot_id=?",
                 ('{"tampered":true}', "snap-1"),
