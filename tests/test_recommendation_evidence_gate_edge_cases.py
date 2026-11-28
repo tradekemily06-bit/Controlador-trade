@@ -29,7 +29,7 @@ def _evidence():
 def test_future_market_timestamp_blocks_recommendation():
     evidence = _evidence()
     evidence["market_received_at"] = "2026-11-28T20:01:00+00:00"
-    result = assess_recommendation_evidence(evidence, now=NOW)
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert not result["publishable_directional_recommendation"]
     assert "MARKET_TIMESTAMP_IN_FUTURE" in result["blockers"]
 
