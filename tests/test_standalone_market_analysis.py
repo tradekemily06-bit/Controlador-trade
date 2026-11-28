@@ -82,6 +82,17 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
             filters_ok=True,
         )
 
+        candidate_invalidation = result["technical_component_evidence"]["candidate_invalidation"]
+        if candidate_invalidation is not None:
+            self.assertEqual(
+                candidate_invalidation["status"],
+                "UNVALIDATED_CANDIDATE_NOT_RISK_APPROVED",
+            )
+            self.assertIn("CANDLES", candidate_invalidation["method"])
+        self.assertIsNone(
+            result["recommendation_evidence_review"]["risk_invalidation"]
+        )
+
         self.assertEqual(result["decision"], "ANALYSIS_ONLY")
         card = result["signal_card"]
         self.assertEqual(card["symbol"], "EURUSD")
