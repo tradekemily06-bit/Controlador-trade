@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
 import threading
 import time
 from pathlib import Path
@@ -60,6 +59,7 @@ from integration.tenant_notification_outbox_worker import TenantNotificationOutb
 from integration.rss_news_provider import RSSNewsProvider
 from integration.news_polling_worker import NewsPollingWorker
 from integration.news_source_configuration import build_news_evidence_from_environment
+from integration.cached_economic_calendar_context import CachedEconomicCalendarContextProvider
 
 
 _REAL_MARKET_DATA_PROVIDER_IDS = frozenset({
@@ -511,101 +511,9 @@ class StandaloneRuntime:
                 news_evidence_correlator=news_evidence_correlator,
             )
             self.news_provider = self.ecosystem_service.news
-            def read_cached_calendar_context(symbol: str) -> dict[str, Any]:
-                store = self.economic_calendar_store
-                if store is None or not callable(getattr(store, "list_latest", None)):
-                    return {
-                        "status": "STORE_NOT_CONFIGURED",
-                        "live": False,
-                        "coverage_complete": False,
-                        "events": [],
-                    }
-                now = datetime.now(timezone.utc)
-                start_at = (now - timedelta(hours=6)).isoformat()
-                end_at = (now + timedelta(hours=24)).isoformat()
-                normalized_symbol = (
-                    symbol.strip().upper().replace("/", "").replace("-", "").replace("_", "")
-                    if isinstance(symbol, str) else ""
-                )
-                currencies: set[str] = set()
-                if len(normalized_symbol) == 6 and normalized_symbol.isalpha():
-                    currencies.update((normalized_symbol[:3], normalized_symbol[3:]))
-                elif len(normalized_symbol) == 3 and normalized_symbol.isalpha():
-                    currencies.add(normalized_symbol)
-                all_events = store.list_latest(
-                    start_at=start_at, end_at=end_at, limit=500
-                )
-                country_currency = {
-                    "US": "USD", "GB": "GBP", "JP": "JPY", "CA": "CAD",
-                    "AU": "AUD", "NZ": "NZD", "CH": "CHF", "EU": "EUR",
-                    "BR": "BRL",
-                }
-                matched_events = []
-                if currencies:
-                    for event in all_events:
-                        if not isinstance(event, dict) or event.get("status") == "CANCELLED":
-                            continue
-                        event_currency = event.get("currency")
-                        if not isinstance(event_currency, str) or not event_currency:
-                            event_currency = country_currency.get(event.get("country_code"))
-                        if isinstance(event_currency, str) and event_currency.upper() in currencies:
-                            matched_events.append(event)
-                worker = self.economic_calendar_worker
-                worker_status = (
-                    worker.status()
-                    if worker is not None and callable(getattr(worker, "status", None))
-                    else {}
-                )
-                sources = worker_status.get("sources", {}) if isinstance(worker_status, dict) else {}
-                interval = worker_status.get("interval_seconds", 300) if isinstance(worker_status, dict) else 300
-                try:
-                    freshness_budget = max(600.0, float(interval) * 2.0)
-                except (TypeError, ValueError):
-                    freshness_budget = 600.0
-                source_states = []
-                for source_id, source_state in sources.items() if isinstance(sources, dict) else ():
-                    last_success = source_state.get("last_success_at") if isinstance(source_state, dict) else None
-                    fresh = False
-                    if isinstance(last_success, str):
-                        try:
-                            parsed = datetime.fromisoformat(last_success.replace("Z", "+00:00"))
-                            fresh = (
-                                parsed.tzinfo is not None
-                                and parsed.utcoffset() is not None
-                                and 0 <= (now - parsed.astimezone(timezone.utc)).total_seconds() <= freshness_budget
-                            )
-                        except ValueError:
-                            fresh = False
-                    source_states.append(
-                        isinstance(source_state, dict)
-                        and source_state.get("state") in {"INGESTED", "NO_NEW_OBSERVATIONS"}
-                        and fresh
-                    )
-                coverage_complete = bool(currencies) and bool(source_states) and all(source_states)
-                live = (
-                    isinstance(worker_status, dict)
-                    and worker_status.get("worker_running") is True
-                    and coverage_complete
-                )
-                return {
-                    "status": (
-                        "LIVE_CONFIGURED_SOURCES" if live
-                        else "PARTIAL_OR_STALE" if sources
-                        else "WORKER_NOT_CONFIGURED"
-                    ),
-                    "live": live,
-                    "coverage_complete": coverage_complete,
-                    "coverage_scope": {
-                        "configured_source_ids": sorted(sources) if isinstance(sources, dict) else [],
-                        "instrument_currencies": sorted(currencies),
-                        "window_start": start_at,
-                        "window_end": end_at,
-                        "meaning": "configured sources only; not proof of global event absence",
-                    },
-                    "events": matched_events[:100],
-                    "worker": worker_status,
-                }
-
+            calendar_context_provider = CachedEconomicCalendarContextProvider(
+                self.economic_calendar_store, self.economic_calendar_worker
+            )
             def read_cached_news_context(symbol: str) -> dict[str, Any]:
                 # Never trigger ad-hoc network reads from a market-analysis
                 # cycle. The managed worker owns collection; analysis consumes
@@ -672,7 +580,7 @@ class StandaloneRuntime:
                     signal_source_id=f"{selected.provider_id}:{selected.source}",
                     market_snapshot_sink=persist_market_snapshot,
                     news_context_provider=read_cached_news_context,
-                    calendar_context_provider=read_cached_calendar_context,
+                    calendar_context_provider=calendar_context_provider,
                 )
 
                 def publish_market_change(event: dict[str, Any]) -> None:
