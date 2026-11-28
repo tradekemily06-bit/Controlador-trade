@@ -38,6 +38,7 @@ def test_future_market_timestamp_blocks_recommendation():
 @pytest.mark.parametrize("field,value", [
     ("candle_closed", False),
     ("provider_verified", False),
+    ("market_data_integrity_safe", False),
     ("risk_invalidation", ""),
     ("strategy_version", ""),
     ("provider_id", ""),
