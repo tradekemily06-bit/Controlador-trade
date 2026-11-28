@@ -743,3 +743,9 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - CI run [46194245641](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46194245641) found that the three new scheduler-state tests supplied no runtime directory. The production status function correctly returned `NOT_AVAILABLE` before inspecting the scheduler, so the test setup—not the scheduler-state implementation—was invalid.
 - Corrected the fixtures to provide a configured runtime directory while keeping the SQLite root isolated from real user data. The corrected test commit is `d36fba043fa373913c51f6473aff629398ef1939`.
 - The failed run reported 2,827 passed, 44 subtests passed and 3 fixture failures; full pipeline steps after the suite were skipped. The corrected exact head requires a new full CI run before this increment can be considered validated.
+
+
+### Backup status payload and notification-worker test synchronization — 28 November 2026
+- CI run [46194323124](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46194323124) caught two follow-on issues after the fixture correction: the nested backup scheduler payload did not expose the normalized last-backup fields expected by its contract; and the notification-worker test observed the persisted retry before the worker had published the completed cycle result.
+- The scheduler payload now includes `last_backup_status`, `last_backup_at`, and the verified `worker_running` value. The notification test now waits for both persisted redacted error and completed retry-cycle status, avoiding the race.
+- Code/test commits: `1198c2a29973cd6312ba34d7811c2b621fec510c`, `04b70833c760a3fdb5846a6e84b4d4868e278185`. These changes require a fresh full CI run on the exact latest head.
