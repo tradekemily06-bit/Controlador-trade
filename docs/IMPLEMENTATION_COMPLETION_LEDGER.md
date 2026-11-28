@@ -575,3 +575,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - P49 MATCHED is retained as investigation-only. No caller-supplied result is marked learning-eligible or used to train/alter a strategy. Independent broker/provider authentication remains a prerequisite.
 - Standalone runtime constructs the store; foundation readiness checks its schema. Unit and P139 integration tests were added.
 - This closes durable observation retention for the P139 boundary, not the broader authenticated learning lifecycle or production multi-replica storage.
+
+
+## Web Push API/client connection — 28 Nov 2026
+
+- The subscription WSGI boundary now exposes an authenticated VAPID public-key endpoint and validates the key format. Runtime accepts the deployment-managed public-key provider; the matched Web Push factory returns that provider alongside the encrypted subscription registry and delivery sink.
+- Added an opt-in-only browser helper. Permission prompts and subscription calls occur only when the frontend explicitly invokes the method from a user action; no visible UI was changed.
+- Fixed the service worker to consume the actual outbox `message` and `notification_id` fields rather than silently falling back to generic text and a shared tag.
+- Tests cover the new endpoint, explicit opt-in client contract and push payload mapping.
+- Still blocked on actual Lovable-hosted same-origin service-worker installation, secret-managed production configuration, provider delivery, and closed-app browser/device acceptance. The code path is not yet an end-to-end production push proof.
