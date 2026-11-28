@@ -36,8 +36,16 @@ def _net_period_returns(
         if isinstance(capital, bool) or not isinstance(capital, (int, float)) or not math.isfinite(float(capital)) or float(capital) <= 0:
             raise ValueError(f"{field}[{index}].capital_at_risk must be finite and positive")
         costs = period.get("costs")
+        if isinstance(costs, Mapping):
+            required_cost_keys = {
+                "spread", "commission", "slippage", "swap", "financing",
+                "conversion", "currency", "source_id", "verified_at",
+            }
+            if set(costs) != required_cost_keys:
+                raise ValueError(f"{field}[{index}].costs must provide exactly the required cost and provenance fields")
+            costs = TradeCostBreakdown(**dict(costs))
         if not isinstance(costs, TradeCostBreakdown):
-            raise ValueError(f"{field}[{index}].costs must be a complete TradeCostBreakdown")
+            raise ValueError(f"{field}[{index}].costs must be a complete TradeCostBreakdown or its exact mapping")
         amounts = costs.validated_amounts()
         current_currency = costs.currency.strip().upper()
         if currency is None:
@@ -93,7 +101,7 @@ def evaluate_cost_adjusted_robustness(
             "promotion_allowed": False,
             "execution_authorized": False,
             "reasons": ["Benchmark must be explicitly verified as net of its own transaction costs."],
-            "cost_status": "BENCHMARK_COSTS_UNVERIFIED",
+            "cost_status": "BENCHMARK_COSTS_NOT_ATTESTED_NET",
         }
     if isinstance(stress_cost_multiplier, bool) or not isinstance(stress_cost_multiplier, (int, float)) or not math.isfinite(float(stress_cost_multiplier)) or float(stress_cost_multiplier) < 2.0:
         raise ValueError("stress_cost_multiplier must be finite and at least 2.0")
@@ -139,6 +147,7 @@ def evaluate_cost_adjusted_robustness(
     result["stress_cost_multiplier"] = float(stress_cost_multiplier)
     result["research_limitations"] = [
         "Benchmark cost completeness is caller-attested and not independently verified by this adapter.",
+        "Cost inputs and source identifiers are caller-supplied; this adapter does not independently authenticate the broker or cost feed.",
         "The caller must ensure selection_trial_sharpes_net were computed from the same net selection returns.",
         "Period-level cost allocation and capital_at_risk must reflect actual instrument units, contract size, account currency conversion and holding duration.",
         "The result is statistical research only; it cannot establish future profitability or authorize trading.",
