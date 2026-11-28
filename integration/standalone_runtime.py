@@ -633,6 +633,7 @@ class StandaloneRuntime:
                     signal_source_id=session.connection_id,
                     market_snapshot_sink=persist_market_snapshot,
                     news_context_provider=read_cached_news_context,
+                    calendar_context_provider=calendar_context_provider,
                 )
 
             def publish_account_market_change(event: dict[str, Any]) -> None:
