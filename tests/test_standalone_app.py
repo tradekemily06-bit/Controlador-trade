@@ -2326,3 +2326,53 @@ def test_main_closes_runtime_when_application_construction_fails():
                     else:
                         raise AssertionError("application initialization failure must be propagated")
     assert closed == [True]
+
+
+class OperationLearningMemoryTests(unittest.TestCase):
+    def test_operation_learning_history_is_read_only_and_scoped_to_trusted_local_owner(self):
+        class Store:
+            def __init__(self):
+                self.contexts = []
+
+            def list_for_owner(self, context, *, limit=100):
+                self.contexts.append((context.tenant_id, context.subject_id, limit))
+                return [{
+                    "cycle_id": "cycle-a",
+                    "learning_eligible": False,
+                    "record_class": "INVESTIGATION_ONLY_UNVERIFIED",
+                    "execution_authorized": False,
+                }]
+
+        runtime = FakeRuntime()
+        runtime.operation_learning_store = Store()
+        app = StandaloneWSGIApplication(runtime)
+        with patch.dict("os.environ", {"CONTROLADOR_SINGLE_USER_IDENTITY": "local-memory-owner"}):
+            status, body = call_wsgi(app, "/api/memory/operation-learning?limit=25")
+
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["scope"], "TENANT_AND_SUBJECT")
+        self.assertEqual(body["learning_policy"], "UNVERIFIED_OBSERVATIONS_ARE_INVESTIGATION_ONLY")
+        self.assertFalse(body["records"][0]["learning_eligible"])
+        self.assertFalse(body["execution_authorized"])
+        self.assertEqual(
+            runtime.operation_learning_store.contexts,
+            [("local-single-user", "local-memory-owner", 25)],
+        )
+
+    def test_operation_learning_history_requires_store_and_valid_limit(self):
+        runtime = FakeRuntime()
+        app = StandaloneWSGIApplication(runtime)
+        with patch.dict("os.environ", {"CONTROLADOR_SINGLE_USER_IDENTITY": "local-memory-owner"}):
+            status, body = call_wsgi(app, "/api/memory/operation-learning")
+        self.assertEqual(status, "503 Service Unavailable")
+        self.assertFalse(body["execution_authorized"])
+
+        class Store:
+            def list_for_owner(self, context, *, limit=100):
+                raise AssertionError("invalid limit must be rejected before storage access")
+
+        runtime.operation_learning_store = Store()
+        status, body = call_wsgi(app, "/api/memory/operation-learning?limit=999")
+        self.assertEqual(status, "400 Bad Request")
+        self.assertFalse(body["execution_authorized"])
