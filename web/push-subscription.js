@@ -44,6 +44,21 @@
     return value;
   }
 
+  function endpoint(path, apiBaseUrl) {
+    if (apiBaseUrl === undefined || apiBaseUrl === null || apiBaseUrl === "") return path;
+    if (typeof apiBaseUrl !== "string") throw new Error("Endereço da API inválido.");
+    const base = new URL(apiBaseUrl);
+    if (!["https:", "http:"].includes(base.protocol) ||
+        base.username || base.password || base.search || base.hash) {
+      throw new Error("Endereço da API inválido.");
+    }
+    if (base.protocol !== "https:" && base.hostname !== "localhost" &&
+        base.hostname !== "127.0.0.1" && base.hostname !== "::1") {
+      throw new Error("A API de notificações exige HTTPS.");
+    }
+    return base.toString().replace(/\/$/, "") + path;
+  }
+
   async function authorizedFetch(url, token, options = {}) {
     const response = await fetch(url, {
       ...options,
@@ -61,7 +76,7 @@
     return response.status === 204 ? null : response.json();
   }
 
-  async function subscribe({ accessToken } = {}) {
+  async function subscribe({ accessToken, apiBaseUrl = "" } = {}) {
     requireBrowserSupport();
     const token = requireToken(accessToken);
     const permission = Notification.permission === "default"
@@ -72,7 +87,7 @@
     }
 
     const registration = await navigator.serviceWorker.ready;
-    const keyResponse = await authorizedFetch("/api/push/public-key", token);
+    const keyResponse = await authorizedFetch(endpoint("/api/push/public-key", apiBaseUrl), token);
     const applicationServerKey = decodeVapidKey(keyResponse.public_key);
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
@@ -82,7 +97,7 @@
       });
     }
     const id = deviceId();
-    const saved = await authorizedFetch("/api/push/subscriptions", token, {
+    const saved = await authorizedFetch(endpoint("/api/push/subscriptions", apiBaseUrl), token, {
       method: "POST",
       body: JSON.stringify({
         device_id: id,
@@ -97,14 +112,14 @@
     };
   }
 
-  async function unsubscribe({ accessToken } = {}) {
+  async function unsubscribe({ accessToken, apiBaseUrl = "" } = {}) {
     requireBrowserSupport();
     const token = requireToken(accessToken);
     const id = localStorage.getItem(DEVICE_KEY);
     const registration = await navigator.serviceWorker.ready;
     const subscription = await registration.pushManager.getSubscription();
     if (id) {
-      await authorizedFetch(`/api/push/subscriptions/${encodeURIComponent(id)}`, token, {
+      await authorizedFetch(endpoint(`/api/push/subscriptions/${encodeURIComponent(id)}`, apiBaseUrl), token, {
         method: "DELETE"
       });
     }
