@@ -40,9 +40,9 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 ## 5. Durable learning and tenant isolation
 
-**Present:** tenant decision memory, immutable signal evidence/outcome stores, tenant strategy trial ledger and P128/P138/P139 handoff components. A safety correction now distinguishes `MATCHED_NOT_AUTHENTICATED` from `VERIFIED`: P49 MATCHED means caller-supplied fields agree, not that a broker independently authenticated them. P51 no longer promotes that state to learning evidence; P128/P138/P139 regression tests now require independent authentication before evidence eligibility.
+**Present:** tenant decision memory, immutable signal evidence/outcome stores, tenant strategy trial ledger and P128/P138/P139 handoff components. P51 distinguishes `MATCHED_NOT_AUTHENTICATED` from `VERIFIED`; P49 MATCHED remains a comparison of caller-supplied fields. A new `TenantOperationLearningStore` is wired into the standalone runtime and P139 boundary. It persists post-operation notes under tenant/subject scope in the backed-up signal-evidence database, is idempotent per cycle, rejects conflicting replays, maintains a per-owner SHA-256 chain, verifies the chain on reads, and blocks row UPDATE/DELETE with SQLite triggers. Unauthenticated outcomes are retained as `INVESTIGATION_ONLY_UNVERIFIED`; they cannot become learning evidence.
 
-**Not yet proven:** a trusted provider adapter that independently authenticates operation IDs, fills, account identity and net financial results, plus durable tenant-scoped post-operation learning persistence. The current P139 boundary still receives caller-supplied outcomes; those observations can be retained for investigation but must not train or alter strategy knowledge.
+**Not yet proven:** a trusted provider adapter that independently authenticates operation IDs, fills, account identity and net financial results. The durable journal is an investigation archive, not a trained model or strategy learner. Provider-authenticated outcomes and validated learning promotion remain blocked.
 
 **Acceptance:** server-side provider adapter signs/binds source identity, account/connection and operation ID; persist only reconciled outcomes; immutable audit hash; tenant/subject isolation; idempotency; retention and deletion policy; do not train on user-entered or unverified outcomes.
 
@@ -100,3 +100,11 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 - Corrected P51: `ReconciliationState.MATCHED` now maps to `MATCHED_NOT_AUTHENTICATED`, not `VERIFIED`. The current P49 comparator checks equality of supplied fields and cannot authenticate the broker/source.
 - Updated P52/P128/P138/P139 regression tests so matched caller assertions do not become learning evidence. `VERIFIED` remains reserved for a future independently authenticated provider adapter.
 - This closes a provenance misclassification, not the complete learning front. Provider-authenticated outcomes and durable tenant-scoped learning remain open.
+
+
+## Durable post-operation journal — 28 November 2026
+
+- Added `analysis/tenant_operation_learning_store.py` and tests for tenant/subject isolation, idempotent cycle retries, immutable conflicts, append-only database triggers, hash-chain continuity and tamper detection.
+- Wired `PostDemoLearningBoundary` to optionally persist P139 results when a trusted `TenantContext` is supplied; standalone runtime now creates the store in the already backed-up `tenant-signal-evidence.sqlite3` database.
+- Foundation readiness now checks the journal table schema. Only future explicitly `VERIFIED` evidence can be marked learning-eligible; P49 MATCHED remains investigation-only. No strategy is trained or altered by this journal.
+- Code commits: `5382ea809539b56d3dc55f0768c8ed841f3409e6`, `b1839879ebd92ec98ec42775a1a6d5b090bd2e4c`, `0f35dfaf7845b7f0e9cda4d2c52f3ecf1c0aef66`, `f55d521068b92417527e07e6f440a7859dc8c770`, `ea9a4e9966d424ad6cd720ad1a63edd520dfaf7a`, `8c87aa45ecbf026e663a509abd0629701f3fe750`, `d93d36e36cec4123bc5c60e6e538c032fe064781`, `ff918a6b14a8e92661491f4583fd8ac91db37fac`, `351bdec1bf5fa43ff85bd316b635813b60b09a07`. Fresh exact-head CI required.
