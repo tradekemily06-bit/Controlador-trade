@@ -499,3 +499,6 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - This value is research context only. It is not copied into the recommendation gate's required `risk_invalidation`, does not become a stop-loss, does not size a position, and cannot authorize an order. Volatility buffers, spread/slippage, broker tick/contract specifications, exposure and account-currency risk are still required before a risk level can be approved.
 - Added a regression assertion that the candidate remains distinct from approved risk invalidation.
 - Latest code head before this ledger note: `6c4fc6453e43e0187734b6b028fc52e23c019d5e`. The most recent full CI run [46184276456](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46184276456) was started on predecessor `ca73faa58693e49362d7076d1134ab5fe5aa49fc`, not the latest component/integrity/candidate-invalidation changes. Exact latest code requires fresh CI.
+
+
+- Follow-up edge assertion added: when the runtime market-data integrity flag is false, the evidence gate must emit the specific `MARKET_DATA_INTEGRITY_UNSAFE` blocker as well as the generic missing-evidence blocker. Latest test commit: `fd4f171cb2426f8b7c4c1f6dadc5231b0bc0f35c`; this postdates the CI run on `8c692e1f9264f00a26a814702d7b3186160b5a55` and therefore requires the next exact-head validation.
