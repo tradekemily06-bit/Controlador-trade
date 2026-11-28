@@ -49,6 +49,8 @@ def test_missing_or_untrusted_foundation_blocks_recommendation(field, value):
     result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert not result["publishable_directional_recommendation"]
     assert "REQUIRED_EVIDENCE_MISSING" in result["blockers"]
+    if field == "market_data_integrity_safe":
+        assert "MARKET_DATA_INTEGRITY_UNSAFE" in result["blockers"]
 
 
 def test_naive_clock_is_rejected():
