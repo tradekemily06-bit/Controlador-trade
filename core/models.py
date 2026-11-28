@@ -17,3 +17,5 @@ class AnalysisResult:
     confirmed: bool = False
     symbol: Optional[str] = None
     timeframe: Optional[str] = None
+    evidence_components: Optional[dict[str, float]] = None
+    filter_blockers: tuple[str, ...] = ()
