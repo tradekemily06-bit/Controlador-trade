@@ -729,3 +729,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - The third failure was a stale test fixture: it expected signal-evidence persistence without providing the newly mandatory immutable market-snapshot sink. The fixture now injects an explicit successful snapshot sink; production behavior remains fail-closed if snapshot lineage is absent.
 - Code commit: `fd13b5ef1ba2f140e3c3d1248ce034346f8d2a9f`; test commit: `b3ff121c077dd108c8123f862427eb11b24301a8`.
 - The corrected head has no CI workflow run or commit status yet. These corrections are not CI-validated until a fresh full run passes. PR remains draft and unmerged; no deployment, REAL activation, order execution or Lovable UI change.
+
+
+### Backup readiness accuracy — 28 November 2026
+- The foundation readiness endpoint previously labeled any available scheduler object as `SCHEDULED_LOCAL_ONLY`, even when its worker had stopped or its most recent backup had failed.
+- Readiness now distinguishes a stopped worker, a running worker with no confirmed backup yet, a successful scheduled backup, and a degraded state after a failed/partial backup. It exposes the last backup status and timestamp without claiming off-host replication or restore validation.
+- Added regression tests for stopped worker, first-run pending, and failed last backup.
+- Code commit: `acd7ca22b763de2e2288128a936e9e715ad683d1`; test commit: `8b0e08f5775e47f1ccabe3537a189e536a42f1ad`.
+- CI for the exact updated head is required. No real backup/restore, production storage, multi-replica operation, deployment, REAL activation, order execution or Lovable UI modification is claimed.
