@@ -27,14 +27,15 @@ The following surfaces are instantiated by `integration/standalone_runtime.py` o
 | Legacy/global timeframe monitor | `market-timeframe-monitor.sqlite3` | Explicitly classify/deprecate or migrate; do not silently merge legacy rows into tenant state |
 | Signal evidence, snapshots, operation learning, strategy trials/outcomes | `tenant-signal-evidence.sqlite3` | Preserve append-only evidence, immutable snapshots, hashes/triggers, outcome provenance and atomic evidence/outcome relations |
 | Forecast audit | `tenant-forecast-audit.sqlite3` when configured | Include only after registry, outcome provenance and temporal holdout contracts are defined; no caller-asserted OOS proof |
+| Security audit | `security-audit.sqlite3` when provisioned | Determine whether the current audit writer is instantiated in runtime; migrate append-only event schema, retention, correlation IDs and failure semantics before enabling protected production writes |
 | Decision memory | `decision-memory.sqlite3` | Tenant-scoped immutable/auditable records and provenance |
 | Assistant conversations | `assistant-conversations.sqlite3` | Tenant + authenticated subject ownership; enforce conversation ownership on every message read/write |
 | Generic notification outbox | `notification-outbox.sqlite3` | Shared SQL transactional outbox with stable event IDs, retries, dead-lettering, idempotency and fencing |
 | Tenant notification inbox/outbox | Uses `SQLiteTenantStorage` plus tenant outbox tables | Inbox append + outbox insert remain one transaction; preserve recipient tenant/subject and at-least-once delivery contract |
-| Economic calendar and news evidence | Injected stores; runtime validates local store locations | Add exact configured filenames/schema and source provenance to the canonical inventory before migration; no source/event loss |
+| Economic calendar and news evidence | `economic-calendar.sqlite3` and `news-evidence.sqlite3` when configured/injected | Migrate observation/evidence schemas, source provenance, freshness metadata, deduplication keys and append-only rules; preserve configured-source coverage and event lineage |
 | Backup metadata and local backups | SQLite backup service/scheduler and tenant fiscal backup service | Replace local-only assumptions with managed snapshots/PITR and off-host encrypted backup; validate full restore, not just database integrity |
 
-The current PostgreSQL encrypted push-subscription store is a narrow adapter for one table. It does not satisfy the storage contract for any other domain and must not be treated as the shared database implementation.
+The foundation readiness inventory also recognizes optional `tenant-forecast-audit.sqlite3` and `security-audit.sqlite3` files. Their presence/readiness is distinct from proof that the corresponding writer is wired into the live runtime; the exact audit-writer composition must be verified before cutover. The current PostgreSQL encrypted push-subscription store is a narrow adapter for one table. It does not satisfy the storage contract for any other domain and must not be treated as the shared database implementation.
 
 ## Cross-cutting invariants
 
