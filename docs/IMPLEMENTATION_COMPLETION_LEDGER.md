@@ -778,3 +778,9 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Documented that a future PostgreSQL/shared adapter must preserve these operations as single database transactions; implementing them as separate reads and writes is not acceptable.
 - This change formalizes an existing behavior boundary and does not add a PostgreSQL backend, change runtime composition, or lift the SQLite/single-runtime guard.
 - Commits: `a2f555091d9bbae34696f0e14121eee5c569a643`, `5a984beb3e00368aa18d042286c448e94627b94b`, `8ee888a18acb2742f41232e697e51136b62960c7`, `f0c0d32d0780c8bd74dbd156fc0f2da2c7fec4cf`.
+
+### Cross-instance atomic tenant storage regression coverage — 28 November 2026
+- Added concurrent regression tests using independent SQLiteTenantStorage instances against the same database file. This specifically verifies behavior beyond one Python object's in-process lock.
+- Forty concurrent unique appends must all be retained exactly once; sixteen competing attempts to create the same record plus index must yield one winner and a consistent record/index pair.
+- Test commit: 201fd1c0d7b0e0f0cdd0401b6048ad4c5bf0da85.
+- These tests strengthen the SQLite reference implementation and define acceptance behavior for a future shared adapter. They do not prove PostgreSQL behavior, multi-host runtime readiness, or production storage. A fresh CI run on the updated head is required.
