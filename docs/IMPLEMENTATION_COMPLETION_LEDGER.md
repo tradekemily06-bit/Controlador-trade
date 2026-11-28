@@ -656,3 +656,7 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added regression tests for explicit OOS eligibility, strict boolean validation, the default non-OOS path, and append-only/single-resolution behavior.
 - Commits: `39afd09ff267858af0d8fdeb37721e09a0019dd8` (store) and `14c2e370597392542156c461d4e705add27d3d03` (tests).
 - The new commits do not yet have a reported GitHub Actions run/status. This increment is committed but NOT CI-validated. Runtime production capture of forecasts and authenticated outcome reconciliation are still separate integration gates; no claim of end-to-end calibration is made.
+
+
+- Follow-up hardening of the forecast resolution trigger now also rejects direct-SQL resolutions with invalid outcome values, unsupported provenance, malformed resolution timestamps, or timestamps not later than the original forecast. Regression tests cover these direct-SQL bypass attempts.
+- Latest forecast store/test commits: `66c5d24709c78f07550c4fab780ef2489de5866b` and `943941cea87f78f38c9f3e93a39ede6770b4dce0`. They supersede the earlier first-pass commits noted above. Exact latest head still has no reported CI run/status; no validation claim.
