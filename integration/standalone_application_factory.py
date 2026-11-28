@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from assistant.chat_service import EcosystemAssistant
 from analysis.historical_trial_evaluator import evaluate_and_record_trial
 from analysis.versioned_strategy_replay import evaluate_registered_strategy_trial
+from analysis.net_return_robustness import evaluate_cost_adjusted_robustness
 from core.senior_context_orchestrator import SeniorContextInput
 from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
@@ -193,6 +194,33 @@ def build_standalone_application(
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         learning = ecosystem_service.learning_summary()
+        if operation == "evaluate_cost_adjusted_robustness":
+            if strategy_trial_context is None:
+                return {
+                    "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                    "execution_authorized": False,
+                    "promotion_allowed": False,
+                }
+            result = evaluate_cost_adjusted_robustness(
+                selection_periods=context.get("selection_periods"),
+                out_of_sample_periods=context.get("out_of_sample_periods"),
+                benchmark_net_returns=context.get("benchmark_net_returns"),
+                benchmark_costs_included=context.get("benchmark_costs_included") is True,
+                selection_trial_sharpes_net=context.get("selection_trial_sharpes_net"),
+                selected_trial_index=context.get("selected_trial_index"),
+                effective_num_trials=context.get("effective_num_trials"),
+                num_trials=context.get("num_trials"),
+                trade_count=context.get("trade_count"),
+                periods_per_year=context.get("periods_per_year"),
+                stress_cost_multiplier=context.get("stress_cost_multiplier", 2.0),
+                bootstrap_paths=context.get("bootstrap_paths", 500),
+                block_size=context.get("block_size", 10),
+                seed=context.get("seed", 42),
+            )
+            result["persistence_status"] = "NOT_RECORDED_USE_TENANT_TRIAL_LEDGER_WORKFLOW"
+            result["execution_authorized"] = False
+            result["promotion_allowed"] = False
+            return _plain(result)
         if operation == "evaluate_registered_strategy_trial":
             if strategy_trial_ledger is None:
                 return {"status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED", "execution_authorized": False}
