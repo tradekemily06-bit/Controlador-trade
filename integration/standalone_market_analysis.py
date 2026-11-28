@@ -8,6 +8,7 @@ from typing import Any, Callable
 from security.tenant_context import TenantContext
 
 from analysis.decision_record import DecisionRecord
+from analysis.recommendation_evidence_gate import assess_recommendation_evidence
 
 from analysis.pipeline import StrategyPipeline
 from core.decision_engine import DecisionEngine
@@ -229,6 +230,31 @@ class StandaloneMarketAnalysisService:
         elif gated is not None and gated.signal.value == "AGUARDAR":
             reason = gated.reason
 
+        # This is an advisory publication review, not a replacement for the
+        # technical signal. Unknown provider trust, costs, news correlation,
+        # directional evidence and invalidation remain explicitly unverified.
+        # The review therefore cannot upgrade a signal or authorize execution.
+        recommendation_evidence_review = assess_recommendation_evidence(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "signal": signal,
+                "candle_closed": False,
+                "provider_id": self.signal_source_id or self.source,
+                "provider_verified": False,
+                "market_received_at": result.market_data.received_at.isoformat(),
+                "strategy_version": "standalone-technical-v1",
+                "evidence_for": [],
+                "evidence_against": [],
+                "risk_invalidation": None,
+                "cost_status": "GROSS_ONLY",
+                "news_status": "NOT_CHECKED",
+            },
+            max_market_age_seconds=max_age,
+        )
+        recommendation_evidence_review["technical_signal_preserved"] = signal
+        recommendation_evidence_review["review_scope"] = "ADVISORY_NOT_CONNECTED_TO_DIRECTIONAL_PUBLICATION"
+
         score = result.quality.score
         score_semantics = "força da evidência, não probabilidade de acerto"
         signal_visual = {
@@ -266,6 +292,7 @@ class StandaloneMarketAnalysisService:
             "score_semantics": score_semantics,
             "display": f"{symbol} · {signal} · {score}/100",
             "state": "READY_FOR_MANUAL_REVIEW" if safe else "WAIT",
+            "recommendation_evidence_review": recommendation_evidence_review,
             "probability_of_profit": None,
             "profit_estimate": {
                 "status": "NOT_AVAILABLE",
@@ -314,6 +341,7 @@ class StandaloneMarketAnalysisService:
             "score": score,
             "score_semantics": score_semantics,
             "signal_card": signal_card,
+            "recommendation_evidence_review": recommendation_evidence_review,
             "reason": reason,
             "confirmed": result.analysis.confirmed,
             "quality": {
