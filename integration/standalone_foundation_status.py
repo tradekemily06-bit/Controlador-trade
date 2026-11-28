@@ -146,6 +146,14 @@ _DATABASES = (
 )
 
 
+_REQUIRED_TRIGGERS = {
+    "tenant_market_snapshots": {
+        "trg_market_snapshots_no_update",
+        "trg_market_snapshots_no_delete",
+    },
+}
+
+
 def _integrity(path: Path, expected_schema: dict[str, set[str]]) -> tuple[str, dict[str, list[str]]]:
     # Read-only URI: readiness must never create, migrate, or mutate a database.
     uri = f"{path.resolve().as_uri()}?mode=ro"
@@ -172,6 +180,18 @@ def _integrity(path: Path, expected_schema: dict[str, set[str]]) -> tuple[str, d
             absent = sorted(expected_columns - actual_columns)
             if absent:
                 missing[table] = absent
+            required_triggers = _REQUIRED_TRIGGERS.get(table, set())
+            if required_triggers:
+                actual_triggers = {
+                    str(row[0])
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+                        (table,),
+                    ).fetchall()
+                }
+                absent_triggers = sorted(required_triggers - actual_triggers)
+                if absent_triggers:
+                    missing[f"{table}::<triggers>"] = absent_triggers
     return "ok", missing
 
 
