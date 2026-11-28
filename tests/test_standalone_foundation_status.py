@@ -167,6 +167,17 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         decision = next(item for item in result["stores"] if item["id"] == "decision_memory")
         self.assertEqual(decision["state"], "UNREADABLE")
 
+    def test_missing_market_snapshot_table_is_reported_by_readiness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "evidence.sqlite3"
+            with sqlite3.connect(path):
+                pass
+            integrity, missing = _integrity(
+                path, {"tenant_market_snapshots": {"snapshot_id"}}
+            )
+        self.assertEqual(integrity, "ok")
+        self.assertEqual(missing, {"tenant_market_snapshots": ["<table>"]})
+
     def test_missing_market_snapshot_immutability_triggers_degrades_integrity(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "snapshots.sqlite3"
