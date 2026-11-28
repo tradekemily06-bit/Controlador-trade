@@ -720,3 +720,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added regression coverage for boolean, NaN, infinity, negative, extreme and string interval values; an 11-minute-old source must remain stale.
 - Code commit: `bfeabca27eddc283dae13236c7bb1a650c1ffdbf`; test commit: `b0c277201a961e75d465210abfc76cb483bb36d8`.
 - Exact-head CI and validation against live official calendar adapters remain outstanding. This does not prove global calendar completeness or live source delivery.
+
+
+## CI regression correction — 28 November 2026
+
+- Investigated failed CI run [46193615407](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46193615407) on head `3fcc3c159bbd838de0543b25158d331494d6dcbe`: P1.9 passed (17 tests), Windows PowerShell validation passed, and the full suite reported 2,824 passed plus 44 subtests, with three failures.
+- Two failures exposed a diagnostic regression: the later recommendation evidence gate overwrote the earlier hard-stop reason for missing/failed immutable market snapshot lineage. The analysis now preserves the primary safety reason and appends the independent evidence-gate blockers.
+- The third failure was a stale test fixture: it expected signal-evidence persistence without providing the newly mandatory immutable market-snapshot sink. The fixture now injects an explicit successful snapshot sink; production behavior remains fail-closed if snapshot lineage is absent.
+- Code commit: `fd13b5ef1ba2f140e3c3d1248ce034346f8d2a9f`; test commit: `b3ff121c077dd108c8123f862427eb11b24301a8`.
+- The corrected head has no CI workflow run or commit status yet. These corrections are not CI-validated until a fresh full run passes. PR remains draft and unmerged; no deployment, REAL activation, order execution or Lovable UI change.
