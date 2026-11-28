@@ -333,3 +333,18 @@ def test_calendar_store_migrates_legacy_table_for_date_only_events(tmp_path):
         start_at="2026-11-28T00:00:00Z",
         end_at="2026-11-28T23:59:59Z",
     )[0]["scheduled_at"] is None
+
+
+def test_calendar_ingestion_rejects_non_official_publisher_tiers(tmp_path):
+    store = SQLiteEconomicCalendarStore(tmp_path / "calendar.sqlite3")
+    store.initialize_schema()
+    with pytest.raises(ValueError, match="OFFICIAL_PRIMARY"):
+        EconomicCalendarIngestionService(
+            store=store,
+            trusted_sources={
+                "commentary-feed": {
+                    "source_tier": "TRUSTED_MEDIA",
+                    "allowed_hosts": ("example.com",),
+                }
+            },
+        )
