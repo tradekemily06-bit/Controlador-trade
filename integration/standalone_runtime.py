@@ -581,7 +581,7 @@ class StandaloneRuntime:
                         and source_state.get("state") in {"INGESTED", "NO_NEW_OBSERVATIONS"}
                         and fresh
                     )
-                coverage_complete = bool(source_states) and all(source_states)
+                coverage_complete = bool(currencies) and bool(source_states) and all(source_states)
                 live = (
                     isinstance(worker_status, dict)
                     and worker_status.get("worker_running") is True
