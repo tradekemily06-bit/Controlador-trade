@@ -104,3 +104,40 @@ def test_append_only_hash_chain_links_each_owner_record(tmp_path):
     chronological = list(reversed(records))
     assert chronological[0]["previous_hash"] is None
     assert chronological[1]["previous_hash"] == chronological[0]["record_hash"]
+
+
+def test_records_cannot_be_updated_or_deleted(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "tenant-evidence.sqlite3"
+    store = TenantOperationLearningStore(database)
+    owner = TenantContext("tenant-a", "subject-a")
+    store.record_post_demo_result(owner, _result())
+
+    with sqlite3.connect(database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "UPDATE tenant_operation_learning SET payload_json='{}' WHERE cycle_id='cycle-1'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "DELETE FROM tenant_operation_learning WHERE cycle_id='cycle-1'"
+            )
+
+
+def test_hash_chain_read_detects_tampering_if_database_triggers_are_bypassed(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "tenant-evidence.sqlite3"
+    store = TenantOperationLearningStore(database)
+    owner = TenantContext("tenant-a", "subject-a")
+    store.record_post_demo_result(owner, _result())
+
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER tenant_operation_learning_no_update")
+        db.execute(
+            "UPDATE tenant_operation_learning SET payload_json='{}' WHERE cycle_id='cycle-1'"
+        )
+
+    with pytest.raises(RuntimeError, match="hash chain integrity"):
+        store.list_for_owner(owner)
