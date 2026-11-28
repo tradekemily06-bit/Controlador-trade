@@ -141,3 +141,31 @@ def test_hash_chain_read_detects_tampering_if_database_triggers_are_bypassed(tmp
 
     with pytest.raises(RuntimeError, match="hash chain integrity"):
         store.list_for_owner(owner)
+
+
+def test_limited_history_still_verifies_the_full_preceding_hash_chain(tmp_path):
+    store = TenantOperationLearningStore(tmp_path / "tenant-evidence.sqlite3")
+    owner = TenantContext("tenant-a", "subject-a")
+    for index in range(4):
+        store.record_post_demo_result(owner, _result(f"cycle-{index}"))
+
+    records = store.list_for_owner(owner, limit=2)
+    assert [item["cycle_id"] for item in records] == ["cycle-3", "cycle-2"]
+
+
+def test_hash_chain_detects_tampering_of_indexed_metadata(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "tenant-evidence.sqlite3"
+    store = TenantOperationLearningStore(database)
+    owner = TenantContext("tenant-a", "subject-a")
+    store.record_post_demo_result(owner, _result())
+
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER tenant_operation_learning_no_update")
+        db.execute(
+            "UPDATE tenant_operation_learning SET note_id='forged-note' WHERE cycle_id='cycle-1'"
+        )
+
+    with pytest.raises(RuntimeError, match="hash chain integrity"):
+        store.list_for_owner(owner)
