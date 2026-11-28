@@ -40,9 +40,9 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 ## 5. Durable learning and tenant isolation
 
-**Present:** tenant decision memory, immutable signal evidence/outcome stores, tenant strategy trial ledger and legacy P128/P138/P139 learning handoff components.
+**Present:** tenant decision memory, immutable signal evidence/outcome stores, tenant strategy trial ledger and P128/P138/P139 handoff components. A safety correction now distinguishes `MATCHED_NOT_AUTHENTICATED` from `VERIFIED`: P49 MATCHED means caller-supplied fields agree, not that a broker independently authenticated them. P51 no longer promotes that state to learning evidence; P128/P138/P139 regression tests now require independent authentication before evidence eligibility.
 
-**Not yet proven:** a single durable post-operation learning lifecycle connected to broker-reconciled financial outcomes. P138/P139 still accept explicit observations and their `MATCHED` state means the supplied fields match; it does not independently authenticate the observation source.
+**Not yet proven:** a trusted provider adapter that independently authenticates operation IDs, fills, account identity and net financial results, plus durable tenant-scoped post-operation learning persistence. The current P139 boundary still receives caller-supplied outcomes; those observations can be retained for investigation but must not train or alter strategy knowledge.
 
 **Acceptance:** server-side provider adapter signs/binds source identity, account/connection and operation ID; persist only reconciled outcomes; immutable audit hash; tenant/subject isolation; idempotency; retention and deletion policy; do not train on user-entered or unverified outcomes.
 
@@ -93,3 +93,10 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 - Connected optional cost inputs through `evaluate_and_record_trial`, registered strategy replay, and the existing Estudo replay routes. Net scalar metrics are included in the tenant-scoped immutable trial ledger; detailed cost provenance remains in the returned result. Missing or partial cost inputs are rejected; ambiguous/pending trades are excluded and zero resolved trades are labelled `NO_RESOLVED_TRADES`.
 - Added unit and ledger integration tests. Provenance is still caller-attested; actual broker fills, historical bid/ask and independently reconciled fees remain unverified.
 - Code commits: `85ade74c7e870cda8fb2556e262f99e02f9105eb`, `b1c169c2b1e7f649a435d0c7e3193a18cd2c76d2`, `82aa1679d36ac9f67cfc58a1b7f8faea9f0c5208`, `786c090993b49f66d55d51a1cd376ad181292b6f`, `46b18077ca45112d11b8b21199ae5bdb3fcaad91`, `c51a627c920133e46b6425ed6280b69110181de5`, `3f41d67521a2b98a75382bc32cdcf55d7ed3692a`, `e507b32a8f22408811e91b477ef49c7217f6307d`, `da31d206f6ba356d38aa30bcc505bc3f50bfc01a`. Fresh exact-head CI is required.
+
+
+## Learning provenance hardening — 28 November 2026
+
+- Corrected P51: `ReconciliationState.MATCHED` now maps to `MATCHED_NOT_AUTHENTICATED`, not `VERIFIED`. The current P49 comparator checks equality of supplied fields and cannot authenticate the broker/source.
+- Updated P52/P128/P138/P139 regression tests so matched caller assertions do not become learning evidence. `VERIFIED` remains reserved for a future independently authenticated provider adapter.
+- This closes a provenance misclassification, not the complete learning front. Provider-authenticated outcomes and durable tenant-scoped learning remain open.
