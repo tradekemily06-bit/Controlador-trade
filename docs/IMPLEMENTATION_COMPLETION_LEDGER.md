@@ -535,3 +535,6 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added strict mapping support so the existing Study request boundary can pass JSON payloads without constructing Python dataclasses. Exposed as the internal Study operation `evaluate_cost_adjusted_robustness`; no new visible area/UI was added.
 - Added tests for net and stress arithmetic, caller-attested benchmark gating, incomplete cost rejection, mixed currency rejection, benchmark alignment and JSON payload handling; added a Study-area routing test. Results explicitly remain research-only, with `promotion_allowed=false` and `execution_authorized=false`.
 - This does not yet make the registered OHLCV replay cost-aware automatically. It is a separate cost-adjusted robustness route that requires caller-provided per-period gross returns and cost evidence. Connecting actual replay fills/position sizing/contract specifications and independent broker fee evidence remains a release requirement.
+
+
+- Cross-cutting release gates and the detailed evidence/acceptance map for work fronts 1–7 plus additional runtime, security, lineage, observability and recovery concerns are now consolidated in [ADVANCED_INTELLIGENCE_GAPS_20261128.md](ADVANCED_INTELLIGENCE_GAPS_20261128.md). This register deliberately separates present code from connected behavior and production proof.
