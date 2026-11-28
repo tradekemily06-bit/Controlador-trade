@@ -275,3 +275,32 @@ def test_commentary_source_cannot_trigger_high_impact_news_alert():
 
     assert status["last_state"] == "POLL_SUCCEEDED"
     assert alerts == []
+
+
+@pytest.mark.parametrize(
+    "configured,live",
+    [
+        ("false", "true"),
+        ("true", "false"),
+        (1, 1),
+        (True, "true"),
+    ],
+)
+def test_news_worker_never_treats_truthy_non_boolean_health_as_live(configured, live):
+    item = NewsItem("https://www.reuters.com/story", "Headline")
+    provider = FakeProvider([item])
+    provider.status = lambda: {
+        "configured": configured,
+        "live": live,
+        "feed_count": 1,
+        "successful_feeds": 1,
+    }
+    correlator = FakeCorrelator()
+    worker = NewsPollingWorker(provider, correlator, interval_seconds=30)
+
+    status = worker.run_once()
+
+    assert status["last_state"] in {"NOT_CONFIGURED", "SOURCE_UNAVAILABLE"}
+    assert status["last_success_at"] is None
+    assert status["last_processed"] == 0
+    assert correlator.calls == []
