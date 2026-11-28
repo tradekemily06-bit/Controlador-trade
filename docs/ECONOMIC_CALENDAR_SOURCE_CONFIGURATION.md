@@ -30,13 +30,14 @@ Unknown values must remain null. A source adapter must not infer a missing conse
 
 These are official publisher pages to use when building a host adapter. They are not proof that a production fetcher has been implemented or validated:
 
-- [Federal Reserve FOMC calendars](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)
-- [U.S. Bureau of Labor Statistics release calendar](https://www.bls.gov/schedule/news_release/)
+- [Federal Reserve FOMC meeting calendar](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) and [Federal Reserve statistical release calendar](https://www.federalreserve.gov/data/releaseschedule.htm)
+- [U.S. Bureau of Labor Statistics release schedule](https://www.bls.gov/schedule/)
 - [U.S. Bureau of Economic Analysis release schedule](https://www.bea.gov/news/schedule)
-- [European Central Bank calendar](https://www.ecb.europa.eu/press/calendars/html/index.en.html)
-- [Bank of England calendar](https://www.bankofengland.co.uk/news)
-- [Bank of Canada market notices and announcements](https://www.bankofcanada.ca/press/)
-- [Banco Central do Brasil publications and calendars](https://www.bcb.gov.br/)
+- [European Central Bank Governing Council meeting calendar](https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html)
+- [Bank of England upcoming MPC dates](https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates)
+- [Bank of Canada announcements](https://www.bankofcanada.ca/press/)
+- [Banco Central do Brasil official site](https://www.bcb.gov.br/)
+- [Bank of Japan monetary policy meeting schedule](https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm)
 
 ## Release acceptance still required
 
