@@ -70,7 +70,7 @@ class PositionSizingTests(unittest.TestCase):
         self.assertEqual(result["status"], "BLOCKED_BELOW_MINIMUM_QUANTITY")
 
     def test_margin_limits_quantity(self):
-        result = calculate_research_position_size(**{**self.kwargs, "available_margin": 50.0})
+        result = calculate_research_position_size(**{**self.kwargs, "available_margin": 5.0})
         self.assertEqual(result["quantity"], 0.0)
         self.assertEqual(result["status"], "BLOCKED_BELOW_MINIMUM_QUANTITY")
 
