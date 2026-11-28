@@ -120,3 +120,33 @@ def test_operation_learning_journal_schema_is_checked_in_shared_evidence_databas
 
     assert evidence["state"] == "HEALTHY"
     assert evidence["missing_schema"] == {}
+
+
+def test_news_evidence_readiness_requires_append_only_triggers(tmp_path):
+    path = tmp_path / "news-evidence.sqlite3"
+    _create_table(
+        path,
+        """
+        CREATE TABLE tenant_news_evidence (
+            tenant_id TEXT NOT NULL,
+            subject_id TEXT NOT NULL,
+            evidence_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            published_at TEXT,
+            ingested_at TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, subject_id, evidence_id),
+            UNIQUE (tenant_id, subject_id, source_id, fingerprint)
+        )
+        """,
+    )
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    news = next(item for item in status["stores"] if item["id"] == "news_evidence")
+
+    assert news["state"] == "SCHEMA_INCOMPLETE"
+    assert news["missing_schema"]["tenant_news_evidence::<triggers>"] == [
+        "trg_tenant_news_evidence_no_delete",
+        "trg_tenant_news_evidence_no_update",
+    ]
