@@ -461,10 +461,17 @@ class StandaloneMarketAnalysisService:
         technical_candidate_signal = signal
         if not recommendation_evidence_review["publishable_directional_recommendation"]:
             signal = "AGUARDAR"
-            reason = (
+            gate_reason = (
                 "Recomendação retida pelo filtro de evidências: "
                 + "; ".join(recommendation_evidence_review["blockers"])
             )
+            # Do not overwrite an earlier hard-stop explanation (for example,
+            # missing immutable snapshot lineage or stale market data). Keep
+            # the first safety blocker visible and append the independent gate.
+            if reason.startswith("Análise suspensa:"):
+                reason = f"{reason} {gate_reason}"
+            else:
+                reason = gate_reason
         recommendation_evidence_review["technical_signal_preserved"] = technical_candidate_signal
         recommendation_evidence_review["published_signal"] = signal
         technical_component_evidence["final_signal"] = signal
