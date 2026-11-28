@@ -627,6 +627,7 @@ class StandaloneRuntime:
                     market_data_provenance=_market_data_provenance_for_provider(session.provider_id),
                     signal_source_id=session.connection_id,
                     market_snapshot_sink=persist_market_snapshot,
+                    news_context_provider=read_cached_news_context,
                 )
 
             def publish_account_market_change(event: dict[str, Any]) -> None:
