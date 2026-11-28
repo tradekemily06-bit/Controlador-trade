@@ -660,3 +660,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 - Follow-up hardening of the forecast resolution trigger now also rejects direct-SQL resolutions with invalid outcome values, unsupported provenance, malformed resolution timestamps, or timestamps not later than the original forecast. Regression tests cover these direct-SQL bypass attempts.
 - Latest forecast store/test commits: `66c5d24709c78f07550c4fab780ef2489de5866b` and `943941cea87f78f38c9f3e93a39ede6770b4dce0`. They supersede the earlier first-pass commits noted above. Exact latest head still has no reported CI run/status; no validation claim.
+
+
+## Forecast-calibration continuation — 28 Nov 2026
+
+- Re-inspected the standalone runtime and EcosystemService: neither currently injects or calls TenantForecastAuditStore; the runtime does not yet capture model-generated probabilities or resolve outcomes from provider candles. The forecast audit store is therefore a research/storage primitive, not a connected live learning loop. No model-generated probability is currently authorized by this evidence.
+- Found and fixed a SQLite three-valued-logic bypass in the resolution trigger: SQL NOT IN does not reject NULL by itself. The trigger now explicitly rejects NULL outcome and NULL provenance before validating their allowed values. Added direct-SQL regression tests for both bypass attempts.
+- The explicit out_of_sample=True parameter remains caller-attested, not independently proven. It must not be represented as validated temporal holdout. Existing calibration evaluator is descriptive and does not approve a probability model.
+- Latest commits in this increment: 890b1e51504ad1cc35f769e85d152ea78322627f (trigger) and 475381a929f44911f4b040b0e03ac1e326779c77 (tests). The exact latest head still requires a fresh full CI run.
+- Next implementation gate: define a genuine model-produced forecast contract and time-window/holdout evidence, then inject a tenant-scoped store into the runtime and connect forecast creation/resolution only to complete fresh provider candles. Until then, capture/calibration readiness must remain NOT_CONFIGURED; no fabricated probabilities, manual study labels, or simulated outcomes may enter production calibration.
