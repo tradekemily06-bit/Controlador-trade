@@ -220,7 +220,7 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
             "last_status": "SUCCESS", "last_run_at": "2026-11-28T10:00:00+00:00",
         })
         result = standalone_storage_status(SimpleNamespace(
-            runtime_dir=None, backup_scheduler=scheduler
+            runtime_dir=Path("runtime-test"), backup_scheduler=scheduler
         ))
         self.assertEqual(result["backup_restore"], "SCHEDULER_STOPPED")
         self.assertFalse(result["backup_scheduler"]["worker_running"])
@@ -231,7 +231,7 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
             "last_status": "WAITING_FOR_FIRST_SCHEDULE", "last_run_at": None,
         })
         result = standalone_storage_status(SimpleNamespace(
-            runtime_dir=None, backup_scheduler=scheduler
+            runtime_dir=Path("runtime-test"), backup_scheduler=scheduler
         ))
         self.assertEqual(
             result["backup_restore"], "SCHEDULER_RUNNING_NO_CONFIRMED_BACKUP"
@@ -245,7 +245,7 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
             "last_run_at": "2026-11-28T10:00:00+00:00",
         })
         result = standalone_storage_status(SimpleNamespace(
-            runtime_dir=None, backup_scheduler=scheduler
+            runtime_dir=Path("runtime-test"), backup_scheduler=scheduler
         ))
         self.assertEqual(result["backup_restore"], "SCHEDULED_LOCAL_ONLY_DEGRADED")
         self.assertEqual(result["backup_scheduler"]["last_backup_status"], "PARTIAL_OR_FAILED")
