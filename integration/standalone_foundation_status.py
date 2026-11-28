@@ -118,6 +118,11 @@ _DATABASES = (
             "tenant_id", "subject_id", "experiment_id", "assessment_id",
             "payload_json", "record_hash", "recorded_at",
         },
+        "tenant_market_snapshots": {
+            "tenant_id", "subject_id", "snapshot_id", "source_id", "symbol",
+            "timeframe", "received_at", "first_candle_at", "last_candle_at",
+            "candle_count", "payload_json", "payload_sha256", "recorded_at",
+        },
     }),
     ("tenant_forecast_audit", "tenant-forecast-audit.sqlite3", False, {
         "tenant_probability_forecasts": {
