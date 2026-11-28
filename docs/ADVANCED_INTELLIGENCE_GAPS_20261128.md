@@ -12,7 +12,7 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 ## 2. Replay, costs and statistical robustness
 
-**Present:** chronological registered-strategy replay; immutable tenant selection/holdout ledger; PSR/DSR, block bootstrap, rolling stability, cost stress and CSCV/PBO diagnostics; explicit cost model for spread, commission, slippage, swap, financing and conversion; new net-return robustness adapter.
+**Present:** chronological registered-strategy replay; tenant selection/holdout ledger with SQLite append-only guards; PSR/DSR, block bootstrap, rolling stability, cost stress and CSCV/PBO diagnostics; explicit cost model for spread, commission, slippage, swap, financing and conversion; new net-return robustness adapter.
 
 **Connection added:** Study operation `evaluate_cost_adjusted_robustness` consumes aligned selection/OOS periods, complete per-period cost inputs, benchmark net returns and 2x-or-greater cost stress. Study also exposes `calculate_research_position_size` using explicit contract metadata and cost buffers. Both routes return no promotion or execution authority.
 
@@ -126,3 +126,9 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 - Study now persists `evaluate_cost_adjusted_robustness` results when experiment_id and assessment_id are supplied and exposes `cost_adjusted_robustness_history` for owner-scoped reads. Missing IDs remain explicitly `NOT_RECORDED_IDENTIFIERS_REQUIRED`.
 - Foundation readiness checks the new table schema. Tests cover persistence, history, tenant isolation, idempotency, conflict rejection and append-only behavior.
 - Statistical promotion, authenticated benchmark/cost data and calibrated probability remain separate, unclosed gates.
+
+
+## Strategy trial ledger immutability hardening — 28 November 2026
+
+- Added SQLite UPDATE/DELETE rejection triggers to the existing tenant selection/holdout trial table, matching the immutable robustness-assessment table. This prevents direct row mutation through the normal database connection, in addition to the existing application-level duplicate/conflict checks.
+- Regression tests verify that selection/holdout rows and robustness assessments reject updates and deletes. No promotion or execution authority is introduced.
