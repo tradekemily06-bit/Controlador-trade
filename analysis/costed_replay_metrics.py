@@ -108,8 +108,11 @@ def evaluate_costed_backtest_trades(
     count = len(net_values)
     profit_factor: float | str = positive / negative if negative else ("UNDEFINED_NO_LOSSES" if positive else 0.0)
     return {
-        "cost_status": "COMPLETE_COST_INPUTS_CALLER_ATTESTED",
+        "cost_status": "COMPLETE_COST_INPUTS_CALLER_ATTESTED" if count else "NO_RESOLVED_TRADES",
         "costed_trade_count": count,
+        "ambiguous_trade_count": sum(trade.result == TradeResult.AMBOS for trade in trades),
+        "pending_trade_count": sum(trade.result == TradeResult.PENDENTE for trade in trades),
+        "unresolved_trades_excluded_from_net_metrics": True,
         "gross_total_profit_account_currency": math.fsum(gross_values),
         "total_cost_account_currency": total_costs,
         "net_total_profit_account_currency": math.fsum(net_values),
