@@ -179,3 +179,38 @@ def test_calendar_readiness_requires_append_only_triggers(tmp_path):
         "trg_economic_calendar_no_delete",
         "trg_economic_calendar_no_update",
     ]
+
+
+def test_signal_evidence_readiness_requires_append_only_triggers(tmp_path):
+    path = tmp_path / "tenant-signal-evidence.sqlite3"
+    _create_table(
+        path,
+        """
+        CREATE TABLE tenant_signal_evidence (
+            tenant_id TEXT NOT NULL,
+            subject_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            signal_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            evidence_score REAL NOT NULL,
+            score_semantics TEXT NOT NULL,
+            candle_close_at TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            valid_until TEXT NOT NULL,
+            provenance TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, subject_id, signal_id)
+        )
+        """,
+    )
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    evidence = next(item for item in status["stores"] if item["id"] == "tenant_signal_evidence")
+
+    assert evidence["state"] == "SCHEMA_INCOMPLETE"
+    assert evidence["missing_schema"]["tenant_signal_evidence::<triggers>"] == [
+        "trg_tenant_signal_evidence_no_delete",
+        "trg_tenant_signal_evidence_no_update",
+    ]
