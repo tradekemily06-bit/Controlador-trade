@@ -702,3 +702,6 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Code commit: `ce457d86509882353271729a1a0f1f1805be2d77`; test commit: `67598c240fac0d4258204e837b59ff4bd22e2058`.
 - The exact head has not yet been reported as CI-validated. This does not implement full-article extraction, independent fact verification, official publisher adapter provisioning, hosted worker continuity, or real-device notifications.
 - No merge, deployment, Lovable UI change, REAL activation, order submission or money movement.
+
+- Follow-up trust-boundary review moved headline-cache insertion until after the configured publisher resolver accepts the URL. A syntactically valid HTTPS URL from a publisher absent from the trusted host policy is now excluded from the cache as well as from persisted evidence. Added a regression test for resolver rejection.
+- Follow-up code commit: `c2e04fb85b2c78255f02b75838124d8c31055a02`; test commit: `627a716cf56ea352907702679eae506856eb217a`. Exact-head CI remains required.
