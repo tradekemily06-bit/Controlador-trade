@@ -170,6 +170,24 @@ class SQLiteNewsEvidenceStore:
                 ON tenant_news_evidence (tenant_id, subject_id, published_at)
                 """
             )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_news_evidence_no_update
+                BEFORE UPDATE ON tenant_news_evidence
+                BEGIN
+                    SELECT RAISE(ABORT, 'tenant news evidence is append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_news_evidence_no_delete
+                BEFORE DELETE ON tenant_news_evidence
+                BEGIN
+                    SELECT RAISE(ABORT, 'tenant news evidence is append-only');
+                END
+                """
+            )
 
     def append(self, record: NewsEvidenceRecord) -> bool:
         if not isinstance(record, NewsEvidenceRecord):
