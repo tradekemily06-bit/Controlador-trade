@@ -16,6 +16,7 @@ from analysis.historical_trial_evaluator import evaluate_and_record_trial
 from analysis.versioned_strategy_replay import evaluate_registered_strategy_trial
 from analysis.net_return_robustness import evaluate_cost_adjusted_robustness
 from analysis.position_sizing import calculate_research_position_size
+from analysis.forecast_calibration import evaluate_forecast_calibration
 from core.senior_context_orchestrator import SeniorContextInput
 from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
@@ -195,6 +196,18 @@ def build_standalone_application(
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         learning = ecosystem_service.learning_summary()
+        if operation == "evaluate_forecast_calibration":
+            result = evaluate_forecast_calibration(
+                forecasts=context.get("forecasts"),
+                outcome_basis=context.get("outcome_basis"),
+                minimum_samples=context.get("minimum_samples", 60),
+                bins=context.get("bins", 10),
+            )
+            result["integration_status"] = "STUDY_RESEARCH_CALIBRATION"
+            result["persistence_status"] = "NOT_RECORDED"
+            result["execution_authorized"] = False
+            result["promotion_allowed"] = False
+            return _plain(result)
         if operation == "calculate_research_position_size":
             try:
                 result = calculate_research_position_size(
