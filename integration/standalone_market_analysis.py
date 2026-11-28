@@ -42,6 +42,7 @@ class StandaloneMarketAnalysisService:
         market_data_provenance: str | None = None,
         signal_source_id: str | None = None,
         market_snapshot_sink: Callable[..., dict[str, Any]] | None = None,
+        news_context_provider: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         if provider is None:
             raise ValueError("market data provider is required")
@@ -68,6 +69,9 @@ class StandaloneMarketAnalysisService:
         if market_snapshot_sink is not None and not callable(market_snapshot_sink):
             raise ValueError("market_snapshot_sink must be callable")
         self.market_snapshot_sink = market_snapshot_sink
+        if news_context_provider is not None and not callable(news_context_provider):
+            raise ValueError("news_context_provider must be callable")
+        self.news_context_provider = news_context_provider
         self.feed = MarketDataFeed(provider, source=self.source)
         self.orchestrator = TradingOrchestrator(
             feed=self.feed,
@@ -159,6 +163,61 @@ class StandaloneMarketAnalysisService:
             now=datetime.now().astimezone(),
             expected_interval_seconds=interval,
         )
+        news_context: dict[str, Any] = {
+            "status": "NOT_CONFIGURED",
+            "live": False,
+            "records": [],
+            "limitations": ["No trusted cached news context provider is attached."],
+        }
+        news_review_status = "NOT_CHECKED"
+        if self.news_context_provider is not None:
+            try:
+                supplied_news = self.news_context_provider(symbol)
+                if not isinstance(supplied_news, dict):
+                    raise ValueError("news context provider returned an invalid payload")
+                processing = supplied_news.get("evidence_processing", {})
+                records = processing.get("records", []) if isinstance(processing, dict) else []
+                if not isinstance(records, list):
+                    records = []
+                # Existing news evidence is headline/feed evidence only. A
+                # record can block publication as an unverified report, but
+                # this pipeline never upgrades it to a verified fact.
+                news_review_status = "UNVERIFIED" if records else "NOT_CHECKED"
+                news_context = {
+                    "status": str(processing.get("status", "UNKNOWN")) if isinstance(processing, dict) else "UNKNOWN",
+                    "live": supplied_news.get("live") is True,
+                    "collection": supplied_news.get("collection"),
+                    "records": [
+                        {
+                            key: record.get(key)
+                            for key in (
+                                "evidence_id", "source_id", "source_tier", "title",
+                                "url", "published_at", "event_categories",
+                                "affected_assets", "fact_status",
+                                "corroboration_status", "limitations",
+                            )
+                        }
+                        for record in records if isinstance(record, dict)
+                    ],
+                    "classified_items": supplied_news.get("classified_items", []),
+                    "fact_confirmation": "NEVER_AUTOMATIC",
+                    "limitations": [
+                        "headline_and_feed_summary_evidence_only",
+                        "cross_source_match_is_not_independent_fact_confirmation",
+                        "no_sentiment_or_direction_inferred",
+                        "absence_of_matching_headlines_is_not_proof_of_no_market_event",
+                    ],
+                }
+            except Exception as exc:
+                news_context = {
+                    "status": "READ_ERROR",
+                    "live": False,
+                    "records": [],
+                    "error_class": type(exc).__name__,
+                    "limitations": ["News context read failed; no directional conclusion is allowed."],
+                }
+                news_review_status = "NOT_CHECKED"
+
         snapshot = BrokerMarketDataSnapshot(
             symbol=symbol,
             timeframe=timeframe,
@@ -320,7 +379,7 @@ class StandaloneMarketAnalysisService:
                 "evidence_against": evidence_against,
                 "risk_invalidation": None,
                 "cost_status": "GROSS_ONLY",
-                "news_status": "NOT_CHECKED",
+                "news_status": news_review_status,
             },
             max_market_age_seconds=max_age,
         )
@@ -367,6 +426,7 @@ class StandaloneMarketAnalysisService:
             "state": "READY_FOR_MANUAL_REVIEW" if safe else "WAIT",
             "recommendation_evidence_review": recommendation_evidence_review,
             "technical_component_evidence": technical_component_evidence,
+            "news_context": news_context,
             "probability_of_profit": None,
             "profit_estimate": {
                 "status": "NOT_AVAILABLE",
@@ -417,6 +477,7 @@ class StandaloneMarketAnalysisService:
             "signal_card": signal_card,
             "recommendation_evidence_review": recommendation_evidence_review,
             "technical_component_evidence": technical_component_evidence,
+            "news_context": news_context,
             "reason": reason,
             "confirmed": result.analysis.confirmed,
             "quality": {
