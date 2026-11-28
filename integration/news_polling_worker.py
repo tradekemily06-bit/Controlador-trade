@@ -144,7 +144,6 @@ class NewsPollingWorker:
             ):
                 errors += 1
                 continue
-            safe_items.append(item)
             try:
                 source_resolver = getattr(
                     self.evidence_correlator, "source_id_for_url", None
@@ -153,6 +152,7 @@ class NewsPollingWorker:
                 # trusted host policy. Generic test/adaptor doubles without
                 # that contract retain the host identifier behavior.
                 source_id = source_resolver(article_url) if callable(source_resolver) else host
+                safe_items.append(item)
                 evidence = self.evidence_correlator.ingest(
                     item,
                     source_id=source_id,
