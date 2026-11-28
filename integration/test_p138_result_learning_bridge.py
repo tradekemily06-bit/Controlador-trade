@@ -31,7 +31,7 @@ def _context():
     )
 
 
-def test_bridge_builds_reconciled_learning_handoff_without_execution_authority():
+def test_bridge_keeps_matched_but_unauthenticated_result_out_of_learning_evidence():
     handoff = ResultLearningBridge().build(
         snapshot=_snapshot(),
         analysis=_analysis(),
@@ -44,8 +44,8 @@ def test_bridge_builds_reconciled_learning_handoff_without_execution_authority()
     )
     assert handoff.cycle_id == "cycle-138"
     assert handoff.note.outcome.value == "WIN"
-    assert handoff.learning_eligible is True
-    assert handoff.evidence is not None
+    assert handoff.learning_eligible is False
+    assert handoff.evidence is None
     assert handoff.execution_authorized is False
 
 
