@@ -43,6 +43,20 @@ class TenantOperationLearningStore:
                 CREATE INDEX IF NOT EXISTS idx_tenant_operation_learning_owner_time
                 ON tenant_operation_learning (tenant_id, subject_id, recorded_at)
             """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS tenant_operation_learning_no_update
+                BEFORE UPDATE ON tenant_operation_learning
+                BEGIN
+                    SELECT RAISE(ABORT, 'tenant operation learning records are append-only');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS tenant_operation_learning_no_delete
+                BEFORE DELETE ON tenant_operation_learning
+                BEGIN
+                    SELECT RAISE(ABORT, 'tenant operation learning records are append-only');
+                END
+            """)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database_path, timeout=10)
@@ -125,7 +139,7 @@ class TenantOperationLearningStore:
                 }
             previous = db.execute(
                 """SELECT record_hash FROM tenant_operation_learning
-                WHERE tenant_id=? AND subject_id=? ORDER BY recorded_at DESC, cycle_id DESC LIMIT 1""",
+                WHERE tenant_id=? AND subject_id=? ORDER BY rowid DESC LIMIT 1""",
                 (owner.tenant_id, owner.subject_id),
             ).fetchone()
             previous_hash = previous["record_hash"] if previous else None
@@ -165,9 +179,23 @@ class TenantOperationLearningStore:
                 payload_json, previous_hash, record_hash, recorded_at
                 FROM tenant_operation_learning
                 WHERE tenant_id=? AND subject_id=?
-                ORDER BY recorded_at DESC, cycle_id DESC LIMIT ?""",
+                ORDER BY rowid DESC LIMIT ?""",
                 (owner.tenant_id, owner.subject_id, limit),
             ).fetchall()
+        chronological = list(reversed(rows))
+        expected_previous = None
+        for row in chronological:
+            payload = json.loads(row["payload_json"])
+            digest_input = json.dumps({
+                "tenant_id": owner.tenant_id,
+                "subject_id": owner.subject_id,
+                "previous_hash": expected_previous,
+                "payload": payload,
+            }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            expected_hash = hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
+            if row["previous_hash"] != expected_previous or row["record_hash"] != expected_hash:
+                raise RuntimeError("tenant operation learning hash chain integrity check failed")
+            expected_previous = row["record_hash"]
         return [{
             "cycle_id": row["cycle_id"],
             "note_id": row["note_id"],
