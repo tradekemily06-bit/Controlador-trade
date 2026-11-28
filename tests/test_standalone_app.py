@@ -2373,6 +2373,7 @@ class OperationLearningMemoryTests(unittest.TestCase):
                 raise AssertionError("invalid limit must be rejected before storage access")
 
         runtime.operation_learning_store = Store()
-        status, body = call_wsgi(app, "/api/memory/operation-learning?limit=999")
+        with patch.dict("os.environ", {"CONTROLADOR_SINGLE_USER_IDENTITY": "local-memory-owner"}):
+            status, body = call_wsgi(app, "/api/memory/operation-learning?limit=999")
         self.assertEqual(status, "400 Bad Request")
         self.assertFalse(body["execution_authorized"])
