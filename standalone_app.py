@@ -191,6 +191,7 @@ class StandaloneWSGIApplication:
                 # The standalone API uses bearer-token access plus exact-origin
                 # CORS; it does not authenticate via ambient browser cookies.
                 mutation_authorizer=lambda environ: _authorized(environ)[0],
+                public_key_provider=getattr(runtime, "tenant_push_public_key_provider", None),
             )
 
     @staticmethod
