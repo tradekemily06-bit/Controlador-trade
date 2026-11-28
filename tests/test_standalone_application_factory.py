@@ -474,3 +474,55 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_study_persists_and_lists_cost_adjusted_robustness_assessments(self):
+        owner = TenantContext("tenant-a", "subject-a")
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = TenantStrategyTrialLedger(Path(temp) / "tenant-signal-evidence.sqlite3")
+            app = build_standalone_application(
+                ecosystem_service=FakeService(),
+                strategy_trial_context=owner,
+                strategy_trial_ledger=ledger,
+            )
+            context = {
+                "operation": "evaluate_cost_adjusted_robustness",
+                "experiment_id": "robustness-exp-1",
+                "assessment_id": "robustness-assessment-1",
+                "selection_periods": [],
+                "out_of_sample_periods": [],
+                "benchmark_net_returns": [],
+                "benchmark_costs_included": False,
+                "selection_trial_sharpes_net": [],
+                "selected_trial_index": 0,
+                "effective_num_trials": 1,
+                "num_trials": 1,
+                "trade_count": 0,
+                "periods_per_year": 252,
+            }
+            evaluated = app.handle(
+                area=ApplicationArea.STUDY,
+                task="persistir avaliação de robustez",
+                context=context,
+            )
+            self.assertEqual(evaluated["status"], "CONNECTED")
+            self.assertEqual(evaluated["result"]["persistence_status"], "RECORDED")
+            self.assertFalse(evaluated["result"]["execution_authorized"])
+            self.assertFalse(evaluated["result"]["promotion_allowed"])
+
+            history = app.handle(
+                area=ApplicationArea.STUDY,
+                task="consultar avaliações de robustez",
+                context={
+                    "operation": "cost_adjusted_robustness_history",
+                    "experiment_id": "robustness-exp-1",
+                    "limit": 10,
+                },
+            )
+            self.assertEqual(history["result"]["status"], "RECORDED_ASSESSMENTS")
+            self.assertEqual(len(history["result"]["assessments"]), 1)
+            self.assertEqual(
+                history["result"]["assessments"][0]["assessment_id"],
+                "robustness-assessment-1",
+            )
+            self.assertFalse(history["execution_authorized"])
