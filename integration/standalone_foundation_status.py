@@ -145,7 +145,7 @@ _DATABASES = (
     ("economic_calendar", "economic-calendar.sqlite3", False, {
         "economic_calendar_observations": {
             "source_id", "source_event_id", "observed_at", "scheduled_at",
-            "status", "impact", "payload_json",
+            "scheduled_date", "status", "impact", "payload_json",
         },
     }),
 )
@@ -159,6 +159,10 @@ _REQUIRED_TRIGGERS = {
     "tenant_news_evidence": {
         "trg_tenant_news_evidence_no_update",
         "trg_tenant_news_evidence_no_delete",
+    },
+    "economic_calendar_observations": {
+        "trg_economic_calendar_no_update",
+        "trg_economic_calendar_no_delete",
     },
 }
 
