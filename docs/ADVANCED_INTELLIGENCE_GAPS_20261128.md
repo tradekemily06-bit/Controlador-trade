@@ -4,17 +4,17 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 ## 1. Risk, exposure and position sizing
 
-**Present:** risk manager and senior risk reasoning already exist; the recommendation evidence gate requires an explicit invalidation reference and refuses execution.
+**Present:** risk manager and senior risk reasoning; fail-closed recommendation publication; a new Study research sizing operation accepts explicit tick size/value, quantity bounds/step, margin per quantity unit, account currency, stop distance, risk budget, existing portfolio risk, and explicit slippage/gap buffers. It rounds quantity down and blocks sizes below the provider minimum. Tests cover risk/margin caps, missing cost evidence and fail-closed behavior.
 
-**Not yet proven:** broker-specific contract size, tick value, lot/quantity constraints, leverage, margin, account currency conversion, portfolio correlation, aggregate exposure, gap risk and realistic stop fill/slippage are not yet unified into a single validated sizing path.
+**Not yet proven:** the specification and cost provenance are caller-attested, not authenticated against live broker metadata; automatic account-currency conversion, provider contract discovery, portfolio correlation/concentration aggregation and actual stop-fill simulation are not connected. The sizing output is research-only and cannot be used as an order instruction.
 
-**Acceptance:** provider-sourced instrument metadata; account-currency conversion; independent fee/fill evidence; adverse gap/slippage simulation; bounded loss and portfolio exposure; property tests across long/short, FX/CFD/crypto/index instruments. Any missing unit or contract metadata must produce `RISK_DATA_INCOMPLETE`, not a guessed position size.
+**Acceptance:** authenticate provider-sourced instrument metadata and account-currency conversion; independently reconcile fees/fills; simulate adverse gaps and stop execution; aggregate correlated exposure; property-test long/short FX/CFD/crypto/index contracts. Missing or stale metadata must block sizing, never guess.
 
 ## 2. Replay, costs and statistical robustness
 
 **Present:** chronological registered-strategy replay; immutable tenant selection/holdout ledger; PSR/DSR, block bootstrap, rolling stability, cost stress and CSCV/PBO diagnostics; explicit cost model for spread, commission, slippage, swap, financing and conversion; new net-return robustness adapter.
 
-**Connection added:** Study operation `evaluate_cost_adjusted_robustness` now consumes aligned selection/OOS periods, complete per-period cost inputs, benchmark net returns and 2x-or-greater cost stress. It returns no promotion or execution authority.
+**Connection added:** Study operation `evaluate_cost_adjusted_robustness` consumes aligned selection/OOS periods, complete per-period cost inputs, benchmark net returns and 2x-or-greater cost stress. Study also exposes `calculate_research_position_size` using explicit contract metadata and cost buffers. Both routes return no promotion or execution authority.
 
 **Not yet proven:** actual replay fills and position sizing are not automatically costed. Costs and benchmark net status are caller-attested, not independently authenticated. Existing OHLCV replay remains gross of execution costs.
 
