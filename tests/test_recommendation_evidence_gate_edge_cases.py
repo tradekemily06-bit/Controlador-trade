@@ -44,20 +44,20 @@ def test_future_market_timestamp_blocks_recommendation():
 def test_missing_or_untrusted_foundation_blocks_recommendation(field, value):
     evidence = _evidence()
     evidence[field] = value
-    result = assess_recommendation_evidence(evidence, now=NOW)
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert not result["publishable_directional_recommendation"]
     assert "REQUIRED_EVIDENCE_MISSING" in result["blockers"]
 
 
 def test_naive_clock_is_rejected():
     with pytest.raises(ValueError, match="timezone-aware"):
-        assess_recommendation_evidence(_evidence(), now=datetime(2026, 11, 28, 20, 0))
+        assess_recommendation_evidence(_evidence(), now=datetime(2026, 11, 28, 20, 0), max_market_age_seconds=120)
 
 
 def test_unknown_cost_and_news_states_do_not_pass():
     evidence = _evidence()
     evidence["cost_status"] = "FREE"
     evidence["news_status"] = "MAYBE"
-    result = assess_recommendation_evidence(evidence, now=NOW)
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert not result["publishable_directional_recommendation"]
     assert "REQUIRED_EVIDENCE_MISSING" in result["blockers"]
