@@ -49,6 +49,19 @@ The foundation readiness inventory also recognizes optional `tenant-forecast-aud
 8. **No silent fallback.** If PostgreSQL, KMS, identity, migration version, or shared lease backend is unavailable, production readiness and protected writes fail closed. Never fall back to a local SQLite file.
 9. **Backups cover the entire consistency boundary.** Snapshot/PITR policy must include every migrated table and object store, with encryption, retention, off-host copies and restore drills. A successful database ping or integrity check is not a recovery test.
 
+
+## Tenant key/value repository contract and atomic capabilities
+
+The current `TenantStorageBoundary` defines only `get`, `put` and `delete`. The active `SQLiteTenantStorage` also exposes five additional atomic read-modify-write operations used by higher-level tenant state workflows:
+
+- `append_unique_list_item`
+- `put_if_absent_with_index`
+- `upsert_unique_list_item`
+- `update_list_item`
+- `update_list_item_unique`
+
+These operations protect deduplication, record/index consistency, stable connection IDs and tenant-local uniqueness. They must not be emulated by a production adapter as separate `get` then `put` calls. The contract now declares a separate runtime-checkable `TenantAtomicListStorage` protocol, and tests assert that SQLite implements it while a basic get/put/delete-only probe does not. Any future shared adapter must satisfy both contracts before runtime composition can select it. This protocol formalizes the capability boundary; it does not implement PostgreSQL or authorize a backend switch.
+
 ## Target architecture
 
 - One managed PostgreSQL cluster (or equivalent shared transactional database) with TLS, connection pooling, least-privilege runtime and migration identities, versioned schema migrations, PITR and tenant-aware audit.
