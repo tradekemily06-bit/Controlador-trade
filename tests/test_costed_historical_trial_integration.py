@@ -62,4 +62,4 @@ def test_costed_historical_trial_persists_net_metrics_in_tenant_ledger(tmp_path)
     assert abs(result["metrics"]["net_total_profit_account_currency"] - 4.65) < 1e-9
     assert result["execution_authorized"] is False
     stored = ledger.list_experiment(owner, "costed-replay")
-    assert stored[0]["metrics"]["net_total_profit_account_currency"] == 0.15
+    assert abs(stored[0]["metrics"]["net_total_profit_account_currency"] - 4.65) < 1e-9
