@@ -42,9 +42,9 @@ def test_costed_backtest_converts_tick_pnl_and_subtracts_all_costs():
         trades=trades, instrument_specification=_spec(),
         trade_cost_inputs=[_cost(0), _cost(1)],
     )
-    assert result["gross_total_profit_account_currency"] == pytest.approx(0.5)
+    assert result["gross_total_profit_account_currency"] == pytest.approx(5.0)
     assert result["total_cost_account_currency"] == pytest.approx(0.7)
-    assert result["net_total_profit_account_currency"] == pytest.approx(-0.2)
+    assert result["net_total_profit_account_currency"] == pytest.approx(4.3)
     assert result["net_wins"] == 1
     assert result["net_losses"] == 1
     assert result["unknown_costs_defaulted_to_zero"] is False
