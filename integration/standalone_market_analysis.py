@@ -306,10 +306,10 @@ class StandaloneMarketAnalysisService:
                     "snapshot_id": snapshot_id,
                 }
 
-        snapshot_required = (
-            self.market_data_provenance == "REAL_MARKET_DATA"
-            and isinstance(decision_context, TenantContext)
-        )
+        # Real-market lineage is mandatory regardless of whether the caller
+        # supplied an owner. Without authenticated tenant context the sink
+        # cannot persist a correctly scoped snapshot, so publication must wait.
+        snapshot_required = self.market_data_provenance == "REAL_MARKET_DATA"
         snapshot_lineage_ready = (
             not snapshot_required
             or (
