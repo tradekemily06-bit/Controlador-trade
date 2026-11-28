@@ -482,3 +482,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added tests for component-score preservation, exact filter-blocker retention, and API/signal-card exposure without overstating evidence.
 - Current code head: `0cc18d9edb83f33511d6a8c2644ae58c82ad5721`. No workflow run was visible for this exact head at ledger update time. The previous exact integration increment passed CI on `1385f08576eac945f2ea601e9d2633d1a9757468` in [run 46183768857](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46183768857); the new component-evidence changes require a fresh full CI run.
 - Next: validate all tests on this exact head, then bind trusted provider/session metadata and explicit risk invalidation. Do not use unverified cost inputs or news headlines as proof of a directional recommendation.
+
+
+## Evidence quality hardening — 28 Nov 2026
+
+- The evidence gate now rejects malformed unhashable signal/cost/news enum values without leaking a TypeError, returns exact `missing_fields`, exposes the freshness budget and provider/candle attestation states, and keeps publication fail-closed.
+- Added a mandatory `market_data_integrity_safe` assertion to the publication contract. The standalone analyzer binds it to the actual `MarketDataRuntimeIntegrity` result plus the D1/W1 session-calendar condition; a recent provider receive timestamp alone can no longer satisfy the gate when candle integrity is unsafe.
+- Added edge tests for malformed enum payloads, exact missing-field diagnostics and unsafe runtime market-data integrity.
+- The technical evidence response continues to label component scores as model components only, not independent confirmation. Provider attestation, candle-close attestation, explicit risk invalidation, verified net costs and same-cycle news/calendar correlation remain unconfigured/unverified in the standalone recommendation path; the gate remains blocked accordingly.
+- Latest code head: `2132abe1dd6066b3c7a7e9f71ab49097bab3c0a1`. A fresh workflow result for this exact head was not yet visible at the time of this update. Earlier integration commit `1385f08576eac945f2ea601e9d2633d1a9757468` passed [CI run 46183768857](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46183768857); subsequent component evidence and integrity-hardening changes require their own complete CI pass.
