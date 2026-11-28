@@ -16,7 +16,9 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 **Connection added:** Study operation `evaluate_cost_adjusted_robustness` consumes aligned selection/OOS periods, complete per-period cost inputs, benchmark net returns and 2x-or-greater cost stress. Study also exposes `calculate_research_position_size` using explicit contract metadata and cost buffers. Both routes return no promotion or execution authority.
 
-**Not yet proven:** actual replay fills and position sizing are not automatically costed. Costs and benchmark net status are caller-attested, not independently authenticated. Existing OHLCV replay remains gross of execution costs.
+**Connection added:** the registered historical replay now accepts explicit per-trade quantity, capital-at-risk, contract tick metadata and complete per-lot spread/commission/slippage/swap/financing/conversion evidence. It converts simulated price P/L to the declared account currency, subtracts all supplied costs, computes net P/L, net win rate, net profit factor and net drawdown, and persists scalar net metrics in the tenant-scoped immutable trial ledger. Ambiguous and pending trades are excluded rather than assigned invented results; every resolved trade must have exactly one cost record.
+
+**Not yet proven:** caller-attested costs and instrument metadata are not authenticated against live broker fills; this is still an OHLCV simulation, not bid/ask fill reconstruction. Actual spread dynamics, partial fills, queue position, financing timing, conversion-rate history and stop execution are not modeled. Statistical robustness promotion still requires aligned net benchmark/OOS periods and untouched holdout evidence.
 
 **Acceptance:** replay emits each fill, units, contract spec, quote conversion, timestamps, spread, commission, slippage, swap/financing and fees; all converted into one account currency; benchmark costs reconciled; net selection and untouched OOS computed from immutable snapshots; every strategy variant counted for DSR/PBO; 30+ trades and 60+ periods remain minimum statistical gates, not guarantees.
 
@@ -83,3 +85,11 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 - Connected the evaluator to the existing Estudo operation `evaluate_forecast_calibration`; it does not add a visible area, persist unverified records, create forecasts, claim calibrated probability, promote strategies, or authorize execution.
 - Provenance remains caller-attested. Authenticated provider reconciliation, durable forecast/outcome capture, calibration drift monitoring and production acceptance remain open.
 - Code commits: `6dc87b7e3a2293601362be92505381f35f2e1327`, `d99c93f28fb34b2824acb0bf0c9e00ac2583f2d7`, `c64b5a90803359f82a5b5fb732e6b09aefa757bf`, `c6e0aeb981d79e145346ba914aa0068844bbf23a`. A fresh exact-head CI run is required.
+
+
+## Latest replay-cost increment — 28 November 2026
+
+- Added `analysis/costed_replay_metrics.py`: per-resolved-trade net P/L accounting using provider-defined tick metadata, explicit quantity/capital-at-risk and complete per-lot cost evidence in one account currency.
+- Connected optional cost inputs through `evaluate_and_record_trial`, registered strategy replay, and the existing Estudo replay routes. Net scalar metrics are included in the tenant-scoped immutable trial ledger; detailed cost provenance remains in the returned result. Missing or partial cost inputs are rejected; ambiguous/pending trades are excluded and zero resolved trades are labelled `NO_RESOLVED_TRADES`.
+- Added unit and ledger integration tests. Provenance is still caller-attested; actual broker fills, historical bid/ask and independently reconciled fees remain unverified.
+- Code commits: `85ade74c7e870cda8fb2556e262f99e02f9105eb`, `b1c169c2b1e7f649a435d0c7e3193a18cd2c76d2`, `82aa1679d36ac9f67cfc58a1b7f8faea9f0c5208`, `786c090993b49f66d55d51a1cd376ad181292b6f`, `46b18077ca45112d11b8b21199ae5bdb3fcaad91`, `c51a627c920133e46b6425ed6280b69110181de5`, `3f41d67521a2b98a75382bc32cdcf55d7ed3692a`, `e507b32a8f22408811e91b477ef49c7217f6307d`, `da31d206f6ba356d38aa30bcc505bc3f50bfc01a`. Fresh exact-head CI is required.
