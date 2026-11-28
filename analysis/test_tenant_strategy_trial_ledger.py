@@ -208,3 +208,23 @@ def test_robustness_assessments_are_append_only(tmp_path):
                 """DELETE FROM tenant_strategy_robustness_assessments
                 WHERE assessment_id='assessment-1'"""
             )
+
+
+def test_robustness_assessment_read_detects_payload_or_metadata_tampering(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "trials.sqlite3"
+    ledger = TenantStrategyTrialLedger(database)
+    ledger.record_robustness_assessment(
+        OWNER, experiment_id="experiment-1", assessment_id="assessment-1",
+        result=_robustness_result(),
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER strategy_robustness_no_update")
+        db.execute(
+            """UPDATE tenant_strategy_robustness_assessments
+            SET assessment_id='forged-assessment'
+            WHERE assessment_id='assessment-1'"""
+        )
+    with pytest.raises(RuntimeError, match="integrity"):
+        ledger.list_robustness_assessments(OWNER, "experiment-1")
