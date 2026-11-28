@@ -218,6 +218,18 @@ def test_forecast_audit_rows_are_immutable_except_for_single_resolution(tmp_path
                 "SET resolved_at='2026-11-27T10:05:00Z', outcome=1, "
                 "provenance='MANUAL_STUDY' WHERE forecast_id='immutable-forecast'"
             )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE tenant_probability_forecasts "
+                "SET resolved_at='2026-11-27T10:05:00Z', outcome=NULL, "
+                "provenance='REAL_MARKET_DATA' WHERE forecast_id='immutable-forecast'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE tenant_probability_forecasts "
+                "SET resolved_at='2026-11-27T10:05:00Z', outcome=1, "
+                "provenance=NULL WHERE forecast_id='immutable-forecast'"
+            )
     store.resolve_forecast(
         owner, "immutable-forecast", outcome=True,
         resolved_at="2026-11-27T10:05:00Z", provenance="REAL_MARKET_DATA",
