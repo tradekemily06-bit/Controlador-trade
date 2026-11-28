@@ -39,7 +39,7 @@ The foundation readiness inventory also recognizes optional `tenant-forecast-aud
 
 ## Cross-cutting invariants
 
-1. **Identity precedes data access.** A trusted OIDC/session boundary must authenticate the subject, verify issuer/audience/signature/expiry/revocation, and construct a canonical tenant context. Existing `TenantContext` shape validation is not authentication.
+1. **Identity precedes data access.** A trusted OIDC/session boundary must authenticate the subject, verify issuer/audience/signature/expiry/revocation, and construct a canonical tenant context. Existing `TenantContext` shape validation is not authentication. The current standalone runtime requires static `CONTROLADOR_SINGLE_USER_IDENTITY` and constructs `TenantContext(tenant_id="local-single-user", subject_id=configured_identity)`; this is a single configured local identity, not multi-tenant session authentication. `saas/identity.py` consumes an already trusted provider, and `security/wsgi_identity.py` only consumes server-injected claims; neither module authenticates credentials or manages sessions.
 2. **Tenant isolation is mandatory at every repository boundary.** Every primary key, unique key, foreign key, select, update, delete, lease, audit row and outbox record must carry tenant ownership where applicable. Use database row-level security as defense in depth, not as a replacement for application predicates.
 3. **One transaction owns each business invariant.** Do not split writes that must succeed together across independent databases. Examples: accepted candle result + learning/evidence reference + notification outbox; TradingView event + alert inbox + notification outbox; fiscal queue transition + review audit; OAuth state consumption + connection transition where applicable.
 4. **Leases require fencing.** Use an atomic database claim, a unique random owner token, bounded expiry, renewal only by the current unexpired token, and conditional result/outbox commit that checks the same token. A worker that lost its lease must be unable to commit.
@@ -121,6 +121,7 @@ The foundation readiness inventory also recognizes optional `tenant-forecast-aud
 - Runtime remains wired to SQLite and single-host/single-runtime.
 - `integration/deployment_topology_guard.py` correctly rejects non-SQLite backend declarations and more than one expected replica.
 - `security/tenant_storage.py` is a provider-neutral key/value contract; `security/sqlite_tenant_storage.py` is the active local implementation.
+- The current runtime uses a static single-user environment identity and local tenant context. The external trusted identity provider/session verifier is not implemented in these runtime modules.
 - `security/postgres_encrypted_push_subscription_store.py` is limited to encrypted push subscriptions.
 - `requirements.txt` does not yet include a PostgreSQL driver.
 - Trusted external authentication, shared general-purpose persistence, distributed leases, shared outbox, KMS production provisioning and full recovery validation are not proven.
