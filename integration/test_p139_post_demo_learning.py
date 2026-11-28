@@ -84,3 +84,54 @@ def test_unknown_result_cannot_enter_learning():
             what_happened="Resultado ainda desconhecido.",
             why_assessment="Não há fatos suficientes para concluir.",
         )
+
+
+def test_post_demo_boundary_persists_investigation_record_under_tenant_identity(tmp_path):
+    from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+    from security.tenant_context import TenantContext
+
+    closure, analysis, context, observation = _inputs()
+    store = TenantOperationLearningStore(tmp_path / "tenant-signal-evidence.sqlite3")
+    owner = TenantContext("tenant-p139", "subject-p139")
+    result = PostDemoLearningBoundary(store=store).process(
+        closure=closure,
+        observed_at=datetime(2026, 9, 14, 2, 1, tzinfo=timezone.utc),
+        outcome="WIN",
+        financial_result=25.0,
+        external_observation=observation,
+        analysis=analysis,
+        market_context=context,
+        note_id="note-139-durable",
+        what_happened="Resultado DEMO observado.",
+        why_assessment="Fatos comparados, sem autenticação independente.",
+        tenant_context=owner,
+    )
+
+    assert result.persistence_status == "RECORDED"
+    assert result.persistence["learning_eligible"] is False
+    stored = store.list_for_owner(owner)
+    assert len(stored) == 1
+    assert stored[0]["payload"]["record_class"] == "INVESTIGATION_ONLY_UNVERIFIED"
+    assert stored[0]["execution_authorized"] is False
+
+
+def test_durable_post_demo_boundary_requires_trusted_tenant_context(tmp_path):
+    from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+
+    closure, analysis, context, observation = _inputs()
+    boundary = PostDemoLearningBoundary(
+        store=TenantOperationLearningStore(tmp_path / "tenant-signal-evidence.sqlite3")
+    )
+    with pytest.raises(PermissionError, match="trusted tenant context"):
+        boundary.process(
+            closure=closure,
+            observed_at=datetime(2026, 9, 14, 2, 1, tzinfo=timezone.utc),
+            outcome="WIN",
+            financial_result=25.0,
+            external_observation=observation,
+            analysis=analysis,
+            market_context=context,
+            note_id="note-139-no-owner",
+            what_happened="Resultado observado.",
+            why_assessment="Sem identidade confiável.",
+        )
