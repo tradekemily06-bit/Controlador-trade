@@ -413,6 +413,23 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         self.assertEqual(result["signal_evidence_audit"]["status"], "NOT_CONFIGURED")
         self.assertFalse(result["execution_authorized"])
 
+    def test_real_market_data_without_tenant_context_cannot_bypass_snapshot_lineage(self):
+        calls = []
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="BROKER_FEED",
+            intelligence=UnifiedIntelligence(),
+            market_data_provenance="REAL_MARKET_DATA",
+            market_snapshot_sink=lambda *args: calls.append(args) or {"status": "RECORDED"},
+        )
+        result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
+        self.assertEqual(calls, [])
+        self.assertEqual(result["market_snapshot_audit"]["status"], "NOT_RECORDED")
+        self.assertEqual(result["signal"], "AGUARDAR")
+        self.assertEqual(result["status"], "REASSESS_REQUIRED")
+        self.assertIn("snapshot imutável", result["reason"])
+        self.assertFalse(result["execution_authorized"])
+
     def test_recommendation_evidence_review_is_advisory_and_fail_closed(self):
         service = StandaloneMarketAnalysisService(
             provider=FakeMarketDataProvider(candle_series()),
