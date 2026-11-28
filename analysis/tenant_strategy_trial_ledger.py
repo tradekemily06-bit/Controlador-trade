@@ -265,7 +265,7 @@ class TenantStrategyTrialLedger:
                     "experiment_id": experiment_id.strip(),
                     "assessment_id": assessment_id.strip(),
                     "status": "ALREADY_RECORDED",
-                    "record_hash": record_hash,
+                    "record_hash": existing["record_hash"],
                     "execution_authorized": False,
                     "promotion_allowed": False,
                 }
