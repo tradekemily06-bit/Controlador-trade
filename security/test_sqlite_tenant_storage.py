@@ -15,6 +15,57 @@ class SQLiteTenantStorageTests(unittest.TestCase):
             storage = SQLiteTenantStorage(Path(directory) / "tenant.sqlite3")
             self.assertIsInstance(storage, TenantAtomicListStorage)
 
+    def test_atomic_unique_append_is_safe_across_storage_instances(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "tenant-state.sqlite3"
+            tenant = TenantContext("tenant-a", "user-a")
+
+            def append(index: int) -> bool:
+                storage = SQLiteTenantStorage(database)
+                return storage.append_unique_list_item(
+                    tenant, "events", {"event_id": f"event-{index}"},
+                    unique_field="event_id", limit=200,
+                )
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = list(pool.map(append, range(40)))
+
+            self.assertEqual(sum(results), 40)
+            stored = SQLiteTenantStorage(database).get(tenant, "events")
+            self.assertEqual(len(stored), 40)
+            self.assertEqual({item["event_id"] for item in stored}, {
+                f"event-{index}" for index in range(40)
+            })
+
+    def test_record_and_index_creation_is_atomic_across_storage_instances(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "tenant-state.sqlite3"
+            tenant = TenantContext("tenant-a", "user-a")
+
+            def create(_: int) -> bool:
+                storage = SQLiteTenantStorage(database)
+                return storage.put_if_absent_with_index(
+                    tenant, "records/record-1", {"record_id": "record-1"},
+                    "records/index", {"record_id": "record-1"},
+                    unique_field="record_id", limit=100,
+                )
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = list(pool.map(create, range(16)))
+
+            self.assertEqual(sum(results), 1)
+            storage = SQLiteTenantStorage(database)
+            self.assertEqual(storage.get(tenant, "records/record-1"), {
+                "record_id": "record-1"
+            })
+            self.assertEqual(storage.get(tenant, "records/index"), [
+                {"record_id": "record-1"}
+            ])
+
     def test_values_are_isolated_by_tenant_and_survive_reopen(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "tenant-state.sqlite3"
