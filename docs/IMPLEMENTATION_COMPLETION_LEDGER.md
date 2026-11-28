@@ -784,3 +784,8 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Forty concurrent unique appends must all be retained exactly once; sixteen competing attempts to create the same record plus index must yield one winner and a consistent record/index pair.
 - Test commit: 201fd1c0d7b0e0f0cdd0401b6048ad4c5bf0da85.
 - These tests strengthen the SQLite reference implementation and define acceptance behavior for a future shared adapter. They do not prove PostgreSQL behavior, multi-host runtime readiness, or production storage. A fresh CI run on the updated head is required.
+
+### Versioned migration runner foundation — 28 November 2026
+- Added `security/schema_migrations.py`, a SQLite reference runner with strictly ordered version history, SHA-256 checksums, transactional DDL/history writes, write-lock serialization, checksum/name drift rejection, downgrade protection and rollback on failure.
+- Added `security/test_schema_migrations.py` covering initial application, idempotent re-run, checksum/name drift, failed-migration rollback, version gaps/order, database-ahead protection and nested-transaction rejection.
+- This is a tested-design candidate pending CI. It is not yet wired into existing domain-store initialization, does not migrate the 18 runtime database schemas, and is not a PostgreSQL migration runner. Existing startup behavior and SQLite topology guard remain unchanged.
