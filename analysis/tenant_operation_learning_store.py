@@ -174,18 +174,23 @@ class TenantOperationLearningStore:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
             raise ValueError("limit must be an integer between 1 and 500")
         with self._connect() as db:
-            rows = db.execute(
+            all_rows = db.execute(
                 """SELECT cycle_id, note_id, reconciliation_state, learning_eligible,
                 payload_json, previous_hash, record_hash, recorded_at
                 FROM tenant_operation_learning
                 WHERE tenant_id=? AND subject_id=?
-                ORDER BY rowid DESC LIMIT ?""",
-                (owner.tenant_id, owner.subject_id, limit),
+                ORDER BY rowid ASC""",
+                (owner.tenant_id, owner.subject_id),
             ).fetchall()
-        chronological = list(reversed(rows))
         expected_previous = None
-        for row in chronological:
+        for row in all_rows:
             payload = json.loads(row["payload_json"])
+            metadata_matches = (
+                payload.get("cycle_id") == row["cycle_id"]
+                and (payload.get("note") or {}).get("note_id") == row["note_id"]
+                and (payload.get("reconciliation") or {}).get("state") == row["reconciliation_state"]
+                and payload.get("learning_eligible") is bool(row["learning_eligible"])
+            )
             digest_input = json.dumps({
                 "tenant_id": owner.tenant_id,
                 "subject_id": owner.subject_id,
@@ -193,9 +198,14 @@ class TenantOperationLearningStore:
                 "payload": payload,
             }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
             expected_hash = hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
-            if row["previous_hash"] != expected_previous or row["record_hash"] != expected_hash:
+            if (
+                not metadata_matches
+                or row["previous_hash"] != expected_previous
+                or row["record_hash"] != expected_hash
+            ):
                 raise RuntimeError("tenant operation learning hash chain integrity check failed")
             expected_previous = row["record_hash"]
+        rows = list(reversed(all_rows[-limit:]))
         return [{
             "cycle_id": row["cycle_id"],
             "note_id": row["note_id"],
