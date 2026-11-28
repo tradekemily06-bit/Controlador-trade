@@ -109,6 +109,11 @@ _DATABASES = (
             "score_semantics", "candle_close_at", "observed_at", "valid_until",
             "provenance",
         },
+        "tenant_operation_learning": {
+            "tenant_id", "subject_id", "cycle_id", "note_id",
+            "reconciliation_state", "learning_eligible", "payload_json",
+            "previous_hash", "record_hash", "recorded_at",
+        },
     }),
     ("tenant_forecast_audit", "tenant-forecast-audit.sqlite3", False, {
         "tenant_probability_forecasts": {
