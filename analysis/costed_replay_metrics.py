@@ -35,6 +35,7 @@ def evaluate_costed_backtest_trades(
         if trade.result in {TradeResult.WIN, TradeResult.LOSS}
     }
     preflight_indexes: set[int] = set()
+    previous_trade_index = -1
     for row_index, row in enumerate(trade_cost_inputs):
         if not isinstance(row, Mapping):
             raise ValueError(f"trade_cost_inputs[{row_index}] must be an object")
@@ -43,6 +44,9 @@ def evaluate_costed_backtest_trades(
             raise ValueError(f"trade_cost_inputs[{row_index}].trade_index must reference a resolved trade")
         if trade_index in preflight_indexes:
             raise ValueError("trade_cost_inputs contains duplicate trade_index")
+        if trade_index <= previous_trade_index:
+            raise ValueError("trade_cost_inputs must be ordered by chronological trade_index")
+        previous_trade_index = trade_index
         preflight_indexes.add(trade_index)
     if len(trade_cost_inputs) != len(resolved):
         raise ValueError("one explicit cost input is required for every resolved trade")
