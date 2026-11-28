@@ -117,3 +117,12 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 - Added `web/push-subscription.js`: explicit `ControladorPush.subscribe({accessToken, apiBaseUrl})` and `unsubscribe({accessToken, apiBaseUrl})` methods; no automatic permission prompt, subscription or UI changes. It supports an explicitly configured HTTPS API origin. The Lovable frontend can call the helper from its existing notification preference action.
 - Fixed service-worker payload mapping: the sink sends `message` and `notification_id`; the worker now displays the bounded message and deduplicates using that notification ID.
 - Tests cover public-key route authorization/configuration, browser opt-in boundaries and service-worker payload mapping. Production credentials, hosted frontend integration, same-origin service-worker deployment and closed-app device delivery remain unverified.
+
+
+## Robustness assessment persistence — 28 November 2026
+
+- Added `tenant_strategy_robustness_assessments` to the existing tenant strategy ledger database with owner/experiment/assessment identity, canonical JSON payload, SHA-256 digest and timestamp.
+- SQLite triggers reject UPDATE/DELETE. The API accepts only results with `execution_authorized=false` and `promotion_allowed=false`; identical retries are idempotent and conflicting assessment IDs are rejected.
+- Study now persists `evaluate_cost_adjusted_robustness` results when experiment_id and assessment_id are supplied and exposes `cost_adjusted_robustness_history` for owner-scoped reads. Missing IDs remain explicitly `NOT_RECORDED_IDENTIFIERS_REQUIRED`.
+- Foundation readiness checks the new table schema. Tests cover persistence, history, tenant isolation, idempotency, conflict rejection and append-only behavior.
+- Statistical promotion, authenticated benchmark/cost data and calibrated probability remain separate, unclosed gates.
