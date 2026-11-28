@@ -112,3 +112,20 @@ def test_missing_store_and_timezone_naive_clock_are_explicit():
         assert "timezone-aware" in str(exc)
     else:
         raise AssertionError("naive clock must be rejected")
+
+
+
+def test_invalid_worker_intervals_never_expand_calendar_freshness_budget():
+    for interval in (True, float("nan"), float("inf"), -1, 10**100, "3600"):
+        store = FakeStore([])
+        source = healthy_source()
+        source["fed"]["last_success_at"] = (NOW - timedelta(minutes=11)).isoformat()
+        worker = FakeWorker(sources=source, interval_seconds=interval)
+        provider = CachedEconomicCalendarContextProvider(
+            store, worker, now_provider=lambda: NOW
+        )
+
+        result = provider("EURUSD")
+
+        assert result["coverage_complete"] is False
+        assert result["live"] is False
