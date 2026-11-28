@@ -525,3 +525,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 
 - Refactored the economic-calendar cache logic out of `StandaloneRuntime` into the independently testable `integration/cached_economic_calendar_context.py`. Added regression coverage for currency-pair relevance, country-to-currency fallback, cancelled-event exclusion, unsupported instrument mappings, stale/unavailable source health, missing stores and timezone-naive clocks. Both selected-provider and tenant/account analyzers now receive the same read-only calendar context provider. The provider performs no network access; current exact code requires fresh CI.
+
+
+## Net-cost robustness connection — 28 Nov 2026
+
+- Added `analysis/net_return_robustness.py` to connect the explicit six-component transaction-cost model (spread, commission, slippage, swap, financing and conversion) to the existing PSR/DSR, block-bootstrap, rolling-stability and cost-stress diagnostics.
+- Every strategy selection and OOS period requires gross return, positive capital-at-risk, and a complete cost breakdown. Missing/non-finite/negative costs, mixed account currencies, invalid timestamps, and net/stress returns at or below -100% are rejected. Unknown costs are never zero-filled.
+- Computes net return and at-least-2x cost-stress return per aligned period. Requires aligned benchmark net returns and an explicit caller attestation that benchmark costs are included. The benchmark attestation and source IDs are not independently authenticated; response labels this as caller-asserted, not independently verified.
+- Added strict mapping support so the existing Study request boundary can pass JSON payloads without constructing Python dataclasses. Exposed as the internal Study operation `evaluate_cost_adjusted_robustness`; no new visible area/UI was added.
+- Added tests for net and stress arithmetic, caller-attested benchmark gating, incomplete cost rejection, mixed currency rejection, benchmark alignment and JSON payload handling; added a Study-area routing test. Results explicitly remain research-only, with `promotion_allowed=false` and `execution_authorized=false`.
+- This does not yet make the registered OHLCV replay cost-aware automatically. It is a separate cost-adjusted robustness route that requires caller-provided per-period gross returns and cost evidence. Connecting actual replay fills/position sizing/contract specifications and independent broker fee evidence remains a release requirement.
