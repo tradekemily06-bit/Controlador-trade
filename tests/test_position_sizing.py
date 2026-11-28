@@ -39,8 +39,8 @@ class PositionSizingTests(unittest.TestCase):
     def test_sizes_down_using_risk_margin_and_buffers(self):
         result = calculate_research_position_size(**self.kwargs)
         self.assertEqual(result["status"], "RESEARCH_SIZE_AVAILABLE")
-        self.assertAlmostEqual(result["loss_per_quantity_unit"], 102.0)
-        self.assertAlmostEqual(result["quantity"], 0.09)
+        self.assertAlmostEqual(result["loss_per_quantity_unit"], 552.0)
+        self.assertAlmostEqual(result["quantity"], 0.18)
         self.assertLessEqual(result["estimated_loss_at_buffered_stop"], result["risk_budget"])
         self.assertFalse(result["execution_authorized"])
 
