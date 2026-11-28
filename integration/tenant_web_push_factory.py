@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any, Callable
 
 from integration.pywebpush_sender import PyWebPushSender
@@ -45,7 +46,7 @@ def build_tenant_web_push_components(
     if not callable(vapid_public_key_provider):
         raise RuntimeError("VAPID public key must come from the host secret/configuration manager")
     public_key = vapid_public_key_provider()
-    if not isinstance(public_key, str) or not __import__("re").fullmatch(r"[A-Za-z0-9_-]{80,100}", public_key):
+    if not isinstance(public_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{80,100}", public_key):
         raise RuntimeError("VAPID public key is invalid")
     encryption_key = encryption_key_provider()
     if not isinstance(encryption_key, bytes) or len(encryption_key) != 32:
