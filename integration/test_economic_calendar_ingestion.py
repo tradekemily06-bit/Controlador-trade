@@ -348,3 +348,17 @@ def test_calendar_ingestion_rejects_non_official_publisher_tiers(tmp_path):
                 }
             },
         )
+
+
+def test_calendar_observation_store_rejects_update_and_delete(tmp_path):
+    import sqlite3
+
+    store, service = _service(tmp_path / "calendar-append-only.sqlite3")
+    service.ingest(source_id="bls", payloads=[_payload()])
+
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with sqlite3.connect(store.database_path) as db:
+            db.execute("UPDATE economic_calendar_observations SET payload_json='{}'")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with sqlite3.connect(store.database_path) as db:
+            db.execute("DELETE FROM economic_calendar_observations")
