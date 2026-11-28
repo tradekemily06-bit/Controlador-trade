@@ -646,3 +646,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Updated `integration/test_standalone_foundation_status.py` to construct `TenantMarketSnapshotStore` in that shared-database fixture, matching production composition. No production code was weakened to satisfy the test.
 - Re-run: [CI #9146](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46190907654). Observed at 28 Nov 2026: P1.9 robustness tests passed; full test suite passed; dependency security audit passed; Python compilation passed; Windows PowerShell validation passed. Production container build was still running at the last inspection, so container smoke tests and final CI conclusion remain pending.
 - Current verified code head: `957023ae03578f414be09e4a4138beb99cb65aff`. No merge or deployment performed.
+
+
+## Forecast calibration evidence path — 28 Nov 2026
+
+- Audit found that `calibration_records` only reads rows with `out_of_sample=1`, while `record_forecast` previously had no way to set that field. Consequently, forecasts created through the store could never enter the calibration dataset; the default-zero schema silently left the path empty.
+- `record_forecast` now accepts an explicit strict-boolean `out_of_sample` attestation, persists it at forecast creation, and returns a clearly labelled caller-attested eligibility state. Existing calls remain conservative by default (`False`). This flag is not independent proof of a valid temporal holdout and must not be used to claim production model calibration.
+- Added SQLite guards: forecast identity/context/probability/time/holdout fields cannot be edited; deletion is blocked; only one transition from unresolved to a complete outcome resolution is permitted. The resolved record is then immutable.
+- Added regression tests for explicit OOS eligibility, strict boolean validation, the default non-OOS path, and append-only/single-resolution behavior.
+- Commits: `39afd09ff267858af0d8fdeb37721e09a0019dd8` (store) and `14c2e370597392542156c461d4e705add27d3d03` (tests).
+- The new commits do not yet have a reported GitHub Actions run/status. This increment is committed but NOT CI-validated. Runtime production capture of forecasts and authenticated outcome reconciliation are still separate integration gates; no claim of end-to-end calibration is made.
