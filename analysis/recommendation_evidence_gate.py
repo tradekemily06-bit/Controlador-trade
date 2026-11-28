@@ -55,6 +55,8 @@ def assess_recommendation_evidence(
         missing.append("candle_closed")
     if evidence.get("provider_verified") is not True:
         missing.append("provider_verified")
+    if evidence.get("market_data_integrity_safe") is not True:
+        missing.append("market_data_integrity_safe")
     for key in ("evidence_for", "evidence_against"):
         value = evidence.get(key)
         if not isinstance(value, (list, tuple)) or not value or any(not isinstance(item, str) or not item.strip() for item in value):
@@ -82,6 +84,8 @@ def assess_recommendation_evidence(
         elif market_age_seconds > max_market_age_seconds:
             blockers.append("MARKET_DATA_STALE")
 
+    if evidence.get("market_data_integrity_safe") is not True:
+        blockers.append("MARKET_DATA_INTEGRITY_UNSAFE")
     if cost_status != "NET_VERIFIED":
         blockers.append("NET_COSTS_NOT_VERIFIED")
     if isinstance(news_status, str) and news_status in {"UNVERIFIED", "NOT_CHECKED"}:
@@ -110,6 +114,7 @@ def assess_recommendation_evidence(
         "provider_id": evidence.get("provider_id"),
         "provider_verified": evidence.get("provider_verified") is True,
         "candle_closed": evidence.get("candle_closed") is True,
+        "market_data_integrity_safe": evidence.get("market_data_integrity_safe") is True,
         "evidence_for": list(evidence.get("evidence_for", [])) if isinstance(evidence.get("evidence_for"), (list, tuple)) else [],
         "evidence_against": list(evidence.get("evidence_against", [])) if isinstance(evidence.get("evidence_against"), (list, tuple)) else [],
         "risk_invalidation": evidence.get("risk_invalidation"),
