@@ -281,6 +281,8 @@ def build_standalone_application(
                 candles_payload=context.get("candles"),
                 take_profit_distance=context.get("take_profit_distance"),
                 stop_loss_distance=context.get("stop_loss_distance"),
+                instrument_specification=context.get("instrument_specification"),
+                trade_cost_inputs=context.get("trade_cost_inputs"),
             )
             return _plain(result)
         if operation == "evaluate_registered_snapshot_trial":
@@ -318,6 +320,8 @@ def build_standalone_application(
                 candles_payload=candles_payload,
                 take_profit_distance=context.get("take_profit_distance"),
                 stop_loss_distance=context.get("stop_loss_distance"),
+                instrument_specification=context.get("instrument_specification"),
+                trade_cost_inputs=context.get("trade_cost_inputs"),
             )
             result["data_provenance"]["persisted_market_snapshot"] = {
                 "snapshot_id": snapshot["snapshot_id"],
@@ -351,6 +355,8 @@ def build_standalone_application(
                 decisions_payload=context.get("decisions"),
                 take_profit_distance=context.get("take_profit_distance"),
                 stop_loss_distance=context.get("stop_loss_distance"),
+                instrument_specification=context.get("instrument_specification"),
+                trade_cost_inputs=context.get("trade_cost_inputs"),
             )
             return _plain(result)
         if operation in {"strategy_trials", "strategy_trial_history"}:
