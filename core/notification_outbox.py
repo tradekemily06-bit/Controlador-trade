@@ -50,13 +50,15 @@ class NotificationSink(Protocol):
 
 
 def _finite_number(value: object, field: str) -> float:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(float(value))
-    ):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{field} must be a finite number")
-    return float(value)
+    try:
+        normalized = float(value)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{field} must be a finite number") from None
+    if not math.isfinite(normalized):
+        raise ValueError(f"{field} must be a finite number")
+    return normalized
 
 
 class PersistentNotificationOutbox:
