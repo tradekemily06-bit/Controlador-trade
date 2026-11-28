@@ -228,3 +228,21 @@ def test_robustness_assessment_read_detects_payload_or_metadata_tampering(tmp_pa
         )
     with pytest.raises(RuntimeError, match="integrity"):
         ledger.list_robustness_assessments(OWNER, "experiment-1")
+
+
+def test_selection_and_holdout_trial_rows_are_append_only(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "trials.sqlite3"
+    ledger = TenantStrategyTrialLedger(database)
+    selection(ledger)
+    with sqlite3.connect(database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                """UPDATE tenant_strategy_trials SET metrics_json='{}'
+                WHERE trial_id='trial-1'"""
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "DELETE FROM tenant_strategy_trials WHERE trial_id='trial-1'"
+            )
