@@ -36,6 +36,7 @@ def test_factory_shares_encrypted_store_between_registry_and_sink():
         DurableBackend(),
         encryption_key_provider=lambda: b"k" * 32,
         vapid_private_key_provider=lambda: "A" * 48,
+        vapid_public_key_provider=lambda: "B" * 87,
         vapid_subject="mailto:ops@example.com",
     )
     assert isinstance(components.subscription_registry, TenantPushSubscriptionRegistry)
@@ -49,6 +50,7 @@ def test_factory_fails_closed_for_local_backend_and_missing_secrets():
             LocalBackend(),
             encryption_key_provider=lambda: b"k" * 32,
             vapid_private_key_provider=lambda: "A" * 48,
+            vapid_public_key_provider=lambda: "B" * 87,
             vapid_subject="mailto:ops@example.com",
         )
 
