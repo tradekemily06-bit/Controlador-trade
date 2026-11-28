@@ -31,6 +31,8 @@ def evaluate_registered_strategy_trial(
     candles_payload: Sequence[Mapping[str, Any]],
     take_profit_distance: float,
     stop_loss_distance: float,
+    instrument_specification: Mapping[str, Any] | None = None,
+    trade_cost_inputs: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Generate decisions from a registered strategy, then reuse audited replay."""
     if strategy_version not in REGISTERED_STRATEGIES:
@@ -101,14 +103,19 @@ def evaluate_registered_strategy_trial(
         decisions_payload=decisions,
         take_profit_distance=take_profit_distance,
         stop_loss_distance=stop_loss_distance,
+        instrument_specification=instrument_specification,
+        trade_cost_inputs=trade_cost_inputs,
     )
     result["data_provenance"]["decision_stream"] = "GENERATED_BY_REGISTERED_IN_REPOSITORY_STRATEGY"
     result["data_provenance"]["strategy_id"] = strategy_version
     result["data_provenance"]["warmup_candles"] = WARMUP_CANDLES
     result["research_limitations"] = [
         "Caller-supplied candle payload is not independently verified against a provider snapshot.",
-        "The current historical backtest is gross of spread, commission and slippage.",
-        "This replay is diagnostic only; it does not run the robustness promotion gate.",
+        *([] if result.get("costed_trade_metrics") else [
+            "The current historical backtest is gross of spread, commission and slippage because complete per-trade cost inputs were not supplied."
+        ]),
+        "Costed metrics use caller-attested instrument metadata, quantities and fee schedules; they do not model actual bid/ask fills or independently authenticated broker costs.",
+        "This replay is diagnostic only; it does not run the statistical robustness promotion gate.",
     ]
     result["promotion_allowed"] = False
     result["execution_authorized"] = False
