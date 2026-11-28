@@ -373,5 +373,29 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         self.assertEqual(result["market_snapshot_audit"]["error_class"], "OSError")
         self.assertNotIn("payload_sha256", result["market_snapshot_audit"])
 
+    def test_recommendation_evidence_review_is_advisory_and_fail_closed(self):
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="UNVERIFIED_TEST_FEED",
+            intelligence=UnifiedIntelligence(),
+        )
+        result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
+
+        review = result["recommendation_evidence_review"]
+        self.assertEqual(review["technical_signal_preserved"], result["signal"])
+        self.assertEqual(
+            result["signal_card"]["recommendation_evidence_review"], review
+        )
+        self.assertFalse(review["publishable_directional_recommendation"])
+        self.assertEqual(review["status"], "INSUFFICIENT_OR_UNVERIFIED")
+        self.assertIn("NET_COSTS_NOT_VERIFIED", review["blockers"])
+        self.assertIn("NEWS_NOT_VERIFIED_OR_NOT_CHECKED", review["blockers"])
+        self.assertIn("REQUIRED_EVIDENCE_MISSING", review["blockers"])
+        self.assertIsNone(review["probability_of_profit"])
+        self.assertFalse(review["execution_authorized"])
+        self.assertFalse(result["execution_authorized"])
+        self.assertFalse(result["execution_allowed"])
+
+
 if __name__ == "__main__":
     unittest.main()
