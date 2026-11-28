@@ -368,6 +368,8 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         def fail_persist(*_args):
             raise OSError("database unavailable")
 
+        evidence_calls = []
+        outcome_calls = []
         service = StandaloneMarketAnalysisService(
             provider=FakeMarketDataProvider(candle_series()),
             source="BROKER_FEED",
@@ -375,6 +377,8 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
             market_data_provenance="REAL_MARKET_DATA",
             signal_source_id="mt5_relay:connection-a",
             market_snapshot_sink=fail_persist,
+            signal_evidence_sink=lambda *args, **kwargs: evidence_calls.append(kwargs),
+            signal_outcome_sink=lambda *args, **kwargs: outcome_calls.append(kwargs),
         )
         result = service.analyze(
             symbol="EURUSD", timeframe="5m", limit=8,
@@ -383,6 +387,31 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         self.assertEqual(result["market_snapshot_audit"]["status"], "PERSISTENCE_ERROR")
         self.assertEqual(result["market_snapshot_audit"]["error_class"], "OSError")
         self.assertNotIn("payload_sha256", result["market_snapshot_audit"])
+        self.assertEqual(result["signal"], "AGUARDAR")
+        self.assertEqual(result["status"], "REASSESS_REQUIRED")
+        self.assertIn("snapshot imutável", result["reason"])
+        self.assertEqual(evidence_calls, [])
+        self.assertEqual(outcome_calls, [])
+        self.assertFalse(result["execution_authorized"])
+        self.assertFalse(result["order_submitted"])
+
+    def test_real_market_data_requires_persisted_snapshot_before_directional_signal(self):
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="BROKER_FEED",
+            intelligence=UnifiedIntelligence(),
+            market_data_provenance="REAL_MARKET_DATA",
+            signal_source_id="mt5_relay:connection-a",
+        )
+        result = service.analyze(
+            symbol="EURUSD", timeframe="5m", limit=8,
+            decision_context=TenantContext("tenant-a", "subject-a"),
+        )
+        self.assertEqual(result["market_snapshot_audit"]["status"], "NOT_RECORDED")
+        self.assertEqual(result["signal"], "AGUARDAR")
+        self.assertEqual(result["status"], "REASSESS_REQUIRED")
+        self.assertEqual(result["signal_evidence_audit"]["status"], "NOT_CONFIGURED")
+        self.assertFalse(result["execution_authorized"])
 
     def test_recommendation_evidence_review_is_advisory_and_fail_closed(self):
         service = StandaloneMarketAnalysisService(
