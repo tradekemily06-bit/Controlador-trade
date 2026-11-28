@@ -34,6 +34,16 @@ def evaluate_costed_backtest_trades(
         index: trade for index, trade in enumerate(trades)
         if trade.result in {TradeResult.WIN, TradeResult.LOSS}
     }
+    preflight_indexes: set[int] = set()
+    for row_index, row in enumerate(trade_cost_inputs):
+        if not isinstance(row, Mapping):
+            raise ValueError(f"trade_cost_inputs[{row_index}] must be an object")
+        trade_index = row.get("trade_index")
+        if isinstance(trade_index, bool) or not isinstance(trade_index, int) or trade_index not in resolved:
+            raise ValueError(f"trade_cost_inputs[{row_index}].trade_index must reference a resolved trade")
+        if trade_index in preflight_indexes:
+            raise ValueError("trade_cost_inputs contains duplicate trade_index")
+        preflight_indexes.add(trade_index)
     if len(trade_cost_inputs) != len(resolved):
         raise ValueError("one explicit cost input is required for every resolved trade")
     tick_size = float(instrument_specification.tick_size)
