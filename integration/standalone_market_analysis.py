@@ -230,10 +230,56 @@ class StandaloneMarketAnalysisService:
         elif gated is not None and gated.signal.value == "AGUARDAR":
             reason = gated.reason
 
-        # This is an advisory publication review, not a replacement for the
-        # technical signal. Unknown provider trust, costs, news correlation,
-        # directional evidence and invalidation remain explicitly unverified.
-        # The review therefore cannot upgrade a signal or authorize execution.
+        # Preserve the six numeric components produced by the real strategy
+        # pipeline. They are transparent model inputs, not independent proof,
+        # price forecasts, or calibrated probabilities.
+        component_scores = result.analysis.evidence_components or {}
+        component_labels = {
+            "trend": "tendência",
+            "pressure": "pressão",
+            "structure": "estrutura",
+            "rejection": "rejeição",
+            "volume": "volume",
+            "confirmation": "confirmação",
+        }
+        evidence_for = []
+        evidence_against = []
+        if signal in {"COMPRA", "VENDA"}:
+            for component, raw_value in sorted(component_scores.items()):
+                value = float(raw_value)
+                supports = value > 50 if signal == "COMPRA" else value < 50
+                opposes = value < 50 if signal == "COMPRA" else value > 50
+                statement = (
+                    f"{component_labels.get(component, component)}: "
+                    f"{value:.1f}/100 ({'viés comprador' if value > 50 else 'viés vendedor' if value < 50 else 'neutro'}); "
+                    "componente do modelo técnico, não confirmação independente"
+                )
+                if supports:
+                    evidence_for.append(statement)
+                elif opposes:
+                    evidence_against.append(statement)
+        evidence_against.extend(
+            f"Filtro técnico bloqueador: {item}"
+            for item in result.analysis.filter_blockers
+        )
+        technical_component_evidence = {
+            "strategy_version": "technical-pipeline-v1",
+            "candidate_signal": candidate_signal,
+            "final_signal": signal,
+            "component_scores": {
+                key: float(value) for key, value in component_scores.items()
+            },
+            "filter_blockers": list(result.analysis.filter_blockers),
+            "evidence_for": evidence_for,
+            "evidence_against": evidence_against,
+            "interpretation": "MODEL_COMPONENTS_ONLY_NOT_INDEPENDENT_CONFIRMATION",
+            "probability_of_profit": None,
+        }
+
+        # Advisory review only. Provider trust, candle-close attestation,
+        # risk invalidation, verified net costs and same-cycle news correlation
+        # are not yet supplied by trusted runtime dependencies, so this review
+        # cannot upgrade a signal or authorize execution.
         recommendation_evidence_review = assess_recommendation_evidence(
             {
                 "symbol": symbol,
@@ -243,9 +289,9 @@ class StandaloneMarketAnalysisService:
                 "provider_id": self.signal_source_id or self.source,
                 "provider_verified": False,
                 "market_received_at": result.market_data.received_at.isoformat(),
-                "strategy_version": "standalone-technical-v1",
-                "evidence_for": [],
-                "evidence_against": [],
+                "strategy_version": "technical-pipeline-v1",
+                "evidence_for": evidence_for,
+                "evidence_against": evidence_against,
                 "risk_invalidation": None,
                 "cost_status": "GROSS_ONLY",
                 "news_status": "NOT_CHECKED",
@@ -293,6 +339,7 @@ class StandaloneMarketAnalysisService:
             "display": f"{symbol} · {signal} · {score}/100",
             "state": "READY_FOR_MANUAL_REVIEW" if safe else "WAIT",
             "recommendation_evidence_review": recommendation_evidence_review,
+            "technical_component_evidence": technical_component_evidence,
             "probability_of_profit": None,
             "profit_estimate": {
                 "status": "NOT_AVAILABLE",
@@ -342,6 +389,7 @@ class StandaloneMarketAnalysisService:
             "score_semantics": score_semantics,
             "signal_card": signal_card,
             "recommendation_evidence_review": recommendation_evidence_review,
+            "technical_component_evidence": technical_component_evidence,
             "reason": reason,
             "confirmed": result.analysis.confirmed,
             "quality": {
