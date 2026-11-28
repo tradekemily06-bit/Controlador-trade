@@ -132,3 +132,10 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 - Added SQLite UPDATE/DELETE rejection triggers to the existing tenant selection/holdout trial table, matching the immutable robustness-assessment table. This prevents direct row mutation through the normal database connection, in addition to the existing application-level duplicate/conflict checks.
 - Regression tests verify that selection/holdout rows and robustness assessments reject updates and deletes. No promotion or execution authority is introduced.
+
+
+## Calendar authority hardening — 28 November 2026
+
+- Economic calendar ingestion now requires every configured publisher to be explicitly `OFFICIAL_PRIMARY` and declare allowed hosts. Media/commentary sources cannot be configured as calendar authorities.
+- Official source schedule links and the host adapter acceptance contract are documented in `docs/ECONOMIC_CALENDAR_SOURCE_CONFIGURATION.md`.
+- This hardens source trust but does not create live adapters for each institution or prove global calendar coverage.
