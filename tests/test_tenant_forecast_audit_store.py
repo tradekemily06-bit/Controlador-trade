@@ -148,3 +148,69 @@ def test_invalid_probability_timeframe_and_identity_are_rejected(tmp_path):
         )
     with pytest.raises(PermissionError):
         store.calibration_records({"tenant_id": "tenant-a", "subject_id": "alice"})
+
+
+def test_explicit_out_of_sample_attestation_is_persisted_and_calibration_eligible(tmp_path):
+    store = TenantForecastAuditStore(tmp_path / "forecast-oos-explicit.sqlite3")
+    owner = TenantContext("tenant-a", "alice")
+    recorded = store.record_forecast(
+        owner, forecast_id="oos-forecast", symbol="EURUSD", timeframe="M5",
+        direction="COMPRA", model_version="model-v2", probability=0.65,
+        forecast_at="2026-11-27T10:00:00Z", out_of_sample=True,
+    )
+    assert recorded["out_of_sample_attested"] is True
+    assert recorded["calibration_eligibility"] == "CALLER_ATTESTED_OOS_PENDING_OUTCOME"
+    store.resolve_forecast(
+        owner, "oos-forecast", outcome=True,
+        resolved_at="2026-11-27T10:05:00Z", provenance="REAL_MARKET_DATA",
+    )
+    rows = store.calibration_records(owner)
+    assert len(rows) == 1
+    assert rows[0]["out_of_sample"] is True
+    assert rows[0]["forecast_id"] == "oos-forecast"
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "true", "false"])
+def test_out_of_sample_attestation_requires_a_real_boolean(tmp_path, value):
+    store = TenantForecastAuditStore(tmp_path / "forecast-oos-type.sqlite3")
+    with pytest.raises(ValueError, match="out_of_sample must be boolean"):
+        store.record_forecast(
+            TenantContext("tenant-a", "alice"), forecast_id="bad-oos",
+            symbol="EURUSD", timeframe="M1", direction="COMPRA",
+            model_version="model-v1", probability=0.5,
+            forecast_at="2026-11-27T10:00:00Z", out_of_sample=value,
+        )
+
+
+def test_forecast_audit_rows_are_immutable_except_for_single_resolution(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "forecast-immutable.sqlite3"
+    store = TenantForecastAuditStore(database)
+    owner = TenantContext("tenant-a", "alice")
+    store.record_forecast(
+        owner, forecast_id="immutable-forecast", symbol="EURUSD", timeframe="M1",
+        direction="COMPRA", model_version="model-v1", probability=0.5,
+        forecast_at="2026-11-27T10:00:00Z", out_of_sample=True,
+    )
+    with sqlite3.connect(database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE tenant_probability_forecasts SET probability=0.99 "
+                "WHERE forecast_id='immutable-forecast'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "DELETE FROM tenant_probability_forecasts "
+                "WHERE forecast_id='immutable-forecast'"
+            )
+    store.resolve_forecast(
+        owner, "immutable-forecast", outcome=True,
+        resolved_at="2026-11-27T10:05:00Z", provenance="REAL_MARKET_DATA",
+    )
+    with sqlite3.connect(database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE tenant_probability_forecasts SET outcome=0 "
+                "WHERE forecast_id='immutable-forecast'"
+            )
