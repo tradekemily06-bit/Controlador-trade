@@ -76,6 +76,13 @@
     return response.status === 204 ? null : response.json();
   }
 
+  function sameKey(left, right) {
+    if (!left || !right || left.byteLength !== right.byteLength) return false;
+    const a = new Uint8Array(left);
+    const b = new Uint8Array(right);
+    return a.every((value, index) => value === b[index]);
+  }
+
   async function subscribe({ accessToken, apiBaseUrl = "" } = {}) {
     requireBrowserSupport();
     const token = requireToken(accessToken);
@@ -90,6 +97,11 @@
     const keyResponse = await authorizedFetch(endpoint("/api/push/public-key", apiBaseUrl), token);
     const applicationServerKey = decodeVapidKey(keyResponse.public_key);
     let subscription = await registration.pushManager.getSubscription();
+    if (subscription && subscription.options && subscription.options.applicationServerKey &&
+        !sameKey(subscription.options.applicationServerKey, applicationServerKey)) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
