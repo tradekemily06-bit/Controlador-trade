@@ -104,8 +104,11 @@ def test_forecast_and_security_audit_schema_are_checked_when_present(tmp_path):
 
 def test_operation_learning_journal_schema_is_checked_in_shared_evidence_database(tmp_path):
     from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+    from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
 
-    TenantOperationLearningStore(tmp_path / "tenant-signal-evidence.sqlite3")
+    database = tmp_path / "tenant-signal-evidence.sqlite3"
+    TenantSignalEvidenceStore(database)
+    TenantOperationLearningStore(database)
     status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
     evidence = next(item for item in status["stores"] if item["id"] == "tenant_signal_evidence")
 
