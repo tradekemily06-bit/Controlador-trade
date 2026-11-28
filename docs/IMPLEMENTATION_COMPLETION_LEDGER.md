@@ -604,7 +604,7 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 ## Robustness assessment integrity verification — 28 Nov 2026
 
-- The assessment digest now binds tenant, subject, experiment ID, assessment ID and canonical result payload.
+- The assessment digest now binds tenant, subject, experiment ID, assessment ID, recorded timestamp and canonical result payload.
 - Owner-scoped reads recompute the digest and reject payload/metadata tampering; database triggers reject UPDATE/DELETE. Bounded history reads still validate every assessment in the owner's experiment before returning the requested tail.
 - Research-only authority flags are checked both on write and read.
 
