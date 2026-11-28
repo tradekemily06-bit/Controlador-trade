@@ -32,13 +32,18 @@ O documento dizia que P53 era o último marco confirmado e que P54+ não deveria
 
 **Importante:** os números P são identificadores históricos do projeto, não percentual de conclusão. Não inventar P150 ou qualquer marco posterior. O último número citado em documentação não substitui uma auditoria de integração.
 
-## Contradições documentais que exigem correção
+## Contradição documental sobre REAL — corrigida em 28 de novembro de 2026
 
-1. `PROJECT_MASTER_SPEC.md` e `docs/ADVANCED_INTELLIGENCE_TARGET.md` dizem que REAL permanece bloqueado.
-2. A abertura de `docs/STANDALONE_COMPLETION_ROADMAP.md` afirma que o proprietário já autorizou ativação técnica de REAL.
-3. `PROJECT_COMPLETION_STATUS.md` descreve contratos REAL existentes, mas também diz que REAL não está autorizado por padrão.
-4. `P111–P119` define contratos de pré-REAL/liberação controlada, não uma autorização de operação em produção.
-5. O requisito vigente desta fundação é manter SIMULAÇÃO e REAL desabilitado até nova decisão explícita e validação de segurança. Portanto, a frase de autorização genérica na abertura do roadmap é inconsistente e deve ser removida. Nenhuma credencial, contrato ou teste ativa REAL.
+A auditoria encontrou uma frase na abertura de `docs/STANDALONE_COMPLETION_ROADMAP.md` que dizia que a ativação técnica de REAL já estava autorizada. Essa frase foi removida no commit `11a7c5dd7fec98a643c3b107b01d9f7657b227cc`. O roadmap agora afirma que despacho REAL, envio de ordens e movimentação financeira permanecem desabilitados; nenhuma autorização histórica, contrato, teste DEMO, provisionamento técnico ou seleção na interface pode habilitá-los.
+
+O estado normativo permanece:
+1. `PROJECT_MASTER_SPEC.md` e `docs/ADVANCED_INTELLIGENCE_TARGET.md` mantêm REAL bloqueado.
+2. `PROJECT_COMPLETION_STATUS.md` descreve contratos técnicos existentes, mas não autorização operacional.
+3. `P111–P119` define contratos de pré-REAL/liberação controlada, não autorização de operação em produção.
+4. SIMULAÇÃO permanece o modo ativo e REAL continua desabilitado até decisão explícita futura, revisão de segurança e validação de produção.
+5. Nenhuma credencial, contrato, teste, CI verde ou estado visual ativa REAL.
+
+**Estado:** contradição textual corrigida no roadmap; a revisão cruzada dos demais documentos e a verificação de todas as rotas de execução continuam sendo gates separados.
 
 ## Evidência histórica que não pode ser reaproveitada como prova atual
 
