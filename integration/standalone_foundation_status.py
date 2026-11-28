@@ -152,6 +152,10 @@ _DATABASES = (
 
 
 _REQUIRED_TRIGGERS = {
+    "tenant_signal_evidence": {
+        "trg_tenant_signal_evidence_no_update",
+        "trg_tenant_signal_evidence_no_delete",
+    },
     "tenant_market_snapshots": {
         "trg_market_snapshots_no_update",
         "trg_market_snapshots_no_delete",
