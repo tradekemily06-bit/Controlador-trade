@@ -205,6 +205,7 @@ class StandaloneRuntime:
         notification_sink=None,
         tenant_notification_sink=None,
         tenant_push_subscription_registry=None,
+        tenant_push_public_key_provider=None,
         provider_secret_resolver=None,
         provider_adapter_factories: Mapping[str, Any] | None = None,
         ctrader_oauth_cipher=None,
@@ -236,6 +237,10 @@ class StandaloneRuntime:
         self.process_lock.acquire()
         self.closed = False
         self.tenant_push_subscription_registry = tenant_push_subscription_registry
+        if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
+            self.process_lock.release()
+            raise TypeError("tenant_push_public_key_provider must be callable")
+        self.tenant_push_public_key_provider = tenant_push_public_key_provider
         self.economic_calendar_worker = economic_calendar_worker
         self.news_polling_worker = None
         if economic_calendar_worker is not None and not all(
