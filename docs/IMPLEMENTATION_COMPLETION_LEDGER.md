@@ -491,3 +491,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added edge tests for malformed enum payloads, exact missing-field diagnostics and unsafe runtime market-data integrity.
 - The technical evidence response continues to label component scores as model components only, not independent confirmation. Provider attestation, candle-close attestation, explicit risk invalidation, verified net costs and same-cycle news/calendar correlation remain unconfigured/unverified in the standalone recommendation path; the gate remains blocked accordingly.
 - Latest code head: `2132abe1dd6066b3c7a7e9f71ab49097bab3c0a1`. A fresh workflow result for this exact head was not yet visible at the time of this update. Earlier integration commit `1385f08576eac945f2ea601e9d2633d1a9757468` passed [CI run 46183768857](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46183768857); subsequent component evidence and integrity-hardening changes require their own complete CI pass.
+
+
+## Candidate invalidation diagnostics — 28 Nov 2026
+
+- The standalone analysis now derives a clearly labeled, unapproved invalidation candidate from the observed recent candle extremes: lowest low of the last up-to-10 candles for a BUY candidate, highest high for a SELL candidate. It records the reference candle timestamp and exact lookback method.
+- This value is research context only. It is not copied into the recommendation gate's required `risk_invalidation`, does not become a stop-loss, does not size a position, and cannot authorize an order. Volatility buffers, spread/slippage, broker tick/contract specifications, exposure and account-currency risk are still required before a risk level can be approved.
+- Added a regression assertion that the candidate remains distinct from approved risk invalidation.
+- Latest code head before this ledger note: `6c4fc6453e43e0187734b6b028fc52e23c019d5e`. The most recent full CI run [46184276456](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46184276456) was started on predecessor `ca73faa58693e49362d7076d1134ab5fe5aa49fc`, not the latest component/integrity/candidate-invalidation changes. Exact latest code requires fresh CI.
