@@ -36,11 +36,11 @@ def test_strategy_result_preserves_component_scores_for_auditable_review():
 def test_strategy_result_preserves_blocking_reasons_as_counterevidence():
     result = StrategyEngine().evaluate(
         StrategyInput(
-            trend=80.0,
+            trend=100.0,
             pressure=20.0,
-            structure=80.0,
+            structure=100.0,
             rejection=60.0,
-            volume=70.0,
+            volume=80.0,
             confirmation=100.0,
             confirmed=True,
             filters_ok=True,
