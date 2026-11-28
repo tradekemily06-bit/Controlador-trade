@@ -36,3 +36,10 @@ def test_push_client_supports_explicit_https_api_origin_for_hosted_frontend():
     assert 'base.username || base.password || base.search || base.hash' in SCRIPT
     assert 'endpoint("/api/push/public-key", apiBaseUrl)' in SCRIPT
     assert 'endpoint("/api/push/subscriptions", apiBaseUrl)' in SCRIPT
+
+
+def test_push_client_replaces_stale_subscription_after_vapid_key_rotation():
+    assert "sameKey(" in SCRIPT
+    assert "subscription.options.applicationServerKey" in SCRIPT
+    assert "await subscription.unsubscribe()" in SCRIPT
+    assert "applicationServerKey" in SCRIPT
