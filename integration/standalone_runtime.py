@@ -12,6 +12,7 @@ from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
 from analysis.tenant_signal_outcome_store import TenantSignalOutcomeStore
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
 from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
+from analysis.tenant_operation_learning_store import TenantOperationLearningStore
 from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
@@ -60,6 +61,7 @@ from integration.rss_news_provider import RSSNewsProvider
 from integration.news_polling_worker import NewsPollingWorker
 from integration.news_source_configuration import build_news_evidence_from_environment
 from integration.cached_economic_calendar_context import CachedEconomicCalendarContextProvider
+from integration.p139_post_demo_learning import PostDemoLearningBoundary
 
 
 _REAL_MARKET_DATA_PROVIDER_IDS = frozenset({
@@ -403,6 +405,14 @@ class StandaloneRuntime:
             # Share the already allowlisted and backed-up signal-evidence database.
             self.strategy_trial_ledger = TenantStrategyTrialLedger(
                 self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            )
+            # Post-operation notes are durably retained per tenant/subject.
+            # Caller-matched outcomes remain investigation-only and cannot train.
+            self.operation_learning_store = TenantOperationLearningStore(
+                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            )
+            self.post_demo_learning_boundary = PostDemoLearningBoundary(
+                store=self.operation_learning_store
             )
             self.market_snapshot_store = TenantMarketSnapshotStore(
                 self.runtime_dir / "tenant-signal-evidence.sqlite3"
