@@ -114,6 +114,10 @@ _DATABASES = (
             "reconciliation_state", "learning_eligible", "payload_json",
             "previous_hash", "record_hash", "recorded_at",
         },
+        "tenant_strategy_robustness_assessments": {
+            "tenant_id", "subject_id", "experiment_id", "assessment_id",
+            "payload_json", "record_hash", "recorded_at",
+        },
     }),
     ("tenant_forecast_audit", "tenant-forecast-audit.sqlite3", False, {
         "tenant_probability_forecasts": {
