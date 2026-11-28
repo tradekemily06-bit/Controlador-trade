@@ -8,6 +8,7 @@ it is never represented as proof that no global event exists.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import math
 from typing import Any, Callable
 
 
@@ -101,10 +102,16 @@ class CachedEconomicCalendarContextProvider:
         sources = worker_status.get("sources", {})
         if not isinstance(sources, dict):
             sources = {}
+        raw_interval = worker_status.get("interval_seconds", 300)
         try:
-            interval = float(worker_status.get("interval_seconds", 300))
-            freshness_budget = max(600.0, interval * 2.0) if interval > 0 else 600.0
+            if isinstance(raw_interval, bool) or not isinstance(raw_interval, (int, float)):
+                raise ValueError("invalid worker interval")
+            interval = float(raw_interval)
+            if not math.isfinite(interval) or not 30.0 <= interval <= 3600.0:
+                raise ValueError("invalid worker interval")
+            freshness_budget = min(7200.0, max(600.0, interval * 2.0))
         except (TypeError, ValueError, OverflowError):
+            # Invalid worker diagnostics must never expand the freshness window.
             freshness_budget = 600.0
 
         source_health: list[bool] = []
