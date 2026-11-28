@@ -246,3 +246,23 @@ def test_selection_and_holdout_trial_rows_are_append_only(tmp_path):
             db.execute(
                 "DELETE FROM tenant_strategy_trials WHERE trial_id='trial-1'"
             )
+
+
+def test_robustness_assessment_digest_binds_recorded_timestamp(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "trials.sqlite3"
+    ledger = TenantStrategyTrialLedger(database)
+    ledger.record_robustness_assessment(
+        OWNER, experiment_id="experiment-1", assessment_id="assessment-1",
+        result=_robustness_result(),
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER strategy_robustness_no_update")
+        db.execute(
+            """UPDATE tenant_strategy_robustness_assessments
+            SET recorded_at='2026-01-01T00:00:00+00:00'
+            WHERE assessment_id='assessment-1'"""
+        )
+    with pytest.raises(RuntimeError, match="integrity"):
+        ledger.list_robustness_assessments(OWNER, "experiment-1")
