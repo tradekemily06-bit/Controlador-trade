@@ -96,6 +96,20 @@ class TenantStrategyTrialLedger:
                 )
             """)
             db.execute("""
+                CREATE TRIGGER IF NOT EXISTS strategy_trials_no_update
+                BEFORE UPDATE ON tenant_strategy_trials
+                BEGIN
+                    SELECT RAISE(ABORT, 'strategy trial records are append-only');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS strategy_trials_no_delete
+                BEFORE DELETE ON tenant_strategy_trials
+                BEGIN
+                    SELECT RAISE(ABORT, 'strategy trial records are append-only');
+                END
+            """)
+            db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_strategy_robustness_experiment
                 ON tenant_strategy_robustness_assessments
                 (tenant_id, subject_id, experiment_id, recorded_at)
