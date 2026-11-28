@@ -705,3 +705,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 - Follow-up trust-boundary review moved headline-cache insertion until after the configured publisher resolver accepts the URL. A syntactically valid HTTPS URL from a publisher absent from the trusted host policy is now excluded from the cache as well as from persisted evidence. Added a regression test for resolver rejection.
 - Follow-up code commit: `c2e04fb85b2c78255f02b75838124d8c31055a02`; test commit: `627a716cf56ea352907702679eae506856eb217a`. Exact-head CI remains required.
+
+### Market-data freshness clock validation — 28 November 2026
+- The broker-neutral runtime integrity gate now requires an offset-aware current timestamp. A naive host clock can no longer silently participate in stale-candle evaluation.
+- Explicit timeframe intervals must be positive integers; booleans, floats, strings, zero and negative values are rejected before freshness arithmetic.
+- Added regression tests for naive clocks and invalid interval values.
+- Code commit: `7c56e025c8b1def8f1f538332f93ebf2601ca63e`; test commit: `7b40a3395278e652a2dbae2946cbee7a01ea59ac`.
+- These are local contract hardening changes only. They do not prove broker clock synchronization, provider freshness, session-calendar correctness, reconnection behavior, or live MT5/cTrader operation. Exact-head CI and real DEMO connector tests remain required.
+- No merge, deployment, Lovable UI change, REAL activation, order submission or money movement.
