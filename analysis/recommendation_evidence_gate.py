@@ -49,7 +49,7 @@ def assess_recommendation_evidence(
     required_text = ("symbol", "timeframe", "provider_id", "strategy_version")
     missing = [key for key in required_text if not isinstance(evidence.get(key), str) or not evidence[key].strip()]
     signal = evidence.get("signal")
-    if signal not in _ALLOWED_SIGNALS:
+    if not isinstance(signal, str) or signal not in _ALLOWED_SIGNALS:
         missing.append("signal")
     if evidence.get("candle_closed") is not True:
         missing.append("candle_closed")
@@ -63,10 +63,10 @@ def assess_recommendation_evidence(
         missing.append("risk_invalidation")
 
     cost_status = evidence.get("cost_status")
-    if cost_status not in _ALLOWED_COST_STATES:
+    if not isinstance(cost_status, str) or cost_status not in _ALLOWED_COST_STATES:
         missing.append("cost_status")
     news_status = evidence.get("news_status")
-    if news_status not in _ALLOWED_NEWS_STATES:
+    if not isinstance(news_status, str) or news_status not in _ALLOWED_NEWS_STATES:
         missing.append("news_status")
 
     blockers: list[str] = []
@@ -84,7 +84,7 @@ def assess_recommendation_evidence(
 
     if cost_status != "NET_VERIFIED":
         blockers.append("NET_COSTS_NOT_VERIFIED")
-    if news_status in {"UNVERIFIED", "NOT_CHECKED"}:
+    if isinstance(news_status, str) and news_status in {"UNVERIFIED", "NOT_CHECKED"}:
         blockers.append("NEWS_NOT_VERIFIED_OR_NOT_CHECKED")
     if missing:
         blockers.append("REQUIRED_EVIDENCE_MISSING")
@@ -105,6 +105,11 @@ def assess_recommendation_evidence(
         "timeframe": evidence.get("timeframe"),
         "strategy_version": evidence.get("strategy_version"),
         "market_age_seconds": market_age_seconds,
+        "max_market_age_seconds": max_market_age_seconds,
+        "missing_fields": sorted(set(missing)),
+        "provider_id": evidence.get("provider_id"),
+        "provider_verified": evidence.get("provider_verified") is True,
+        "candle_closed": evidence.get("candle_closed") is True,
         "evidence_for": list(evidence.get("evidence_for", [])) if isinstance(evidence.get("evidence_for"), (list, tuple)) else [],
         "evidence_against": list(evidence.get("evidence_against", [])) if isinstance(evidence.get("evidence_against"), (list, tuple)) else [],
         "risk_invalidation": evidence.get("risk_invalidation"),
