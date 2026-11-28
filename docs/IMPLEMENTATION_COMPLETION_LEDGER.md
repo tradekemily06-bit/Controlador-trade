@@ -683,3 +683,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 - Follow-up bypass review removed the possibility of skipping snapshot lineage by omitting tenant context: every `REAL_MARKET_DATA` analysis now requires a tenant-scoped snapshot confirmation; missing owner context prevents persistence and forces `AGUARDAR`. Added a regression test for this case.
 - Follow-up code commit: `4b6320d6da60b8159919c515d7a4126b391e1072`; test commit: `5b8c8389697552c5469e5e105aed351ea9edccc7`. The exact latest head still requires CI.
+
+
+### News host normalization and notification payload integrity — 28 November 2026
+- News publisher policy and URL resolution now normalize Unicode hostnames through IDNA to a canonical ASCII DNS form, reject IP literals and malformed DNS labels, and consistently validate ports. Publisher matching still requires exactly one configured trusted policy and uses label-boundary subdomain matching.
+- Added regression tests for Unicode/IDNA source matching, malformed labels, IP literals, and invalid URL ports.
+- Notification outbox serialization now rejects non-standard JSON numeric values (NaN and positive/negative infinity), including values nested inside mappings/lists, before any event is persisted. This prevents non-portable payloads from reaching external delivery adapters.
+- Added regression tests confirming invalid payloads are rejected without creating outbox events.
+- Code commits: `563bc6e52a8a573f571ad1c217d0fd3d83451342` (news), `3a78b5ae9ad11b80c253b258f5ab4872d8c0d9f8` (outbox); test commits: `0b553f364896bbfb67ccfc6ddd55b5653dc22d2f` and `5b6ea74b7fe588756c806f0d537d48edcbb694cb`.
+- These changes require exact-head CI. They do not prove live news-source truth, editorial independence, external push delivery, or hosted worker continuity.
+- No merge, deployment, Lovable UI modification, REAL activation, order submission, or money movement.
