@@ -27,7 +27,7 @@ def valid_evidence():
 
 
 def test_ready_signal_never_claims_calibrated_probability():
-    result = assess_recommendation_evidence(valid_evidence(), now=NOW)
+    result = assess_recommendation_evidence(valid_evidence(), now=NOW, max_market_age_seconds=120)
     assert result["status"] == "EVIDENCE_READY_REQUIRES_HUMAN_REVIEW"
     assert result["publishable_directional_recommendation"] is True
     assert result["probability_of_profit"] is None
