@@ -88,7 +88,13 @@ def evaluate_forecast_calibration(
         source_id = row.get("outcome_source_id")
         if not isinstance(source_id, str) or not source_id.strip():
             raise ValueError(f"forecasts[{index}].outcome_source_id is required")
-        _aware_timestamp(row.get("outcome_verified_at"), f"forecasts[{index}].outcome_verified_at")
+        verified_at = _aware_timestamp(
+            row.get("outcome_verified_at"), f"forecasts[{index}].outcome_verified_at"
+        )
+        if verified_at < outcome_at:
+            raise ValueError(
+                f"forecasts[{index}] outcome verification cannot precede the observed outcome"
+            )
         if outcome_basis == "NET_PROFIT_AFTER_ALL_COSTS":
             cost_status = row.get("cost_status")
             if cost_status != "ALL_COSTS_RECONCILED":
