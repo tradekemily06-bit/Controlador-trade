@@ -619,3 +619,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 - Added `docs/LOVABLE_PUSH_INTEGRATION.md` with the exact runtime component injection, HTTPS/CORS/identity requirements, browser opt-in API, endpoints, secret-handling rules and real-device acceptance checklist.
 - This is an integration contract, not proof that the hosted Lovable frontend has loaded the helper or that background delivery has passed on a real browser/device.
+
+
+## Economic calendar source authority — 28 Nov 2026
+
+- Calendar ingestion now rejects non-`OFFICIAL_PRIMARY` publisher tiers at service construction and requires explicit allowed hosts. General media/commentary sources cannot be used as event-calendar authorities.
+- Added `docs/ECONOMIC_CALENDAR_SOURCE_CONFIGURATION.md` with official publisher starting points, event-field requirements, source freshness and real-host acceptance criteria.
+- Live adapters for all institutions and global calendar coverage remain unproven.
