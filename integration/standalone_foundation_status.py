@@ -222,9 +222,25 @@ def _backup_status(runtime: Any) -> dict[str, Any]:
         status = scheduler.status()
     except Exception as exc:
         return {"state": "STATUS_UNAVAILABLE", "scheduler": None, "error_class": type(exc).__name__}
+    if not isinstance(status, dict):
+        return {"state": "STATUS_UNAVAILABLE", "scheduler": None}
+    worker_running = status.get("worker_running") is True
+    last_status = status.get("last_status")
+    last_run_at = status.get("last_run_at")
+    if not worker_running:
+        state = "SCHEDULER_STOPPED"
+    elif last_status in {"FAILED", "PARTIAL_OR_FAILED"}:
+        state = "SCHEDULED_LOCAL_ONLY_DEGRADED"
+    elif last_status == "SUCCESS" and last_run_at:
+        state = "SCHEDULED_LOCAL_ONLY"
+    else:
+        state = "SCHEDULER_RUNNING_NO_CONFIRMED_BACKUP"
     return {
-        "state": "SCHEDULED_LOCAL_ONLY",
+        "state": state,
         "scheduler": status,
+        "last_backup_status": last_status,
+        "last_backup_at": last_run_at,
+        "worker_running": worker_running,
     }
 
 
