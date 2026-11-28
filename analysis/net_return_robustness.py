@@ -94,7 +94,7 @@ def evaluate_cost_adjusted_robustness(
     block_size: int = 10,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Evaluate verified-cost net returns; never promotes or authorizes a strategy."""
+    """Evaluate caller-attested complete-cost net returns; never promotes or authorizes a strategy."""
     if benchmark_costs_included is not True:
         return {
             "verdict": "INSUFFICIENT",
@@ -140,8 +140,8 @@ def evaluate_cost_adjusted_robustness(
         block_size=block_size,
         seed=seed,
     )
-    result["cost_status"] = "NET_VERIFIED_FOR_STRATEGY_AND_SELECTION"
-    result["benchmark_cost_status"] = "CALLER_ATTESTED_NET"
+    result["cost_status"] = "COST_INPUTS_COMPLETE_CALLER_ASSERTED"
+    result["benchmark_cost_status"] = "CALLER_ATTESTED_NET_NOT_INDEPENDENTLY_VERIFIED"
     result["selection_cost_provenance"] = selection_provenance
     result["out_of_sample_cost_provenance"] = oos_provenance
     result["stress_cost_multiplier"] = float(stress_cost_multiplier)
