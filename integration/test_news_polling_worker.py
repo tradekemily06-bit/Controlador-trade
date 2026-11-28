@@ -304,3 +304,48 @@ def test_news_worker_never_treats_truthy_non_boolean_health_as_live(configured, 
     assert status["last_success_at"] is None
     assert status["last_processed"] == 0
     assert correlator.calls == []
+
+
+
+def test_news_worker_clears_stale_items_when_provider_becomes_unavailable():
+    item = NewsItem("https://www.reuters.com/story", "Previously live headline")
+    provider = FakeProvider([item], live=True)
+    worker = NewsPollingWorker(provider, FakeCorrelator(), interval_seconds=30)
+
+    assert worker.run_once()["last_state"] == "POLL_SUCCEEDED"
+    assert worker.latest_items() == (item,)
+
+    provider.live = False
+    status = worker.run_once()
+
+    assert status["last_state"] == "SOURCE_UNAVAILABLE"
+    assert worker.latest_items() == ()
+
+
+def test_news_worker_exposes_only_items_with_validated_https_urls():
+    valid = NewsItem("https://www.reuters.com/story", "Valid headline")
+    invalid = NewsItem("http://www.reuters.com/story", "Invalid headline")
+    worker = NewsPollingWorker(
+        FakeProvider([valid, invalid]), FakeCorrelator(), interval_seconds=30
+    )
+
+    status = worker.run_once()
+
+    assert status["last_state"] == "PARTIAL"
+    assert worker.latest_items() == (valid,)
+
+
+@pytest.mark.parametrize("timeout", [True, float("nan"), float("inf"), -1, 61])
+def test_news_worker_rejects_invalid_shutdown_timeout(timeout):
+    worker = NewsPollingWorker(FakeProvider(), FakeCorrelator(), interval_seconds=30)
+
+    with pytest.raises(ValueError, match="timeout"):
+        worker.stop(timeout=timeout)
+
+
+def test_news_worker_accepts_zero_shutdown_timeout():
+    worker = NewsPollingWorker(FakeProvider(), FakeCorrelator(), interval_seconds=30)
+
+    worker.stop(timeout=0)
+
+    assert worker.status()["worker_running"] is False
