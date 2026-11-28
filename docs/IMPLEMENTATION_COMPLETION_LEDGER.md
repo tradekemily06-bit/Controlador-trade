@@ -600,3 +600,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Study operation `evaluate_cost_adjusted_robustness` persists when explicit IDs are supplied; `cost_adjusted_robustness_history` reads the owner's history. Missing IDs do not silently create records.
 - Only results with both `execution_authorized=false` and `promotion_allowed=false` are accepted. This is research audit persistence, not strategy promotion or a calibrated probability claim.
 - Readiness schema and tests were extended.
+
+
+## Robustness assessment integrity verification — 28 Nov 2026
+
+- The assessment digest now binds tenant, subject, experiment ID, assessment ID and canonical result payload.
+- Owner-scoped reads recompute the digest and reject payload/metadata tampering; database triggers reject UPDATE/DELETE. Bounded history reads still validate every assessment in the owner's experiment before returning the requested tail.
+- Research-only authority flags are checked both on write and read.
