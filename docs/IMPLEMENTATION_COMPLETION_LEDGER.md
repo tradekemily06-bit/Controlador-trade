@@ -591,3 +591,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added `GET /api/memory/operation-learning` to the standalone WSGI API. It resolves the trusted local or remote tenant context, bounds the requested history limit, returns only that owner's records, and exposes the investigation-only policy.
 - Hash-chain integrity failures fail closed with service unavailable; the endpoint cannot create or alter observations, train a strategy, or authorize execution.
 - Added API tests for owner scoping, missing storage and invalid limits.
+
+
+## Durable statistical robustness assessments — 28 Nov 2026
+
+- Cost-adjusted robustness assessments can now be recorded under tenant/subject/experiment/assessment IDs in the existing strategy ledger database.
+- Records are canonicalized, SHA-256 fingerprinted and append-only at the SQLite layer; same-ID identical retries are idempotent and conflicting content is rejected.
+- Study operation `evaluate_cost_adjusted_robustness` persists when explicit IDs are supplied; `cost_adjusted_robustness_history` reads the owner's history. Missing IDs do not silently create records.
+- Only results with both `execution_authorized=false` and `promotion_allowed=false` are accepted. This is research audit persistence, not strategy promotion or a calibrated probability claim.
+- Readiness schema and tests were extended.
