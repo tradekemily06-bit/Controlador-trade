@@ -756,3 +756,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added `docs/SHARED_STORAGE_MIGRATION_DESIGN_20261128.md`, a runtime-derived inventory and end-to-end migration design covering fiscal queues/reviews, tenant/provider metadata, cTrader OAuth state and encrypted tokens, MT5 relay credentials/files, TradingView secrets/alerts, timeframe watches/results/leases/outbox, signal snapshots/outcomes/learning, decisions, assistant conversations, notifications, calendar/news stores, KMS, identity, backups and restore.
 - The design defines transaction boundaries, tenant isolation, lease fencing, at-least-once outbox semantics, staged migration, reconciliation, multi-replica acceptance tests and rollback gates. It explicitly states that the current PostgreSQL adapter covers push subscriptions only and that no generic PostgreSQL migration has been implemented.
 - No runtime backend or Lovable UI was changed. SQLite/single-runtime guard remains in force; SIMULAÇÃO/read-only remains the safety boundary. This is an architecture baseline, not a production-readiness claim.
+
+
+### Storage inventory completeness pass — 28 November 2026
+- Cross-checked the migration inventory against the complete `_DATABASES` readiness registry, not only the obvious runtime constructor calls.
+- Added the optional security-audit and forecast-audit database surfaces and clarified that file presence/readiness is not proof that their writers are wired into the live runtime.
+- Clarified exact news-evidence and economic-calendar database paths and the required preservation of provenance, freshness, deduplication and append-only evidence.
+- This closes the documented inventory gap; the remaining implementation work is the actual identity/shared-database/repository/worker migration and runtime wiring, which is not claimed complete.
