@@ -638,3 +638,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 
 - Follow-up readiness audit found that `tenant_market_snapshots` shares `tenant-signal-evidence.sqlite3` with the operation-learning journal but was not listed in the read-only schema inventory. Added all snapshot columns to the readiness contract and tests for a missing table and missing immutability trigger. This closes the inventory omission in code; the exact latest head remains awaiting CI.
+
+
+## Follow-up CI repair — 28 November 2026
+
+- The first CI run after adding required snapshot triggers correctly failed one existing readiness fixture: the fixture created signal-evidence, operation-learning and strategy-trial stores, but omitted the market-snapshot store now constructed by production runtime. The log reported 2,752 passed, 1 failed, 44 subtests passed.
+- Updated `integration/test_standalone_foundation_status.py` to construct `TenantMarketSnapshotStore` in that shared-database fixture, matching production composition. No production code was weakened to satisfy the test.
+- Re-run: [CI #9146](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46190907654). Observed at 28 Nov 2026: P1.9 robustness tests passed; full test suite passed; dependency security audit passed; Python compilation passed; Windows PowerShell validation passed. Production container build was still running at the last inspection, so container smoke tests and final CI conclusion remain pending.
+- Current verified code head: `957023ae03578f414be09e4a4138beb99cb65aff`. No merge or deployment performed.
