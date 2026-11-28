@@ -129,3 +129,35 @@ def test_rejects_bad_payload_and_unknown_route_falls_through():
     )
     assert captured["status"] == "400 Bad Request"
     assert app({"PATH_INFO": "/api/other", "REQUEST_METHOD": "GET"}, lambda *_: None) is None
+
+
+def test_authenticated_public_key_endpoint_exposes_only_vapid_public_key():
+    app = TenantPushSubscriptionWSGI(
+        TenantPushSubscriptionRegistry(Store()),
+        context_resolver=lambda _: TenantContext("tenant-a", "alice"),
+        mutation_authorizer=lambda _: True,
+        public_key_provider=lambda: "A" * 87,
+    )
+    captured, body = request(
+        app,
+        "/api/push/public-key",
+        context=TenantContext("tenant-a", "alice"),
+    )
+    assert captured["status"] == "200 OK"
+    assert json.loads(body) == {"public_key": "A" * 87}
+
+
+def test_public_key_endpoint_fails_closed_when_not_configured_or_malformed():
+    for provider in (None, lambda: "not-a-valid-vapid-key"):
+        app = TenantPushSubscriptionWSGI(
+            TenantPushSubscriptionRegistry(Store()),
+            context_resolver=lambda _: TenantContext("tenant-a", "alice"),
+            mutation_authorizer=lambda _: True,
+            public_key_provider=provider,
+        )
+        captured, _ = request(
+            app,
+            "/api/push/public-key",
+            context=TenantContext("tenant-a", "alice"),
+        )
+        assert captured["status"] == "503 Service Unavailable"
