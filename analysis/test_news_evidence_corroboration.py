@@ -168,6 +168,38 @@ def test_rejects_untrusted_news_source_urls(url):
         )
 
 
+def test_idna_publisher_host_is_normalized_consistently():
+    engine = NewsEvidenceCorroborator({
+        "unicode": NewsSourcePolicy("unicode", "TRUSTED_MEDIA", ("exämple.com",)),
+    })
+    assert engine.source_id_for_url("https://www.exämple.com/story") == "unicode"
+    result = engine.ingest(
+        _item("Central bank publishes market statement", "https://www.exämple.com/story"),
+        source_id="unicode",
+        ingested_at=NOW,
+    )
+    assert result["source_host"] == "www.xn--exmple-cua.com"
+
+
+@pytest.mark.parametrize("host", [
+    "127.0.0.1", "::1", "bad..example.com", "-bad.example.com",
+    "bad-.example.com", "bad example.com", "example.com/path",
+])
+def test_news_source_policy_rejects_non_dns_or_malformed_hosts(host):
+    with pytest.raises(ValueError):
+        NewsSourcePolicy("bad", "TRUSTED_MEDIA", (host,))
+
+
+@pytest.mark.parametrize("url", [
+    "https://reuters.com:invalid/story",
+    "https://[::1]/story",
+    "https://bad..reuters.com/story",
+])
+def test_rejects_malformed_news_url_host_or_port(url):
+    with pytest.raises(ValueError):
+        _engine().source_id_for_url(url)
+
+
 def test_rejects_unknown_source_and_naive_timestamps():
     engine = _engine()
     with pytest.raises(ValueError):
