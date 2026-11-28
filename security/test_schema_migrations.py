@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from security.schema_migrations import (
+    Migration,
+    MigrationError,
+    apply_migrations,
+    current_schema_version,
+)
+
+
+def _connection() -> sqlite3.Connection:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def test_applies_ordered_migrations_and_records_checksums() -> None:
+    connection = _connection()
+    migrations = (
+        Migration(1, "create records", "CREATE TABLE records (id INTEGER PRIMARY KEY);"),
+        Migration(2, "add value", "ALTER TABLE records ADD COLUMN value TEXT;"),
+    )
+
+    assert current_schema_version(connection) == 0
+    assert apply_migrations(connection, migrations) == 2
+    assert current_schema_version(connection) == 2
+    assert [row[0] for row in connection.execute("PRAGMA table_info(records)")] == [
+        0, 1
+    ]
+    assert apply_migrations(connection, migrations) == 2
+    assert connection.execute(
+        "SELECT COUNT(*) FROM controlador_schema_migrations"
+    ).fetchone()[0] == 2
+
+
+def test_rejects_checksum_or_name_drift_without_changing_schema() -> None:
+    connection = _connection()
+    original = Migration(1, "create records", "CREATE TABLE records (id INTEGER PRIMARY KEY);")
+    apply_migrations(connection, (original,))
+
+    with pytest.raises(MigrationError, match="history mismatch"):
+        apply_migrations(
+            connection,
+            (Migration(1, "create records", "CREATE TABLE records (id TEXT);"),),
+        )
+    with pytest.raises(MigrationError, match="history mismatch"):
+        apply_migrations(
+            connection,
+            (Migration(1, "renamed migration", original.sql),),
+        )
+    assert current_schema_version(connection) == 1
+    assert connection.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='records'"
+    ).fetchone()[0] == 1
+
+
+def test_rolls_back_schema_and_history_when_a_migration_fails() -> None:
+    connection = _connection()
+    migrations = (
+        Migration(1, "create records", "CREATE TABLE records (id INTEGER PRIMARY KEY);"),
+        Migration(2, "invalid statement", "THIS IS NOT SQL;"),
+    )
+
+    with pytest.raises(sqlite3.OperationalError):
+        apply_migrations(connection, migrations)
+    assert current_schema_version(connection) == 0
+    assert connection.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='records'"
+    ).fetchone()[0] == 0
+
+
+def test_rejects_incomplete_or_out_of_order_migration_history() -> None:
+    connection = _connection()
+    with pytest.raises(MigrationError, match="complete from version 1"):
+        apply_migrations(
+            connection,
+            (Migration(2, "skip version one", "CREATE TABLE records (id INTEGER);"),),
+        )
+    with pytest.raises(MigrationError, match="strictly increasing"):
+        apply_migrations(
+            connection,
+            (
+                Migration(2, "second", "CREATE TABLE records (id INTEGER);"),
+                Migration(1, "first", "CREATE TABLE other (id INTEGER);"),
+            ),
+        )
+    assert current_schema_version(connection) == 0
+
+
+def test_rejects_database_ahead_of_available_migration_history() -> None:
+    connection = _connection()
+    apply_migrations(
+        connection,
+        (
+            Migration(1, "first", "CREATE TABLE records (id INTEGER);"),
+            Migration(2, "second", "ALTER TABLE records ADD COLUMN value TEXT;"),
+        ),
+    )
+    with pytest.raises(MigrationError, match="newer than"):
+        apply_migrations(
+            connection,
+            (Migration(1, "first", "CREATE TABLE records (id INTEGER);"),),
+        )
+
+
+def test_rejects_nested_transaction_to_avoid_partial_ownership() -> None:
+    connection = _connection()
+    connection.execute("BEGIN")
+    with pytest.raises(MigrationError, match="outside a transaction"):
+        apply_migrations(
+            connection,
+            (Migration(1, "first", "CREATE TABLE records (id INTEGER);"),),
+        )
+    connection.rollback()
