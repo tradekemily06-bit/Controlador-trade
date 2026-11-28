@@ -381,6 +381,20 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         )
         result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
 
+        technical = result["technical_component_evidence"]
+        self.assertEqual(technical["strategy_version"], "technical-pipeline-v1")
+        self.assertEqual(set(technical["component_scores"]), {
+            "trend", "pressure", "structure", "rejection", "volume", "confirmation"
+        })
+        self.assertEqual(
+            technical["interpretation"],
+            "MODEL_COMPONENTS_ONLY_NOT_INDEPENDENT_CONFIRMATION",
+        )
+        self.assertIsNone(technical["probability_of_profit"])
+        self.assertEqual(
+            result["signal_card"]["technical_component_evidence"], technical
+        )
+
         review = result["recommendation_evidence_review"]
         self.assertEqual(review["technical_signal_preserved"], result["signal"])
         self.assertEqual(
