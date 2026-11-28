@@ -84,3 +84,16 @@ def test_ambiguous_and_pending_trades_are_not_misreported_as_resolved():
     )
     assert result["costed_trade_count"] == 0
     assert result["net_total_profit_account_currency"] == 0.0
+
+
+def test_cost_inputs_must_follow_chronological_trade_order():
+    trades = [
+        SimpleNamespace(result=TradeResult.WIN, profit=0.001),
+        SimpleNamespace(result=TradeResult.LOSS, profit=-0.0005),
+    ]
+    with pytest.raises(ValueError, match="chronological"):
+        evaluate_costed_backtest_trades(
+            trades=trades,
+            instrument_specification=_spec(),
+            trade_cost_inputs=[_cost(1), _cost(0)],
+        )
