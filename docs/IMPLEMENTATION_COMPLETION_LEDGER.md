@@ -607,3 +607,9 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - The assessment digest now binds tenant, subject, experiment ID, assessment ID and canonical result payload.
 - Owner-scoped reads recompute the digest and reject payload/metadata tampering; database triggers reject UPDATE/DELETE. Bounded history reads still validate every assessment in the owner's experiment before returning the requested tail.
 - Research-only authority flags are checked both on write and read.
+
+
+## Strategy trial ledger append-only guards — 28 Nov 2026
+
+- Existing tenant selection/holdout rows now have SQLite triggers rejecting UPDATE and DELETE, complementing the immutable conflict/idempotency checks already present in the application layer.
+- Regression tests verify that selection/holdout trial rows and robustness assessment rows cannot be updated or deleted through normal SQL access.
