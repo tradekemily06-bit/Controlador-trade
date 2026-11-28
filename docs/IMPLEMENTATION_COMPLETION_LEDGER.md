@@ -565,3 +565,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - P51 now reports `MATCHED_NOT_AUTHENTICATED`; P52 cannot turn that state into learning evidence. P128/P138/P139 tests now assert that caller-matched observations are not learning-eligible.
 - `VERIFIED` is reserved for a future independently authenticated provider adapter. No training or strategy changes are permitted from the current caller-supplied P139 observations.
 - This is a correctness/safety fix. Durable authenticated post-operation learning remains open.
+
+
+## Durable post-operation learning journal — 28 Nov 2026
+
+- Added tenant/subject-scoped append-only post-operation observation storage in the existing backed-up signal-evidence SQLite database.
+- P139 can persist a complete post-demo handoff only when supplied a trusted tenant context. Same-cycle retries are idempotent; conflicting replays are rejected.
+- Database triggers reject UPDATE/DELETE. Per-owner SHA-256 hash chains are verified when records are read; tampering is surfaced as an integrity error.
+- P49 MATCHED is retained as investigation-only. No caller-supplied result is marked learning-eligible or used to train/alter a strategy. Independent broker/provider authentication remains a prerequisite.
+- Standalone runtime constructs the store; foundation readiness checks its schema. Unit and P139 integration tests were added.
+- This closes durable observation retention for the P139 boundary, not the broader authenticated learning lifecycle or production multi-replica storage.
