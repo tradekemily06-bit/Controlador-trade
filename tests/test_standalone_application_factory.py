@@ -361,6 +361,57 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
             self.assertFalse(replay["orders_submitted"])
             self.assertFalse(replay["promotion_allowed"])
 
+    def test_study_exposes_research_position_sizing_without_execution(self):
+        app = build_standalone_application(ecosystem_service=FakeService())
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="calcular tamanho de pesquisa",
+            context={
+                "operation": "calculate_research_position_size",
+                "instrument_specification": {
+                    "symbol": "EURUSD",
+                    "tick_size": 0.0001,
+                    "tick_value_per_lot_account_currency": 10.0,
+                    "minimum_quantity": 0.01,
+                    "maximum_quantity": 100.0,
+                    "quantity_step": 0.01,
+                    "margin_required_per_lot_account_currency": 1000.0,
+                    "account_currency": "USD",
+                    "source_id": "caller-broker-spec",
+                    "observed_at": "2026-11-28T12:00:00Z",
+                },
+                "account_equity": 10000.0,
+                "risk_percent": 1.0,
+                "entry_price": 1.1,
+                "stop_price": 1.095,
+                "available_margin": 10000.0,
+                "round_trip_cost_per_lot_account_currency": 2.0,
+                "cost_source_id": "caller-broker-costs",
+                "cost_observed_at": "2026-11-28T12:00:00Z",
+                "adverse_slippage_ticks": 2.0,
+                "gap_buffer_ticks": 3.0,
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["result"]["status"], "RESEARCH_SIZE_AVAILABLE")
+        self.assertEqual(result["result"]["quantity"], 0.18)
+        self.assertFalse(result["result"]["execution_authorized"])
+        self.assertFalse(result["result"]["order_submitted"])
+
+    def test_study_position_sizing_rejects_missing_cost_inputs(self):
+        app = build_standalone_application(ecosystem_service=FakeService())
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="calcular tamanho sem custos",
+            context={
+                "operation": "calculate_research_position_size",
+                "instrument_specification": {},
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["result"]["status"], "INSUFFICIENT_OR_INVALID_RISK_INPUTS")
+        self.assertFalse(result["execution_authorized"])
+
     def test_study_exposes_fail_closed_cost_adjusted_robustness(self):
         owner = TenantContext("tenant-a", "subject-a")
         app = build_standalone_application(
