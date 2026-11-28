@@ -73,7 +73,7 @@ def test_costs_are_subtracted_and_stress_costs_are_multiplied():
     result = call()
     first = result["out_of_sample_cost_provenance"][0]
 
-    assert result["cost_status"] == "NET_VERIFIED_FOR_STRATEGY_AND_SELECTION"
+    assert result["cost_status"] == "COST_INPUTS_COMPLETE_CALLER_ASSERTED"
     assert first["net_return"] < first["gross_return"]
     assert first["stress_return"] < first["net_return"]
     assert first["unknown_costs_defaulted_to_zero"] is False
@@ -85,7 +85,7 @@ def test_benchmark_without_verified_costs_fails_closed():
     result = call(benchmark_costs_included=False)
 
     assert result["verdict"] == "INSUFFICIENT"
-    assert result["cost_status"] == "BENCHMARK_COSTS_UNVERIFIED"
+    assert result["cost_status"] == "BENCHMARK_COSTS_NOT_ATTESTED_NET"
     assert result["promotion_allowed"] is False
 
 
