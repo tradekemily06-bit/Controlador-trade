@@ -71,6 +71,7 @@ def test_worker_dispatch_persists_redacted_provider_error(tmp_path):
     worker.start()
     deadline = time.monotonic() + 2
     error = None
+    observed_status = None
     while time.monotonic() < deadline:
         with sqlite3.connect(outbox_path) as db:
             row = db.execute(
@@ -80,11 +81,13 @@ def test_worker_dispatch_persists_redacted_provider_error(tmp_path):
         current_status = worker.status()
         if row and row[0] and current_status["last_result"] is not None and current_status["last_result"]["retried"] == 1:
             error = row[0]
+            observed_status = current_status
             break
         time.sleep(0.01)
-    assert worker.status()["state"] == "RUNNING"
-    assert worker.status()["last_result"]["retried"] == 1
-    assert worker.status()["last_cycle_at"] is not None
+    assert observed_status is not None
+    assert observed_status["state"] == "RUNNING"
+    assert observed_status["last_result"]["retried"] == 1
+    assert observed_status["last_cycle_at"] is not None
     worker.stop()
 
     assert worker.status()["state"] == "STOPPED"
