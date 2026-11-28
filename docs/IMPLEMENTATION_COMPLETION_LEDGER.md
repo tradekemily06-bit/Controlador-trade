@@ -679,3 +679,7 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - This is a fail-closed lineage correction, not proof of provider authenticity: the existing provider boundary still requires live MT5/cTrader validation, and a successful local snapshot record does not independently authenticate the upstream broker.
 - Code commit: `c200dbf9bb83a86eb4390df728af9d9d34f56bd8`; regression-test commit: `38762bdcdaae95aeeb76901a10d84e7de9e00593`. The ledger update follows these commits. Exact-head CI is required before calling this increment validated.
 - No merge, deployment, Lovable UI change, REAL activation, order submission or money movement.
+
+
+- Follow-up bypass review removed the possibility of skipping snapshot lineage by omitting tenant context: every `REAL_MARKET_DATA` analysis now requires a tenant-scoped snapshot confirmation; missing owner context prevents persistence and forces `AGUARDAR`. Added a regression test for this case.
+- Follow-up code commit: `4b6320d6da60b8159919c515d7a4126b391e1072`; test commit: `5b8c8389697552c5469e5e105aed351ea9edccc7`. The exact latest head still requires CI.
