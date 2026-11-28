@@ -548,3 +548,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added unit and Study integration tests for arithmetic, risk/margin caps, portfolio cap, missing costs and no execution side effects.
 - Important boundary: instrument and cost source identifiers/timestamps are caller-attested, not independently authenticated provider evidence. FX conversion, contract discovery, portfolio correlation/concentration aggregation and actual stop-fill simulation remain open. This output is research-only, not an order instruction.
 - CI for this increment must be checked on the exact latest branch head before it is called validated.
+
+
+## Latest continuation — calibration and cost-aware Study replay (28 Nov 2026)
+
+- Added a descriptive historical forecast-calibration evaluator to the existing Estudo route: Brier score, log loss, expected calibration error, reliability bins and Wilson intervals. It requires unique forecast IDs, aware forecast/outcome timestamps in the correct order, explicit outcome source provenance and, for net-profit labels, `ALL_COSTS_RECONCILED`. It does not generate forecasts, claim a calibrated probability model, persist unverified outcomes, or authorize promotion/execution.
+- Added explicit per-trade cost accounting to the historical trial evaluator and registered strategy replay. The route accepts complete instrument tick metadata, per-trade quantity/capital-at-risk and a full per-lot cost breakdown. It calculates account-currency gross/net P&L, net win rate, net profit factor and net drawdown; scalar net metrics are recorded in the existing tenant-scoped immutable trial ledger.
+- Missing cost inputs are never zero-filled. Ambiguous and pending trades are excluded from net metrics; a replay with no resolved trades is labelled `NO_RESOLVED_TRADES`. Cost and contract provenance remains caller-attested, and OHLCV simulation does not prove real bid/ask fills or broker-reconciled costs.
+- Added calibration unit/route tests and costed-replay unit/ledger integration tests. The exact latest code and documentation head must pass a fresh full CI run before these increments can be called validated.
+- No Lovable UI change, new visible area, EA, FOMO, order submission, money movement, REAL activation, merge or deployment.
