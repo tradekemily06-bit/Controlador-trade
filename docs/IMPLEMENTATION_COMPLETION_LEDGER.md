@@ -669,3 +669,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - The explicit out_of_sample=True parameter remains caller-attested, not independently proven. It must not be represented as validated temporal holdout. Existing calibration evaluator is descriptive and does not approve a probability model.
 - Latest commits in this increment: 890b1e51504ad1cc35f769e85d152ea78322627f (trigger) and 475381a929f44911f4b040b0e03ac1e326779c77 (tests). The exact latest head still requires a fresh full CI run.
 - Next implementation gate: define a genuine model-produced forecast contract and time-window/holdout evidence, then inject a tenant-scoped store into the runtime and connect forecast creation/resolution only to complete fresh provider candles. Until then, capture/calibration readiness must remain NOT_CONFIGURED; no fabricated probabilities, manual study labels, or simulated outcomes may enter production calibration.
+
+
+## Recommendation lineage gate — 28 November 2026
+
+- Tightened the standalone analysis path so tenant-scoped `REAL_MARKET_DATA` cannot publish a directional signal unless the immutable market snapshot sink confirms `RECORDED` or `ALREADY_RECORDED`.
+- Snapshot persistence failure or a missing snapshot sink now forces `AGUARDAR`, reports the missing lineage explicitly, and prevents both signal-evidence capture and outcome resolution from running against an unaudited snapshot.
+- Added regression coverage for failed snapshot persistence and missing snapshot sink, including assertions that no evidence/outcome writes occur and execution remains disabled.
+- This is a fail-closed lineage correction, not proof of provider authenticity: the existing provider boundary still requires live MT5/cTrader validation, and a successful local snapshot record does not independently authenticate the upstream broker.
+- Code commit: `c200dbf9bb83a86eb4390df728af9d9d34f56bd8`; regression-test commit: `38762bdcdaae95aeeb76901a10d84e7de9e00593`. The ledger update follows these commits. Exact-head CI is required before calling this increment validated.
+- No merge, deployment, Lovable UI change, REAL activation, order submission or money movement.
