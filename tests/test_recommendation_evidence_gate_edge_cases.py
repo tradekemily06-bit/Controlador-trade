@@ -24,6 +24,7 @@ def _evidence():
         "risk_invalidation": "Fechamento abaixo do último fundo",
         "cost_status": "NET_VERIFIED",
         "news_status": "NO_RELEVANT_EVENT",
+        "calendar_status": "NO_RELEVANT_EVENT",
     }
 
 
