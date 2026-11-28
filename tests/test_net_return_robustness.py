@@ -116,6 +116,25 @@ def test_mixed_account_currencies_are_rejected():
         call(selection_periods=selection)
 
 
+def test_json_cost_mapping_is_accepted_with_exact_provenance_fields():
+    selection = periods(60, prefix="selection")
+    oos = periods(60, prefix="oos")
+    selection[0]["costs"] = {
+        "spread": 0.00001,
+        "commission": 0.00001,
+        "slippage": 0.00001,
+        "swap": 0.0,
+        "financing": 0.0,
+        "conversion": 0.0,
+        "currency": "USD",
+        "source_id": "caller-supplied-source",
+        "verified_at": VERIFIED_AT,
+    }
+    result = call(selection_periods=selection, out_of_sample_periods=oos)
+    assert result["cost_status"] == "COST_INPUTS_COMPLETE_CALLER_ASSERTED"
+    assert result["selection_cost_provenance"][0]["cost_source_id"] == "caller-supplied-source"
+
+
 def test_benchmark_must_align_with_oos_periods():
     with pytest.raises(ValueError, match="align one-to-one"):
         call(benchmark_net_returns=[0.001] * 59)
