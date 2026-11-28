@@ -436,8 +436,24 @@ class StandaloneMarketAnalysisService:
             max_market_age_seconds=max_age,
         )
         recommendation_evidence_review["technical_signal_preserved"] = signal
-        recommendation_evidence_review["review_scope"] = "ADVISORY_NOT_CONNECTED_TO_DIRECTIONAL_PUBLICATION"
+        recommendation_evidence_review["review_scope"] = "HARD_GATE_FOR_DIRECTIONAL_PUBLICATION"
         recommendation_evidence_review["evidence_independence"] = "MODEL_COMPONENTS_ONLY_NOT_INDEPENDENT"
+
+        # A technical candidate is not a publishable recommendation. The
+        # evidence gate is fail-closed: until provider trust, closed-candle
+        # attestation, independently verified net costs, risk validation and
+        # news/calendar review are connected, the public signal remains WAIT.
+        technical_candidate_signal = signal
+        if not recommendation_evidence_review["publishable_directional_recommendation"]:
+            signal = "AGUARDAR"
+            reason = (
+                "Recomendação retida pelo filtro de evidências: "
+                + "; ".join(recommendation_evidence_review["blockers"])
+            )
+        recommendation_evidence_review["technical_signal_preserved"] = technical_candidate_signal
+        recommendation_evidence_review["published_signal"] = signal
+        technical_component_evidence["final_signal"] = signal
+        technical_component_evidence["technical_candidate_signal"] = technical_candidate_signal
 
         score = result.quality.score
         score_semantics = "força da evidência, não probabilidade de acerto"
