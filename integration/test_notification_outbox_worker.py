@@ -50,7 +50,6 @@ def test_worker_start_is_idempotent(tmp_path):
     worker.stop()
 
 
-
 def test_worker_dispatch_persists_redacted_provider_error(tmp_path):
     import sqlite3
 
@@ -65,8 +64,10 @@ def test_worker_dispatch_persists_redacted_provider_error(tmp_path):
             )
 
     outbox.enqueue("worker-secret-event", {"title": "Alert"})
+    # Leave a quiet observation window after the first cycle so a subsequent
+    # empty poll cannot overwrite last_result before assertions are captured.
     worker = NotificationOutboxWorker(
-        outbox, LeakyFailingSink(), poll_interval_seconds=0.01
+        outbox, LeakyFailingSink(), poll_interval_seconds=0.5
     )
     worker.start()
     deadline = time.monotonic() + 2
@@ -79,7 +80,12 @@ def test_worker_dispatch_persists_redacted_provider_error(tmp_path):
                 ("worker-secret-event",),
             ).fetchone()
         current_status = worker.status()
-        if row and row[0] and current_status["last_result"] is not None and current_status["last_result"]["retried"] == 1:
+        if (
+            row
+            and row[0]
+            and current_status["last_result"] is not None
+            and current_status["last_result"]["retried"] == 1
+        ):
             error = row[0]
             observed_status = current_status
             break
