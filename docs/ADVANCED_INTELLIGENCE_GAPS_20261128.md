@@ -30,9 +30,9 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 ## 4. Calibration and degradation
 
-**Present:** immutable tenant signal evidence and exact-next-candle directional outcome labels; evidence strength is explicitly not probability of profit; the gate refuses to fabricate confidence.
+**Present:** immutable tenant signal evidence and exact-next-candle directional outcome labels; evidence strength is explicitly not probability of profit; the gate refuses to fabricate confidence. Study now exposes a descriptive historical forecast-calibration evaluator with Brier score, log loss, expected calibration error, reliability bins and Wilson intervals. It requires outcome timestamps after forecast timestamps and explicit source provenance; net-profit mode requires `ALL_COSTS_RECONCILED`. It reports insufficient sample below the configured minimum (default 60) and never claims a calibrated model or permits promotion.
 
-**Not yet proven:** a calibrated probability-of-profit model, net-P/L outcome labels, reliability curves, Brier/log loss, calibration drift and regime-specific sample sufficiency.
+**Not yet proven:** an authenticated, persistent forecast registry and outcome feed; independent broker reconciliation of net P/L labels; a deployed probability-of-profit model; calibration slope/intercept, drift monitoring, regime-specific sample sufficiency and production disablement on degradation. The current evaluator is descriptive and caller-attested, not an autonomous calibration pipeline.
 
 **Acceptance:** reconcile fills and financial outcomes from an authenticated provider adapter; define outcome horizon and costs before training; split by time and tenant; use untouched calibration and test windows; reliability diagram, Brier score, calibration slope/intercept, confidence intervals, minimum samples, drift detection and automatic disable on degradation. Never translate directional hit rate into profit probability.
 
@@ -75,3 +75,11 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 - Active integration PR: [#534](https://github.com/tradekemily06-bit/Controlador-trade/pull/534), draft and unmerged.
 - The net-cost adapter and Study route are implemented on the branch; exact-head CI is the acceptance gate.
 - No merge, deployment, UI change, live-order capability or REAL-mode enablement is authorized by this work.
+
+
+## Latest calibration increment — 28 November 2026
+
+- Added `analysis/forecast_calibration.py` and regression tests for Brier score, log loss, expected calibration error, reliability bins with Wilson intervals, minimum sample gating, unique forecast IDs, timezone-aware forecast/outcome ordering, and explicit net-cost reconciliation status.
+- Connected the evaluator to the existing Estudo operation `evaluate_forecast_calibration`; it does not add a visible area, persist unverified records, create forecasts, claim calibrated probability, promote strategies, or authorize execution.
+- Provenance remains caller-attested. Authenticated provider reconciliation, durable forecast/outcome capture, calibration drift monitoring and production acceptance remain open.
+- Code commits: `6dc87b7e3a2293601362be92505381f35f2e1327`, `d99c93f28fb34b2824acb0bf0c9e00ac2583f2d7`, `c64b5a90803359f82a5b5fb732e6b09aefa757bf`, `c6e0aeb981d79e145346ba914aa0068844bbf23a`. A fresh exact-head CI run is required.
