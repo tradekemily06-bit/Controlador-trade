@@ -472,3 +472,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added a standalone integration regression test that checks the review is exposed both at response and signal-card level, remains advisory, lists missing cost/news/evidence blockers, preserves the technical signal, and never authorizes execution.
 - Latest code head: 1385f08576eac945f2ea601e9d2633d1a9757468. CI run [46183768857](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46183768857) is queued for this exact head; do not call this increment test-validated until it completes successfully.
 - Next integration dependencies: trusted provider registry binding, closed-candle attestation, strategy-generated evidence-for/against and risk invalidation, verified net-cost calculation, and same-cycle news/calendar correlation. Until these exist, the advisory review must remain fail-closed.
+
+
+## Technical component evidence integration — 28 Nov 2026
+
+- Extended the existing AnalysisResult contract to preserve the six actual StrategyEngine component scores (trend, pressure, structure, rejection, volume and confirmation) and the exact internal AdvancedFilters blockers. No new indicator or synthetic score was introduced.
+- The standalone Análise response and its existing signal card now expose `technical_component_evidence`, including the registered `technical-pipeline-v1` strategy identity, raw component values, internal filter blockers and a clear limitation that component scores are not independent confirmation or profit probability.
+- The recommendation evidence review now receives directional component evidence only when the final gated signal is directional. Components on the opposing side are recorded as counterevidence; internal filter blockers are also retained. Missing provider attestation, closed-candle proof, risk invalidation, net costs and same-cycle news correlation still keep the review fail-closed.
+- Added tests for component-score preservation, exact filter-blocker retention, and API/signal-card exposure without overstating evidence.
+- Current code head: `0cc18d9edb83f33511d6a8c2644ae58c82ad5721`. No workflow run was visible for this exact head at ledger update time. The previous exact integration increment passed CI on `1385f08576eac945f2ea601e9d2633d1a9757468` in [run 46183768857](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46183768857); the new component-evidence changes require a fresh full CI run.
+- Next: validate all tests on this exact head, then bind trusted provider/session metadata and explicit risk invalidation. Do not use unverified cost inputs or news headlines as proof of a directional recommendation.
