@@ -65,7 +65,7 @@ def test_matched_caller_result_is_durable_but_never_learning_eligible(tmp_path):
     assert saved["learning_eligible"] is False
     records = store.list_for_owner(owner)
     assert len(records) == 1
-    assert records[0]["record_class"] if "record_class" in records[0] else records[0]["payload"]["record_class"] == "INVESTIGATION_ONLY_UNVERIFIED"
+    assert records[0]["payload"]["record_class"] == "INVESTIGATION_ONLY_UNVERIFIED"
     assert records[0]["execution_authorized"] is False
 
 
