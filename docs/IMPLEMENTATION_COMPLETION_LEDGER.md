@@ -693,3 +693,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Code commits: `563bc6e52a8a573f571ad1c217d0fd3d83451342` (news), `3a78b5ae9ad11b80c253b258f5ab4872d8c0d9f8` (outbox); test commits: `0b553f364896bbfb67ccfc6ddd55b5653dc22d2f` and `5b6ea74b7fe588756c806f0d537d48edcbb694cb`.
 - These changes require exact-head CI. They do not prove live news-source truth, editorial independence, external push delivery, or hosted worker continuity.
 - No merge, deployment, Lovable UI modification, REAL activation, order submission, or money movement.
+
+### News cache freshness and worker shutdown hardening — 28 November 2026
+- The RSS polling worker now clears its last-item cache after provider exceptions or an unconfigured/unavailable provider. This prevents a previously successful batch from remaining exposed as current news after the source goes stale.
+- The worker exposes only items whose URLs pass HTTPS, credential, port and fragment validation; rejected URLs are excluded from the cached batch.
+- Shutdown timeout is now validated as a finite value from 0 to 60 seconds, matching the bounded lifecycle behavior of the economic-calendar worker.
+- Added regression tests for stale-cache clearing, filtering invalid URLs, and shutdown timeout bounds.
+- Code commit: `ce457d86509882353271729a1a0f1f1805be2d77`; test commit: `67598c240fac0d4258204e837b59ff4bd22e2058`.
+- The exact head has not yet been reported as CI-validated. This does not implement full-article extraction, independent fact verification, official publisher adapter provisioning, hosted worker continuity, or real-device notifications.
+- No merge, deployment, Lovable UI change, REAL activation, order submission or money movement.
