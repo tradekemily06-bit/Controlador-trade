@@ -59,5 +59,18 @@ def test_factory_fails_closed_for_local_backend_and_missing_secrets():
             DurableBackend(),
             encryption_key_provider=lambda: b"short",
             vapid_private_key_provider=lambda: "A" * 48,
+            vapid_public_key_provider=lambda: "B" * 87,
             vapid_subject="mailto:ops@example.com",
         )
+
+
+def test_factory_rejects_missing_or_malformed_public_vapid_key():
+    for provider in (None, lambda: "not-a-vapid-key"):
+        with pytest.raises(RuntimeError, match="VAPID public key"):
+            build_tenant_web_push_components(
+                DurableBackend(),
+                encryption_key_provider=lambda: b"k" * 32,
+                vapid_private_key_provider=lambda: "A" * 48,
+                vapid_public_key_provider=provider,
+                vapid_subject="mailto:ops@example.com",
+            )
