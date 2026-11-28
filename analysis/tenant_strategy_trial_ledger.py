@@ -241,28 +241,25 @@ class TenantStrategyTrialLedger:
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         if len(encoded.encode("utf-8")) > 1_000_000:
             raise ValueError("robustness assessment exceeds the 1 MB persistence limit")
-        digest_payload = {
-            "tenant_id": owner.tenant_id,
-            "subject_id": owner.subject_id,
-            "experiment_id": experiment_id.strip(),
-            "assessment_id": assessment_id.strip(),
-            "payload": payload,
-        }
-        digest_encoded = json.dumps(
-            digest_payload, ensure_ascii=False, sort_keys=True,
-            separators=(",", ":"), allow_nan=False,
-        )
-        record_hash = hashlib.sha256(digest_encoded.encode("utf-8")).hexdigest()
         recorded_at = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                """SELECT record_hash FROM tenant_strategy_robustness_assessments
+                """SELECT record_hash, recorded_at FROM tenant_strategy_robustness_assessments
                 WHERE tenant_id=? AND subject_id=? AND experiment_id=? AND assessment_id=?""",
                 (owner.tenant_id, owner.subject_id, experiment_id.strip(), assessment_id.strip()),
             ).fetchone()
             if existing is not None:
-                if existing["record_hash"] != record_hash:
+                existing_digest = json.dumps({
+                    "tenant_id": owner.tenant_id,
+                    "subject_id": owner.subject_id,
+                    "experiment_id": experiment_id.strip(),
+                    "assessment_id": assessment_id.strip(),
+                    "recorded_at": existing["recorded_at"],
+                    "payload": payload,
+                }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                expected_existing_hash = hashlib.sha256(existing_digest.encode("utf-8")).hexdigest()
+                if existing["record_hash"] != expected_existing_hash:
                     raise ValueError("assessment_id already exists with different immutable evidence")
                 return {
                     "experiment_id": experiment_id.strip(),
@@ -272,6 +269,19 @@ class TenantStrategyTrialLedger:
                     "execution_authorized": False,
                     "promotion_allowed": False,
                 }
+            digest_payload = {
+                "tenant_id": owner.tenant_id,
+                "subject_id": owner.subject_id,
+                "experiment_id": experiment_id.strip(),
+                "assessment_id": assessment_id.strip(),
+                "recorded_at": recorded_at,
+                "payload": payload,
+            }
+            digest_encoded = json.dumps(
+                digest_payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            record_hash = hashlib.sha256(digest_encoded.encode("utf-8")).hexdigest()
             db.execute(
                 """INSERT INTO tenant_strategy_robustness_assessments
                 (tenant_id, subject_id, experiment_id, assessment_id, payload_json, record_hash, recorded_at)
@@ -314,6 +324,7 @@ class TenantStrategyTrialLedger:
                 "subject_id": owner.subject_id,
                 "experiment_id": experiment_id.strip(),
                 "assessment_id": row["assessment_id"],
+                "recorded_at": row["recorded_at"],
                 "payload": payload,
             }
             digest_encoded = json.dumps(
