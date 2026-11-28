@@ -422,5 +422,71 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         self.assertFalse(result["execution_allowed"])
 
 
+    def test_cached_unverified_news_is_bound_to_analysis_and_blocks_publication(self):
+        calls = []
+
+        def read_news(symbol):
+            calls.append(symbol)
+            return {
+                "live": True,
+                "collection": {"last_state": "POLL_SUCCEEDED"},
+                "classified_items": [{"affected_assets": ["USD"]}],
+                "evidence_processing": {
+                    "status": "CONNECTED",
+                    "records": [{
+                        "evidence_id": "news-evidence-1",
+                        "source_id": "fed-primary",
+                        "source_tier": "OFFICIAL_PRIMARY",
+                        "title": "Federal Reserve policy update",
+                        "url": "https://www.federalreserve.gov/example",
+                        "published_at": datetime.now().astimezone().isoformat(),
+                        "event_categories": ["MONETARY_POLICY"],
+                        "affected_assets": ["USD"],
+                        "fact_status": "UNVERIFIED_REPORT",
+                        "corroboration_status": "SINGLE_SOURCE",
+                        "limitations": ["headline_only", "full_article_not_verified"],
+                    }],
+                },
+            }
+
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="NEWS_CONTEXT_TEST_FEED",
+            intelligence=UnifiedIntelligence(),
+            news_context_provider=read_news,
+        )
+        result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
+
+        self.assertEqual(calls, ["EURUSD"])
+        self.assertEqual(result["news_context"]["status"], "CONNECTED")
+        self.assertEqual(result["news_context"]["records"][0]["fact_status"], "UNVERIFIED_REPORT")
+        self.assertEqual(result["recommendation_evidence_review"]["news_status"], "UNVERIFIED")
+        self.assertIn(
+            "NEWS_NOT_VERIFIED_OR_NOT_CHECKED",
+            result["recommendation_evidence_review"]["blockers"],
+        )
+        self.assertFalse(result["recommendation_evidence_review"]["publishable_directional_recommendation"])
+
+    def test_news_context_provider_failure_is_reported_without_fabricating_clearance(self):
+        def fail_news(_symbol):
+            raise OSError("news cache unavailable")
+
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="NEWS_CONTEXT_FAILURE_TEST_FEED",
+            intelligence=UnifiedIntelligence(),
+            news_context_provider=fail_news,
+        )
+        result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
+
+        self.assertEqual(result["news_context"]["status"], "READ_ERROR")
+        self.assertEqual(result["news_context"]["error_class"], "OSError")
+        self.assertEqual(result["recommendation_evidence_review"]["news_status"], "NOT_CHECKED")
+        self.assertIn(
+            "NEWS_NOT_VERIFIED_OR_NOT_CHECKED",
+            result["recommendation_evidence_review"]["blockers"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
