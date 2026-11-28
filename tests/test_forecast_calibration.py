@@ -77,3 +77,13 @@ def test_net_profit_calibration_requires_explicit_all_costs_reconciled():
             forecasts=[row],
             outcome_basis="NET_PROFIT_AFTER_ALL_COSTS",
         )
+
+
+def test_outcome_verification_cannot_precede_observed_outcome():
+    row = _row(3)
+    row["outcome_verified_at"] = "2026-11-28T10:04:00Z"
+    with pytest.raises(ValueError, match="verification cannot precede"):
+        evaluate_forecast_calibration(
+            forecasts=[row],
+            outcome_basis="DIRECTIONAL_HIT",
+        )
