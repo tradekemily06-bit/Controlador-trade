@@ -15,6 +15,7 @@ from assistant.chat_service import EcosystemAssistant
 from analysis.historical_trial_evaluator import evaluate_and_record_trial
 from analysis.versioned_strategy_replay import evaluate_registered_strategy_trial
 from analysis.net_return_robustness import evaluate_cost_adjusted_robustness
+from analysis.position_sizing import calculate_research_position_size
 from core.senior_context_orchestrator import SeniorContextInput
 from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
@@ -194,6 +195,33 @@ def build_standalone_application(
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         learning = ecosystem_service.learning_summary()
+        if operation == "calculate_research_position_size":
+            try:
+                result = calculate_research_position_size(
+                    specification=context.get("instrument_specification"),
+                    account_equity=context.get("account_equity"),
+                    risk_percent=context.get("risk_percent"),
+                    entry_price=context.get("entry_price"),
+                    stop_price=context.get("stop_price"),
+                    available_margin=context.get("available_margin"),
+                    round_trip_cost_per_lot_account_currency=context.get("round_trip_cost_per_lot_account_currency"),
+                    cost_source_id=context.get("cost_source_id"),
+                    cost_observed_at=context.get("cost_observed_at"),
+                    adverse_slippage_ticks=context.get("adverse_slippage_ticks", 0.0),
+                    gap_buffer_ticks=context.get("gap_buffer_ticks", 0.0),
+                    existing_open_risk_account_currency=context.get("existing_open_risk_account_currency", 0.0),
+                    portfolio_risk_cap_percent=context.get("portfolio_risk_cap_percent", 100.0),
+                )
+                result["integration_status"] = "STUDY_RESEARCH_OPERATION"
+                return _plain(result)
+            except (TypeError, ValueError) as exc:
+                return {
+                    "status": "INSUFFICIENT_OR_INVALID_RISK_INPUTS",
+                    "reason": str(exc),
+                    "execution_authorized": False,
+                    "order_submitted": False,
+                    "research_only": True,
+                }
         if operation == "evaluate_cost_adjusted_robustness":
             if strategy_trial_context is None:
                 return {
