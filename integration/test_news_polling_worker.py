@@ -349,3 +349,19 @@ def test_news_worker_accepts_zero_shutdown_timeout():
     worker.stop(timeout=0)
 
     assert worker.status()["worker_running"] is False
+
+
+
+def test_news_worker_does_not_cache_headline_rejected_by_trusted_source_policy():
+    item = NewsItem("https://www.reuters.com/story", "Untrusted publisher mapping")
+    correlator = FakeCorrelator()
+    correlator.source_id_for_url = lambda url: (_ for _ in ()).throw(
+        ValueError("publisher is not configured")
+    )
+    worker = NewsPollingWorker(FakeProvider([item]), correlator, interval_seconds=30)
+
+    status = worker.run_once()
+
+    assert status["last_state"] == "PARTIAL"
+    assert status["last_errors"] == 1
+    assert worker.latest_items() == ()
