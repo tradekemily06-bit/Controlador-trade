@@ -42,6 +42,7 @@ def test_factory_shares_encrypted_store_between_registry_and_sink():
     assert isinstance(components.subscription_registry, TenantPushSubscriptionRegistry)
     assert isinstance(components.notification_sink, TenantWebPushNotificationSink)
     assert components.subscription_registry.store is components.notification_sink.store
+    assert components.public_key_provider() == "B" * 87
 
 
 def test_factory_fails_closed_for_local_backend_and_missing_secrets():
