@@ -444,5 +444,33 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         self.assertFalse(result["execution_authorized"])
 
 
+    def test_study_exposes_descriptive_forecast_calibration_without_promotion(self):
+        app = build_standalone_application(ecosystem_service=FakeService())
+        forecasts = [{
+            "forecast_id": f"forecast-{index}",
+            "probability": 0.8,
+            "outcome": 1 if index % 5 else 0,
+            "forecast_created_at": "2026-11-28T10:00:00Z",
+            "outcome_observed_at": "2026-11-28T10:05:00Z",
+            "outcome_source_id": "caller-reconciled-source",
+            "outcome_verified_at": "2026-11-28T10:06:00Z",
+            "cost_status": "ALL_COSTS_RECONCILED",
+        } for index in range(60)]
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="avaliar calibração histórica",
+            context={
+                "operation": "evaluate_forecast_calibration",
+                "forecasts": forecasts,
+                "outcome_basis": "NET_PROFIT_AFTER_ALL_COSTS",
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["result"]["status"], "DESCRIPTIVE_SAMPLE_AVAILABLE")
+        self.assertFalse(result["result"]["calibrated_probability_model_established"])
+        self.assertFalse(result["result"]["promotion_allowed"])
+        self.assertFalse(result["execution_authorized"])
+
+
 if __name__ == "__main__":
     unittest.main()
