@@ -737,3 +737,9 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added regression tests for stopped worker, first-run pending, and failed last backup.
 - Code commit: `acd7ca22b763de2e2288128a936e9e715ad683d1`; test commit: `8b0e08f5775e47f1ccabe3537a189e536a42f1ad`.
 - CI for the exact updated head is required. No real backup/restore, production storage, multi-replica operation, deployment, REAL activation, order execution or Lovable UI modification is claimed.
+
+
+### Backup readiness regression correction — 28 November 2026
+- CI run [46194245641](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46194245641) found that the three new scheduler-state tests supplied no runtime directory. The production status function correctly returned `NOT_AVAILABLE` before inspecting the scheduler, so the test setup—not the scheduler-state implementation—was invalid.
+- Corrected the fixtures to provide a configured runtime directory while keeping the SQLite root isolated from real user data. The corrected test commit is `d36fba043fa373913c51f6473aff629398ef1939`.
+- The failed run reported 2,827 passed, 44 subtests passed and 3 fixture failures; full pipeline steps after the suite were skipped. The corrected exact head requires a new full CI run before this increment can be considered validated.
