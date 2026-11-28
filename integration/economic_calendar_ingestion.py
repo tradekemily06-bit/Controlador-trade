@@ -63,6 +63,24 @@ class SQLiteEconomicCalendarStore:
                 ON economic_calendar_observations (scheduled_at, scheduled_date, source_id)
                 """
             )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_economic_calendar_no_update
+                BEFORE UPDATE ON economic_calendar_observations
+                BEGIN
+                    SELECT RAISE(ABORT, 'economic calendar observations are append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_economic_calendar_no_delete
+                BEFORE DELETE ON economic_calendar_observations
+                BEGIN
+                    SELECT RAISE(ABORT, 'economic calendar observations are append-only');
+                END
+                """
+            )
 
     def append_batch(self, events: list[EconomicCalendarEvent] | tuple[EconomicCalendarEvent, ...]) -> int:
         if not isinstance(events, (list, tuple)) or any(
