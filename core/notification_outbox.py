@@ -125,7 +125,12 @@ class PersistentNotificationOutbox:
             raise ValueError("idempotency_key is required")
         if not isinstance(payload, Mapping):
             raise ValueError("payload must be a mapping")
-        encoded = json.dumps(dict(payload), ensure_ascii=False, separators=(",", ":"))
+        try:
+            encoded = json.dumps(
+                dict(payload), ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("notification payload must contain finite JSON values only") from exc
         current = time() if now is None else _finite_number(now, "now")
         with self._lock, self._connect() as db:
             cursor = db.execute(
