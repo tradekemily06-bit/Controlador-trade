@@ -306,6 +306,18 @@ class StandaloneMarketAnalysisService:
                     "snapshot_id": snapshot_id,
                 }
 
+        snapshot_required = (
+            self.market_data_provenance == "REAL_MARKET_DATA"
+            and isinstance(decision_context, TenantContext)
+        )
+        snapshot_lineage_ready = (
+            not snapshot_required
+            or (
+                isinstance(snapshot_audit, dict)
+                and snapshot_audit.get("status") in {"RECORDED", "ALREADY_RECORDED"}
+            )
+        )
+
         candidate_signal = result.analysis.signal.value
         senior = result.senior_context
         senior_complete = senior is not None and senior.quality.value == "COMPLETE"
@@ -324,6 +336,7 @@ class StandaloneMarketAnalysisService:
         safe = (
             session_calendar_available
             and integrity.safe_for_analysis
+            and snapshot_lineage_ready
             and senior_complete
             and not senior_reassessment
             and gated is not None
@@ -335,6 +348,8 @@ class StandaloneMarketAnalysisService:
             reason = "Análise suspensa: calendário de sessão D1/W1 específico do provedor não foi validado neste serviço."
         elif not integrity.safe_for_analysis:
             reason = f"Análise suspensa: {integrity.message}."
+        elif not snapshot_lineage_ready:
+            reason = "Análise suspensa: snapshot imutável do provedor não foi confirmado; nenhuma recomendação direcional será publicada."
         elif not senior_complete or senior_reassessment:
             reason = "Análise suspensa: o raciocínio sênior identificou contexto incompleto ou uma condição que exige reavaliação."
         elif gated is not None and gated.signal.value == "AGUARDAR":
@@ -603,6 +618,7 @@ class StandaloneMarketAnalysisService:
             and isinstance(decision_context, TenantContext)
             and integrity.safe_for_analysis
             and session_calendar_available
+            and snapshot_lineage_ready
         ):
             last_candle = result.market_data.candles[-1]
             outcome_candle = {
@@ -639,6 +655,7 @@ class StandaloneMarketAnalysisService:
             and isinstance(decision_context, TenantContext)
             and integrity.safe_for_analysis
             and session_calendar_available
+            and snapshot_lineage_ready
         ):
             last_candle = result.market_data.candles[-1]
             candle_at = last_candle.timestamp
