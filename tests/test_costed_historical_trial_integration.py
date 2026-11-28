@@ -15,7 +15,7 @@ def test_costed_historical_trial_persists_net_metrics_in_tenant_ledger(tmp_path)
     start = datetime(2026, 11, 27, 10, 0, tzinfo=timezone.utc)
     candles = [
         {"timestamp": start.isoformat(), "open": 1.1, "high": 1.101, "low": 1.099, "close": 1.1, "volume": 100},
-        {"timestamp": (start + timedelta(minutes=1)).isoformat(), "open": 1.1, "high": 1.101, "low": 1.1001, "close": 1.1008, "volume": 110},
+        {"timestamp": (start + timedelta(minutes=1)).isoformat(), "open": 1.1, "high": 1.101, "low": 1.0999, "close": 1.1008, "volume": 110},
         {"timestamp": (start + timedelta(minutes=2)).isoformat(), "open": 1.1008, "high": 1.101, "low": 1.1005, "close": 1.1007, "volume": 120},
     ]
     decisions = [
