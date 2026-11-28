@@ -258,7 +258,25 @@ def build_standalone_application(
                 block_size=context.get("block_size", 10),
                 seed=context.get("seed", 42),
             )
-            result["persistence_status"] = "NOT_RECORDED_USE_TENANT_TRIAL_LEDGER_WORKFLOW"
+            experiment_id = context.get("experiment_id")
+            assessment_id = context.get("assessment_id")
+            persist = getattr(strategy_trial_ledger, "record_robustness_assessment", None)
+            if (
+                callable(persist)
+                and isinstance(experiment_id, str) and experiment_id.strip()
+                and isinstance(assessment_id, str) and assessment_id.strip()
+            ):
+                result["persistence"] = persist(
+                    strategy_trial_context,
+                    experiment_id=experiment_id,
+                    assessment_id=assessment_id,
+                    result=result,
+                )
+                result["persistence_status"] = result["persistence"]["status"]
+            elif not isinstance(experiment_id, str) or not experiment_id.strip() or not isinstance(assessment_id, str) or not assessment_id.strip():
+                result["persistence_status"] = "NOT_RECORDED_IDENTIFIERS_REQUIRED"
+            else:
+                result["persistence_status"] = "PERSISTENCE_NOT_SUPPORTED"
             result["execution_authorized"] = False
             result["promotion_allowed"] = False
             return _plain(result)
@@ -359,6 +377,35 @@ def build_standalone_application(
                 trade_cost_inputs=context.get("trade_cost_inputs"),
             )
             return _plain(result)
+        if operation in {"cost_adjusted_robustness_history", "robustness_assessment_history"}:
+            if strategy_trial_ledger is None or strategy_trial_context is None:
+                return {
+                    "status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED",
+                    "assessments": [],
+                    "execution_authorized": False,
+                    "promotion_allowed": False,
+                }
+            experiment_id = context.get("experiment_id")
+            if not isinstance(experiment_id, str) or not experiment_id.strip():
+                raise ValueError("experiment_id is required")
+            list_assessments = getattr(strategy_trial_ledger, "list_robustness_assessments", None)
+            if not callable(list_assessments):
+                return {
+                    "status": "PERSISTENCE_NOT_SUPPORTED",
+                    "assessments": [],
+                    "execution_authorized": False,
+                    "promotion_allowed": False,
+                }
+            return _plain({
+                "status": "RECORDED_ASSESSMENTS",
+                "assessments": list_assessments(
+                    strategy_trial_context,
+                    experiment_id,
+                    limit=context.get("limit", 100),
+                ),
+                "execution_authorized": False,
+                "promotion_allowed": False,
+            })
         if operation in {"strategy_trials", "strategy_trial_history"}:
             if strategy_trial_ledger is None:
                 return {"status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED", "execution_authorized": False}
