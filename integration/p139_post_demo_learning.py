@@ -7,7 +7,7 @@ execution authority.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 
@@ -27,6 +27,7 @@ from core.p50_automation_result_snapshot import (
     AutomationResultSnapshotBoundary,
 )
 from integration.p138_result_learning_bridge import ResultLearningBridge
+from security.tenant_context import TenantContext
 
 
 @dataclass(frozen=True)
@@ -38,13 +39,16 @@ class PostDemoLearningResult:
     snapshot: AutomationResultSnapshot
     handoff: OperationLearningHandoff
     execution_authorized: bool = False
+    persistence_status: str = "NOT_PERSISTED"
+    persistence: dict | None = None
 
 
 class PostDemoLearningBoundary:
     """Close the factual post-DEMO lifecycle without inventing outcome data."""
 
-    def __init__(self, *, learning: ResultLearningBridge | None = None) -> None:
+    def __init__(self, *, learning: ResultLearningBridge | None = None, store=None) -> None:
         self.learning = learning or ResultLearningBridge()
+        self.store = store
 
     def process(
         self,
@@ -61,6 +65,7 @@ class PostDemoLearningBoundary:
         why_assessment: str,
         evidence: tuple[str, ...] = (),
         lessons: tuple[str, ...] = (),
+        tenant_context: TenantContext | None = None,
     ) -> PostDemoLearningResult:
         automation_outcome = AutomationOutcomeBoundary().record(
             closure,
@@ -87,10 +92,20 @@ class PostDemoLearningBoundary:
             evidence=evidence,
             lessons=lessons,
         )
-        return PostDemoLearningResult(
+        result = PostDemoLearningResult(
             outcome=automation_outcome,
             reconciliation=reconciliation,
             snapshot=snapshot,
             handoff=handoff,
             execution_authorized=False,
         )
+        if self.store is not None:
+            if not isinstance(tenant_context, TenantContext):
+                raise PermissionError("trusted tenant context is required for durable operation learning")
+            persistence = self.store.record_post_demo_result(tenant_context, result)
+            result = replace(
+                result,
+                persistence_status=str(persistence.get("status", "UNKNOWN")),
+                persistence=persistence,
+            )
+        return result
