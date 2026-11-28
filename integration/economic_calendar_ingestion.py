@@ -149,8 +149,25 @@ class EconomicCalendarIngestionService:
             raise ValueError("a calendar store is required")
         if not isinstance(trusted_sources, Mapping) or not trusted_sources:
             raise ValueError("trusted source configuration is required")
+        normalized_sources: dict[str, dict[str, Any]] = {}
+        for source_id, config in trusted_sources.items():
+            if not isinstance(source_id, str) or not source_id.strip() or len(source_id.strip()) > 120:
+                raise ValueError("calendar source IDs must be non-empty text up to 120 characters")
+            if not isinstance(config, Mapping):
+                raise ValueError("calendar source configuration must be an object")
+            if config.get("source_tier") != "OFFICIAL_PRIMARY":
+                raise ValueError("economic calendar sources must be trusted OFFICIAL_PRIMARY publishers")
+            hosts = config.get("allowed_hosts")
+            if not isinstance(hosts, (list, tuple)) or not hosts or any(
+                not isinstance(host, str) or not host.strip() for host in hosts
+            ):
+                raise ValueError("official calendar source must declare allowed publisher hosts")
+            normalized_sources[source_id.strip()] = {
+                "source_tier": "OFFICIAL_PRIMARY",
+                "allowed_hosts": tuple(hosts),
+            }
         self.store = store
-        self.trusted_sources = dict(trusted_sources)
+        self.trusted_sources = normalized_sources
 
     def ingest(self, *, source_id: str, payloads: Any) -> dict[str, Any]:
         config = self.trusted_sources.get(source_id)
