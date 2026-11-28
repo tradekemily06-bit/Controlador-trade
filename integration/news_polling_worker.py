@@ -82,16 +82,27 @@ class NewsPollingWorker:
                 self._last_errors = 1
                 return self.status()
 
-        configured = bool(provider_status.get("configured", False))
-        live = bool(provider_status.get("live", False))
-        try:
-            feed_count = int(provider_status.get("feed_count", 1 if live else 0))
-            successful_feeds = int(
-                provider_status.get("successful_feeds", feed_count if live else 0)
-            )
-        except (TypeError, ValueError):
-            feed_count = 0
-            successful_feeds = 0
+        # Provider health is a security boundary: strings such as "false",
+        # non-zero numbers and other truthy values must never assert liveness.
+        configured = provider_status.get("configured") is True
+        live = provider_status.get("live") is True
+        raw_feed_count = provider_status.get("feed_count", 1 if live else 0)
+        raw_successful_feeds = provider_status.get(
+            "successful_feeds", raw_feed_count if live else 0
+        )
+        feed_count = (
+            raw_feed_count
+            if isinstance(raw_feed_count, int) and not isinstance(raw_feed_count, bool)
+            and raw_feed_count >= 0
+            else 0
+        )
+        successful_feeds = (
+            raw_successful_feeds
+            if isinstance(raw_successful_feeds, int)
+            and not isinstance(raw_successful_feeds, bool)
+            and raw_successful_feeds >= 0
+            else 0
+        )
         feed_coverage_partial = (
             configured and live
             and (feed_count <= 0 or successful_feeds < feed_count)
