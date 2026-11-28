@@ -35,7 +35,7 @@
   function deviceId() {
     let value = localStorage.getItem(DEVICE_KEY);
     if (!value) {
-      if (!crypto || typeof crypto.randomUUID !== "function") {
+      if (typeof crypto === "undefined" || typeof crypto.randomUUID !== "function") {
         throw new Error("Não foi possível gerar a identificação segura deste dispositivo.");
       }
       value = crypto.randomUUID();
