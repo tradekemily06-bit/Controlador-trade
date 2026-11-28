@@ -488,5 +488,84 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         )
 
 
+    def test_live_calendar_coverage_with_no_matching_events_is_explicitly_scoped(self):
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="CALENDAR_CONTEXT_TEST_FEED",
+            intelligence=UnifiedIntelligence(),
+            calendar_context_provider=lambda symbol: {
+                "status": "LIVE_CONFIGURED_SOURCES",
+                "live": True,
+                "coverage_complete": True,
+                "coverage_scope": {
+                    "instrument_currencies": ["EUR", "USD"],
+                    "meaning": "configured sources only; not proof of global event absence",
+                },
+                "events": [],
+                "worker": {"worker_running": True},
+            },
+        )
+        result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
+
+        self.assertEqual(result["recommendation_evidence_review"]["calendar_status"], "NO_RELEVANT_EVENT")
+        self.assertTrue(result["calendar_context"]["coverage_complete"])
+        self.assertIn(
+            "not proof of global event absence",
+            result["calendar_context"]["coverage_scope"]["meaning"],
+        )
+        self.assertNotIn(
+            "CALENDAR_NOT_CHECKED",
+            result["recommendation_evidence_review"]["blockers"],
+        )
+
+    def test_matching_calendar_event_requires_review_and_blocks_publication(self):
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="CALENDAR_EVENT_TEST_FEED",
+            intelligence=UnifiedIntelligence(),
+            calendar_context_provider=lambda symbol: {
+                "status": "LIVE_CONFIGURED_SOURCES",
+                "live": True,
+                "coverage_complete": True,
+                "events": [{
+                    "source_id": "official-us",
+                    "source_tier": "OFFICIAL_PRIMARY",
+                    "currency": "USD",
+                    "title": "US inflation release",
+                    "impact": "HIGH",
+                    "status": "SCHEDULED",
+                }],
+                "worker": {"worker_running": True},
+            },
+        )
+        result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
+
+        self.assertEqual(result["recommendation_evidence_review"]["calendar_status"], "UNVERIFIED")
+        self.assertIn(
+            "CALENDAR_EVENTS_REQUIRE_REVIEW",
+            result["recommendation_evidence_review"]["blockers"],
+        )
+        self.assertEqual(result["calendar_context"]["events"][0]["impact"], "HIGH")
+
+    def test_calendar_context_read_failure_does_not_claim_no_event(self):
+        def fail_calendar(_symbol):
+            raise OSError("calendar store unavailable")
+
+        service = StandaloneMarketAnalysisService(
+            provider=FakeMarketDataProvider(candle_series()),
+            source="CALENDAR_FAILURE_TEST_FEED",
+            intelligence=UnifiedIntelligence(),
+            calendar_context_provider=fail_calendar,
+        )
+        result = service.analyze(symbol="EURUSD", timeframe="5m", limit=8)
+
+        self.assertEqual(result["calendar_context"]["status"], "READ_ERROR")
+        self.assertEqual(result["recommendation_evidence_review"]["calendar_status"], "NOT_CHECKED")
+        self.assertIn(
+            "CALENDAR_NOT_CHECKED",
+            result["recommendation_evidence_review"]["blockers"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
