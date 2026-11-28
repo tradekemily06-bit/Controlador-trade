@@ -27,7 +27,7 @@ def _inputs():
     return closure, analysis, context, observation
 
 
-def test_post_demo_boundary_closes_result_reconciliation_and_learning():
+def test_post_demo_boundary_reconciles_facts_without_claiming_authentication():
     closure, analysis, context, observation = _inputs()
     result = PostDemoLearningBoundary().process(
         closure=closure,
@@ -45,7 +45,8 @@ def test_post_demo_boundary_closes_result_reconciliation_and_learning():
     )
     assert result.reconciliation.state is ReconciliationState.MATCHED
     assert result.snapshot.outcome == "WIN"
-    assert result.handoff.learning_eligible is True
+    assert result.handoff.learning_eligible is False
+    assert result.handoff.evidence is None
     assert result.execution_authorized is False
 
 
