@@ -100,3 +100,14 @@ def test_forecast_and_security_audit_schema_are_checked_when_present(tmp_path):
 
     assert forecast["state"] == "HEALTHY"
     assert security["state"] == "HEALTHY"
+
+
+def test_operation_learning_journal_schema_is_checked_in_shared_evidence_database(tmp_path):
+    from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+
+    TenantOperationLearningStore(tmp_path / "tenant-signal-evidence.sqlite3")
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    evidence = next(item for item in status["stores"] if item["id"] == "tenant_signal_evidence")
+
+    assert evidence["state"] == "HEALTHY"
+    assert evidence["missing_schema"] == {}
