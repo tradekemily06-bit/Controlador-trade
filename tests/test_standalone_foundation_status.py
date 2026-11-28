@@ -214,5 +214,42 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(missing, {})
 
 
+    def test_backup_scheduler_is_not_reported_scheduled_when_worker_is_stopped(self):
+        scheduler = SimpleNamespace(status=lambda: {
+            "enabled": True, "worker_running": False,
+            "last_status": "SUCCESS", "last_run_at": "2026-11-28T10:00:00+00:00",
+        })
+        result = standalone_storage_status(SimpleNamespace(
+            runtime_dir=None, backup_scheduler=scheduler
+        ))
+        self.assertEqual(result["backup_restore"], "SCHEDULER_STOPPED")
+        self.assertFalse(result["backup_scheduler"]["worker_running"])
+
+    def test_running_backup_scheduler_without_completed_backup_is_not_claimed_successful(self):
+        scheduler = SimpleNamespace(status=lambda: {
+            "enabled": True, "worker_running": True,
+            "last_status": "WAITING_FOR_FIRST_SCHEDULE", "last_run_at": None,
+        })
+        result = standalone_storage_status(SimpleNamespace(
+            runtime_dir=None, backup_scheduler=scheduler
+        ))
+        self.assertEqual(
+            result["backup_restore"], "SCHEDULER_RUNNING_NO_CONFIRMED_BACKUP"
+        )
+        self.assertIsNone(result["backup_scheduler"]["last_backup_at"])
+
+    def test_failed_last_backup_marks_scheduler_degraded(self):
+        scheduler = SimpleNamespace(status=lambda: {
+            "enabled": True, "worker_running": True,
+            "last_status": "PARTIAL_OR_FAILED",
+            "last_run_at": "2026-11-28T10:00:00+00:00",
+        })
+        result = standalone_storage_status(SimpleNamespace(
+            runtime_dir=None, backup_scheduler=scheduler
+        ))
+        self.assertEqual(result["backup_restore"], "SCHEDULED_LOCAL_ONLY_DEGRADED")
+        self.assertEqual(result["backup_scheduler"]["last_backup_status"], "PARTIAL_OR_FAILED")
+
+
 if __name__ == "__main__":
     unittest.main()
