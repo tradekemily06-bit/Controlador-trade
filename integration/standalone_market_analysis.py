@@ -288,6 +288,7 @@ class StandaloneMarketAnalysisService:
                 "candle_closed": False,
                 "provider_id": self.signal_source_id or self.source,
                 "provider_verified": False,
+                "market_data_integrity_safe": bool(integrity.safe_for_analysis and session_calendar_available),
                 "market_received_at": result.market_data.received_at.isoformat(),
                 "strategy_version": "technical-pipeline-v1",
                 "evidence_for": evidence_for,
@@ -300,6 +301,7 @@ class StandaloneMarketAnalysisService:
         )
         recommendation_evidence_review["technical_signal_preserved"] = signal
         recommendation_evidence_review["review_scope"] = "ADVISORY_NOT_CONNECTED_TO_DIRECTIONAL_PUBLICATION"
+        recommendation_evidence_review["evidence_independence"] = "MODEL_COMPONENTS_ONLY_NOT_INDEPENDENT"
 
         score = result.quality.score
         score_semantics = "força da evidência, não probabilidade de acerto"
