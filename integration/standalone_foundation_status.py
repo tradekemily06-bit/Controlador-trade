@@ -156,6 +156,10 @@ _REQUIRED_TRIGGERS = {
         "trg_market_snapshots_no_update",
         "trg_market_snapshots_no_delete",
     },
+    "tenant_news_evidence": {
+        "trg_tenant_news_evidence_no_update",
+        "trg_tenant_news_evidence_no_delete",
+    },
 }
 
 
