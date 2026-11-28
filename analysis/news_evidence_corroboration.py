@@ -46,6 +46,37 @@ def _aware_timestamp(value: str | datetime, field: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _normalize_dns_hostname(value: str) -> str:
+    """Return a strict ASCII/IDNA DNS name; IP literals are not publisher hosts."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("news publisher host must be a valid DNS hostname")
+    candidate = value.rstrip(".")
+    if not candidate or any(char in candidate for char in "/\\:@?#[]%"):
+        raise ValueError("news publisher host must be a hostname only")
+    try:
+        import ipaddress
+        ipaddress.ip_address(candidate)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("news publisher host must be a DNS name, not an IP address")
+    try:
+        normalized = candidate.encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise ValueError("news publisher host is not valid IDNA") from exc
+    if len(normalized) > 253:
+        raise ValueError("news publisher host is too long")
+    labels = normalized.split(".")
+    if any(
+        not label or len(label) > 63
+        or label[0] == "-" or label[-1] == "-"
+        or not re.fullmatch(r"[a-z0-9-]+", label)
+        for label in labels
+    ):
+        raise ValueError("news publisher host has invalid DNS labels")
+    return normalized
+
+
 def _tokens(title: str) -> frozenset[str]:
     normalized = _WORD.sub(" ", title.casefold())
     return frozenset(token for token in normalized.split() if len(token) > 1 and token not in _STOP_WORDS)
@@ -80,11 +111,7 @@ class NewsSourcePolicy:
         if not isinstance(self.allowed_hosts, tuple) or not self.allowed_hosts:
             raise ValueError("allowed_hosts must be a non-empty tuple")
         for host in self.allowed_hosts:
-            if not isinstance(host, str) or not host.strip():
-                raise ValueError("invalid trusted news host")
-            normalized = host.strip().lower().rstrip(".")
-            if "/" in normalized or ":" in normalized or "@" in normalized:
-                raise ValueError("trusted news host must be a hostname only")
+            _normalize_dns_hostname(host)
 
 
 @dataclass(frozen=True)
@@ -303,21 +330,19 @@ class NewsEvidenceCorroborator:
         if not isinstance(url, str) or len(url) > 2048:
             raise ValueError("news URL is invalid")
         parsed = urlparse(url.strip())
-        host = (parsed.hostname or "").lower().rstrip(".")
-        if parsed.scheme.lower() != "https" or not host or parsed.username or parsed.password:
-            raise ValueError("news URL is outside the trusted source host policy")
         try:
+            host = _normalize_dns_hostname(parsed.hostname or "")
             port = parsed.port
         except ValueError as exc:
-            raise ValueError("news URL has an invalid port") from exc
-        if port not in (None, 443):
+            raise ValueError("news URL has an invalid or untrusted hostname/port") from exc
+        if parsed.scheme.lower() != "https" or parsed.username or parsed.password or port not in (None, 443):
             raise ValueError("news URL is outside the trusted source host policy")
         matches = [
             source_id
             for source_id, policy in self._policies.items()
             if any(
-                host == allowed.strip().lower().rstrip(".")
-                or host.endswith("." + allowed.strip().lower().rstrip("."))
+                host == _normalize_dns_hostname(allowed)
+                or host.endswith("." + _normalize_dns_hostname(allowed))
                 for allowed in policy.allowed_hosts
             )
         ]
@@ -330,12 +355,15 @@ class NewsEvidenceCorroborator:
         if not isinstance(url, str) or len(url) > 2048:
             raise ValueError("news URL is invalid")
         parsed = urlparse(url.strip())
-        host = (parsed.hostname or "").lower().rstrip(".")
-        allowed = tuple(item.strip().lower().rstrip(".") for item in policy.allowed_hosts)
+        try:
+            host = _normalize_dns_hostname(parsed.hostname or "")
+            port = parsed.port
+            allowed = tuple(_normalize_dns_hostname(item) for item in policy.allowed_hosts)
+        except ValueError as exc:
+            raise ValueError("news URL has an invalid or untrusted hostname/port") from exc
         if (
-            parsed.scheme.lower() != "https" or not host
-            or parsed.username or parsed.password
-            or parsed.port not in (None, 443)
+            parsed.scheme.lower() != "https" or parsed.username or parsed.password
+            or port not in (None, 443)
             or not any(host == item or host.endswith("." + item) for item in allowed)
         ):
             raise ValueError("news URL is outside the trusted source host policy")
