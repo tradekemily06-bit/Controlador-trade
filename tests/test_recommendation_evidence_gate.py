@@ -39,7 +39,7 @@ def test_ready_signal_never_claims_calibrated_probability():
 def test_unknown_or_gross_costs_block_directional_recommendation(cost_status):
     evidence = valid_evidence()
     evidence["cost_status"] = cost_status
-    result = assess_recommendation_evidence(evidence, now=NOW)
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert result["publishable_directional_recommendation"] is False
     assert "NET_COSTS_NOT_VERIFIED" in result["blockers"]
     assert result["signal"] == "AGUARDAR"
@@ -57,7 +57,7 @@ def test_unverified_news_and_missing_counter_evidence_block():
     evidence = valid_evidence()
     evidence["news_status"] = "UNVERIFIED"
     evidence["evidence_against"] = []
-    result = assess_recommendation_evidence(evidence, now=NOW)
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert result["publishable_directional_recommendation"] is False
     assert "NEWS_NOT_VERIFIED_OR_NOT_CHECKED" in result["blockers"]
     assert "REQUIRED_EVIDENCE_MISSING" in result["blockers"]
@@ -66,6 +66,6 @@ def test_unverified_news_and_missing_counter_evidence_block():
 def test_wait_signal_stays_wait_even_when_evidence_is_complete():
     evidence = valid_evidence()
     evidence["signal"] = "AGUARDAR"
-    result = assess_recommendation_evidence(evidence, now=NOW)
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert result["status"] == "WAIT"
     assert result["signal"] == "AGUARDAR"
