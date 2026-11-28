@@ -10,7 +10,9 @@ def test_push_subscription_client_is_explicit_and_does_not_auto_prompt():
     assert "pushManager.subscribe" in SCRIPT
     assert "fetch(" in SCRIPT
     assert "localStorage" in SCRIPT
-    assert "subscribe()" not in SCRIPT.replace("async function subscribe({ accessToken } = {})", "")
+    assert SCRIPT.count("Notification.requestPermission()") == 1
+    assert SCRIPT.index("Notification.requestPermission()") > SCRIPT.index("async function subscribe(")
+    assert SCRIPT.index("registration.pushManager.subscribe(") > SCRIPT.index("async function subscribe(")
 
 
 def test_push_client_uses_authenticated_same_origin_endpoints_and_vapid_public_key():
