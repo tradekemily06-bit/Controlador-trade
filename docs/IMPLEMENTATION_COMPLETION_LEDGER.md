@@ -613,3 +613,9 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 - Existing tenant selection/holdout rows now have SQLite triggers rejecting UPDATE and DELETE, complementing the immutable conflict/idempotency checks already present in the application layer.
 - Regression tests verify that selection/holdout trial rows and robustness assessment rows cannot be updated or deleted through normal SQL access.
+
+
+## Lovable push acceptance contract — 28 Nov 2026
+
+- Added `docs/LOVABLE_PUSH_INTEGRATION.md` with the exact runtime component injection, HTTPS/CORS/identity requirements, browser opt-in API, endpoints, secret-handling rules and real-device acceptance checklist.
+- This is an integration contract, not proof that the hosted Lovable frontend has loaded the helper or that background delivery has passed on a real browser/device.
