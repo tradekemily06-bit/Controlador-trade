@@ -361,5 +361,37 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
             self.assertFalse(replay["orders_submitted"])
             self.assertFalse(replay["promotion_allowed"])
 
+    def test_study_exposes_fail_closed_cost_adjusted_robustness(self):
+        owner = TenantContext("tenant-a", "subject-a")
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            strategy_trial_context=owner,
+        )
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="avaliar robustez líquida",
+            context={
+                "operation": "evaluate_cost_adjusted_robustness",
+                "selection_periods": [],
+                "out_of_sample_periods": [],
+                "benchmark_net_returns": [],
+                "benchmark_costs_included": False,
+                "selection_trial_sharpes_net": [],
+                "selected_trial_index": 0,
+                "effective_num_trials": 1,
+                "num_trials": 1,
+                "trade_count": 0,
+                "periods_per_year": 252,
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(
+            result["result"]["cost_status"],
+            "BENCHMARK_COSTS_NOT_ATTESTED_NET",
+        )
+        self.assertFalse(result["result"]["promotion_allowed"])
+        self.assertFalse(result["execution_authorized"])
+
+
 if __name__ == "__main__":
     unittest.main()
