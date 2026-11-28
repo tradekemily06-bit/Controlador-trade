@@ -407,7 +407,10 @@ class StandaloneMarketAnalysisTests(unittest.TestCase):
         )
 
         review = result["recommendation_evidence_review"]
-        self.assertEqual(review["technical_signal_preserved"], result["candidate_signal"])
+        self.assertEqual(
+            review["technical_signal_preserved"],
+            result["technical_component_evidence"]["technical_candidate_signal"],
+        )
         self.assertEqual(review["published_signal"], "AGUARDAR")
         self.assertEqual(result["signal"], "AGUARDAR")
         self.assertEqual(
