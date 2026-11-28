@@ -289,3 +289,32 @@ def test_syndicated_feeds_from_same_publisher_group_do_not_count_as_independent(
     assert second["corroboration_status"] == "SINGLE_SOURCE"
     assert second["corroborating_source_ids"] == []
     assert "source_independence_not_proven" in second["limitations"]
+
+
+def test_news_evidence_store_rejects_update_and_delete(tmp_path):
+    database = tmp_path / "news-evidence.sqlite3"
+    store = SQLiteNewsEvidenceStore(database, tenant_id="tenant-a", subject_id="alice")
+    store.initialize_schema()
+    engine = NewsEvidenceCorroborator(
+        {
+            "wire-a": NewsSourcePolicy("wire-a", "TRUSTED_MEDIA", ("reuters.com",)),
+        },
+        store=store,
+    )
+    engine.ingest(
+        _item(
+            "Federal Reserve announces interest rate decision",
+            "https://www.reuters.com/markets/fed",
+        ),
+        source_id="wire-a",
+        ingested_at=NOW,
+    )
+
+    import sqlite3
+
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE tenant_news_evidence SET payload_json='{}'")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with sqlite3.connect(database) as db:
+            db.execute("DELETE FROM tenant_news_evidence")
