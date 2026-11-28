@@ -502,3 +502,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 
 - Follow-up edge assertion added: when the runtime market-data integrity flag is false, the evidence gate must emit the specific `MARKET_DATA_INTEGRITY_UNSAFE` blocker as well as the generic missing-evidence blocker. Latest test commit: `fd4f171cb2426f8b7c4c1f6dadc5231b0bc0f35c`; this postdates the CI run on `8c692e1f9264f00a26a814702d7b3186160b5a55` and therefore requires the next exact-head validation.
+
+
+## Cached news-to-analysis evidence wiring — 28 Nov 2026
+
+- Added an optional cache-only news context provider to `StandaloneMarketAnalysisService`. The existing Análise response and signal card now expose recent source-aware news evidence alongside technical component evidence; no new visible area or UI redesign is introduced.
+- StandaloneRuntime injects a callback for both the selected provider analyzer and tenant/account analyzers. The callback refuses ad-hoc provider/network reads: it returns unavailable until the managed poller is marked as owner, then reads only `EcosystemService.news_status` backed by the existing worker cache and owner-scoped evidence store.
+- A matching stored headline/report is classified as `UNVERIFIED` and blocks directional publication. If no matching record exists, status remains `NOT_CHECKED` rather than asserting that no market event exists. The pipeline never upgrades headline evidence to a verified fact, infers direction, or assigns probability.
+- News read failures are surfaced as `READ_ERROR` with the exception class and keep the review blocked; they do not suppress technical analysis or fabricate a clean-news state.
+- Added tests for same-analysis news evidence exposure, source/fact status preservation, publication blocking, and fail-closed cache read errors.
+- This is a real backend integration of the existing RSS/news evidence path, but it does not prove live official-source coverage, full-article verification, causal impact, complete calendar correlation, or hosted worker continuity. Those remain explicit release gates.
