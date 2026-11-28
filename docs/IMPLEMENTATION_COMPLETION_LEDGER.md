@@ -713,3 +713,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Code commit: `7c56e025c8b1def8f1f538332f93ebf2601ca63e`; test commit: `7b40a3395278e652a2dbae2946cbee7a01ea59ac`.
 - These are local contract hardening changes only. They do not prove broker clock synchronization, provider freshness, session-calendar correctness, reconnection behavior, or live MT5/cTrader operation. Exact-head CI and real DEMO connector tests remain required.
 - No merge, deployment, Lovable UI change, REAL activation, order submission or money movement.
+
+### Economic-calendar freshness budget hardening — 28 November 2026
+- Calendar context previously trusted the worker-reported polling interval after a float conversion. Non-finite or extreme values could expand the freshness budget and mask stale official-source observations.
+- The context provider now accepts only a real numeric, finite polling interval in the configured 30–3600 second range and caps the resulting freshness budget at two hours. Invalid diagnostics fall back to the conservative 10-minute budget rather than extending freshness.
+- Added regression coverage for boolean, NaN, infinity, negative, extreme and string interval values; an 11-minute-old source must remain stale.
+- Code commit: `bfeabca27eddc283dae13236c7bb1a650c1ffdbf`; test commit: `b0c277201a961e75d465210abfc76cb483bb36d8`.
+- Exact-head CI and validation against live official calendar adapters remain outstanding. This does not prove global calendar completeness or live source delivery.
