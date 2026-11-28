@@ -43,6 +43,7 @@ class StandaloneMarketAnalysisService:
         signal_source_id: str | None = None,
         market_snapshot_sink: Callable[..., dict[str, Any]] | None = None,
         news_context_provider: Callable[[str], dict[str, Any]] | None = None,
+        calendar_context_provider: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         if provider is None:
             raise ValueError("market data provider is required")
@@ -72,6 +73,9 @@ class StandaloneMarketAnalysisService:
         if news_context_provider is not None and not callable(news_context_provider):
             raise ValueError("news_context_provider must be callable")
         self.news_context_provider = news_context_provider
+        if calendar_context_provider is not None and not callable(calendar_context_provider):
+            raise ValueError("calendar_context_provider must be callable")
+        self.calendar_context_provider = calendar_context_provider
         self.feed = MarketDataFeed(provider, source=self.source)
         self.orchestrator = TradingOrchestrator(
             feed=self.feed,
@@ -217,6 +221,53 @@ class StandaloneMarketAnalysisService:
                     "limitations": ["News context read failed; no directional conclusion is allowed."],
                 }
                 news_review_status = "NOT_CHECKED"
+
+        calendar_context: dict[str, Any] = {
+            "status": "NOT_CONFIGURED",
+            "live": False,
+            "coverage_complete": False,
+            "events": [],
+            "limitations": ["No trusted cached economic-calendar provider is attached."],
+        }
+        calendar_review_status = "NOT_CHECKED"
+        if self.calendar_context_provider is not None:
+            try:
+                supplied_calendar = self.calendar_context_provider(symbol)
+                if not isinstance(supplied_calendar, dict):
+                    raise ValueError("calendar context provider returned an invalid payload")
+                events = supplied_calendar.get("events", [])
+                if not isinstance(events, list):
+                    events = []
+                calendar_live = supplied_calendar.get("live") is True
+                coverage_complete = supplied_calendar.get("coverage_complete") is True
+                calendar_review_status = (
+                    "UNVERIFIED" if events
+                    else "NO_RELEVANT_EVENT" if calendar_live and coverage_complete
+                    else "NOT_CHECKED"
+                )
+                calendar_context = {
+                    "status": str(supplied_calendar.get("status", "UNKNOWN")),
+                    "live": calendar_live,
+                    "coverage_complete": coverage_complete,
+                    "coverage_scope": supplied_calendar.get("coverage_scope"),
+                    "events": events,
+                    "worker": supplied_calendar.get("worker"),
+                    "limitations": [
+                        "only configured source adapters are covered",
+                        "events require impact/risk review before directional publication",
+                        "no market direction or probability inferred from calendar events",
+                    ],
+                }
+            except Exception as exc:
+                calendar_context = {
+                    "status": "READ_ERROR",
+                    "live": False,
+                    "coverage_complete": False,
+                    "events": [],
+                    "error_class": type(exc).__name__,
+                    "limitations": ["Calendar context read failed; no directional conclusion is allowed."],
+                }
+                calendar_review_status = "NOT_CHECKED"
 
         snapshot = BrokerMarketDataSnapshot(
             symbol=symbol,
@@ -380,6 +431,7 @@ class StandaloneMarketAnalysisService:
                 "risk_invalidation": None,
                 "cost_status": "GROSS_ONLY",
                 "news_status": news_review_status,
+                "calendar_status": calendar_review_status,
             },
             max_market_age_seconds=max_age,
         )
@@ -427,6 +479,7 @@ class StandaloneMarketAnalysisService:
             "recommendation_evidence_review": recommendation_evidence_review,
             "technical_component_evidence": technical_component_evidence,
             "news_context": news_context,
+            "calendar_context": calendar_context,
             "probability_of_profit": None,
             "profit_estimate": {
                 "status": "NOT_AVAILABLE",
@@ -478,6 +531,7 @@ class StandaloneMarketAnalysisService:
             "recommendation_evidence_review": recommendation_evidence_review,
             "technical_component_evidence": technical_component_evidence,
             "news_context": news_context,
+            "calendar_context": calendar_context,
             "reason": reason,
             "confirmed": result.analysis.confirmed,
             "quality": {
