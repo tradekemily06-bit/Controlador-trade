@@ -7,7 +7,7 @@ This roadmap defines the evidence required to call the independent application c
 - One standalone application, backed by the six approved visible areas: Cabine de Comando, Análise, Estudo, Reserva Fiscal, Assistente do Ecossistema and Central. Decision memory remains an internal capability, not a seventh area.
 - Preserve the approved Lovable UI. Backend work must connect to its existing screens and controls; visual redesign is out of scope.
 - No EA. The app is standalone and provider-neutral; broker adapters are connected through the backend.
-- REAL technical activation is authorized by the owner. Do not treat the owner's authorization as missing. Keep dispatch blocked only by concrete unmet deployment prerequisites (broker credentials/availability, trusted identity, risk approval, verified audit/admission, healthy feed and recovery), and report each blocker precisely. Each REAL order requires a fresh, short-lived human confirmation.
+- REAL dispatch, order submission and money movement remain disabled. No historical contract, prior note, successful DEMO test, deployment prerequisite or UI selection authorizes REAL. Any future change requires a separate explicit owner decision after the complete security and production review; until then, all REAL entry points must fail closed.
 
 ## Evidence status — 28 November 2026
 
@@ -21,7 +21,7 @@ This is the current implementation boundary, not a release declaration:
 | Production foundation | Fail-closed identity/storage/security contracts, local SQLite topology guard, backup/restore primitives and container smoke tests | Deploy trusted identity, shared transactional database, distributed leases, KMS, TLS, durable audit, centralized rate limits, off-host backup and restore drill |
 | Lovable integration | Existing API and notification endpoints are available; backend work preserves the frontend as the visual source of truth | Complete screen-by-screen integration and browser network acceptance in the owner-managed Lovable environment; this repository work does not claim that frontend integration has been verified |
 
-The current automated CI run is evidence of code/test/build behavior only. It does not prove real-account connectivity, production provisioning, physical-device delivery or user acceptance. SQLite remains single-host/single-runtime and external push remains disabled by default. The user's authorization is recorded; REAL dispatch status must be derived from the actual configured prerequisites, not from asking the user to authorize again.
+The current automated CI run is evidence of code/test/build behavior only. It does not prove real-account connectivity, production provisioning, physical-device delivery or user acceptance. SQLite remains single-host/single-runtime and external push remains disabled by default. REAL remains disabled independently of whether technical prerequisites are later provisioned; no prior authorization is inferred or carried forward.
 
 ## Phase A — Foundation and reuse
 
