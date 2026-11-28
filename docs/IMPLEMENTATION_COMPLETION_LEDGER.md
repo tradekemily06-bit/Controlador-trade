@@ -770,3 +770,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Confirmed the standalone runtime currently requires static `CONTROLADOR_SINGLE_USER_IDENTITY` and constructs a fixed `local-single-user` tenant context. The identity boundary accepts an already trusted provider; the WSGI adapter accepts only server-injected verified claims. Neither authenticates credentials or manages browser sessions.
 - Updated the migration design to state this concrete gap and prohibit treating the current single-user identity as production multi-tenant authentication.
 - No authentication behavior was weakened or replaced with an unverified custom login. A real OIDC/session provider and verified middleware remain required before SaaS production.
+
+
+### Atomic tenant storage capability contract — 28 November 2026
+- Added runtime-checkable `TenantAtomicListStorage` protocol for the five atomic list/index mutation methods already implemented by `SQLiteTenantStorage`.
+- Added tests proving the SQLite implementation satisfies the complete capability contract and a basic get/put/delete-only store does not falsely satisfy it.
+- Documented that a future PostgreSQL/shared adapter must preserve these operations as single database transactions; implementing them as separate reads and writes is not acceptable.
+- This change formalizes an existing behavior boundary and does not add a PostgreSQL backend, change runtime composition, or lift the SQLite/single-runtime guard.
+- Commits: `a2f555091d9bbae34696f0e14121eee5c569a643`, `5a984beb3e00368aa18d042286c448e94627b94b`, `8ee888a18acb2742f41232e697e51136b62960c7`, `f0c0d32d0780c8bd74dbd156fc0f2da2c7fec4cf`.
