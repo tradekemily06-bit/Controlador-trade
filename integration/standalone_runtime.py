@@ -535,12 +535,21 @@ class StandaloneRuntime:
                 all_events = store.list_latest(
                     start_at=start_at, end_at=end_at, limit=500
                 )
-                matched_events = [
-                    event for event in all_events
-                    if isinstance(event, dict)
-                    and isinstance(event.get("currency"), str)
-                    and event["currency"].upper() in currencies
-                ] if currencies else []
+                country_currency = {
+                    "US": "USD", "GB": "GBP", "JP": "JPY", "CA": "CAD",
+                    "AU": "AUD", "NZ": "NZD", "CH": "CHF", "EU": "EUR",
+                    "BR": "BRL",
+                }
+                matched_events = []
+                if currencies:
+                    for event in all_events:
+                        if not isinstance(event, dict) or event.get("status") == "CANCELLED":
+                            continue
+                        event_currency = event.get("currency")
+                        if not isinstance(event_currency, str) or not event_currency:
+                            event_currency = country_currency.get(event.get("country_code"))
+                        if isinstance(event_currency, str) and event_currency.upper() in currencies:
+                            matched_events.append(event)
                 worker = self.economic_calendar_worker
                 worker_status = (
                     worker.status()
@@ -568,7 +577,8 @@ class StandaloneRuntime:
                         except ValueError:
                             fresh = False
                     source_states.append(
-                        source_state.get("state") in {"INGESTED", "NO_NEW_OBSERVATIONS"}
+                        isinstance(source_state, dict)
+                        and source_state.get("state") in {"INGESTED", "NO_NEW_OBSERVATIONS"}
                         and fresh
                     )
                 coverage_complete = bool(source_states) and all(source_states)
