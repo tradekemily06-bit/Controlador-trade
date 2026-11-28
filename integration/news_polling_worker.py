@@ -80,6 +80,7 @@ class NewsPollingWorker:
                 self._last_item_count = 0
                 self._last_processed = 0
                 self._last_errors = 1
+                self._last_items = ()
                 return self.status()
 
         # Provider health is a security boundary: strings such as "false",
@@ -115,11 +116,10 @@ class NewsPollingWorker:
                 self._last_item_count = len(items)
                 self._last_processed = 0
                 self._last_errors = 0
+                self._last_items = ()
                 return self.status()
 
-        with self._lock:
-            self._last_items = tuple(items)
-
+        safe_items: list[Any] = []
         processed = 0
         errors = 0
         notification_errors = 0
@@ -144,6 +144,7 @@ class NewsPollingWorker:
             ):
                 errors += 1
                 continue
+            safe_items.append(item)
             try:
                 source_resolver = getattr(
                     self.evidence_correlator, "source_id_for_url", None
@@ -191,6 +192,7 @@ class NewsPollingWorker:
             self._last_state = state
             self._last_error_class = None
             self._last_item_count = len(items)
+            self._last_items = tuple(safe_items)
             self._last_processed = processed
             self._last_errors = errors
             self._last_notification_errors = notification_errors
@@ -224,10 +226,18 @@ class NewsPollingWorker:
             self._stop.wait(self.interval_seconds)
 
     def stop(self, timeout: float = 5.0) -> None:
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or timeout < 0
+            or timeout > 60
+        ):
+            raise ValueError("timeout must be finite and between 0 and 60 seconds")
         self._stop.set()
         thread = self._thread
         if thread is not None:
-            thread.join(timeout=max(0.0, timeout))
+            thread.join(timeout=float(timeout))
             if not thread.is_alive():
                 self._thread = None
 
