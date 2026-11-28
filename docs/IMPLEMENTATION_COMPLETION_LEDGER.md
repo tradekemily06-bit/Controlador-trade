@@ -557,3 +557,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Missing cost inputs are never zero-filled. Ambiguous and pending trades are excluded from net metrics; a replay with no resolved trades is labelled `NO_RESOLVED_TRADES`. Cost and contract provenance remains caller-attested, and OHLCV simulation does not prove real bid/ask fills or broker-reconciled costs.
 - Added calibration unit/route tests and costed-replay unit/ledger integration tests. The exact latest code and documentation head must pass a fresh full CI run before these increments can be called validated.
 - No Lovable UI change, new visible area, EA, FOMO, order submission, money movement, REAL activation, merge or deployment.
+
+
+## Learning provenance safety correction — 28 Nov 2026
+
+- Audit found P51 incorrectly mapped P49 `MATCHED` to `VERIFIED`, although P49 only compares caller-supplied fields and does not authenticate the broker or source.
+- P51 now reports `MATCHED_NOT_AUTHENTICATED`; P52 cannot turn that state into learning evidence. P128/P138/P139 tests now assert that caller-matched observations are not learning-eligible.
+- `VERIFIED` is reserved for a future independently authenticated provider adapter. No training or strategy changes are permitted from the current caller-supplied P139 observations.
+- This is a correctness/safety fix. Durable authenticated post-operation learning remains open.
