@@ -538,3 +538,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 
 - Cross-cutting release gates and the detailed evidence/acceptance map for work fronts 1–7 plus additional runtime, security, lineage, observability and recovery concerns are now consolidated in [ADVANCED_INTELLIGENCE_GAPS_20261128.md](ADVANCED_INTELLIGENCE_GAPS_20261128.md). This register deliberately separates present code from connected behavior and production proof.
+
+
+## Research position sizing and risk-budget integration — 28 Nov 2026
+
+- Added `analysis/position_sizing.py` with a fail-closed research sizing calculation from explicit instrument metadata: tick size/value, quantity minimum/maximum/step, margin per quantity unit and account currency.
+- Sizing uses a risk budget, remaining portfolio risk budget, available margin, stop distance, explicit round-trip cost per unit and adverse slippage/gap buffers. Quantity is rounded down to the provider step; it is blocked below the provider minimum. Missing or invalid contract/cost provenance is rejected rather than guessed.
+- Exposed the calculation through the existing Study handler as `calculate_research_position_size`, with explicit `INSUFFICIENT_OR_INVALID_RISK_INPUTS` response on invalid/missing inputs. No visible area was added.
+- Added unit and Study integration tests for arithmetic, risk/margin caps, portfolio cap, missing costs and no execution side effects.
+- Important boundary: instrument and cost source identifiers/timestamps are caller-attested, not independently authenticated provider evidence. FX conversion, contract discovery, portfolio correlation/concentration aggregation and actual stop-fill simulation remain open. This output is research-only, not an order instruction.
+- CI for this increment must be checked on the exact latest branch head before it is called validated.
