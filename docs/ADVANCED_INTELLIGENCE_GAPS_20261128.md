@@ -48,9 +48,9 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 
 ## 6. Providers, runtime, notifications and app lifecycle
 
-**Present:** provider abstraction, tenant connection sessions, timeframe workers, news/calendar pollers, tenant notification dispatcher/outbox, Web Push server/client foundation, backup and readiness controls.
+**Present:** provider abstraction, tenant connection sessions, timeframe workers, news/calendar pollers, tenant notification dispatcher/outbox, encrypted tenant Web Push subscription storage, authenticated WSGI registration/revocation routes, an authenticated VAPID public-key route, a browser opt-in helper that prompts only when explicitly invoked, and a service worker that maps outbox messages to stable notification tags. Runtime accepts host-managed push registry, public-key provider and delivery sink; outbox worker is started only when a durable sink is injected.
 
-**Not yet proven:** all target brokers connected with stable contracts; hosted worker continuity through deploy/restart; external push delivery while app is closed on supported browsers/devices; retry, dead-letter and token expiry handling in production; multi-replica leases against a real deployment.
+**Not yet proven:** the hosted Lovable frontend actually loads and invokes the browser helper from a user-gesture preference action; the service worker is hosted on the same HTTPS origin as the frontend; host deployment supplies production PostgreSQL/KMS, VAPID keys and push sink; external push delivery while the app is closed on supported browsers/devices; worker continuity through deploy/restart; retries, dead-letter and token expiry handling in production; multi-replica leases against a real deployment.
 
 **Acceptance:** live provider contract tests with stale/disconnect/reconnect cases; heartbeat and bounded data age; idempotent event delivery; push subscription encryption and key rotation; service-worker/browser tests with app closed; worker restart and duplicate delivery tests; production-like backup/restore and multi-replica fencing.
 
@@ -108,3 +108,12 @@ This register goes beyond the original seven work fronts. It distinguishes code 
 - Wired `PostDemoLearningBoundary` to optionally persist P139 results when a trusted `TenantContext` is supplied; standalone runtime now creates the store in the already backed-up `tenant-signal-evidence.sqlite3` database.
 - Foundation readiness now checks the journal table schema. Only future explicitly `VERIFIED` evidence can be marked learning-eligible; P49 MATCHED remains investigation-only. No strategy is trained or altered by this journal.
 - Code commits: `5382ea809539b56d3dc55f0768c8ed841f3409e6`, `b1839879ebd92ec98ec42775a1a6d5b090bd2e4c`, `0f35dfaf7845b7f0e9cda4d2c52f3ecf1c0aef66`, `f55d521068b92417527e07e6f440a7859dc8c770`, `ea9a4e9966d424ad6cd720ad1a63edd520dfaf7a`, `8c87aa45ecbf026e663a509abd0629701f3fe750`, `d93d36e36cec4123bc5c60e6e538c032fe064781`, `ff918a6b14a8e92661491f4583fd8ac91db37fac`, `351bdec1bf5fa43ff85bd316b635813b60b09a07`. Fresh exact-head CI required.
+
+
+## Web Push client/API connection increment — 28 November 2026
+
+- Added an authenticated `GET /api/push/public-key` route that returns only a validated VAPID public key; subscription registration/revocation remains owner-scoped and mutation-authorized.
+- The standalone runtime accepts a host-managed public-key provider, and the WSGI application passes it to the push subscription boundary. The Web Push factory now returns the validated public-key provider with its registry and delivery sink.
+- Added `web/push-subscription.js`: explicit `ControladorPush.subscribe({accessToken})` and `unsubscribe({accessToken})` methods; no automatic permission prompt, subscription or UI changes. The Lovable frontend can call the helper from its existing notification preference action.
+- Fixed service-worker payload mapping: the sink sends `message` and `notification_id`; the worker now displays the bounded message and deduplicates using that notification ID.
+- Tests cover public-key route authorization/configuration, browser opt-in boundaries and service-worker payload mapping. Production credentials, hosted frontend integration, same-origin service-worker deployment and closed-app device delivery remain unverified.
