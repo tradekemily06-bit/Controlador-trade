@@ -763,3 +763,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added the optional security-audit and forecast-audit database surfaces and clarified that file presence/readiness is not proof that their writers are wired into the live runtime.
 - Clarified exact news-evidence and economic-calendar database paths and the required preservation of provenance, freshness, deduplication and append-only evidence.
 - This closes the documented inventory gap; the remaining implementation work is the actual identity/shared-database/repository/worker migration and runtime wiring, which is not claimed complete.
+
+
+### Trusted identity runtime boundary verification — 28 November 2026
+- Inspected `saas/identity.py`, `security/wsgi_identity.py` and the live `StandaloneRuntime` composition.
+- Confirmed the standalone runtime currently requires static `CONTROLADOR_SINGLE_USER_IDENTITY` and constructs a fixed `local-single-user` tenant context. The identity boundary accepts an already trusted provider; the WSGI adapter accepts only server-injected verified claims. Neither authenticates credentials or manages browser sessions.
+- Updated the migration design to state this concrete gap and prohibit treating the current single-user identity as production multi-tenant authentication.
+- No authentication behavior was weakened or replaced with an unverified custom login. A real OIDC/session provider and verified middleware remain required before SaaS production.
