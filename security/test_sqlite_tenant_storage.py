@@ -6,9 +6,15 @@ from pathlib import Path
 
 from security.tenant_context import TenantContext
 from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_storage import TenantAtomicListStorage
 
 
 class SQLiteTenantStorageTests(unittest.TestCase):
+    def test_sqlite_implements_full_atomic_list_storage_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            storage = SQLiteTenantStorage(Path(directory) / "tenant.sqlite3")
+            self.assertIsInstance(storage, TenantAtomicListStorage)
+
     def test_values_are_isolated_by_tenant_and_survive_reopen(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "tenant-state.sqlite3"
