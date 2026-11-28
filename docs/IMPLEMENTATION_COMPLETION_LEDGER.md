@@ -584,3 +584,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Fixed the service worker to consume the actual outbox `message` and `notification_id` fields rather than silently falling back to generic text and a shared tag.
 - Tests cover the new endpoint, explicit opt-in client contract and push payload mapping.
 - Still blocked on actual Lovable-hosted same-origin service-worker installation, secret-managed production configuration, provider delivery, and closed-app browser/device acceptance. The code path is not yet an end-to-end production push proof.
+
+
+## Read-only learning journal API — 28 Nov 2026
+
+- Added `GET /api/memory/operation-learning` to the standalone WSGI API. It resolves the trusted local or remote tenant context, bounds the requested history limit, returns only that owner's records, and exposes the investigation-only policy.
+- Hash-chain integrity failures fail closed with service unavailable; the endpoint cannot create or alter observations, train a strategy, or authorize execution.
+- Added API tests for owner scoping, missing storage and invalid limits.
