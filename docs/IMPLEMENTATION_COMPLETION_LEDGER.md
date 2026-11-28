@@ -462,3 +462,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added regression tests for complete evidence, stale data, incomplete costs, unverified news, missing counter-evidence and AGUARDAR.
 - **Important limitation:** this is a new internal contract and test suite, not yet wired into the live Análise/recommendation response path. Existing signal scores must not be interpreted as calibrated probabilities. It also depends on upstream provider verification, timestamp integrity, news verification and cost-source policy being correctly configured.
 - Commits: `da45732a` (gate), `2b44f0e5` (tests). No test pass is claimed until GitHub Actions runs on the exact head.
+
+
+## Recommendation evidence review wiring — 28 Nov 2026
+
+- Added the evidence gate as an advisory review in the standalone market-analysis response and its existing signal card. The review reports whether a directional recommendation is publishable without replacing or silently changing the existing technical signal.
+- Current live-analysis inputs deliberately fail closed: provider identity is not independently verified by this service, closed-candle proof is not yet bound to the review, directional evidence-for/against and risk invalidation are not yet emitted by the strategy pipeline, costs remain gross-only, and news correlation is not yet bound to the same asset/timeframe analysis. The review therefore reports INSUFFICIENT_OR_UNVERIFIED; it does not present a directional recommendation as fully evidenced.
+- The freshness budget is now explicit and supplied from the analyzer's timeframe-specific market-data integrity policy, rather than relying on a universal 120-second default.
+- Added a standalone integration regression test that checks the review is exposed both at response and signal-card level, remains advisory, lists missing cost/news/evidence blockers, preserves the technical signal, and never authorizes execution.
+- Latest code head: 1385f08576eac945f2ea601e9d2633d1a9757468. CI run [46183768857](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46183768857) is queued for this exact head; do not call this increment test-validated until it completes successfully.
+- Next integration dependencies: trusted provider registry binding, closed-candle attestation, strategy-generated evidence-for/against and risk invalidation, verified net-cost calculation, and same-cycle news/calendar correlation. Until these exist, the advisory review must remain fail-closed.
