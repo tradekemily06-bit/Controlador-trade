@@ -61,3 +61,27 @@ def test_unknown_cost_and_news_states_do_not_pass():
     result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
     assert not result["publishable_directional_recommendation"]
     assert "REQUIRED_EVIDENCE_MISSING" in result["blockers"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("signal", []),
+    ("cost_status", []),
+    ("news_status", {}),
+])
+def test_unhashable_enum_fields_fail_closed_without_type_error(field, value):
+    evidence = _evidence()
+    evidence[field] = value
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=120)
+    assert not result["publishable_directional_recommendation"]
+    assert "REQUIRED_EVIDENCE_MISSING" in result["blockers"]
+
+
+def test_review_reports_exact_missing_fields_and_freshness_budget():
+    evidence = _evidence()
+    evidence["provider_verified"] = False
+    evidence["risk_invalidation"] = None
+    result = assess_recommendation_evidence(evidence, now=NOW, max_market_age_seconds=300)
+    assert result["max_market_age_seconds"] == 300
+    assert result["missing_fields"] == ["provider_verified", "risk_invalidation"]
+    assert result["provider_verified"] is False
+    assert result["candle_closed"] is True
