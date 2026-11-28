@@ -133,3 +133,56 @@ def test_rejects_non_finite_metrics(tmp_path):
     ledger = TenantStrategyTrialLedger(tmp_path / "trials.sqlite3")
     with pytest.raises(ValueError, match="NaN or infinity"):
         selection(ledger, metrics={"sharpe": float("nan")})
+
+
+def _robustness_result():
+    return {
+        "status": "ROBUSTNESS_INSUFFICIENT",
+        "psr": 0.61,
+        "dsr": 0.42,
+        "pbo": 0.31,
+        "sample_gates": {"minimum_trades": 30, "observed_trades": 18},
+        "execution_authorized": False,
+        "promotion_allowed": False,
+    }
+
+
+def test_robustness_assessments_are_persisted_idempotently_and_tenant_scoped(tmp_path):
+    ledger = TenantStrategyTrialLedger(tmp_path / "trials.sqlite3")
+    result = _robustness_result()
+    first = ledger.record_robustness_assessment(
+        OWNER, experiment_id="experiment-1", assessment_id="assessment-1", result=result
+    )
+    retry = ledger.record_robustness_assessment(
+        OWNER, experiment_id="experiment-1", assessment_id="assessment-1", result=result
+    )
+
+    assert first["status"] == "RECORDED"
+    assert retry["status"] == "ALREADY_RECORDED"
+    assert first["record_hash"] == retry["record_hash"]
+    stored = ledger.list_robustness_assessments(OWNER, "experiment-1")
+    assert len(stored) == 1
+    assert stored[0]["result"]["psr"] == 0.61
+    assert stored[0]["result"]["execution_authorized"] is False
+    assert ledger.list_robustness_assessments(OTHER, "experiment-1") == []
+
+
+def test_robustness_assessment_conflicts_and_authority_flags_are_rejected(tmp_path):
+    ledger = TenantStrategyTrialLedger(tmp_path / "trials.sqlite3")
+    ledger.record_robustness_assessment(
+        OWNER, experiment_id="experiment-1", assessment_id="assessment-1",
+        result=_robustness_result(),
+    )
+    changed = _robustness_result()
+    changed["psr"] = 0.99
+    with pytest.raises(ValueError, match="different immutable"):
+        ledger.record_robustness_assessment(
+            OWNER, experiment_id="experiment-1", assessment_id="assessment-1", result=changed
+        )
+
+    unsafe = _robustness_result()
+    unsafe["promotion_allowed"] = True
+    with pytest.raises(ValueError, match="research-only"):
+        ledger.record_robustness_assessment(
+            OWNER, experiment_id="experiment-1", assessment_id="assessment-2", result=unsafe
+        )
