@@ -33,17 +33,24 @@ class OIDCConfiguration:
     max_token_bytes: int = 16_384
 
     def __post_init__(self) -> None:
-        issuer = self.issuer.strip().rstrip("/")
+        if not all(isinstance(value, str) for value in (
+            self.issuer, self.audience, self.jwks_url, self.tenant_claim, self.role_claim
+        )):
+            raise ValueError("OIDC configuration values must be strings")
+        issuer = self.issuer.strip()
         audience = self.audience.strip()
         jwks_url = self.jwks_url.strip()
-        if not issuer or not audience or not self.tenant_claim.strip() or not self.role_claim.strip():
+        tenant_claim = self.tenant_claim.strip()
+        role_claim = self.role_claim.strip()
+        if not issuer or not audience or not tenant_claim or not role_claim:
             raise ValueError("OIDC issuer, audience and claim names are required")
-        for value, label in ((issuer, "issuer"), (jwks_url, "JWKS URL")):
-            parsed = urlparse(value)
+        issuer_url = urlparse(issuer)
+        jwks_parsed = urlparse(jwks_url)
+        for parsed, label in ((issuer_url, "issuer"), (jwks_parsed, "JWKS URL")):
             if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
                 raise ValueError(f"OIDC {label} must be an HTTPS URL")
-        if parsed.fragment:
-            raise ValueError("OIDC JWKS URL must not contain a fragment")
+        if issuer_url.fragment or jwks_parsed.fragment:
+            raise ValueError("OIDC issuer and JWKS URL must not contain fragments")
         if (not isinstance(self.leeway_seconds, int) or isinstance(self.leeway_seconds, bool)
                 or not 0 <= self.leeway_seconds <= 120):
             raise ValueError("OIDC leeway must be an integer from 0 to 120 seconds")
@@ -53,6 +60,8 @@ class OIDCConfiguration:
         object.__setattr__(self, "issuer", issuer)
         object.__setattr__(self, "audience", audience)
         object.__setattr__(self, "jwks_url", jwks_url)
+        object.__setattr__(self, "tenant_claim", tenant_claim)
+        object.__setattr__(self, "role_claim", role_claim)
 
 
 class OIDCJWTVerifier:
