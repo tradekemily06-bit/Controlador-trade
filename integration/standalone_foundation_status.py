@@ -349,13 +349,14 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
             # Following a symlink here could make readiness inspect an unrelated file.
             state = "UNSAFE_PATH"
             detail = "SYMLINK_NOT_ALLOWED"
+        elif adapter_status is not None:
+            # The injected adapter is the active persistence path. A healthy
+            # unused local SQLite file must not mask an unverified external store.
+            state = adapter_status["state"]
+            detail = adapter_status.get("reason")
         elif not path.is_file():
-            if adapter_status is not None:
-                state = adapter_status["state"]
-                detail = adapter_status.get("reason")
-            else:
-                state = "MISSING"
-                detail = None
+            state = "MISSING"
+            detail = None
         else:
             try:
                 detail, missing_schema = _integrity(path, expected_schema)
