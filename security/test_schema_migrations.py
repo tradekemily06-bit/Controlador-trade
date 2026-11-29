@@ -112,6 +112,28 @@ def test_serializes_concurrent_migration_attempts_across_connections(tmp_path) -
         ).fetchone()[0] == 1
 
 
+def test_preserves_semicolons_inside_literals_and_comments() -> None:
+    connection = _connection()
+    migrations = (
+        Migration(
+            1,
+            "create semicolon data",
+            "CREATE TABLE records (value TEXT); "
+            "INSERT INTO records(value) VALUES ('alpha;beta'); "
+            "-- comment with ; must not split a statement\n"
+            "CREATE TABLE audit (note TEXT);",
+        ),
+    )
+
+    apply_migrations(connection, migrations)
+    assert connection.execute(
+        "SELECT value FROM records"
+    ).fetchone()[0] == "alpha;beta"
+    assert connection.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='audit'"
+    ).fetchone()[0] == 1
+
+
 def test_rejects_checksum_or_name_drift_without_changing_schema() -> None:
     connection = _connection()
     original = Migration(1, "create records", "CREATE TABLE records (id INTEGER PRIMARY KEY);")
