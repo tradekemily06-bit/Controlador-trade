@@ -4,7 +4,7 @@ from math import isfinite
 from typing import Any
 
 from analysis.decision_record import DecisionRecord
-from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_storage import TenantStorageBoundary
 from security.tenant_context import TenantContext
 
 
@@ -18,9 +18,11 @@ class TenantScopedDecisionMemory:
     _INDEX_KEY = "analysis:decision-index"
     _RECORD_PREFIX = "analysis:decision:"
 
-    def __init__(self, storage: SQLiteTenantStorage) -> None:
-        if not isinstance(storage, SQLiteTenantStorage):
-            raise TypeError("SQLiteTenantStorage is required")
+    def __init__(self, storage: TenantStorageBoundary) -> None:
+        if not isinstance(storage, TenantStorageBoundary):
+            raise TypeError("TenantStorageBoundary implementation is required")
+        if not callable(getattr(storage, "put_if_absent_with_index", None)):
+            raise TypeError("tenant decision storage must implement atomic indexed insert")
         self.storage = storage
 
     @staticmethod

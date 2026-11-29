@@ -17,7 +17,7 @@ from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
-from security.tenant_storage import TenantAtomicListStorage
+from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
@@ -112,6 +112,16 @@ def _select_provider_connection_storage(default_storage: Any, injected_storage: 
         raise TypeError(
             "provider connection storage must implement all TenantAtomicListStorage operations"
         )
+    return selected
+
+
+def _select_tenant_decision_memory_storage(default_storage: Any, injected_storage: Any = None) -> Any:
+    """Select a tenant decision store only when indexed inserts remain atomic."""
+    selected = default_storage if injected_storage is None else injected_storage
+    if not isinstance(selected, TenantStorageBoundary):
+        raise TypeError("tenant decision storage must implement TenantStorageBoundary")
+    if not callable(getattr(selected, "put_if_absent_with_index", None)):
+        raise TypeError("tenant decision storage must implement atomic indexed insert")
     return selected
 
 
@@ -237,6 +247,7 @@ class StandaloneRuntime:
         news_evidence_correlator=None,
         tenant_state_storage=None,
         tenant_provider_connection_storage=None,
+        tenant_decision_memory_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -424,7 +435,12 @@ class StandaloneRuntime:
                 secret_resolver=provider_secret_resolver,
                 adapter_factories=provider_adapter_factories,
             )
-            self.tenant_decision_memory = TenantScopedDecisionMemory(tenant_storage)
+            selected_decision_memory_storage = _select_tenant_decision_memory_storage(
+                tenant_storage, tenant_decision_memory_storage
+            )
+            self.tenant_decision_memory = TenantScopedDecisionMemory(
+                selected_decision_memory_storage
+            )
             self.local_tenant_context = TenantContext(
                 tenant_id="local-single-user",
                 subject_id=configured_identity,
