@@ -110,6 +110,28 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=3,
+                    name="tenant_oauth_one_time_state",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_oauth_states (
+                            state_hash TEXT PRIMARY KEY CHECK (length(state_hash) = 64),
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            provider_id TEXT NOT NULL,
+                            expires_at TIMESTAMPTZ NOT NULL,
+                            consumed_at TIMESTAMPTZ
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_oauth_state_scope
+                        ON controlador_tenant_oauth_states
+                            (tenant_id, subject_id, connection_id, expires_at)
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
