@@ -115,6 +115,16 @@ def _select_provider_connection_storage(default_storage: Any, injected_storage: 
     return selected
 
 
+def _select_tenant_decision_memory_storage(default_storage: Any, injected_storage: Any = None) -> Any:
+    """Select a tenant decision store only when indexed inserts remain atomic."""
+    selected = default_storage if injected_storage is None else injected_storage
+    if not isinstance(selected, TenantStorageBoundary):
+        raise TypeError("tenant decision storage must implement TenantStorageBoundary")
+    if not callable(getattr(selected, "put_if_absent_with_index", None)):
+        raise TypeError("tenant decision storage must implement atomic indexed insert")
+    return selected
+
+
 # Failed startup workers may be blocked in an external provider/sink. Retain
 # their references and the process lock until process exit rather than allowing
 # a second runtime to open the same SQLite files concurrently.
@@ -237,6 +247,7 @@ class StandaloneRuntime:
         news_evidence_correlator=None,
         tenant_state_storage=None,
         tenant_provider_connection_storage=None,
+        tenant_decision_memory_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -424,7 +435,12 @@ class StandaloneRuntime:
                 secret_resolver=provider_secret_resolver,
                 adapter_factories=provider_adapter_factories,
             )
-            self.tenant_decision_memory = TenantScopedDecisionMemory(tenant_storage)
+            selected_decision_memory_storage = _select_tenant_decision_memory_storage(
+                tenant_storage, tenant_decision_memory_storage
+            )
+            self.tenant_decision_memory = TenantScopedDecisionMemory(
+                selected_decision_memory_storage
+            )
             self.local_tenant_context = TenantContext(
                 tenant_id="local-single-user",
                 subject_id=configured_identity,
