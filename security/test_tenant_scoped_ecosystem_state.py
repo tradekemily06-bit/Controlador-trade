@@ -6,8 +6,33 @@ import unittest
 from pathlib import Path
 
 from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_storage import TenantStorageBoundary
 from security.tenant_context import TenantContext
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+
+
+class InMemoryTenantStorage(TenantStorageBoundary):
+    production_durable = False
+
+    def __init__(self):
+        self.values = {}
+
+    def get(self, context, key):
+        return self.values.get((context.tenant_id, context.subject_id, key))
+
+    def put(self, context, key, value):
+        self.values[(context.tenant_id, context.subject_id, key)] = value
+
+    def delete(self, context, key):
+        self.values.pop((context.tenant_id, context.subject_id, key), None)
+
+    def append_unique_list_item(self, context, key, item, *, unique_field, limit):
+        current = list(self.get(context, key) or [])
+        if any(entry.get(unique_field) == item.get(unique_field) for entry in current):
+            return False
+        current.append(dict(item))
+        self.put(context, key, current[-limit:])
+        return True
 
 
 class TenantScopedEcosystemStateTests(unittest.TestCase):
@@ -49,6 +74,17 @@ class TenantScopedEcosystemStateTests(unittest.TestCase):
                 state.save_preferences(tenant, [])  # type: ignore[arg-type]
             with self.assertRaises(ValueError):
                 state.save_notifications(tenant, ["not-an-object"])  # type: ignore[list-item]
+
+    def test_accepts_provider_neutral_tenant_storage_contract(self):
+        state = TenantScopedEcosystemState(InMemoryTenantStorage())
+        tenant = TenantContext("tenant-a", "alice")
+        self.assertTrue(state.append_notification(
+            tenant, {"notification_id": "event-1", "title": "Test"}
+        ))
+        self.assertEqual(state.load_notifications(tenant), [
+            {"notification_id": "event-1", "title": "Test"}
+        ])
+        self.assertFalse(state.readiness()["production_ready"])
 
     def test_readiness_does_not_claim_production(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_storage import TenantStorageBoundary
 from security.tenant_context import TenantContext
 
 
@@ -18,9 +18,11 @@ class TenantScopedEcosystemState:
     _PREFERENCES_KEY = "ecosystem:preferences"
     _NOTIFICATIONS_KEY = "ecosystem:notifications"
 
-    def __init__(self, storage: SQLiteTenantStorage) -> None:
-        if not isinstance(storage, SQLiteTenantStorage):
-            raise TypeError("SQLiteTenantStorage is required")
+    def __init__(self, storage: TenantStorageBoundary) -> None:
+        if not isinstance(storage, TenantStorageBoundary):
+            raise TypeError("TenantStorageBoundary implementation is required")
+        if not callable(getattr(storage, "append_unique_list_item", None)):
+            raise TypeError("tenant storage must implement atomic list append")
         self.storage = storage
 
     @staticmethod
