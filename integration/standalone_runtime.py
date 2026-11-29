@@ -251,6 +251,7 @@ class StandaloneRuntime:
         tenant_oauth_state_storage=None,
         tenant_oauth_token_storage=None,
         tenant_mt5_relay_token_storage=None,
+        tenant_tradingview_webhook_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -411,8 +412,10 @@ class StandaloneRuntime:
                 self.tenant_provider_connections, self.tenant_mt5_relay_token_vault
             )
             self.tenant_tradingview_webhook_vault = TenantTradingViewWebhookVault(
-                self.runtime_dir / "tenant-tradingview-webhook-secrets.sqlite3",
+                None if tenant_tradingview_webhook_storage is not None
+                else self.runtime_dir / "tenant-tradingview-webhook-secrets.sqlite3",
                 self.tenant_provider_connections,
+                storage=tenant_tradingview_webhook_storage,
             )
             self.tenant_tradingview_webhook_onboarding = TenantTradingViewWebhookOnboardingService(
                 self.tenant_provider_connections, self.tenant_tradingview_webhook_vault
