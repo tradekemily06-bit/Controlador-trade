@@ -811,3 +811,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Test commit: `3d842e4042336ff3155c8e697a310222d3279219`.
 - Together with same-line statements, trigger bodies, rollback and concurrent independent connections, this covers the principal statement-boundary and serialization risks in the SQLite migration primitive.
 - These are committed test cases, not evidence of a passing test run. The current head still requires full CI execution; migration startup integration and PostgreSQL remain unimplemented.
+
+
+### Migration scanner memory/complexity hardening — 28 November 2026
+- Replaced per-character immutable-string concatenation in the SQLite SQL migration scanner with a mutable character buffer. This avoids repeatedly copying the entire pending statement for every character and reduces avoidable quadratic copying on long migration statements.
+- Statement-boundary decisions still use SQLite's `complete_statement` parser, preserving the existing handling of same-line statements, comments, string literals and trigger bodies. The existing explicit transaction remains unchanged; `executescript` is still avoided.
+- Code commit: `65b86e49b236358ad142730ec2c87f43b25de0f6`.
+- This is a code-level performance hardening only. No local test execution or CI result is available for this commit yet; the migration runner remains SQLite-only and is not wired into the 18 runtime stores/startup.
