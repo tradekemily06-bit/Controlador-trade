@@ -109,6 +109,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                             (status, available_at, lease_until, created_at)
                         """,
                     ),
+                ),
                 PostgresMigration(
                     version=3,
                     name="tenant_oauth_one_time_state",
@@ -130,7 +131,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                             (tenant_id, subject_id, connection_id, expires_at)
                         """,
                     ),
-                ),
                 ),
             ),
         )
