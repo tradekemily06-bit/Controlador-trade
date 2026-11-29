@@ -110,10 +110,13 @@ class EncryptedOffsiteBackupService:
                 digest.update(chunk)
         return digest.hexdigest(), size
 
-    def _temporary_file(self, *, suffix: str) -> Path:
+    def _temporary_file(self, *, suffix: str, directory: Path | None = None) -> Path:
+        selected_directory = directory or self.temporary_directory
+        if selected_directory is not None:
+            selected_directory.mkdir(parents=True, exist_ok=True)
         handle = tempfile.NamedTemporaryFile(
             prefix="controlador-offsite-", suffix=suffix,
-            dir=self.temporary_directory, delete=False,
+            dir=selected_directory, delete=False,
         )
         path = Path(handle.name)
         handle.close()
@@ -166,8 +169,14 @@ class EncryptedOffsiteBackupService:
                 output_file.write(_MAGIC)
                 output_file.write(struct.pack(">I", len(header_bytes)))
                 output_file.write(header_bytes)
+                encrypted_hash = hashlib.sha256()
+                encrypted_size = 0
                 while chunk := input_file.read(_CHUNK_SIZE):
+                    encrypted_hash.update(chunk)
+                    encrypted_size += len(chunk)
                     output_file.write(encryptor.update(chunk))
+                if encrypted_size != plaintext_size or encrypted_hash.hexdigest() != plaintext_sha256:
+                    raise RuntimeError("source backup changed while it was being encrypted")
                 output_file.write(encryptor.finalize())
                 output_file.write(encryptor.tag)
                 output_file.flush()
@@ -199,12 +208,20 @@ class EncryptedOffsiteBackupService:
 
     def restore_to_staging(self, object_key: str, *,
                            staging_directory: str | Path) -> RestoreStagingArtifact:
-        if not isinstance(object_key, str) or not object_key.startswith("controlador/backups/") or ".." in object_key:
+        if not isinstance(object_key, str):
+            raise ValueError("object_key is outside the authorized backup namespace")
+        parts = object_key.split("/")
+        if (
+            len(parts) != 4 or parts[0:2] != ["controlador", "backups"]
+            or not _COMPONENT.fullmatch(parts[2])
+            or not parts[3].endswith(".ctbackup")
+            or not _COMPONENT.fullmatch(parts[3][:-9])
+        ):
             raise ValueError("object_key is outside the authorized backup namespace")
         staging = Path(staging_directory).resolve()
         staging.mkdir(parents=True, exist_ok=True)
         encrypted_path = self._temporary_file(suffix=".download")
-        plaintext_path = self._temporary_file(suffix=".restore.sqlite3")
+        plaintext_path = self._temporary_file(suffix=".restore.sqlite3", directory=staging)
         try:
             self.object_store.download_file(object_key, encrypted_path)
             if encrypted_path.is_symlink() or not encrypted_path.is_file():
@@ -253,9 +270,13 @@ class EncryptedOffsiteBackupService:
                 data_key = self.key_manager.unwrap_data_key(key_id, wrapped_key)
                 if not isinstance(data_key, bytes) or len(data_key) != 32:
                     raise ValueError("KMS returned an invalid data-encryption key")
+                encrypted.seek(total_size - 16)
+                authentication_tag = encrypted.read(16)
+                if len(authentication_tag) != 16:
+                    raise ValueError("backup authentication tag is truncated")
                 decryptor = Cipher(
                     algorithms.AES(data_key),
-                    modes.GCM(nonce, encrypted.seek(total_size - 16) or encrypted.read(16)),
+                    modes.GCM(nonce, authentication_tag),
                 ).decryptor()
                 decryptor.authenticate_additional_data(header_bytes)
                 encrypted.seek(len(_MAGIC) + 4 + header_length)
@@ -287,7 +308,11 @@ class EncryptedOffsiteBackupService:
             final_path = staging / f"{database}-{backup}.staged.sqlite3"
             if final_path.exists() or final_path.is_symlink():
                 raise FileExistsError("staging artifact already exists; refusing to overwrite")
-            os.replace(plaintext_path, final_path)
+            # Hard-link creation is atomic and fails if another restore created
+            # the destination after the existence check; unlike replace it
+            # cannot overwrite an existing staged artifact.
+            os.link(plaintext_path, final_path)
+            plaintext_path.unlink()
             os.chmod(final_path, 0o600)
             return RestoreStagingArtifact(
                 path=final_path, database_id=database, backup_id=backup,
