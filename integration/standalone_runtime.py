@@ -249,6 +249,7 @@ class StandaloneRuntime:
         tenant_provider_connection_storage=None,
         tenant_decision_memory_storage=None,
         tenant_oauth_state_storage=None,
+        tenant_oauth_token_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -353,9 +354,11 @@ class StandaloneRuntime:
                     storage=tenant_oauth_state_storage,
                 )
                 ctrader_token_vault = TenantOAuthTokenVault(
-                    self.runtime_dir / "tenant-ctrader-oauth-tokens.sqlite3",
+                    None if tenant_oauth_token_storage is not None
+                    else self.runtime_dir / "tenant-ctrader-oauth-tokens.sqlite3",
                     self.tenant_provider_connections,
                     ctrader_oauth_cipher,
+                    storage=tenant_oauth_token_storage,
                 )
                 self.tenant_ctrader_token_vault = ctrader_token_vault
                 self.tenant_ctrader_oauth_service = TenantCTraderOAuthService(

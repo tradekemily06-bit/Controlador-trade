@@ -12,8 +12,101 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
+from typing import Protocol, runtime_checkable
+
 from security.tenant_context import TenantContext
 from security.tenant_storage import require_tenant_context
+
+@runtime_checkable
+class TenantOAuthTokenStorage(Protocol):
+    """Persistence contract for encrypted tenant OAuth envelopes."""
+    production_durable: bool
+    def store_token(self, owner: TenantContext, connection_id: str, provider_id: str,
+                    key_id: str, ciphertext_b64: str, expires_at: str | None,
+                    scopes_json: str, updated_at: str) -> None: ...
+    def get_token(self, owner: TenantContext, connection_id: str): ...
+    def list_refresh_owners(self, limit: int) -> list[tuple[str, str]]: ...
+    def list_owner_connection_ids(self, owner: TenantContext) -> list[str]: ...
+    def refresh_candidates(self, owner: TenantContext, cutoff: str, limit: int): ...
+    def revoke_token(self, owner: TenantContext, connection_id: str, now: str) -> bool: ...
+
+
+class SQLiteTenantOAuthTokenStorage:
+    """Local SQLite adapter. Single-instance only; never production durable."""
+    production_durable = False
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS tenant_oauth_tokens (
+                    tenant_id TEXT NOT NULL, subject_id TEXT NOT NULL,
+                    connection_id TEXT NOT NULL, provider_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL, ciphertext_b64 TEXT NOT NULL,
+                    expires_at TEXT, scopes_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, revoked_at TEXT,
+                    PRIMARY KEY (tenant_id, subject_id, connection_id)
+                )
+            """)
+
+    def _connect(self):
+        return sqlite3.connect(self.path, timeout=10, isolation_level=None)
+
+    def store_token(self, owner, connection_id, provider_id, key_id,
+                    ciphertext_b64, expires_at, scopes_json, updated_at):
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                INSERT INTO tenant_oauth_tokens
+                (tenant_id,subject_id,connection_id,provider_id,key_id,ciphertext_b64,
+                 expires_at,scopes_json,updated_at,revoked_at)
+                VALUES(?,?,?,?,?,?,?,?,?,NULL)
+                ON CONFLICT(tenant_id,subject_id,connection_id) DO UPDATE SET
+                  provider_id=excluded.provider_id,key_id=excluded.key_id,
+                  ciphertext_b64=excluded.ciphertext_b64,expires_at=excluded.expires_at,
+                  scopes_json=excluded.scopes_json,updated_at=excluded.updated_at,revoked_at=NULL
+            """, (owner.tenant_id, owner.subject_id, connection_id, provider_id,
+                  key_id, ciphertext_b64, expires_at, scopes_json, updated_at))
+            db.execute("COMMIT")
+
+    def get_token(self, owner, connection_id):
+        with self._connect() as db:
+            return db.execute("""
+                SELECT provider_id,key_id,ciphertext_b64,expires_at,scopes_json,revoked_at
+                FROM tenant_oauth_tokens
+                WHERE tenant_id=? AND subject_id=? AND connection_id=?
+            """, (owner.tenant_id, owner.subject_id, connection_id)).fetchone()
+
+    def list_refresh_owners(self, limit):
+        with self._connect() as db:
+            return db.execute(
+                "SELECT DISTINCT tenant_id,subject_id FROM tenant_oauth_tokens "
+                "WHERE provider_id='ctrader_open_api' AND revoked_at IS NULL "
+                "ORDER BY tenant_id,subject_id LIMIT ?", (limit,)
+            ).fetchall()
+
+    def list_owner_connection_ids(self, owner):
+        with self._connect() as db:
+            return [row[0] for row in db.execute(
+                "SELECT connection_id FROM tenant_oauth_tokens "
+                "WHERE tenant_id=? AND subject_id=? AND provider_id='ctrader_open_api' "
+                "AND revoked_at IS NULL",
+                (owner.tenant_id, owner.subject_id),
+            ).fetchall()]
+
+    def refresh_candidates(self, owner, cutoff, limit):
+        with self._connect() as db:
+            return db.execute(
+                "SELECT connection_id,provider_id,expires_at FROM tenant_oauth_tokens "
+                "WHERE tenant_id=? AND subject_id=? AND revoked_at IS NULL "
+                "AND expires_at IS NOT NULL AND expires_at<=? ORDER BY expires_at LIMIT ?",
+                (owner.tenant_id, owner.subject_id, cutoff, limit),
+            ).fetchall()
+
+    def revoke_token(self, owner, connection_id, now):
+        return self.storage.revoke_token(owner, connection_id, now)
+
 
 _CONNECTION_ID = re.compile(r"^[a-f0-9]{32}$")
 _PROVIDER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
@@ -21,34 +114,30 @@ _PROVIDER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 class TenantOAuthTokenVault:
     """Encrypted token persistence with tenant/connection-bound AAD."""
 
-    def __init__(self, path: str | Path, connections: Any, cipher: Any) -> None:
+    def __init__(
+        self, path: str | Path | None, connections: Any, cipher: Any, *,
+        storage: TenantOAuthTokenStorage | None = None,
+    ) -> None:
         if connections is None or not callable(getattr(connections, "list_connections", None)):
             raise ValueError("tenant provider connection registry is required")
         if cipher is None or not callable(getattr(cipher, "encrypt", None)) or not callable(getattr(cipher, "decrypt", None)):
             raise ValueError("production KMS cipher with encrypt/decrypt is required")
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if storage is None:
+            if path is None:
+                raise ValueError("SQLite path is required when no OAuth token adapter is injected")
+            storage = SQLiteTenantOAuthTokenStorage(path)
+        if not isinstance(storage, TenantOAuthTokenStorage):
+            raise TypeError("OAuth token storage must implement the complete tenant token contract")
+        self.storage = storage
         self.connections = connections
         self.cipher = cipher
-        with self._connect() as db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS tenant_oauth_tokens (
-                    tenant_id TEXT NOT NULL,
-                    subject_id TEXT NOT NULL,
-                    connection_id TEXT NOT NULL,
-                    provider_id TEXT NOT NULL,
-                    key_id TEXT NOT NULL,
-                    ciphertext_b64 TEXT NOT NULL,
-                    expires_at TEXT,
-                    scopes_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    revoked_at TEXT,
-                    PRIMARY KEY (tenant_id, subject_id, connection_id)
-                )
-            """)
 
     def _connect(self):
-        return sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        """Compatibility/testing hook for the default SQLite adapter only."""
+        connector = getattr(self.storage, "_connect", None)
+        if not callable(connector):
+            raise RuntimeError("the injected OAuth token adapter does not expose SQLite connections")
+        return connector()
 
     def _owned_connection(
         self, owner: TenantContext, connection_id: str,
@@ -133,21 +222,11 @@ class TenantOAuthTokenVault:
         if not isinstance(ciphertext, bytes) or not ciphertext:
             raise RuntimeError("KMS ciphertext missing")
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""
-                INSERT INTO tenant_oauth_tokens
-                (tenant_id,subject_id,connection_id,provider_id,key_id,ciphertext_b64,
-                 expires_at,scopes_json,updated_at,revoked_at)
-                VALUES(?,?,?,?,?,?,?,?,?,NULL)
-                ON CONFLICT(tenant_id,subject_id,connection_id) DO UPDATE SET
-                  provider_id=excluded.provider_id,key_id=excluded.key_id,
-                  ciphertext_b64=excluded.ciphertext_b64,expires_at=excluded.expires_at,
-                  scopes_json=excluded.scopes_json,updated_at=excluded.updated_at,revoked_at=NULL
-            """, (owner.tenant_id, owner.subject_id, connection_id, provider_id,
-                  key_id, base64.b64encode(ciphertext).decode("ascii"),
-                  expires_at, json.dumps(clean_scopes), now))
-            db.execute("COMMIT")
+        self.storage.store_token(
+            owner, connection_id, provider_id, key_id,
+            base64.b64encode(ciphertext).decode("ascii"),
+            expires_at, json.dumps(clean_scopes), now,
+        )
         return {
             "connection_id": connection_id,
             "provider_id": provider_id,
@@ -173,12 +252,7 @@ class TenantOAuthTokenVault:
         account = self._owned_connection(owner, connection_id, allow_disconnected=True)
         if account["status"] == "DISCONNECTED":
             return None
-        with self._connect() as db:
-            row = db.execute("""
-                SELECT provider_id,key_id,ciphertext_b64,expires_at,scopes_json,revoked_at
-                FROM tenant_oauth_tokens
-                WHERE tenant_id=? AND subject_id=? AND connection_id=?
-            """, (owner.tenant_id, owner.subject_id, connection_id)).fetchone()
+        row = self.storage.get_token(owner, connection_id)
         if row is None or row[5] is not None or row[0] != account["provider_id"]:
             return None
         if row[3] is not None:
@@ -215,28 +289,14 @@ class TenantOAuthTokenVault:
         """
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
-        with self._connect() as db:
-            rows = db.execute(
-                "SELECT DISTINCT tenant_id,subject_id FROM tenant_oauth_tokens "
-                "WHERE provider_id='ctrader_open_api' AND revoked_at IS NULL "
-                "ORDER BY tenant_id,subject_id LIMIT ?",
-                (limit + 1,),
-            ).fetchall()
+        rows = self.storage.list_refresh_owners(limit + 1)
         if len(rows) > limit:
             raise RuntimeError("OAuth refresh owner capacity exceeded; refusing partial startup")
         owners: list[TenantContext] = []
         for tenant_id, subject_id in rows:
             owner = TenantContext(tenant_id=tenant_id, subject_id=subject_id)
             accounts = self.connections.list_connections(owner)
-            with self._connect() as db:
-                token_ids = {
-                    row[0] for row in db.execute(
-                        "SELECT connection_id FROM tenant_oauth_tokens "
-                        "WHERE tenant_id=? AND subject_id=? AND provider_id='ctrader_open_api' "
-                        "AND revoked_at IS NULL",
-                        (owner.tenant_id, owner.subject_id),
-                    ).fetchall()
-                }
+            token_ids = set(self.storage.list_owner_connection_ids(owner))
             if any(
                 item.get("connection_id") in token_ids
                 and item.get("provider_id") == "ctrader_open_api"
@@ -257,13 +317,7 @@ class TenantOAuthTokenVault:
             raise ValueError("limit must be between 1 and 1000")
         now = datetime.now(timezone.utc)
         cutoff = (now + timedelta(seconds=within_seconds)).isoformat()
-        with self._connect() as db:
-            rows = db.execute(
-                "SELECT connection_id,provider_id,expires_at FROM tenant_oauth_tokens "
-                "WHERE tenant_id=? AND subject_id=? AND revoked_at IS NULL "
-                "AND expires_at IS NOT NULL AND expires_at<=? ORDER BY expires_at LIMIT ?",
-                (owner.tenant_id, owner.subject_id, cutoff, limit),
-            ).fetchall()
+        rows = self.storage.refresh_candidates(owner, cutoff, limit)
         owned = {item["connection_id"]: item for item in self.connections.list_connections(owner)}
         result = []
         for connection_id, provider_id, expires_at in rows:

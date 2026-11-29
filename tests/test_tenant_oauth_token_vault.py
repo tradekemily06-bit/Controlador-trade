@@ -2,7 +2,7 @@ import base64
 import hashlib
 from datetime import datetime, timedelta, timezone
 
-from integration.tenant_oauth_token_vault import TenantOAuthTokenVault
+from integration.tenant_oauth_token_vault import TenantOAuthTokenVault, SQLiteTenantOAuthTokenStorage
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
@@ -164,3 +164,37 @@ def test_list_refresh_owners_rejects_partial_startup_when_capacity_is_exceeded(t
                     token_set={"access_token": f"access-{index}", "refresh_token": f"refresh-{index}"})
     with pytest.raises(RuntimeError, match="capacity exceeded"):
         vault.list_refresh_owners(limit=1)
+
+
+
+def test_oauth_token_storage_adapter_can_be_injected_without_sqlite_path(tmp_path):
+    owner = TenantContext("tenant-a", "alice")
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    account = _account(connections, owner, "injected")
+    adapter = SQLiteTenantOAuthTokenStorage(tmp_path / "injected-tokens.sqlite3")
+    vault = TenantOAuthTokenVault(None, connections, TestOnlyCipher(), storage=adapter)
+
+    stored = vault.store(
+        owner, connection_id=account["connection_id"], provider_id="ctrader_open_api",
+        token_set={"access_token": "injected-access", "refresh_token": "injected-refresh"},
+    )
+
+    assert stored["status"] == "STORED_ENCRYPTED"
+    assert vault.resolve(owner, account["connection_id"])["refresh_token"] == "injected-refresh"
+    assert vault.revoke(owner, account["connection_id"]) is True
+    assert vault.resolve(owner, account["connection_id"]) is None
+
+
+def test_oauth_token_vault_rejects_incomplete_storage_adapter(tmp_path):
+    import pytest
+
+    owner = TenantContext("tenant-a", "alice")
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+
+    class PartialStorage:
+        production_durable = True
+        def get_token(self, owner, connection_id):
+            return None
+
+    with pytest.raises(TypeError, match="complete tenant token contract"):
+        TenantOAuthTokenVault(None, connections, TestOnlyCipher(), storage=PartialStorage())
