@@ -81,6 +81,35 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=2,
+                    name="tenant_notification_outbox",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_notification_outbox (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            notification_id TEXT NOT NULL,
+                            payload_json JSONB NOT NULL,
+                            status TEXT NOT NULL CHECK (status IN
+                                ('PENDING', 'IN_FLIGHT', 'DELIVERED', 'DEAD')),
+                            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                            available_at DOUBLE PRECISION NOT NULL,
+                            lease_until DOUBLE PRECISION,
+                            lease_token TEXT,
+                            created_at DOUBLE PRECISION NOT NULL,
+                            delivered_at DOUBLE PRECISION,
+                            last_error TEXT,
+                            PRIMARY KEY (tenant_id, subject_id, notification_id)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_notification_due
+                        ON controlador_tenant_notification_outbox
+                            (status, available_at, lease_until, created_at)
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
