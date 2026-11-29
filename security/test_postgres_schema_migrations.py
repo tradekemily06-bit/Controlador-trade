@@ -19,15 +19,16 @@ class Cursor:
             raise RuntimeError("database failure")
 
     def fetchall(self):
-        return []
+        return list(self.connection.migration_rows)
 
     def close(self):
         self.connection.cursor_closed = True
 
 
 class Connection:
-    def __init__(self, fail_on=None):
+    def __init__(self, fail_on=None, migration_rows=()):
         self.fail_on = fail_on
+        self.migration_rows = tuple(migration_rows)
         self.statements = []
         self.commits = 0
         self.rollbacks = 0
@@ -74,6 +75,42 @@ class PostgresSchemaMigrationTests(unittest.TestCase):
         self.assertTrue(connection.closed)
         self.assertTrue(any("controlador_schema_migrations" in sql for sql, _ in connection.statements))
         self.assertTrue(any("pg_advisory_xact_lock" in sql for sql, _ in connection.statements))
+
+    def test_existing_matching_migration_is_not_reapplied(self):
+        first = self.migrations[0]
+        connection = Connection(migration_rows=((1, first.name, first.checksum),))
+        result = apply_postgres_migrations(Factory(connection), self.migrations)
+        self.assertEqual(result, 2)
+        self.assertEqual(connection.commits, 1)
+        self.assertFalse(any(sql == first.statements[0] for sql, _ in connection.statements))
+        self.assertTrue(any(sql == self.migrations[1].statements[0] for sql, _ in connection.statements))
+
+    def test_rejects_stored_checksum_or_name_mismatch(self):
+        connection = Connection(migration_rows=((1, "renamed", self.migrations[0].checksum),))
+        with self.assertRaisesRegex(PostgresMigrationError, "history mismatch at version 1"):
+            apply_postgres_migrations(Factory(connection), self.migrations)
+        self.assertEqual(connection.commits, 0)
+        self.assertEqual(connection.rollbacks, 1)
+        self.assertTrue(connection.closed)
+
+    def test_rejects_stored_history_gap(self):
+        connection = Connection(migration_rows=(
+            (1, self.migrations[0].name, self.migrations[0].checksum),
+            (3, "unexpected", "0" * 64),
+        ))
+        with self.assertRaisesRegex(PostgresMigrationError, "version gap"):
+            apply_postgres_migrations(Factory(connection), self.migrations)
+        self.assertEqual(connection.rollbacks, 1)
+
+    def test_rejects_database_newer_than_code(self):
+        connection = Connection(migration_rows=(
+            (1, self.migrations[0].name, self.migrations[0].checksum),
+            (2, self.migrations[1].name, self.migrations[1].checksum),
+            (3, "future", "0" * 64),
+        ))
+        with self.assertRaisesRegex(PostgresMigrationError, "newer than supplied"):
+            apply_postgres_migrations(Factory(connection), self.migrations)
+        self.assertEqual(connection.rollbacks, 1)
 
     def test_rejects_version_gaps_before_connecting(self):
         connection = Connection()
