@@ -59,17 +59,20 @@ def _execute_sql_batch(connection: sqlite3.Connection, sql: str) -> None:
     SQLite's own completeness parser remains responsible for quoted strings,
     comments, and trigger bodies containing internal semicolons.
     """
-    pending = ""
+    pending: list[str] = []
     for character in sql:
-        pending += character
-        if character == ";" and sqlite3.complete_statement(pending):
-            statement = pending.strip()
-            if statement:
-                connection.execute(statement)
-            pending = ""
-    if pending.strip():
-        if sqlite3.complete_statement(pending):
-            connection.execute(pending.strip())
+        pending.append(character)
+        if character == ";":
+            candidate = "".join(pending)
+            if sqlite3.complete_statement(candidate):
+                statement = candidate.strip()
+                if statement:
+                    connection.execute(statement)
+                pending.clear()
+    remainder = "".join(pending).strip()
+    if remainder:
+        if sqlite3.complete_statement(remainder):
+            connection.execute(remainder)
         else:
             raise MigrationError("migration contains an incomplete SQL statement")
 
