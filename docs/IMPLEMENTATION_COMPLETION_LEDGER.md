@@ -804,3 +804,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - The acceptance condition is one migration-history row and one schema change, with both callers returning the same final version. This exercises the `BEGIN IMMEDIATE` serialization contract across connections rather than relying on one connection or Python object.
 - Test commit: `29709480fc2245d80fa35527010c0f3ee3b22100`.
 - This test is committed but not locally executed in this session. CI status for the exact updated head must be checked before treating it as validated.
+
+
+### SQL migration parser edge-case coverage — 28 November 2026
+- Added a regression case for semicolons inside SQL string literals and comments. The migration scanner must not split a statement at a semicolon that is not a statement terminator.
+- Test commit: `3d842e4042336ff3155c8e697a310222d3279219`.
+- Together with same-line statements, trigger bodies, rollback and concurrent independent connections, this covers the principal statement-boundary and serialization risks in the SQLite migration primitive.
+- These are committed test cases, not evidence of a passing test run. The current head still requires full CI execution; migration startup integration and PostgreSQL remain unimplemented.
