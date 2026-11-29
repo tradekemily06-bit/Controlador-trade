@@ -828,3 +828,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Commit `7e592a2574227a1a7f2632eae5ad0158e5f86f9e` hardens readiness gating; commit `897c884871cdfa6576577e041963ff5207b6703b` adds tests.
 - No PostgreSQL server or production connection has been provisioned in this task. These are adapter unit tests, not live PostgreSQL concurrency/integration tests. No CI workflow run or commit status is visible for exact head `897c884871cdfa6576577e041963ff5207b6703b`; do not claim the new tests passed.
 - Runtime still uses multiple SQLite stores and still enforces single-replica topology. The PostgreSQL adapter is not wired into StandaloneRuntime, no production data migration has occurred, and the SQLite topology guard must remain in place.
+
+
+## Verified OIDC identity boundary — 29 Nov 2026
+
+- Added an opt-in WSGI OIDC identity middleware and verifier in `security/oidc_identity.py`. It accepts only Bearer tokens, resolves signing keys from a configured HTTPS JWKS endpoint, pins verification to RS256, and validates exact issuer, audience, signature, expiration, issued-at/not-before semantics, subject, tenant claim and a known SaaS role. Token size, key lookup timeout/cache and bounded clock leeway are constrained.
+- The middleware discards any pre-existing identity environ keys and `REMOTE_USER` before verification, so client-supplied tenant/user headers or upstream environ values cannot establish identity. Failed or absent credentials receive a generic 401 response; token/key details are not returned.
+- Added PyJWT with crypto support as an application dependency and tests using generated RSA keys for signature/claim/role/algorithm rejection and middleware spoofing resistance.
+- This is a cryptographic identity primitive, not a completed production identity deployment: no real issuer/JWKS provider is configured, no browser session/cookie/CSRF flow exists, and `StandaloneRuntime` still starts in single-user local mode. The middleware is not yet wired into the production WSGI/standalone composition. Do not enable remote multi-tenant access until deployment configuration, middleware wiring, role/tenant authorization, key rotation and end-to-end tests are completed.
+- Branch: `feat/verified-oidc-identity-boundary`. Latest implementation commit before this ledger entry: `e02353dbf189d2ac7c7140906b2d6761485dda2d`. CI must validate the exact final PR head before this front is considered verified.
