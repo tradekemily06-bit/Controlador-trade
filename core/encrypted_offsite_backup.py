@@ -227,6 +227,9 @@ class EncryptedOffsiteBackupService:
             if encrypted_path.is_symlink() or not encrypted_path.is_file():
                 raise ValueError("downloaded backup is not a regular file")
             total_size = encrypted_path.stat().st_size
+            maximum_envelope_size = _MAX_BACKUP_BYTES + _MAX_HEADER_BYTES + len(_MAGIC) + 4 + 16
+            if total_size <= 0 or total_size > maximum_envelope_size:
+                raise ValueError("downloaded backup envelope exceeds the 8 GiB safety limit")
             with encrypted_path.open("rb") as encrypted:
                 if encrypted.read(len(_MAGIC)) != _MAGIC:
                     raise ValueError("backup envelope magic is invalid")
