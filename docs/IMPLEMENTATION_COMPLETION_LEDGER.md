@@ -789,3 +789,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added `security/schema_migrations.py`, a SQLite reference runner with strictly ordered version history, SHA-256 checksums, transactional DDL/history writes, write-lock serialization, checksum/name drift rejection, downgrade protection and rollback on failure.
 - Added `security/test_schema_migrations.py` covering initial application, idempotent re-run, checksum/name drift, failed-migration rollback, version gaps/order, database-ahead protection and nested-transaction rejection.
 - This is a tested-design candidate pending CI. It is not yet wired into existing domain-store initialization, does not migrate the 18 runtime database schemas, and is not a PostgreSQL migration runner. Existing startup behavior and SQLite topology guard remain unchanged.
+
+
+### Migration SQL batch correctness hardening — 28 November 2026
+- Hardened `security/schema_migrations.py` so multiple complete SQL statements on the same line are executed individually inside the runner's existing `BEGIN IMMEDIATE` transaction. This avoids SQLite's single-statement `execute` limitation without using `executescript`, which can implicitly commit and break migration atomicity.
+- Added regression tests for multiple same-line DDL statements and trigger bodies containing internal semicolons, alongside the existing rollback/idempotency/drift tests.
+- Commits: `d15d2fc2b14a0bb6e05904046d917e5db31c4a1b`, `37380cc2c5b9c35828767bfb4cddfb0ec1597e0a`, `526208dedf6c4d4efbe6a70504b3764b899096a5`.
+- The exact latest code head has no reported GitHub Actions run or commit status yet. This change is committed but NOT CI-validated; it must not be described as tested or complete until the full pipeline passes.
+- Remaining boundary unchanged: migrations are not yet wired into the 18 runtime stores/startup and do not provide PostgreSQL support. The SQLite/single-host guard remains active.
