@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from integration.tenant_oauth_state_vault import TenantOAuthStateVault
+from integration.tenant_oauth_state_vault import TenantOAuthStateVault, SQLiteTenantOAuthStateStorage
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
@@ -62,3 +62,29 @@ def test_oauth_state_expiry_and_provider_allowlist(tmp_path):
         pass
     else:
         raise AssertionError("unknown OAuth provider must be rejected")
+
+
+def test_oauth_state_storage_adapter_can_be_injected_without_sqlite_path(tmp_path):
+    owner = TenantContext("tenant-a", "alice")
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    account = _pending(connections, owner)
+    adapter = SQLiteTenantOAuthStateStorage(tmp_path / "injected-oauth.sqlite3")
+    vault = TenantOAuthStateVault(None, connections, storage=adapter)
+    issued = vault.issue(owner, connection_id=account["connection_id"], provider_id="ctrader_open_api")
+    assert vault.consume(issued["state"]) == (owner, account["connection_id"], "ctrader_open_api")
+
+
+def test_oauth_state_consume_is_atomic_under_concurrent_replay(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    owner = TenantContext("tenant-a", "alice")
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    account = _pending(connections, owner)
+    vault = TenantOAuthStateVault(tmp_path / "oauth.sqlite3", connections)
+    issued = vault.issue(owner, connection_id=account["connection_id"], provider_id="ctrader_open_api")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: vault.consume(issued["state"]), range(8)))
+
+    accepted = [result for result in results if result is not None]
+    assert accepted == [(owner, account["connection_id"], "ctrader_open_api")]
