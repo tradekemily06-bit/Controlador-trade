@@ -848,3 +848,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 
 - Follow-up test precision: split the combined name/checksum-drift scenario so checksum mismatch is independently asserted and must roll back without committing. Test commit: `9193f9e478a615d33498bd2c192fc1d947e6be7e`; exact-head CI remains required.
+
+
+## Live PostgreSQL integration gate — 29 Nov 2026
+
+- Added `security/test_postgres_live_integration.py`, an opt-in integration suite requiring `CONTROLADOR_TEST_POSTGRES_DSN` and psycopg v3 in the test environment.
+- Each test creates a random isolated PostgreSQL schema and drops it afterward. The suite exercises actual tenant/subject isolation, concurrent duplicate append serialization, and the real migration runner's checksum-drift rejection.
+- This does not provision a PostgreSQL service or prove production durability, backups, TLS/KMS, runtime migration, or multi-replica readiness. CI must provide a disposable PostgreSQL service and run this suite explicitly; without DSN/driver it is intentionally skipped.
+- No PostgreSQL driver was added to production requirements: the runtime adapter still accepts an injected DB-API connection factory. The test environment must install psycopg v3 separately.
