@@ -837,3 +837,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added migration-runner regression tests for provider attestation, gaps, checksums, transaction rollback and cleanup; updated adapter test fake to support migration history reads.
 - This is a separate child PR targeting the active #534 branch because GitHub now rejects direct Contents-API writes to the protected PR head while required CI/test checks are absent. No branch-protection rule was bypassed.
 - Still not done: live PostgreSQL integration/concurrency testing, runtime wiring, data migration from the 14 runtime-created SQLite stores, PostgreSQL migration inventory for all domain stores, and proof of production TLS/HA/backup/KMS.
+
+
+## PostgreSQL migration history test hardening — 28 Nov 2026
+
+- Expanded the migration-runner fake database so tests can supply persisted migration rows rather than always simulating an empty database.
+- Added regression coverage that an already-applied matching migration is not re-executed, and that name/checksum mismatches, stored version gaps, and a database schema newer than the supplied code are rejected with rollback.
+- This is still unit-level DB-API simulation. It does not replace an integration test against a real PostgreSQL server or prove runtime adoption, high availability, backup durability, or production identity.
+- The prior CI run on head `94b4c0fa2ba1c9212070457a6150be18f63224cc` completed its main CI, Windows validation, and protected-branch compatibility jobs successfully; the required status-publication job was still running when checked. The new test commit `69e51bf3249a733986b681a38933a3f8d66abfad` requires a fresh CI run on the exact head.
