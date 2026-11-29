@@ -105,7 +105,7 @@ class PostgresTenantNotificationOutbox:
         notification_id = notification.get("notification_id")
         if not isinstance(notification_id, str) or not notification_id.strip() or len(notification_id) > 256:
             raise ValueError("notification_id is required")
-        if not isinstance(inbox_key, str) or not inbox_key.strip() or len(inbox_key.strip()) > 200:
+        if not isinstance(inbox_key, str) or not inbox_key or len(inbox_key.strip()) > 200:
             raise ValueError("inbox_key is invalid")
         if isinstance(inbox_limit, bool) or not isinstance(inbox_limit, int) or not 1 <= inbox_limit <= 2000:
             raise ValueError("inbox_limit must be between 1 and 2000")
