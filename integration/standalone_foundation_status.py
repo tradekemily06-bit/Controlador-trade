@@ -212,6 +212,56 @@ def _integrity(path: Path, expected_schema: dict[str, set[str]]) -> tuple[str, d
     return "ok", missing
 
 
+def _injected_adapter_status(runtime: Any) -> list[dict[str, Any]]:
+    """Inspect adapter attestations without trusting durability flags.
+
+    Reports are operational attestations, not independent proof. Missing
+    evidence is fail-closed and never upgrades production readiness.
+    """
+    adapters = getattr(runtime, "injected_storage_adapters", None)
+    if not isinstance(adapters, dict):
+        return []
+    required = {
+        "health_check_passed": True,
+        "tenant_isolation_verified": True,
+        "atomicity_verified": True,
+        "backup_restore_verified": True,
+    }
+    results = []
+    for name, adapter in sorted(adapters.items()):
+        report_fn = getattr(adapter, "readiness_report", None)
+        if not callable(report_fn):
+            results.append({"id": name, "state": "INJECTED_UNVERIFIED",
+                            "reason": "READINESS_REPORT_NOT_IMPLEMENTED",
+                            "production_durable_claim_trusted": False})
+            continue
+        try:
+            report = report_fn()
+        except Exception as exc:
+            results.append({"id": name, "state": "HEALTH_CHECK_FAILED",
+                            "reason": type(exc).__name__,
+                            "production_durable_claim_trusted": False})
+            continue
+        if not isinstance(report, dict):
+            results.append({"id": name, "state": "INVALID_READINESS_REPORT",
+                            "production_durable_claim_trusted": False})
+            continue
+        missing = [key for key, expected in required.items() if report.get(key) is not expected]
+        for key in ("evidence_ref", "checked_at", "provider"):
+            if not isinstance(report.get(key), str) or not report[key].strip():
+                missing.append(key)
+        results.append({
+            "id": name,
+            "state": "ATTESTED_HEALTHY_NOT_INDEPENDENTLY_PROVEN" if not missing else "INJECTED_UNVERIFIED",
+            "provider": report.get("provider") if isinstance(report.get("provider"), str) else None,
+            "checked_at": report.get("checked_at") if isinstance(report.get("checked_at"), str) else None,
+            "evidence_ref": report.get("evidence_ref") if isinstance(report.get("evidence_ref"), str) else None,
+            "missing_attestations": sorted(set(missing)),
+            "production_durable_claim_trusted": False,
+        })
+    return results
+
+
 def _backup_status(runtime: Any) -> dict[str, Any]:
     if getattr(runtime, "runtime_dir", None) is None:
         return {"state": "NOT_AVAILABLE", "scheduler": None}
@@ -280,14 +330,30 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
     root = Path(runtime_dir)
     stores = []
     required_ready = True
+    injected = _injected_adapter_status(runtime)
+    injected_by_id = {item["id"]: item for item in injected}
+    local_store_adapter = {
+        "tenant_state": "tenant_state",
+        "mt5_relay_tokens": "mt5_relay_tokens",
+        "tradingview_webhook_secrets": "tradingview_webhook_secrets",
+        "ctrader_oauth_state": "oauth_state",
+        "ctrader_oauth_tokens": "oauth_tokens",
+    }
     for store_id, filename, required, expected_schema in _DATABASES:
         path = root / filename
+        adapter_id = local_store_adapter.get(store_id)
+        adapter_status = injected_by_id.get(adapter_id) if adapter_id else None
         missing_schema: dict[str, list[str]] = {}
         if path.is_symlink():
             # A database path must remain inside the configured runtime directory.
             # Following a symlink here could make readiness inspect an unrelated file.
             state = "UNSAFE_PATH"
             detail = "SYMLINK_NOT_ALLOWED"
+        elif adapter_status is not None:
+            # The injected adapter is the active persistence path. A healthy
+            # unused local SQLite file must not mask an unverified external store.
+            state = adapter_status["state"]
+            detail = adapter_status.get("reason")
         elif not path.is_file():
             state = "MISSING"
             detail = None
@@ -305,6 +371,8 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
                 detail = type(exc).__name__
         if required and state != "HEALTHY":
             required_ready = False
+        if adapter_status is not None and adapter_status["state"] != "ATTESTED_HEALTHY_NOT_INDEPENDENTLY_PROVEN":
+            required_ready = False
         stores.append({
             "id": store_id,
             "state": state,
@@ -312,10 +380,19 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
             "integrity": detail,
             "missing_schema": missing_schema,
         })
+    if any(item["state"] != "ATTESTED_HEALTHY_NOT_INDEPENDENTLY_PROVEN" for item in injected):
+        required_ready = False
     return {
         "provider": "LOCAL_SQLITE",
         "required_stores": "HEALTHY" if required_ready else "DEGRADED",
         "stores": stores,
+        "injected_storage_adapters": injected,
+        "external_storage_readiness": (
+            "NONE_INJECTED" if not injected else
+            "ATTESTED_WITHOUT_INDEPENDENT_PROOF" if all(
+                item["state"] == "ATTESTED_HEALTHY_NOT_INDEPENDENTLY_PROVEN" for item in injected
+            ) else "DEGRADED_UNVERIFIED"
+        ),
         "tenant_isolation": "SINGLE_CONFIGURED_RUNTIME_IDENTITY",
         "multi_tenant_isolation": "NOT_IMPLEMENTED",
         "backup_restore": backup["state"],
@@ -324,6 +401,9 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
         "deployment_topology": "SINGLE_HOST_ONLY",
         "multi_replica_readiness": "BLOCKED_SHARED_TRANSACTIONAL_DATABASE_REQUIRED",
         "production_release_blockers": [
+            *(["INJECTED_STORAGE_HEALTH_ISOLATION_ATOMICITY_AND_BACKUP_RESTORE_NOT_VERIFIED"] if any(
+                item["state"] != "ATTESTED_HEALTHY_NOT_INDEPENDENTLY_PROVEN" for item in injected
+            ) else []),
             "POSTGRESQL_OR_EQUIVALENT_SHARED_TRANSACTIONAL_DATABASE",
             "DISTRIBUTED_PROCESSING_AND_OUTBOX_LEASES",
             "DURABLE_SHARED_OAUTH_STORAGE_WITH_KMS",
