@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 import sqlite3
 from pathlib import Path
@@ -71,7 +72,7 @@ class SQLiteTenantTradingViewWebhookStorage:
                 SELECT secret_hash FROM tenant_tradingview_webhook_secrets
                 WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked=0
             """, (owner.tenant_id, owner.subject_id, connection_id)).fetchone()
-        return bool(row and row["secret_hash"] == secret_hash)
+        return bool(row and hmac.compare_digest(row["secret_hash"], secret_hash))
 
     def revoke_secret(self, owner, connection_id):
         with self._connect() as db:
