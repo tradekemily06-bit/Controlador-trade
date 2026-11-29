@@ -17,6 +17,7 @@ from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
+from security.tenant_storage import TenantAtomicListStorage
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
@@ -102,6 +103,16 @@ def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: st
 def _select_tenant_state_storage(default_storage: Any, injected_storage: Any = None) -> Any:
     """Select only the ecosystem-state store; other tenant repositories remain unchanged."""
     return default_storage if injected_storage is None else injected_storage
+
+
+def _select_provider_connection_storage(default_storage: Any, injected_storage: Any = None) -> Any:
+    """Select a provider-connection store only when it supports every atomic operation."""
+    selected = default_storage if injected_storage is None else injected_storage
+    if not isinstance(selected, TenantAtomicListStorage):
+        raise TypeError(
+            "provider connection storage must implement all TenantAtomicListStorage operations"
+        )
+    return selected
 
 
 # Failed startup workers may be blocked in an external provider/sink. Retain
@@ -225,6 +236,7 @@ class StandaloneRuntime:
         economic_calendar_store=None,
         news_evidence_correlator=None,
         tenant_state_storage=None,
+        tenant_provider_connection_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -285,7 +297,12 @@ class StandaloneRuntime:
                 tenant_storage, tenant_state_storage
             )
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
-            self.tenant_provider_connections = TenantProviderConnectionRegistry(tenant_storage)
+            selected_provider_connection_storage = _select_provider_connection_storage(
+                tenant_storage, tenant_provider_connection_storage
+            )
+            self.tenant_provider_connections = TenantProviderConnectionRegistry(
+                selected_provider_connection_storage
+            )
             if ctrader_oauth_http_client is not None:
                 if ctrader_oauth_exchange_code is not None or ctrader_oauth_refresh_tokens is not None:
                     raise RuntimeError("use ctrader_oauth_http_client ou callbacks separados, não ambos")
