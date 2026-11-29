@@ -270,6 +270,19 @@ class StandaloneRuntime:
         self.process_lock.acquire()
         self.closed = False
         self.tenant_push_subscription_registry = tenant_push_subscription_registry
+        # Explicitly track injected persistence adapters. Presence is not proof
+        # of durability, health, tenant isolation, or backup/restore coverage.
+        self.injected_storage_adapters = {
+            name: adapter for name, adapter in {
+                "tenant_state": tenant_state_storage,
+                "provider_connections": tenant_provider_connection_storage,
+                "decision_memory": tenant_decision_memory_storage,
+                "oauth_state": tenant_oauth_state_storage,
+                "oauth_tokens": tenant_oauth_token_storage,
+                "mt5_relay_tokens": tenant_mt5_relay_token_storage,
+                "tradingview_webhook_secrets": tenant_tradingview_webhook_storage,
+            }.items() if adapter is not None
+        }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
             self.process_lock.release()
             raise TypeError("tenant_push_public_key_provider must be callable")
