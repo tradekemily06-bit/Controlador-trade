@@ -251,5 +251,50 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(result["backup_scheduler"]["last_backup_status"], "PARTIAL_OR_FAILED")
 
 
+    def test_injected_adapter_without_readiness_evidence_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = SimpleNamespace(
+                runtime_dir=Path(directory),
+                injected_storage_adapters={
+                    "oauth_tokens": SimpleNamespace(production_durable=True)
+                },
+            )
+            result = standalone_storage_status(runtime)
+        adapter = result["injected_storage_adapters"][0]
+        self.assertEqual(adapter["state"], "INJECTED_UNVERIFIED")
+        self.assertFalse(adapter["production_durable_claim_trusted"])
+        self.assertEqual(result["external_storage_readiness"], "DEGRADED_UNVERIFIED")
+        self.assertEqual(result["required_stores"], "DEGRADED")
+        token_store = next(item for item in result["stores"] if item["id"] == "ctrader_oauth_tokens")
+        self.assertEqual(token_store["state"], "INJECTED_UNVERIFIED")
+
+    def test_injected_adapter_attestation_is_never_called_independent_proof(self):
+        class Adapter:
+            def readiness_report(self):
+                return {
+                    "provider": "postgresql-test",
+                    "checked_at": "2026-11-29T12:00:00Z",
+                    "evidence_ref": "test-run:storage-health-1",
+                    "health_check_passed": True,
+                    "tenant_isolation_verified": True,
+                    "atomicity_verified": True,
+                    "backup_restore_verified": True,
+                }
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = SimpleNamespace(
+                runtime_dir=Path(directory),
+                injected_storage_adapters={"oauth_tokens": Adapter()},
+            )
+            result = standalone_storage_status(runtime)
+        adapter = result["injected_storage_adapters"][0]
+        self.assertEqual(adapter["state"], "ATTESTED_HEALTHY_NOT_INDEPENDENTLY_PROVEN")
+        self.assertFalse(adapter["production_durable_claim_trusted"])
+        self.assertEqual(
+            result["external_storage_readiness"], "ATTESTED_WITHOUT_INDEPENDENT_PROOF"
+        )
+        self.assertEqual(result["required_stores"], "DEGRADED")
+
+
 if __name__ == "__main__":
     unittest.main()
