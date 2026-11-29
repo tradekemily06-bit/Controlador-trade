@@ -52,17 +52,26 @@ def _validated_migrations(migrations: Iterable[Migration]) -> tuple[Migration, .
 
 
 def _execute_sql_batch(connection: sqlite3.Connection, sql: str) -> None:
-    """Execute complete SQL statements without executescript's implicit commits."""
+    """Execute complete SQL statements without executescript's implicit commits.
+
+    Scan character-by-character so multiple statements on one line are handled
+    without using executescript (which may implicitly commit an open transaction).
+    SQLite's own completeness parser remains responsible for quoted strings,
+    comments, and trigger bodies containing internal semicolons.
+    """
     pending = ""
-    for line in sql.splitlines(keepends=True):
-        pending += line
-        if sqlite3.complete_statement(pending):
+    for character in sql:
+        pending += character
+        if character == ";" and sqlite3.complete_statement(pending):
             statement = pending.strip()
             if statement:
                 connection.execute(statement)
             pending = ""
     if pending.strip():
-        raise MigrationError("migration contains an incomplete SQL statement")
+        if sqlite3.complete_statement(pending):
+            connection.execute(pending.strip())
+        else:
+            raise MigrationError("migration contains an incomplete SQL statement")
 
 
 def _ensure_history_table(connection: sqlite3.Connection) -> None:
