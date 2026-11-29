@@ -47,7 +47,7 @@ class OIDCIdentityTests(unittest.TestCase):
 
     def token(self, **overrides):
         claims = {
-            "iss": "https://identity.example.test",
+            "iss": "https://identity.example.test/",
             "aud": "controlador-api",
             "sub": "user-17",
             "tenant_id": "tenant-3",
@@ -80,7 +80,7 @@ class OIDCIdentityTests(unittest.TestCase):
             self.verifier.verify(self.token(role="SUPERUSER"))
         hs_token = jwt.encode(
             {"sub": "u", "tenant_id": "t", "role": "MEMBER"},
-            "not-a-real-key",
+            "not-a-real-key-that-is-at-least-32-bytes-long",
             algorithm="HS256",
         )
         with self.assertRaises(OIDCAuthenticationError):
