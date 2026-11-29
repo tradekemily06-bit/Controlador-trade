@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover - depends on optional integration enviro
 from security.postgres_schema_migrations import PostgresMigrationError
 from security.postgres_tenant_storage import PostgresTenantStorage
 from security.tenant_context import TenantContext
+from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -102,6 +103,53 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(PostgresMigrationError, "history mismatch at version 1"):
             self.storage.initialize_schema()
+
+
+
+    def test_postgres_notification_outbox_is_atomic_and_tenant_scoped(self):
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        owner_a = TenantContext("tenant-a", "subject-a")
+        owner_b = TenantContext("tenant-b", "subject-a")
+        event = {"notification_id": "same-id", "kind": "signal", "message": "ready"}
+        self.assertTrue(outbox.publish(owner_a, event, now=100.0))
+        self.assertFalse(outbox.publish(owner_a, event, now=101.0))
+        self.assertTrue(outbox.publish(owner_b, event, now=102.0))
+        self.assertEqual(outbox.status_counts(owner_a)["PENDING"], 1)
+        self.assertEqual(outbox.status_counts(owner_b)["PENDING"], 1)
+
+    def test_concurrent_workers_claim_disjoint_notification_rows(self):
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        context = TenantContext("tenant-claims", "subject")
+        for index in range(4):
+            self.assertTrue(outbox.publish(
+                context,
+                {"notification_id": f"event-{index}", "kind": "test"},
+                now=100.0,
+            ))
+
+        def claim(_):
+            return outbox.claim_due(limit=2, now=100.0, lease_seconds=30.0)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            batches = list(pool.map(claim, range(2)))
+        claimed_ids = [
+            item.notification_id for batch in batches for item in batch
+        ]
+        self.assertEqual(len(claimed_ids), 4)
+        self.assertEqual(len(set(claimed_ids)), 4)
+
+    def test_expired_lease_reclaim_fences_stale_worker_acknowledgement(self):
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        context = TenantContext("tenant-fence", "subject")
+        outbox.publish(
+            context, {"notification_id": "fenced-event", "kind": "test"}, now=100.0
+        )
+        first = outbox.claim_due(limit=1, now=100.0, lease_seconds=5.0)[0]
+        second = outbox.claim_due(limit=1, now=106.0, lease_seconds=5.0)[0]
+        self.assertNotEqual(first.lease_token, second.lease_token)
+        self.assertFalse(outbox.mark_delivered(first, now=107.0))
+        self.assertTrue(outbox.mark_delivered(second, now=107.0))
+        self.assertEqual(outbox.status_counts(context)["DELIVERED"], 1)
 
 
 
