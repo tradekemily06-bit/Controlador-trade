@@ -818,3 +818,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Statement-boundary decisions still use SQLite's `complete_statement` parser, preserving the existing handling of same-line statements, comments, string literals and trigger bodies. The existing explicit transaction remains unchanged; `executescript` is still avoided.
 - Code commit: `65b86e49b236358ad142730ec2c87f43b25de0f6`.
 - This is a code-level performance hardening only. No local test execution or CI result is available for this commit yet; the migration runner remains SQLite-only and is not wired into the 18 runtime stores/startup.
+
+
+## PostgreSQL tenant-store adapter increment — 29 November 2026
+
+- Added `security/postgres_tenant_storage.py`, implementing the provider-neutral tenant storage boundary and all five atomic-list operations using PostgreSQL JSONB, tenant+subject scoping, transaction-scoped advisory locks, deterministic lock ordering for record/index writes, rollback on failure and bounded list validation.
+- PostgreSQL readiness now remains false until the adapter successfully initializes its schema. A connection factory must explicitly attest both `shared_database=True` and `production_durable=True`; these flags are deployment assertions, not independent proof of backup, HA, TLS, access policy or operational durability.
+- Added `security/test_postgres_tenant_storage.py` with contract, tenant-scope, attestation, schema-readiness, atomic-operation, invalid-input and rollback/cleanup tests using a fake DB-API connection.
+- Commit `7e592a2574227a1a7f2632eae5ad0158e5f86f9e` hardens readiness gating; commit `897c884871cdfa6576577e041963ff5207b6703b` adds tests.
+- No PostgreSQL server or production connection has been provisioned in this task. These are adapter unit tests, not live PostgreSQL concurrency/integration tests. No CI workflow run or commit status is visible for exact head `897c884871cdfa6576577e041963ff5207b6703b`; do not claim the new tests passed.
+- Runtime still uses multiple SQLite stores and still enforces single-replica topology. The PostgreSQL adapter is not wired into StandaloneRuntime, no production data migration has occurred, and the SQLite topology guard must remain in place.
