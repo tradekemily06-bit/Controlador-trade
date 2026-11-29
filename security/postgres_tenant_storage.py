@@ -200,6 +200,34 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=7,
+                    name="tenant_tradingview_alert_events",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_tradingview_alert_events (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            event_id TEXT NOT NULL,
+                            ticker TEXT NOT NULL,
+                            interval TEXT NOT NULL,
+                            action TEXT NOT NULL CHECK (action IN ('BUY','SELL','WAIT','ALERT')),
+                            price DOUBLE PRECISION,
+                            fired_at TIMESTAMPTZ NOT NULL,
+                            received_at TIMESTAMPTZ NOT NULL,
+                            payload_json JSONB NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, connection_id, event_id),
+                            CHECK (price IS NULL OR (price > 0 AND price < 'Infinity'::float8))
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_tv_alert_recent
+                        ON controlador_tenant_tradingview_alert_events
+                            (tenant_id, subject_id, connection_id, received_at DESC)
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
