@@ -7,6 +7,7 @@ from integration.tenant_tradingview_alert_inbox import TenantTradingViewAlertInb
 from integration.tenant_tradingview_webhook_vault import (
     TenantTradingViewWebhookOnboardingService,
     TenantTradingViewWebhookVault,
+    SQLiteTenantTradingViewWebhookStorage,
 )
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
@@ -120,3 +121,33 @@ def test_tradingview_webhook_route_rejects_http(tmp_path):
     result = json.loads(response.decode())
     assert captured["status"] == "401 Unauthorized"
     assert "HTTPS" in result["error"]
+
+
+
+def test_tradingview_storage_adapter_can_be_injected_without_sqlite_path(tmp_path):
+    owner = TenantContext("tenant-a", "alice")
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    adapter = SQLiteTenantTradingViewWebhookStorage(tmp_path / "injected-webhook.sqlite3")
+    vault = TenantTradingViewWebhookVault(None, connections, storage=adapter)
+    provisioned = TenantTradingViewWebhookOnboardingService(connections, vault).provision(
+        owner, account_alias="Injected TradingView"
+    )
+
+    assert vault.verify(owner, provisioned["connection_id"], provisioned["webhook_secret"])
+    assert vault.resolve_secret(provisioned["webhook_secret"]) == (owner, provisioned["connection_id"])
+    assert vault.revoke(owner, provisioned["connection_id"]) is True
+    assert vault.resolve_secret(provisioned["webhook_secret"]) is None
+
+
+def test_tradingview_vault_rejects_incomplete_storage_adapter(tmp_path):
+    import pytest
+
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+
+    class PartialStorage:
+        production_durable = True
+        def resolve_secret(self, secret_hash):
+            return None
+
+    with pytest.raises(TypeError, match="complete atomic secret contract"):
+        TenantTradingViewWebhookVault(None, connections, storage=PartialStorage())
