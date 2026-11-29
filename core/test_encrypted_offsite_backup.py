@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import shutil
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,7 +30,7 @@ class TestKMS:
         self.key = b"K" * 32
 
     def wrap_data_key(self, data_key):
-        nonce = b"N" * 12
+        nonce = os.urandom(12)
         return "test-kms-key", nonce + AESGCM(self.key).encrypt(nonce, data_key, b"controlador-test")
 
     def unwrap_data_key(self, key_id, wrapped_key):
@@ -38,6 +38,13 @@ class TestKMS:
             raise ValueError("unknown KMS key")
         nonce, ciphertext = wrapped_key[:12], wrapped_key[12:]
         return AESGCM(self.key).decrypt(nonce, ciphertext, b"controlador-test")
+
+
+class OversizedObjectStore(MemoryObjectStore):
+    def download_file(self, object_key, file_path):
+        # Sparse file exercises the pre-parse size guard without allocating 8 GiB.
+        with Path(file_path).open("wb") as output:
+            output.truncate(8 * 1024 * 1024 * 1024 + 65536 + 29)
 
 
 class EncryptedOffsiteBackupTests(unittest.TestCase):
@@ -92,6 +99,17 @@ class EncryptedOffsiteBackupTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.service.restore_to_staging(receipt.object_key, staging_directory=staging)
         self.assertFalse(list(staging.glob("*.staged.sqlite3")))
+
+    def test_rejects_oversized_download_before_parsing(self):
+        oversized = EncryptedOffsiteBackupService(
+            OversizedObjectStore(), self.kms, temporary_directory=self.root / "tmp"
+        )
+        with self.assertRaisesRegex(ValueError, "exceeds the 8 GiB safety limit"):
+            oversized.restore_to_staging(
+                "controlador/backups/market_data/oversized.ctbackup",
+                staging_directory=self.root / "staging",
+            )
+        self.assertFalse(list((self.root / "staging").glob("*.staged.sqlite3")))
 
     def test_rejects_unsafe_database_and_object_identifiers(self):
         with self.assertRaises(ValueError):
