@@ -4,7 +4,6 @@ import hashlib
 import json
 import math
 import time
-import uuid
 from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 
@@ -118,7 +117,7 @@ class PostgresTenantNotificationOutbox:
             cursor = connection.cursor()
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                (f"{tenant_id}\\x1f{subject_id}\\x1fnotification:{notification_id}",),
+                (f"{tenant_id}\\x1f{subject_id}\\x1finbox:{inbox_key.strip()}",),
             )
             cursor.execute(
                 "SELECT value_json FROM controlador_tenant_state "
