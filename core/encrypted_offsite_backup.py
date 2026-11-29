@@ -251,6 +251,8 @@ class EncryptedOffsiteBackupService:
                     raise ValueError("backup envelope format is unsupported")
                 database = self._component(header.get("database_id"), "database_id")
                 backup = self._component(header.get("backup_id"), "backup_id")
+                if database != parts[2] or f"{backup}.ctbackup" != parts[3]:
+                    raise ValueError("backup object path does not match authenticated backup identity")
                 expected_size = header.get("plaintext_size")
                 expected_hash = header.get("plaintext_sha256")
                 if (
