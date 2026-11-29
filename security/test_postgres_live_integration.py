@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover - depends on optional integration enviro
 from security.postgres_schema_migrations import PostgresMigrationError
 from security.postgres_tenant_storage import PostgresTenantStorage
 from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
+from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -62,6 +63,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.storage.initialize_schema()
         self.oauth_state_storage = PostgresTenantOAuthStateStorage(self.factory)
         self.oauth_state_storage.initialize_schema()
+        self.oauth_token_storage = PostgresTenantOAuthTokenStorage(self.factory)
+        self.oauth_token_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -200,6 +203,67 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             state_hash, "2026-11-29T12:00:00+00:00"
         ))
 
+
+
+    def test_postgres_oauth_tokens_are_encrypted_tenant_scoped_and_revocable(self):
+        owner_a = TenantContext("tenant-token-a", "subject-a")
+        owner_b = TenantContext("tenant-token-b", "subject-a")
+        expires = "2030-01-01T00:00:00+00:00"
+        updated = "2026-11-29T12:00:00+00:00"
+        self.oauth_token_storage.store_token(
+            owner_a, "connection-1", "ctrader_open_api", "kms-key-1",
+            "Y2lwaGVydGV4dA==", expires, '["accounts","trading"]', updated,
+        )
+        self.oauth_token_storage.store_token(
+            owner_b, "connection-1", "ctrader_open_api", "kms-key-2",
+            "b3RoZXItY2lwaGVydGV4dA==", expires, '["accounts"]', updated,
+        )
+
+        row_a = self.oauth_token_storage.get_token(owner_a, "connection-1")
+        row_b = self.oauth_token_storage.get_token(owner_b, "connection-1")
+        self.assertEqual(row_a[1], "kms-key-1")
+        self.assertEqual(row_a[2], "Y2lwaGVydGV4dA==")
+        self.assertEqual(row_b[1], "kms-key-2")
+        self.assertEqual(
+            self.oauth_token_storage.list_refresh_owners(10),
+            [("tenant-token-a", "subject-a"), ("tenant-token-b", "subject-a")],
+        )
+        self.assertEqual(
+            self.oauth_token_storage.list_owner_connection_ids(owner_a),
+            ["connection-1"],
+        )
+        self.assertEqual(
+            self.oauth_token_storage.refresh_candidates(
+                owner_a, "2030-01-01T00:00:00+00:00", 10
+            ),
+            [("connection-1", "ctrader_open_api", expires)],
+        )
+
+        self.assertTrue(self.oauth_token_storage.revoke_token(
+            owner_a, "connection-1", "2026-11-29T12:05:00+00:00"
+        ))
+        revoked = self.oauth_token_storage.get_token(owner_a, "connection-1")
+        self.assertEqual(revoked[2], "")
+        self.assertIsNotNone(revoked[5])
+        self.assertFalse(self.oauth_token_storage.revoke_token(
+            owner_a, "connection-1", "2026-11-29T12:06:00+00:00"
+        ))
+        self.assertEqual(
+            self.oauth_token_storage.list_refresh_owners(10),
+            [("tenant-token-b", "subject-a")],
+        )
+
+    def test_postgres_oauth_token_adapter_requires_schema_initialization(self):
+        class Factory:
+            shared_database = True
+            production_durable = True
+
+            def __call__(_self):
+                return self.factory()
+
+        adapter = PostgresTenantOAuthTokenStorage(Factory())
+        with self.assertRaisesRegex(RuntimeError, "schema has not been initialized"):
+            adapter.get_token(TenantContext("tenant", "subject"), "connection")
 
 
 if __name__ == "__main__":

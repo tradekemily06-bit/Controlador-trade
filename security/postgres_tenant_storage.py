@@ -132,6 +132,32 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=4,
+                    name="tenant_encrypted_oauth_tokens",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_oauth_tokens (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            provider_id TEXT NOT NULL,
+                            key_id TEXT NOT NULL,
+                            ciphertext_b64 TEXT NOT NULL,
+                            expires_at TIMESTAMPTZ,
+                            scopes_json TEXT NOT NULL,
+                            updated_at TIMESTAMPTZ NOT NULL,
+                            revoked_at TIMESTAMPTZ,
+                            PRIMARY KEY (tenant_id, subject_id, connection_id)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_oauth_tokens_refresh
+                        ON controlador_tenant_oauth_tokens
+                            (provider_id, revoked_at, tenant_id, subject_id, expires_at)
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
