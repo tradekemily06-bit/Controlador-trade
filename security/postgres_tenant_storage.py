@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Callable
 
 from security.tenant_context import TenantContext
@@ -27,6 +26,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
         if getattr(connection_factory, "production_durable", False) is not True:
             raise RuntimeError("production durability attestation is required")
         self._connection_factory = connection_factory
+        self._schema_initialized = False
+
+    @property
+    def ready_for_production(self) -> bool:
+        return self._schema_initialized and self.production_durable
 
     @classmethod
     def _scope(cls, context: TenantContext | None, key: str) -> tuple[str, str, str]:
@@ -68,6 +72,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 ON controlador_tenant_state (tenant_id, subject_id, updated_at)
             """)
             connection.commit()
+            self._schema_initialized = True
         except Exception:
             connection.rollback()
             raise
