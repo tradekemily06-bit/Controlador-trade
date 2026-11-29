@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 
 from security.tenant_context import TenantContext
-from security.tenant_context import require_tenant_context
 
 
 def _finite(value: Any, field: str, *, positive: bool = False) -> float:
@@ -78,8 +77,9 @@ class PostgresTenantNotificationOutbox:
 
     @staticmethod
     def _scope(context: TenantContext) -> tuple[str, str]:
-        owner = require_tenant_context(context)
-        return owner.tenant_id, owner.subject_id
+        if not isinstance(context, TenantContext):
+            raise PermissionError("trusted tenant context is required")
+        return context.tenant_id, context.subject_id
 
     @staticmethod
     def _encode(value: Any) -> str:
@@ -116,6 +116,10 @@ class PostgresTenantNotificationOutbox:
         cursor = None
         try:
             cursor = connection.cursor()
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"{tenant_id}\\x1f{subject_id}\\x1fnotification:{notification_id}",),
+            )
             cursor.execute(
                 "SELECT value_json FROM controlador_tenant_state "
                 "WHERE tenant_id=%s AND subject_id=%s AND key=%s FOR UPDATE",
@@ -198,7 +202,7 @@ class PostgresTenantNotificationOutbox:
                 )
                 UPDATE controlador_tenant_notification_outbox AS target
                 SET status='IN_FLIGHT', attempts=target.attempts + 1,
-                    lease_until=%s, lease_token=%s, last_error=NULL
+                    lease_until=%s, lease_token=gen_random_uuid()::text, last_error=NULL
                 FROM due
                 WHERE target.tenant_id=due.tenant_id
                   AND target.subject_id=due.subject_id
@@ -206,7 +210,7 @@ class PostgresTenantNotificationOutbox:
                 RETURNING target.tenant_id, target.subject_id, target.notification_id,
                           target.payload_json, target.attempts, target.lease_token
                 """,
-                (current, current, limit, current + lease, uuid.uuid4().hex),
+                (current, current, limit, current + lease),
             )
             rows = cursor.fetchall()
             connection.commit()
