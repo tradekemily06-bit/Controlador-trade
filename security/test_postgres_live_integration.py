@@ -20,11 +20,7 @@ except ImportError:  # pragma: no cover - depends on optional integration enviro
     psycopg = None
     sql = None
 
-from security.postgres_schema_migrations import (
-    PostgresMigration,
-    PostgresMigrationError,
-    apply_postgres_migrations,
-)
+from security.postgres_schema_migrations import PostgresMigrationError
 from security.postgres_tenant_storage import PostgresTenantStorage
 from security.tenant_context import TenantContext
 
@@ -93,12 +89,6 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         )
 
     def test_real_migration_runner_rejects_checksum_drift(self):
-        migration = PostgresMigration(
-            version=1,
-            name="integration_checksum_probe",
-            statements=("CREATE TABLE migration_probe (id INTEGER PRIMARY KEY)",),
-        )
-        self.assertEqual(apply_postgres_migrations(self.factory, (migration,)), 1)
         with self.factory() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -108,7 +98,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             connection.commit()
 
         with self.assertRaisesRegex(PostgresMigrationError, "history mismatch at version 1"):
-            apply_postgres_migrations(self.factory, (migration,))
+            self.storage.initialize_schema()
+
 
 
 if __name__ == "__main__":
