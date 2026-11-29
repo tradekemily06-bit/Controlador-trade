@@ -34,41 +34,50 @@ class TenantTradingViewAlertInbox:
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | Path | None,
         connections: Any,
         secret_resolver: Callable[[TenantContext, str], str],
-        *, on_event=None,
+        *, on_event=None, storage=None,
     ) -> None:
         if connections is None or not callable(getattr(connections, "list_connections", None)):
             raise ValueError("tenant provider connection registry is required")
         if not callable(secret_resolver) and not callable(getattr(secret_resolver, "verify", None)):
             raise ValueError("trusted per-connection webhook secret resolver/verifier is required")
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if storage is None and path is None:
+            raise ValueError("SQLite path is required when no TradingView alert adapter is injected")
+        if storage is not None and not all(callable(getattr(storage, name, None)) for name in ("record_event", "list_events")):
+            raise TypeError("TradingView alert storage must implement record_event and list_events")
+        self.path = None if path is None else Path(path)
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.storage = storage
         self.connections = connections
         self.secret_resolver = secret_resolver
         if on_event is not None and not callable(on_event):
             raise ValueError("on_event deve ser callable")
         self.on_event = on_event
-        with self._connect() as db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS tenant_tradingview_alert_events (
-                    tenant_id TEXT NOT NULL,
-                    subject_id TEXT NOT NULL,
-                    connection_id TEXT NOT NULL,
-                    event_id TEXT NOT NULL,
-                    ticker TEXT NOT NULL,
-                    interval TEXT NOT NULL,
-                    action TEXT NOT NULL,
-                    price REAL,
-                    fired_at TEXT NOT NULL,
-                    received_at TEXT NOT NULL,
-                    payload_json TEXT NOT NULL,
-                    PRIMARY KEY(tenant_id, subject_id, connection_id, event_id)
-                )
-            """)
+        if self.storage is None:
+            with self._connect() as db:
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS tenant_tradingview_alert_events (
+                        tenant_id TEXT NOT NULL,
+                        subject_id TEXT NOT NULL,
+                        connection_id TEXT NOT NULL,
+                        event_id TEXT NOT NULL,
+                        ticker TEXT NOT NULL,
+                        interval TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        price REAL,
+                        fired_at TEXT NOT NULL,
+                        received_at TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        PRIMARY KEY(tenant_id, subject_id, connection_id, event_id)
+                    )
+                """)
 
     def _connect(self):
+        if self.path is None:
+            raise RuntimeError("SQLite connection requested while shared alert storage is active")
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
@@ -160,21 +169,28 @@ class TenantTradingViewAlertInbox:
             "fired_at": fired.astimezone(timezone.utc).isoformat(),
         }
         received_at = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
-            try:
-                db.execute("""
-                    INSERT INTO tenant_tradingview_alert_events
-                    (tenant_id,subject_id,connection_id,event_id,ticker,interval,action,
-                     price,fired_at,received_at,payload_json)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?)
-                """, (
-                    owner.tenant_id, owner.subject_id, connection_id, event_id,
-                    safe_payload["ticker"], safe_payload["interval"], safe_payload["action"],
-                    price, safe_payload["fired_at"], received_at,
-                    json.dumps(safe_payload, separators=(",", ":")),
-                ))
-            except sqlite3.IntegrityError as exc:
-                raise TradingViewAlertError("evento repetido") from exc
+        if self.storage is not None:
+            inserted = self.storage.record_event(
+                owner, connection_id, safe_payload, received_at
+            )
+            if not inserted:
+                raise TradingViewAlertError("evento repetido")
+        else:
+            with self._connect() as db:
+                try:
+                    db.execute("""
+                        INSERT INTO tenant_tradingview_alert_events
+                        (tenant_id,subject_id,connection_id,event_id,ticker,interval,action,
+                         price,fired_at,received_at,payload_json)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                    """, (
+                        owner.tenant_id, owner.subject_id, connection_id, event_id,
+                        safe_payload["ticker"], safe_payload["interval"], safe_payload["action"],
+                        price, safe_payload["fired_at"], received_at,
+                        json.dumps(safe_payload, separators=(",", ":")),
+                    ))
+                except sqlite3.IntegrityError as exc:
+                    raise TradingViewAlertError("evento repetido") from exc
         self.connections.mark_connected_after_relay_handshake(
             owner, connection_id=connection_id
         )
@@ -203,6 +219,8 @@ class TenantTradingViewAlertInbox:
             raise TradingViewAlertError("connection_id inválido")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise TradingViewAlertError("limit deve ser inteiro de 1 a 200")
+        if self.storage is not None:
+            return self.storage.list_events(owner, connection_id, limit)
         with self._connect() as db:
             rows = db.execute("""
                 SELECT event_id,ticker,interval,action,price,fired_at,received_at
