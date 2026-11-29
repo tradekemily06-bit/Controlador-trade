@@ -848,3 +848,19 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 
 - Follow-up test precision: split the combined name/checksum-drift scenario so checksum mismatch is independently asserted and must roll back without committing. Test commit: `9193f9e478a615d33498bd2c192fc1d947e6be7e`; exact-head CI remains required.
+
+
+## Live PostgreSQL integration gate — 29 Nov 2026
+
+- Added `security/test_postgres_live_integration.py`, an opt-in integration suite requiring `CONTROLADOR_TEST_POSTGRES_DSN` and psycopg v3 in the test environment.
+- Each test creates a random isolated PostgreSQL schema and drops it afterward. The suite exercises actual tenant/subject isolation, concurrent duplicate append serialization, and the real migration runner's checksum-drift rejection.
+- This does not provision a PostgreSQL service or prove production durability, backups, TLS/KMS, runtime migration, or multi-replica readiness. CI must provide a disposable PostgreSQL service and run this suite explicitly; without DSN/driver it is intentionally skipped.
+- No PostgreSQL driver was added to production requirements: the runtime adapter still accepts an injected DB-API connection factory. The test environment must install psycopg v3 separately.
+
+
+### PostgreSQL live integration now enforced in CI — 29 Nov 2026
+
+- Updated `.github/workflows/ci.yml` on the PostgreSQL integration branch to start an isolated PostgreSQL 16 service for the CI job, wait for `pg_isready`, install psycopg v3 only in the test environment, and explicitly execute `python -m unittest -v security.test_postgres_live_integration` with `CONTROLADOR_TEST_POSTGRES_DSN` configured.
+- Hardened the integration test fixture to register schema cleanup immediately after creating its random schema. This ensures cleanup also runs when `setUp` fails during adapter/schema initialization; normal test cleanup remains isolated to that schema.
+- Workflow commit: `d27541b1b056b5444d3127a41cacb5b2095e4945`; test cleanup commit: `82f816e3a1f4c3e70e906ca16611970df3f57a18`.
+- This is a real PostgreSQL CI gate, but the updated workflow has not yet been observed completing on the latest branch head. Do not claim the live tests passed until the exact-head workflow run is green. The database is disposable CI infrastructure, not a production database; no runtime wiring, SQLite migration, HA, backup/PITR, TLS/KMS or multi-instance readiness is claimed.
