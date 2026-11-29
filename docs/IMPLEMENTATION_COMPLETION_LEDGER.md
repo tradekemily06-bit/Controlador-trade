@@ -797,3 +797,10 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Commits: `d15d2fc2b14a0bb6e05904046d917e5db31c4a1b`, `37380cc2c5b9c35828767bfb4cddfb0ec1597e0a`, `526208dedf6c4d4efbe6a70504b3764b899096a5`.
 - The exact latest code head has no reported GitHub Actions run or commit status yet. This change is committed but NOT CI-validated; it must not be described as tested or complete until the full pipeline passes.
 - Remaining boundary unchanged: migrations are not yet wired into the 18 runtime stores/startup and do not provide PostgreSQL support. The SQLite/single-host guard remains active.
+
+
+### Cross-connection migration serialization regression — 28 November 2026
+- Added a regression test that starts two independent SQLite connections concurrently against the same file-backed database and asks both to apply the same migration set.
+- The acceptance condition is one migration-history row and one schema change, with both callers returning the same final version. This exercises the `BEGIN IMMEDIATE` serialization contract across connections rather than relying on one connection or Python object.
+- Test commit: `29709480fc2245d80fa35527010c0f3ee3b22100`.
+- This test is committed but not locally executed in this session. CI status for the exact updated head must be checked before treating it as validated.
