@@ -158,6 +158,28 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=5,
+                    name="tenant_mt5_relay_token_hashes",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_mt5_relay_tokens (
+                            token_hash TEXT PRIMARY KEY CHECK (length(token_hash) = 64),
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            source_id TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            revoked BOOLEAN NOT NULL DEFAULT FALSE
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_mt5_relay_scope
+                        ON controlador_tenant_mt5_relay_tokens
+                            (tenant_id, subject_id, connection_id, revoked)
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True

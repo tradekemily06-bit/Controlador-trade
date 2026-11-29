@@ -24,6 +24,7 @@ from security.postgres_schema_migrations import PostgresMigrationError
 from security.postgres_tenant_storage import PostgresTenantStorage
 from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
 from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
+from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -65,6 +66,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.oauth_state_storage.initialize_schema()
         self.oauth_token_storage = PostgresTenantOAuthTokenStorage(self.factory)
         self.oauth_token_storage.initialize_schema()
+        self.mt5_relay_storage = PostgresTenantMT5RelayTokenStorage(self.factory)
+        self.mt5_relay_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -264,6 +267,51 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         adapter = PostgresTenantOAuthTokenStorage(Factory())
         with self.assertRaisesRegex(RuntimeError, "schema has not been initialized"):
             adapter.get_token(TenantContext("tenant", "subject"), "connection")
+
+
+    def test_postgres_mt5_relay_tokens_are_hash_only_tenant_scoped_and_replaceable(self):
+        owner_a = TenantContext("tenant-relay-a", "subject-a")
+        owner_b = TenantContext("tenant-relay-b", "subject-a")
+        first_hash = "a" * 64
+        second_hash = "b" * 64
+        other_hash = "c" * 64
+
+        self.mt5_relay_storage.issue_token(
+            first_hash, owner_a, "connection-1", "mt5_source_first"
+        )
+        self.mt5_relay_storage.issue_token(
+            second_hash, owner_a, "connection-1", "mt5_source_second"
+        )
+        self.mt5_relay_storage.issue_token(
+            other_hash, owner_b, "connection-1", "mt5_source_other_tenant"
+        )
+
+        self.assertIsNone(self.mt5_relay_storage.resolve_token(first_hash))
+        self.assertEqual(
+            self.mt5_relay_storage.resolve_token(second_hash),
+            ("tenant-relay-a", "subject-a", "connection-1"),
+        )
+        self.assertEqual(
+            self.mt5_relay_storage.resolve_token(other_hash),
+            ("tenant-relay-b", "subject-a", "connection-1"),
+        )
+        self.assertEqual(
+            self.mt5_relay_storage.source_id(owner_a, "connection-1"),
+            "mt5_source_second",
+        )
+        self.assertTrue(self.mt5_relay_storage.revoke_token(owner_a, "connection-1"))
+        self.assertIsNone(self.mt5_relay_storage.resolve_token(second_hash))
+        self.assertIsNone(self.mt5_relay_storage.source_id(owner_a, "connection-1"))
+        self.assertFalse(self.mt5_relay_storage.revoke_token(owner_a, "connection-1"))
+        # Revocation of one tenant cannot affect another tenant's relay.
+        self.assertEqual(
+            self.mt5_relay_storage.resolve_token(other_hash),
+            ("tenant-relay-b", "subject-a", "connection-1"),
+        )
+
+    def test_postgres_mt5_relay_storage_rejects_non_sha256_hashes(self):
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.mt5_relay_storage.resolve_token("not-a-hash")
 
 
 if __name__ == "__main__":
