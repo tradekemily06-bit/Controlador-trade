@@ -845,3 +845,6 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added regression coverage that an already-applied matching migration is not re-executed, and that name/checksum mismatches, stored version gaps, and a database schema newer than the supplied code are rejected with rollback.
 - This is still unit-level DB-API simulation. It does not replace an integration test against a real PostgreSQL server or prove runtime adoption, high availability, backup durability, or production identity.
 - The prior CI run on head `94b4c0fa2ba1c9212070457a6150be18f63224cc` completed its main CI, Windows validation, and protected-branch compatibility jobs successfully; the required status-publication job was still running when checked. The new test commit `69e51bf3249a733986b681a38933a3f8d66abfad` requires a fresh CI run on the exact head.
+
+
+- Follow-up test precision: split the combined name/checksum-drift scenario so checksum mismatch is independently asserted and must roll back without committing. Test commit: `9193f9e478a615d33498bd2c192fc1d947e6be7e`; exact-head CI remains required.
