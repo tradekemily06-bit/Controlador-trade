@@ -4,6 +4,7 @@ from uuid import uuid4
 from integration.tenant_mt5_relay_onboarding import (
     TenantMT5RelayOnboardingService,
     TenantMT5RelayTokenVault,
+    SQLiteTenantMT5RelayTokenStorage,
 )
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
@@ -102,3 +103,33 @@ def test_pending_relay_rejects_non_demo_first_heartbeat(tmp_path):
     account = next(item for item in connections.list_connections(owner)
                    if item["connection_id"] == provisioned["connection_id"])
     assert account["status"] == "PENDING"
+
+
+
+def test_mt5_relay_storage_adapter_can_be_injected_without_sqlite_path(tmp_path):
+    owner = TenantContext("tenant-a", "alice")
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    adapter = SQLiteTenantMT5RelayTokenStorage(tmp_path / "injected-relay.sqlite3")
+    vault = TenantMT5RelayTokenVault(None, connections, storage=adapter)
+    provisioned = TenantMT5RelayOnboardingService(connections, vault).provision(
+        owner, account_alias="Injected MT5 DEMO"
+    )
+
+    assert vault.resolve(provisioned["relay_token"]) == (owner, provisioned["connection_id"])
+    assert vault.source_id(owner, provisioned["connection_id"]) == provisioned["source_id"]
+    assert vault.revoke(owner, provisioned["connection_id"]) is True
+    assert vault.resolve(provisioned["relay_token"]) is None
+
+
+def test_mt5_relay_vault_rejects_incomplete_storage_adapter(tmp_path):
+    import pytest
+
+    connections = TenantProviderConnectionRegistry(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+
+    class PartialStorage:
+        production_durable = True
+        def resolve_token(self, token_hash):
+            return None
+
+    with pytest.raises(TypeError, match="complete atomic token contract"):
+        TenantMT5RelayTokenVault(None, connections, storage=PartialStorage())
