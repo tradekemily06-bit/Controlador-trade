@@ -93,6 +93,13 @@ class PostgresSchemaMigrationTests(unittest.TestCase):
         self.assertEqual(connection.rollbacks, 1)
         self.assertTrue(connection.closed)
 
+    def test_rejects_stored_checksum_mismatch(self):
+        connection = Connection(migration_rows=((1, self.migrations[0].name, "0" * 64),))
+        with self.assertRaisesRegex(PostgresMigrationError, "history mismatch at version 1"):
+            apply_postgres_migrations(Factory(connection), self.migrations)
+        self.assertEqual(connection.rollbacks, 1)
+        self.assertEqual(connection.commits, 0)
+
     def test_rejects_stored_history_gap(self):
         connection = Connection(migration_rows=(
             (1, self.migrations[0].name, self.migrations[0].checksum),
