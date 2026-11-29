@@ -828,3 +828,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Commit `7e592a2574227a1a7f2632eae5ad0158e5f86f9e` hardens readiness gating; commit `897c884871cdfa6576577e041963ff5207b6703b` adds tests.
 - No PostgreSQL server or production connection has been provisioned in this task. These are adapter unit tests, not live PostgreSQL concurrency/integration tests. No CI workflow run or commit status is visible for exact head `897c884871cdfa6576577e041963ff5207b6703b`; do not claim the new tests passed.
 - Runtime still uses multiple SQLite stores and still enforces single-replica topology. The PostgreSQL adapter is not wired into StandaloneRuntime, no production data migration has occurred, and the SQLite topology guard must remain in place.
+
+
+## PostgreSQL migration runner continuation — 29 November 2026
+
+- Added `security/postgres_schema_migrations.py`: contiguous version validation, SHA-256 migration checksums, transaction-scoped advisory lock, history-gap/newer-schema detection, and atomic application of individual SQL statements plus history rows.
+- Rewired `PostgresTenantStorage.initialize_schema()` to apply its initial JSONB table/index through version 1 of that migration runner. The adapter only marks its schema ready after the migration transaction succeeds.
+- Added migration-runner regression tests for provider attestation, gaps, checksums, transaction rollback and cleanup; updated adapter test fake to support migration history reads.
+- This is a separate child PR targeting the active #534 branch because GitHub now rejects direct Contents-API writes to the protected PR head while required CI/test checks are absent. No branch-protection rule was bypassed.
+- Still not done: live PostgreSQL integration/concurrency testing, runtime wiring, data migration from the 14 runtime-created SQLite stores, PostgreSQL migration inventory for all domain stores, and proof of production TLS/HA/backup/KMS.
