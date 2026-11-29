@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+from threading import Barrier
 
 import pytest
 
@@ -77,6 +79,37 @@ def test_keeps_trigger_body_semicolons_inside_one_statement() -> None:
     assert connection.execute(
         "SELECT COUNT(*) FROM audit WHERE record_id=7"
     ).fetchone()[0] == 2
+
+
+def test_serializes_concurrent_migration_attempts_across_connections(tmp_path) -> None:
+    database = tmp_path / "concurrent-migrations.sqlite3"
+    barrier = Barrier(2)
+    migrations = (
+        Migration(1, "create records", "CREATE TABLE records (id INTEGER PRIMARY KEY);"),
+    )
+
+    def apply_from_independent_connection() -> int:
+        connection = sqlite3.connect(database, timeout=10)
+        try:
+            barrier.wait(timeout=5)
+            return apply_migrations(connection, migrations)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(
+            lambda _index: apply_from_independent_connection(), range(2)
+        ))
+
+    assert results == [1, 1]
+    with sqlite3.connect(database) as connection:
+        assert current_schema_version(connection) == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM controlador_schema_migrations"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='records'"
+        ).fetchone()[0] == 1
 
 
 def test_rejects_checksum_or_name_drift_without_changing_schema() -> None:
