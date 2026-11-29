@@ -37,6 +37,27 @@ def test_applies_ordered_migrations_and_records_checksums() -> None:
     ).fetchone()[0] == 2
 
 
+def test_executes_multiple_same_line_statements_without_implicit_commit() -> None:
+    connection = _connection()
+    migrations = (
+        Migration(
+            1,
+            "create related tables",
+            "CREATE TABLE records (id INTEGER PRIMARY KEY); CREATE TABLE audit (id INTEGER PRIMARY KEY);",
+        ),
+    )
+
+    assert apply_migrations(connection, migrations) == 1
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    assert {"records", "audit", "controlador_schema_migrations"} <= tables
+    assert current_schema_version(connection) == 1
+
+
 def test_rejects_checksum_or_name_drift_without_changing_schema() -> None:
     connection = _connection()
     original = Migration(1, "create records", "CREATE TABLE records (id INTEGER PRIMARY KEY);")
