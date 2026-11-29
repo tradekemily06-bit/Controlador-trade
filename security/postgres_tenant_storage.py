@@ -53,33 +53,37 @@ class PostgresTenantStorage(TenantStorageBoundary):
         return value
 
     def initialize_schema(self) -> None:
-        connection = self._connection_factory()
-        cursor = None
-        try:
-            cursor = connection.cursor()
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS controlador_tenant_state (
-                    tenant_id TEXT NOT NULL,
-                    subject_id TEXT NOT NULL,
-                    key TEXT NOT NULL,
-                    value_json JSONB NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (tenant_id, subject_id, key)
-                )
-            """)
-            cursor.execute("""
-                CREATE INDEX IF NOT EXISTS idx_controlador_tenant_state_updated
-                ON controlador_tenant_state (tenant_id, subject_id, updated_at)
-            """)
-            connection.commit()
-            self._schema_initialized = True
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            if cursor is not None:
-                cursor.close()
-            connection.close()
+        from security.postgres_schema_migrations import (
+            PostgresMigration,
+            apply_postgres_migrations,
+        )
+
+        apply_postgres_migrations(
+            self._connection_factory,
+            (
+                PostgresMigration(
+                    version=1,
+                    name="tenant_state_jsonb",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_state (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            key TEXT NOT NULL,
+                            value_json JSONB NOT NULL,
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            PRIMARY KEY (tenant_id, subject_id, key)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_state_updated
+                        ON controlador_tenant_state (tenant_id, subject_id, updated_at)
+                        """,
+                    ),
+                ),
+            ),
+        )
+        self._schema_initialized = True
 
     def get(self, context: TenantContext, key: str) -> Any | None:
         tenant_id, subject_id, normalized = self._scope(context, key)
