@@ -105,3 +105,46 @@ def test_alert_rejects_non_finite_or_non_numeric_price(tmp_path, bad_price):
         inbox.ingest(owner, account["connection_id"], _payload(price=bad_price))
 
     assert inbox.list_events(owner, account["connection_id"]) == []
+
+
+def test_injected_alert_storage_receives_only_sanitized_events(tmp_path):
+    class Storage:
+        def __init__(self):
+            self.events = {}
+
+        def record_event(self, owner, connection_id, event, received_at):
+            key = (owner.tenant_id, owner.subject_id, connection_id, event["event_id"])
+            if key in self.events:
+                return False
+            self.events[key] = {**event, "received_at": received_at}
+            return True
+
+        def list_events(self, owner, connection_id, limit=50):
+            rows = [
+                value for (tenant, subject, connection, _), value in self.events.items()
+                if (tenant, subject, connection) ==
+                   (owner.tenant_id, owner.subject_id, connection_id)
+            ]
+            return sorted(rows, key=lambda row: row["received_at"], reverse=True)[:limit]
+
+    connections = TenantProviderConnectionRegistry(
+        SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    )
+    owner = TenantContext("tenant-shared", "alice")
+    account = _account(connections, owner)
+    storage = Storage()
+    inbox = TenantTradingViewAlertInbox(
+        None, connections,
+        secret_resolver=lambda context, connection_id: SECRET,
+        storage=storage,
+    )
+    payload = _payload()
+    result = inbox.ingest(owner, account["connection_id"], payload)
+
+    assert result["accepted"] is True
+    events = inbox.list_events(owner, account["connection_id"])
+    assert len(events) == 1
+    assert SECRET not in str(storage.events)
+    assert "secret" not in str(storage.events)
+    with pytest.raises(TradingViewAlertError, match="repetido"):
+        inbox.ingest(owner, account["connection_id"], payload)
