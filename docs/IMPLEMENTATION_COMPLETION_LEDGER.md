@@ -873,3 +873,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added real-PostgreSQL integration cases for tenant separation/idempotent publish, two concurrent workers claiming disjoint rows, and expired-lease fencing that rejects a stale worker acknowledgement.
 - This is a shared queue/outbox primitive, not yet runtime adoption. `StandaloneRuntime` still constructs SQLite-backed tenant notification storage and process-local workers. No multiple-instance mode is enabled. Delivery remains at-least-once; external sinks must deduplicate by the stable idempotency key. The queue is not a general-purpose job scheduler and does not replace market/news/calendar worker supervision.
 - Branch: `feat/postgres-tenant-notification-outbox`. Real PostgreSQL CI must run on the final PR head before this increment is considered validated.
+
+
+## Encrypted off-site backup envelope foundation — 29 Nov 2026
+
+- Added a provider-neutral backup envelope that streams SQLite snapshots through AES-256-GCM, authenticates the canonical metadata header, wraps a fresh data-encryption key through an injected KMS/HSM interface, and uploads through an injected immutable object-store interface with create-only semantics.
+- Restore downloads into a private staging file, authenticates the GCM tag before acceptance, verifies plaintext size and SHA-256, runs SQLite `PRAGMA integrity_check`, and creates the final staging artifact with atomic no-clobber semantics. It never overwrites or modifies a live database.
+- Added tests for encryption/no plaintext leakage, round-trip restore, duplicate object refusal, tamper rejection and unsafe path identifiers using fake in-memory object storage and a test-only wrapping key.
+- This is a provider contract and cryptographic core, not configured off-site backup. No S3/Azure/GCS adapter, production KMS key, retention/object-lock policy, scheduler integration, restore drill, or PITR is configured. Existing runtime remains local SQLite and its backup scheduler remains process-lifetime only. Do not claim disaster recovery readiness until real cloud adapters, key policy, retention and scheduled restore drills are deployed and proven.
+- Branch: `feat/encrypted-offsite-backup-envelope`; CI on exact PR head is required before validation.
