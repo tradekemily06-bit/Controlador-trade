@@ -864,3 +864,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Hardened the integration test fixture to register schema cleanup immediately after creating its random schema. This ensures cleanup also runs when `setUp` fails during adapter/schema initialization; normal test cleanup remains isolated to that schema.
 - Workflow commit: `d27541b1b056b5444d3127a41cacb5b2095e4945`; test cleanup commit: `82f816e3a1f4c3e70e906ca16611970df3f57a18`.
 - This is a real PostgreSQL CI gate, but the updated workflow has not yet been observed completing on the latest branch head. Do not claim the live tests passed until the exact-head workflow run is green. The database is disposable CI infrastructure, not a production database; no runtime wiring, SQLite migration, HA, backup/PITR, TLS/KMS or multi-instance readiness is claimed.
+
+
+## Shared PostgreSQL tenant notification queue foundation — 29 Nov 2026
+
+- Extended the PostgreSQL schema migration inventory with version 2 for a tenant/subject-scoped notification outbox table and due-work index; version 1 remains unchanged and checksum-stable.
+- Added `PostgresTenantNotificationOutbox`: inbox append and outbox insert share one SQL transaction; tenant/subject scope is mandatory; inbox appends serialize on a transaction advisory lock; claims use `FOR UPDATE SKIP LOCKED`; each claimed row gets an independent lease token; acknowledgements/retries require the current unexpired token; retries are bounded and stored provider errors are reduced to exception class to avoid persisting secrets/PII.
+- Added real-PostgreSQL integration cases for tenant separation/idempotent publish, two concurrent workers claiming disjoint rows, and expired-lease fencing that rejects a stale worker acknowledgement.
+- This is a shared queue/outbox primitive, not yet runtime adoption. `StandaloneRuntime` still constructs SQLite-backed tenant notification storage and process-local workers. No multiple-instance mode is enabled. Delivery remains at-least-once; external sinks must deduplicate by the stable idempotency key. The queue is not a general-purpose job scheduler and does not replace market/news/calendar worker supervision.
+- Branch: `feat/postgres-tenant-notification-outbox`. Real PostgreSQL CI must run on the final PR head before this increment is considered validated.
