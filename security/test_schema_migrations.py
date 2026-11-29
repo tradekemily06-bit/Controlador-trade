@@ -58,6 +58,27 @@ def test_executes_multiple_same_line_statements_without_implicit_commit() -> Non
     assert current_schema_version(connection) == 1
 
 
+def test_keeps_trigger_body_semicolons_inside_one_statement() -> None:
+    connection = _connection()
+    migrations = (
+        Migration(
+            1,
+            "create records and audit trigger",
+            "CREATE TABLE records (id INTEGER PRIMARY KEY);"
+            "CREATE TABLE audit (record_id INTEGER);"
+            "CREATE TRIGGER records_audit AFTER INSERT ON records "
+            "BEGIN INSERT INTO audit(record_id) VALUES (NEW.id); "
+            "INSERT INTO audit(record_id) VALUES (NEW.id); END;",
+        ),
+    )
+
+    apply_migrations(connection, migrations)
+    connection.execute("INSERT INTO records(id) VALUES (7)")
+    assert connection.execute(
+        "SELECT COUNT(*) FROM audit WHERE record_id=7"
+    ).fetchone()[0] == 2
+
+
 def test_rejects_checksum_or_name_drift_without_changing_schema() -> None:
     connection = _connection()
     original = Migration(1, "create records", "CREATE TABLE records (id INTEGER PRIMARY KEY);")
