@@ -250,6 +250,7 @@ class StandaloneRuntime:
         tenant_decision_memory_storage=None,
         tenant_oauth_state_storage=None,
         tenant_oauth_token_storage=None,
+        tenant_mt5_relay_token_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -394,8 +395,10 @@ class StandaloneRuntime:
                     oauth_service=self.tenant_ctrader_oauth_service,
                 )
             self.tenant_mt5_relay_token_vault = TenantMT5RelayTokenVault(
-                self.runtime_dir / "tenant-mt5-relay-tokens.sqlite3",
+                None if tenant_mt5_relay_token_storage is not None
+                else self.runtime_dir / "tenant-mt5-relay-tokens.sqlite3",
                 self.tenant_provider_connections,
+                storage=tenant_mt5_relay_token_storage,
             )
             self.tenant_mt5_relay_token_resolver = self.tenant_mt5_relay_token_vault
             self.tenant_mt5_relay_registry = TenantMT5RelayRegistry(

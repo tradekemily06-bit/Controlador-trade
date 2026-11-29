@@ -5,37 +5,107 @@ import hashlib
 import secrets
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from security.tenant_context import TenantContext
 from security.tenant_storage import require_tenant_context
 
 
-class TenantMT5RelayTokenVault:
-    """Stores only SHA-256 hashes of high-entropy relay tokens and trusted scope."""
+@runtime_checkable
+class TenantMT5RelayTokenStorage(Protocol):
+    """Atomic storage contract for one-time MT5 relay credentials."""
+    production_durable: bool
+    def issue_token(self, token_hash: str, owner: TenantContext, connection_id: str, source_id: str) -> None: ...
+    def resolve_token(self, token_hash: str): ...
+    def source_id(self, owner: TenantContext, connection_id: str) -> str | None: ...
+    def revoke_token(self, owner: TenantContext, connection_id: str) -> bool: ...
 
-    def __init__(self, path: str | Path, connections: Any) -> None:
+
+class SQLiteTenantMT5RelayTokenStorage:
+    """Single-instance SQLite adapter; only token hashes are persisted."""
+    production_durable = False
+
+    def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.connections = connections
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_mt5_relay_tokens (
-                    token_hash TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    subject_id TEXT NOT NULL,
-                    connection_id TEXT NOT NULL,
+                    token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+                    subject_id TEXT NOT NULL, connection_id TEXT NOT NULL,
                     source_id TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     revoked INTEGER NOT NULL DEFAULT 0
                 )
             """)
-            db.execute("CREATE INDEX IF NOT EXISTS idx_mt5_relay_scope ON tenant_mt5_relay_tokens(tenant_id, subject_id, connection_id)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_mt5_relay_scope "
+                       "ON tenant_mt5_relay_tokens(tenant_id, subject_id, connection_id)")
 
     def _connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
         return db
+
+    def issue_token(self, token_hash, owner, connection_id, source_id):
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                UPDATE tenant_mt5_relay_tokens SET revoked=1
+                WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked=0
+            """, (owner.tenant_id, owner.subject_id, connection_id))
+            db.execute("""
+                INSERT INTO tenant_mt5_relay_tokens
+                (token_hash,tenant_id,subject_id,connection_id,source_id)
+                VALUES(?,?,?,?,?)
+            """, (token_hash, owner.tenant_id, owner.subject_id, connection_id, source_id))
+            db.execute("COMMIT")
+
+    def resolve_token(self, token_hash):
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT tenant_id,subject_id,connection_id FROM tenant_mt5_relay_tokens
+                WHERE token_hash=? AND revoked=0
+            """, (token_hash,)).fetchone()
+        return None if row is None else (row["tenant_id"], row["subject_id"], row["connection_id"])
+
+    def source_id(self, owner, connection_id):
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT source_id FROM tenant_mt5_relay_tokens
+                WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked=0
+            """, (owner.tenant_id, owner.subject_id, connection_id)).fetchone()
+        return None if row is None else row["source_id"]
+
+    def revoke_token(self, owner, connection_id):
+        with self._connect() as db:
+            cursor = db.execute("""
+                UPDATE tenant_mt5_relay_tokens SET revoked=1
+                WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked=0
+            """, (owner.tenant_id, owner.subject_id, connection_id))
+        return cursor.rowcount > 0
+
+
+class TenantMT5RelayTokenVault:
+    """Stores only SHA-256 hashes of high-entropy relay tokens and trusted scope."""
+
+    def __init__(self, path: str | Path | None, connections: Any, *,
+                 storage: TenantMT5RelayTokenStorage | None = None) -> None:
+        if connections is None or not callable(getattr(connections, "list_connections", None)):
+            raise ValueError("tenant provider connection registry is required")
+        if storage is None:
+            if path is None:
+                raise ValueError("SQLite path is required when no MT5 relay adapter is injected")
+            storage = SQLiteTenantMT5RelayTokenStorage(path)
+        if not isinstance(storage, TenantMT5RelayTokenStorage):
+            raise TypeError("MT5 relay storage must implement the complete atomic token contract")
+        self.storage = storage
+        self.connections = connections
+
+    def _connect(self):
+        connector = getattr(self.storage, "_connect", None)
+        if not callable(connector):
+            raise RuntimeError("the injected MT5 relay adapter does not expose SQLite connections")
+        return connector()
 
     @staticmethod
     def _hash(token: str) -> str:
@@ -51,49 +121,30 @@ class TenantMT5RelayTokenVault:
             raise PermissionError("conexão MT5 pendente não encontrada")
         token = secrets.token_urlsafe(48)
         source_id = "mt5_" + secrets.token_hex(16)
-        digest = self._hash(token)
-        with self._connect() as db:
-            db.execute("""
-                UPDATE tenant_mt5_relay_tokens SET revoked=1
-                WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked=0
-            """, (owner.tenant_id, owner.subject_id, connection_id))
-            db.execute("""
-                INSERT INTO tenant_mt5_relay_tokens
-                (token_hash,tenant_id,subject_id,connection_id,source_id)
-                VALUES(?,?,?,?,?)
-            """, (digest, owner.tenant_id, owner.subject_id, connection_id, source_id))
+        self.storage.issue_token(self._hash(token), owner, connection_id, source_id)
         return {"relay_token": token, "source_id": source_id}
 
     def resolve(self, token: str):
-        digest = self._hash(token)
-        with self._connect() as db:
-            row = db.execute("""
-                SELECT tenant_id,subject_id,connection_id FROM tenant_mt5_relay_tokens
-                WHERE token_hash=? AND revoked=0
-            """, (digest,)).fetchone()
-        if row is None:
+        try:
+            digest = self._hash(token)
+        except ValueError:
             return None
-        return TenantContext(row["tenant_id"], row["subject_id"]), row["connection_id"]
+        resolved = self.storage.resolve_token(digest)
+        if resolved is None:
+            return None
+        tenant_id, subject_id, connection_id = resolved
+        return TenantContext(tenant_id, subject_id), connection_id
 
     def source_id(self, context: TenantContext, connection_id: str) -> str:
         owner = require_tenant_context(context)
-        with self._connect() as db:
-            row = db.execute("""
-                SELECT source_id FROM tenant_mt5_relay_tokens
-                WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked=0
-            """, (owner.tenant_id, owner.subject_id, connection_id)).fetchone()
-        if row is None:
+        source_id = self.storage.source_id(owner, connection_id)
+        if source_id is None:
             raise PermissionError("origem MT5 não provisionada para esta conexão")
-        return row["source_id"]
+        return source_id
 
     def revoke(self, context: TenantContext, connection_id: str) -> bool:
         owner = require_tenant_context(context)
-        with self._connect() as db:
-            cursor = db.execute("""
-                UPDATE tenant_mt5_relay_tokens SET revoked=1
-                WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked=0
-            """, (owner.tenant_id, owner.subject_id, connection_id))
-        return cursor.rowcount > 0
+        return self.storage.revoke_token(owner, connection_id)
 
 
 class TenantMT5RelayOnboardingService:
