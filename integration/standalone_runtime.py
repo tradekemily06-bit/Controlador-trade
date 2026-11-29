@@ -99,6 +99,11 @@ def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: st
         )
 
 
+def _select_tenant_state_storage(default_storage: Any, injected_storage: Any = None) -> Any:
+    """Select only the ecosystem-state store; other tenant repositories remain unchanged."""
+    return default_storage if injected_storage is None else injected_storage
+
+
 # Failed startup workers may be blocked in an external provider/sink. Retain
 # their references and the process lock until process exit rather than allowing
 # a second runtime to open the same SQLite files concurrently.
@@ -219,6 +224,7 @@ class StandaloneRuntime:
         economic_calendar_worker=None,
         economic_calendar_store=None,
         news_evidence_correlator=None,
+        tenant_state_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -273,7 +279,12 @@ class StandaloneRuntime:
             tenant_storage = SQLiteTenantStorage(
                 self.runtime_dir / "tenant-state.sqlite3"
             )
-            self.tenant_state = TenantScopedEcosystemState(tenant_storage)
+            # This injection covers ecosystem preferences/notifications only.
+            # Provider connections and every other repository remain on SQLite.
+            selected_tenant_state_storage = _select_tenant_state_storage(
+                tenant_storage, tenant_state_storage
+            )
+            self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
             self.tenant_provider_connections = TenantProviderConnectionRegistry(tenant_storage)
             if ctrader_oauth_http_client is not None:
                 if ctrader_oauth_exchange_code is not None or ctrader_oauth_refresh_tokens is not None:
