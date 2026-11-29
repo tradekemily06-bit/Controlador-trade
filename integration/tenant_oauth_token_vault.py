@@ -105,7 +105,14 @@ class SQLiteTenantOAuthTokenStorage:
             ).fetchall()
 
     def revoke_token(self, owner, connection_id, now):
-        return self.storage.revoke_token(owner, connection_id, now)
+        with self._connect() as db:
+            cursor = db.execute("""
+                UPDATE tenant_oauth_tokens
+                SET revoked_at=?,ciphertext_b64='',updated_at=?
+                WHERE tenant_id=? AND subject_id=? AND connection_id=?
+                  AND revoked_at IS NULL
+            """, (now, now, owner.tenant_id, owner.subject_id, connection_id))
+            return cursor.rowcount == 1
 
 
 _CONNECTION_ID = re.compile(r"^[a-f0-9]{32}$")
@@ -331,9 +338,4 @@ class TenantOAuthTokenVault:
         owner = require_tenant_context(context)
         self._owned_connection(owner, connection_id, allow_disconnected=True)
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
-            cursor = db.execute("""
-                UPDATE tenant_oauth_tokens SET revoked_at=?,ciphertext_b64='',updated_at=?
-                WHERE tenant_id=? AND subject_id=? AND connection_id=? AND revoked_at IS NULL
-            """, (now, now, owner.tenant_id, owner.subject_id, connection_id))
-            return cursor.rowcount == 1
+        return self.storage.revoke_token(owner, connection_id, now)
