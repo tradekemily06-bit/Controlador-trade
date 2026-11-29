@@ -25,6 +25,7 @@ from security.postgres_tenant_storage import PostgresTenantStorage
 from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
 from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
 from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
+from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -68,6 +69,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.oauth_token_storage.initialize_schema()
         self.mt5_relay_storage = PostgresTenantMT5RelayTokenStorage(self.factory)
         self.mt5_relay_storage.initialize_schema()
+        self.tradingview_storage = PostgresTenantTradingViewWebhookStorage(self.factory)
+        self.tradingview_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -312,6 +315,47 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
     def test_postgres_mt5_relay_storage_rejects_non_sha256_hashes(self):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             self.mt5_relay_storage.resolve_token("not-a-hash")
+
+
+    def test_postgres_tradingview_webhook_hashes_are_tenant_scoped_replaceable_and_revocable(self):
+        owner_a = TenantContext("tenant-tv-a", "subject-a")
+        owner_b = TenantContext("tenant-tv-b", "subject-a")
+        first_hash = "d" * 64
+        second_hash = "e" * 64
+        other_hash = "f" * 64
+
+        self.tradingview_storage.issue_secret(first_hash, owner_a, "connection-tv")
+        self.tradingview_storage.issue_secret(second_hash, owner_a, "connection-tv")
+        self.tradingview_storage.issue_secret(other_hash, owner_b, "connection-tv")
+
+        self.assertIsNone(self.tradingview_storage.resolve_secret(first_hash))
+        self.assertEqual(
+            self.tradingview_storage.resolve_secret(second_hash),
+            ("tenant-tv-a", "subject-a", "connection-tv"),
+        )
+        self.assertEqual(
+            self.tradingview_storage.resolve_secret(other_hash),
+            ("tenant-tv-b", "subject-a", "connection-tv"),
+        )
+        self.assertTrue(
+            self.tradingview_storage.verify_secret(owner_a, "connection-tv", second_hash)
+        )
+        self.assertFalse(
+            self.tradingview_storage.verify_secret(owner_b, "connection-tv", second_hash)
+        )
+        self.assertTrue(self.tradingview_storage.revoke_secret(owner_a, "connection-tv"))
+        self.assertFalse(
+            self.tradingview_storage.verify_secret(owner_a, "connection-tv", second_hash)
+        )
+        self.assertIsNone(self.tradingview_storage.resolve_secret(second_hash))
+        self.assertFalse(self.tradingview_storage.revoke_secret(owner_a, "connection-tv"))
+        self.assertTrue(
+            self.tradingview_storage.verify_secret(owner_b, "connection-tv", other_hash)
+        )
+
+    def test_postgres_tradingview_storage_rejects_non_sha256_hashes(self):
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.tradingview_storage.resolve_secret("not-a-hash")
 
 
 if __name__ == "__main__":
