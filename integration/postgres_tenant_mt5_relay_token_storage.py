@@ -57,14 +57,14 @@ class PostgresTenantMT5RelayTokenStorage(TenantMT5RelayTokenStorage):
         digest = self._digest(token_hash)
         tenant_id, subject_id = self._owner(owner)
         if not isinstance(connection_id, str) or not connection_id:
-            raise ValueError("connection_id is required")
-        if not isinstance(source_id, str) or not source_id.startswith("mt5_"):
+        if (not isinstance(source_id, str) or not source_id.startswith("mt5_")
+                or not 8 <= len(source_id) <= 64):
             raise ValueError("source_id is invalid")
         connection = self._connection()
         cursor = None
         try:
             cursor = connection.cursor()
-            lock_key = f"{tenant_id}\\x1f{subject_id}\\x1f{connection_id}"
+            lock_key = "\x1f".join((tenant_id, subject_id, connection_id))
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                 (lock_key,),
