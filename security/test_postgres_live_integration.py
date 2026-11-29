@@ -22,6 +22,7 @@ except ImportError:  # pragma: no cover - depends on optional integration enviro
 
 from security.postgres_schema_migrations import PostgresMigrationError
 from security.postgres_tenant_storage import PostgresTenantStorage
+from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -59,6 +60,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.factory = Factory()
         self.storage = PostgresTenantStorage(self.factory)
         self.storage.initialize_schema()
+        self.oauth_state_storage = PostgresTenantOAuthStateStorage(self.factory)
+        self.oauth_state_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -150,6 +153,52 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertFalse(outbox.mark_delivered(first, now=107.0))
         self.assertTrue(outbox.mark_delivered(second, now=107.0))
         self.assertEqual(outbox.status_counts(context)["DELIVERED"], 1)
+
+
+    def test_postgres_oauth_state_is_single_use_and_tenant_scoped(self):
+        owner = TenantContext("tenant-oauth", "subject-a")
+        state_hash = "a" * 64
+        self.oauth_state_storage.issue_state(
+            state_hash, owner, "connection-1", "ctrader_open_api",
+            "2030-01-01T00:00:00+00:00", "2026-11-29T12:00:00+00:00",
+        )
+        consumed = self.oauth_state_storage.consume_state(
+            state_hash, "2026-11-29T12:01:00+00:00"
+        )
+        self.assertEqual(
+            consumed, ("tenant-oauth", "subject-a", "connection-1", "ctrader_open_api")
+        )
+        self.assertIsNone(self.oauth_state_storage.consume_state(
+            state_hash, "2026-11-29T12:02:00+00:00"
+        ))
+
+    def test_concurrent_oauth_callbacks_only_consume_state_once(self):
+        owner = TenantContext("tenant-oauth-race", "subject")
+        state_hash = "b" * 64
+        self.oauth_state_storage.issue_state(
+            state_hash, owner, "connection-race", "ctrader_open_api",
+            "2030-01-01T00:00:00+00:00", "2026-11-29T12:00:00+00:00",
+        )
+
+        def consume(_):
+            return self.oauth_state_storage.consume_state(
+                state_hash, "2026-11-29T12:01:00+00:00"
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(consume, range(2)))
+        self.assertEqual(sum(result is not None for result in results), 1)
+
+    def test_expired_oauth_state_cannot_be_consumed(self):
+        owner = TenantContext("tenant-oauth-expired", "subject")
+        state_hash = "c" * 64
+        self.oauth_state_storage.issue_state(
+            state_hash, owner, "connection-expired", "ctrader_open_api",
+            "2026-11-29T11:59:00+00:00", "2026-11-29T11:00:00+00:00",
+        )
+        self.assertIsNone(self.oauth_state_storage.consume_state(
+            state_hash, "2026-11-29T12:00:00+00:00"
+        ))
 
 
 
