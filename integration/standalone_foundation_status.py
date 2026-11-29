@@ -379,6 +379,8 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
             "integrity": detail,
             "missing_schema": missing_schema,
         })
+    if any(item["state"] != "ATTESTED_HEALTHY_NOT_INDEPENDENTLY_PROVEN" for item in injected):
+        required_ready = False
     return {
         "provider": "LOCAL_SQLITE",
         "required_stores": "HEALTHY" if required_ready else "DEGRADED",
