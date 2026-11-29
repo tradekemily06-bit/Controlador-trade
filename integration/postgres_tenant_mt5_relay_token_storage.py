@@ -57,6 +57,7 @@ class PostgresTenantMT5RelayTokenStorage(TenantMT5RelayTokenStorage):
         digest = self._digest(token_hash)
         tenant_id, subject_id = self._owner(owner)
         if not isinstance(connection_id, str) or not connection_id:
+            raise ValueError("connection_id is required")
         if (not isinstance(source_id, str) or not source_id.startswith("mt5_")
                 or not 8 <= len(source_id) <= 64):
             raise ValueError("source_id is invalid")
