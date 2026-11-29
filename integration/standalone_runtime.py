@@ -248,6 +248,7 @@ class StandaloneRuntime:
         tenant_state_storage=None,
         tenant_provider_connection_storage=None,
         tenant_decision_memory_storage=None,
+        tenant_oauth_state_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -346,8 +347,10 @@ class StandaloneRuntime:
                         "cTrader OAuth exige cipher KMS, cliente de troca, client_id e redirect_uri"
                     )
                 ctrader_state_vault = TenantOAuthStateVault(
-                    self.runtime_dir / "tenant-ctrader-oauth-state.sqlite3",
+                    None if tenant_oauth_state_storage is not None
+                    else self.runtime_dir / "tenant-ctrader-oauth-state.sqlite3",
                     self.tenant_provider_connections,
+                    storage=tenant_oauth_state_storage,
                 )
                 ctrader_token_vault = TenantOAuthTokenVault(
                     self.runtime_dir / "tenant-ctrader-oauth-tokens.sqlite3",
