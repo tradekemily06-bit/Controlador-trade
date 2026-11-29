@@ -111,6 +111,17 @@ class EncryptedOffsiteBackupTests(unittest.TestCase):
             )
         self.assertFalse(list((self.root / "staging").glob("*.staged.sqlite3")))
 
+    def test_rejects_object_path_identity_mismatch(self):
+        receipt = self.service.backup_file(
+            self.source, database_id="market_data", backup_id="nightly-002"
+        )
+        alias = "controlador/backups/other_database/other_backup.ctbackup"
+        self.store.objects[alias] = self.store.objects[receipt.object_key]
+        staging = self.root / "staging"
+        with self.assertRaisesRegex(ValueError, "does not match authenticated backup identity"):
+            self.service.restore_to_staging(alias, staging_directory=staging)
+        self.assertFalse(list(staging.glob("*.staged.sqlite3")))
+
     def test_rejects_unsafe_database_and_object_identifiers(self):
         with self.assertRaises(ValueError):
             self.service.backup_file(self.source, database_id="../outside", backup_id="b1")
