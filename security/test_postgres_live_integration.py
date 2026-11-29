@@ -40,6 +40,9 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.schema = "ct_test_" + uuid4().hex
         with self.admin.cursor() as cursor:
             cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
+        # Register cleanup immediately: unittest does not call tearDown when
+        # setUp fails (for example, if schema initialization is rejected).
+        self.addCleanup(self._drop_test_schema)
 
         class Factory:
             shared_database = True
@@ -56,7 +59,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.storage = PostgresTenantStorage(self.factory)
         self.storage.initialize_schema()
 
-    def tearDown(self):
+    def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
             cursor.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
                 sql.Identifier(self.schema)
