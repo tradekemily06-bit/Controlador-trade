@@ -21,6 +21,9 @@ class FakeCursor:
     def fetchone(self):
         return None
 
+    def fetchall(self):
+        return []
+
     def close(self):
         self.connection.cursor_closed = True
 
