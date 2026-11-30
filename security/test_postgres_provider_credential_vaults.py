@@ -121,8 +121,6 @@ def _fixture():
             sql.Identifier(role)))
         cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION controlador_resolve_mt5_relay_token(text) TO {}").format(
             sql.Identifier(role)))
-        cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON controlador_oauth_tokens TO {}").format(
-            sql.Identifier(worker_role)))
         cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION "
                             "controlador_list_oauth_refresh_owners(integer) TO {}").format(
             sql.Identifier(worker_role)))
