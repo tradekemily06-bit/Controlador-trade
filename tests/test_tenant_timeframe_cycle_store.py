@@ -78,3 +78,16 @@ def test_cycle_rejects_naive_timestamps_and_non_json_values(tmp_path):
             candle_at="2026-11-30T14:00:00Z",
             observed_at="2026-11-30T14:00:02Z", result={"score": float("nan")},
         )
+
+def test_idempotency_survives_history_index_trimming(tmp_path):
+    store = TenantTimeframeCycleStore(SQLiteTenantStorage(tmp_path / "tenant-state.sqlite3"))
+    store.MAX_HISTORY_PER_STREAM = 1
+    first = _record(store, _context())
+    store.record_cycle(
+        _context(), source_id="ctrader:connection-a", symbol="EURUSD",
+        timeframe="5m", candle_at="2026-11-30T14:05:00Z",
+        observed_at="2026-11-30T14:05:02Z",
+        result={"signal": "VENDA", "score": 81.0},
+    )
+    repeated = _record(store, _context())
+    assert repeated == {"cycle_id": first["cycle_id"], "status": "ALREADY_RECORDED"}
