@@ -58,7 +58,8 @@ def run_backup_once() -> dict[str, object]:
         offsite = build_aws_postgres_offsite_backup_service_from_environment()
         try:
             receipt = offsite.backup_file(
-                artifact.path, database_id=artifact.database_id, backup_id=artifact.backup_id
+                artifact.path, database_id=artifact.database_id, backup_id=artifact.backup_id,
+                manifest_path=artifact.manifest_path
             )
         finally:
             artifact.path.unlink(missing_ok=True)
