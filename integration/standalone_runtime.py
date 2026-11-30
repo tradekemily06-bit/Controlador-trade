@@ -755,6 +755,10 @@ class StandaloneRuntime:
                     market_snapshot_sink=persist_market_snapshot,
                     news_context_provider=read_cached_news_context,
                     calendar_context_provider=calendar_context_provider,
+                    provider_status_provider=lambda: self.market_data_registry.status(
+                        probe_account_mode=False
+                    ),
+                    provider_id=selected.provider_id,
                 )
 
                 def publish_market_change(event: dict[str, Any]) -> None:
