@@ -17,7 +17,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -53,6 +53,7 @@ class OffsiteBackupReceipt:
     encryption: str
     key_id: str
     created_at: str
+    backup_format: str = "sqlite"
 
 
 @dataclass(frozen=True)
@@ -123,8 +124,16 @@ class EncryptedOffsiteBackupService:
         os.chmod(path, 0o600)
         return path
 
-    def backup_file(self, source_path: str | Path, *, database_id: str,
-                    backup_id: str) -> OffsiteBackupReceipt:
+    def backup_file(
+        self,
+        source_path: str | Path,
+        *,
+        database_id: str,
+        backup_id: str,
+        backup_format: str = "sqlite",
+    ) -> OffsiteBackupReceipt:
+        if backup_format not in {"sqlite", "postgresql"}:
+            raise ValueError("backup_format must be sqlite or postgresql")
         database = self._component(database_id, "database_id")
         backup = self._component(backup_id, "backup_id")
         source = Path(source_path)
@@ -142,7 +151,7 @@ class EncryptedOffsiteBackupService:
             raise ValueError("KMS returned an invalid wrapped data key")
         created_at = datetime.now(timezone.utc).isoformat()
         header = {
-            "format": "controlador-encrypted-sqlite-backup",
+            "format": f"controlador-encrypted-{backup_format}-backup",
             "version": _FORMAT_VERSION,
             "database_id": database,
             "backup_id": backup,
@@ -184,7 +193,7 @@ class EncryptedOffsiteBackupService:
             self.object_store.put_file(
                 object_key, encrypted_path,
                 metadata={
-                    "format": "controlador-encrypted-sqlite-backup",
+                    "format": f"controlador-encrypted-{backup_format}-backup",
                     "database_id": database,
                     "backup_id": backup,
                     "sha256": plaintext_sha256,
@@ -204,10 +213,21 @@ class EncryptedOffsiteBackupService:
             encryption="AES-256-GCM",
             key_id=key_id,
             created_at=created_at,
+            backup_format=backup_format,
         )
 
-    def restore_to_staging(self, object_key: str, *,
-                           staging_directory: str | Path) -> RestoreStagingArtifact:
+    def restore_to_staging(
+        self,
+        object_key: str,
+        *,
+        staging_directory: str | Path,
+        backup_format: str = "sqlite",
+        integrity_validator: Callable[[Path], str] | None = None,
+    ) -> RestoreStagingArtifact:
+        if backup_format not in {"sqlite", "postgresql"}:
+            raise ValueError("backup_format must be sqlite or postgresql")
+        if integrity_validator is not None and not callable(integrity_validator):
+            raise ValueError("integrity_validator must be callable")
         if not isinstance(object_key, str):
             raise ValueError("object_key is outside the authorized backup namespace")
         parts = object_key.split("/")
@@ -221,7 +241,8 @@ class EncryptedOffsiteBackupService:
         staging = Path(staging_directory).resolve()
         staging.mkdir(parents=True, exist_ok=True)
         encrypted_path = self._temporary_file(suffix=".download")
-        plaintext_path = self._temporary_file(suffix=".restore.sqlite3", directory=staging)
+        plaintext_suffix = ".restore.sqlite3" if backup_format == "sqlite" else ".restore.dump"
+        plaintext_path = self._temporary_file(suffix=plaintext_suffix, directory=staging)
         try:
             self.object_store.download_file(object_key, encrypted_path)
             if encrypted_path.is_symlink() or not encrypted_path.is_file():
@@ -244,7 +265,7 @@ class EncryptedOffsiteBackupService:
                     raise ValueError("backup envelope header is truncated")
                 header = json.loads(header_bytes.decode("utf-8"))
                 if (
-                    header.get("format") != "controlador-encrypted-sqlite-backup"
+                    header.get("format") != f"controlador-encrypted-{backup_format}-backup"
                     or header.get("version") != _FORMAT_VERSION
                     or header.get("algorithm") != "AES-256-GCM"
                 ):
@@ -306,11 +327,18 @@ class EncryptedOffsiteBackupService:
                 raise ValueError("restored backup checksum or size does not match its authenticated header")
             if plaintext_path.stat().st_size != expected_size:
                 raise ValueError("restored backup size is inconsistent")
-            with sqlite3.connect(f"file:{plaintext_path}?mode=ro", uri=True) as database_connection:
-                row = database_connection.execute("PRAGMA integrity_check").fetchone()
-            if row is None or row[0] != "ok":
-                raise ValueError("restored SQLite database failed integrity_check")
-            final_path = staging / f"{database}-{backup}.staged.sqlite3"
+            if integrity_validator is not None:
+                integrity_check = integrity_validator(plaintext_path)
+            elif backup_format == "sqlite":
+                with sqlite3.connect(f"file:{plaintext_path}?mode=ro", uri=True) as database_connection:
+                    row = database_connection.execute("PRAGMA integrity_check").fetchone()
+                integrity_check = row[0] if row is not None else None
+            else:
+                raise ValueError("PostgreSQL restore requires an archive integrity validator")
+            if integrity_check != "ok":
+                raise ValueError("restored backup failed its format-specific integrity check")
+            final_suffix = ".staged.sqlite3" if backup_format == "sqlite" else ".staged.dump"
+            final_path = staging / f"{database}-{backup}{final_suffix}"
             if final_path.exists() or final_path.is_symlink():
                 raise FileExistsError("staging artifact already exists; refusing to overwrite")
             # Hard-link creation is atomic and fails if another restore created
@@ -322,7 +350,7 @@ class EncryptedOffsiteBackupService:
             return RestoreStagingArtifact(
                 path=final_path, database_id=database, backup_id=backup,
                 plaintext_size=expected_size, plaintext_sha256=expected_hash,
-                integrity_check="ok",
+                integrity_check=integrity_check,
             )
         except Exception:
             plaintext_path.unlink(missing_ok=True)
