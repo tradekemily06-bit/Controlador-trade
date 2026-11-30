@@ -889,3 +889,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Identified the fiscal database as a multi-repository transaction boundary and the signal-evidence database as a shared append-only evidence/learning boundary; neither may be split casually during migration.
 - No repository was switched to PostgreSQL in this increment. No live data was exported/imported, no PostgreSQL transaction or multi-host test was run, and no SQLite topology guard was removed. The runtime remains on SQLite.
 - The tenant-state factory composition seam from commits `b3eb97a` / `ec02baa` / `6a2aa7f` remains code-only pending host injection and real PostgreSQL validation. Exact-head CI is required for the current changes.
+
+## Fiscal PostgreSQL contract mapping — 30 Nov 2026
+
+- Inspected the three fiscal repositories, the atomic SQLite schema migration, the per-tenant fiscal shard factory, and tenant-fiscal backup/restore implementation.
+- Added `docs/FISCAL_POSTGRES_MIGRATION_CONTRACT.md`, documenting the full shared-file and tenant-shard topology, table-level contracts, owner mapping, transaction/uniqueness rules, composite review foreign keys, append-only review guarantees, import/reconciliation protocol and required real-PostgreSQL acceptance tests.
+- Linked the fiscal contract from `docs/SQLITE_CONSUMER_MIGRATION_INVENTORY.md`.
+- Important finding: the existing SQLite `migrate_fiscal_schema()` is a single-owner migration and explicitly rejects multiple owners in its source tables. It cannot safely be repurposed as a multi-tenant PostgreSQL bulk importer. A separate verified ownership manifest and importer are required.
+- This increment is contract mapping only. No PostgreSQL fiscal schema, repository adapter, runtime injection, export/import, reconciliation, real PostgreSQL test, backup/restore drill or cutover has been implemented.
+- Commits: `4ea8d361e639583190fffd6b5767565a6aecf120` (fiscal contract), `e8388f6c82d47904415cde4b061cf04ed3537e46` (inventory link).
+- Current PR #534 head: `e8388f6c82d47904415cde4b061cf04ed3537e46`; still draft, open, unmerged and reported non-mergeable. No workflow run or commit status was returned for this exact head. Do not describe it as CI-validated.
