@@ -451,6 +451,15 @@ def test_deployment_role_grants_script_provisions_dedicated_function_owner(tmp_p
             cur.execute("SELECT has_table_privilege(%s,%s,'INSERT')",
                         (import_role, f"{schema}.controlador_oauth_tokens"))
             assert cur.fetchone() == (True,)
+            cur.execute("SELECT has_table_privilege(%s,%s,'SELECT')",
+                        (worker_role, f"{schema}.controlador_oauth_tokens"))
+            assert cur.fetchone() == (True,)
+            cur.execute("SELECT has_table_privilege(%s,%s,'DELETE')",
+                        (worker_role, f"{schema}.controlador_oauth_tokens"))
+            assert cur.fetchone() == (False,)
+            cur.execute("SELECT has_table_privilege(%s,%s,'SELECT')",
+                        (worker_role, f"{schema}.controlador_mt5_relay_tokens"))
+            assert cur.fetchone() == (False,)
             cur.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
                         (app_role, f"{schema}.controlador_consume_oauth_state(text)"))
             assert cur.fetchone() == (True,)
