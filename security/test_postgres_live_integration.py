@@ -32,6 +32,7 @@ from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSi
 from integration.postgres_tenant_connection_timeframe_storage import PostgresTenantConnectionTimeframeStorage
 from integration.postgres_market_timeframe_storage import PostgresMarketTimeframeStorage
 from integration.market_timeframe_monitor import MarketTimeframeMonitor
+from analysis.tenant_timeframe_cycle_store import TenantTimeframeCycleStore
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
@@ -500,6 +501,24 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         results = monitor.latest_results()
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["result"]["signal"], "COMPRA")
+
+        # The generic monitor's provider also backs the append-only cycle ledger,
+        # so a shared monitor cannot silently spill its cycle audit into local SQLite.
+        cycle_store = TenantTimeframeCycleStore(self.market_timeframe_storage)
+        cycle = cycle_store.record_cycle(
+            owner, source_id="generic-provider", symbol="EURUSD", timeframe="1m",
+            candle_at="2026-11-27T10:01:00+00:00",
+            observed_at="2026-11-27T10:01:02+00:00",
+            result={"signal": "COMPRA", "score": 76.0},
+        )
+        self.assertEqual(cycle["status"], "RECORDED")
+        self.assertEqual(
+            cycle_store.list_cycles(
+                owner, source_id="generic-provider", symbol="EURUSD",
+                timeframe="M1",
+            )[0]["result"]["signal"],
+            "COMPRA",
+        )
 
         other = MarketTimeframeMonitor(
             None, Analyzer(), default_context=TenantContext("tenant-other", "subject-a"),
