@@ -67,6 +67,8 @@ class _Connection:
             "tenant_strategy_trials",
             "tenant_strategy_robustness_assessments",
             "tenant_strategy_experiment_locks",
+            "tenant_operation_learning",
+            "tenant_operation_learning_locks",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
