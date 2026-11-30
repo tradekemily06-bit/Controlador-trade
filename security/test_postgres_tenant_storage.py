@@ -96,6 +96,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertTrue(storage.ready_for_production)
         self.assertEqual(connection.commits, 1)
         self.assertTrue(any("jsonb" in sql.lower() for sql, _ in connection.statements))
+        self.assertFalse(any("CREATE TABLE" in sql.upper() for sql, _ in connection.statements))
         verification_sql = next(sql for sql, _ in connection.statements if "AS schema_valid" in sql)
         self.assertIn("indexdef LIKE", verification_sql)
         self.assertIn("(tenant_id, subject_id, updated_at)", verification_sql)
