@@ -44,7 +44,7 @@ class OIDCIdentityMiddleware:
         if not issuer.startswith("https://"):
             raise OIDCConfigurationError("OIDC issuer must use HTTPS")
         self.app = app
-        self.issuer = issuer.rstrip("/")
+        self.issuer = issuer
         self.audience = audience
         self.tenant_claim = tenant_claim
         if jwks_client is None:
