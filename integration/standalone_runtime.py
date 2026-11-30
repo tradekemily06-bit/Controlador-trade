@@ -248,6 +248,7 @@ class StandaloneRuntime:
         economic_calendar_store=None,
         news_evidence_correlator=None,
         tenant_state_storage=None,
+        tenant_notification_outbox=None,
         tenant_provider_connection_storage=None,
         tenant_decision_memory_storage=None,
         tenant_oauth_state_storage=None,
@@ -282,6 +283,7 @@ class StandaloneRuntime:
         self.injected_storage_adapters = {
             name: adapter for name, adapter in {
                 "tenant_state": tenant_state_storage,
+                "tenant_notification_outbox": tenant_notification_outbox,
                 "provider_connections": tenant_provider_connection_storage,
                 "decision_memory": tenant_decision_memory_storage,
                 "oauth_state": tenant_oauth_state_storage,
@@ -538,7 +540,8 @@ class StandaloneRuntime:
             # Available to trusted, explicitly addressed event producers.
             # No global broadcast or automatic legacy-event migration occurs.
             self.tenant_notification_dispatcher = TenantNotificationDispatcher(
-                self.tenant_state
+                self.tenant_state,
+                outbox=tenant_notification_outbox,
             )
             self.notification_outbox = PersistentNotificationOutbox(
                 self.runtime_dir / "notification-outbox.sqlite3"

@@ -93,6 +93,10 @@ class PostgresTenantNotificationOutbox:
         raw = json.dumps([tenant_id, subject_id, notification_id], separators=(",", ":"))
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+    def initialize_schema(self) -> None:
+        from security.postgres_tenant_storage import PostgresTenantStorage
+        PostgresTenantStorage(self.connection_factory).initialize_schema()
+
     def _connection(self):
         return self.connection_factory()
 
