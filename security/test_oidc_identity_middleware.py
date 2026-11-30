@@ -152,13 +152,13 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
         self.assertEqual(status["status"], "200 OK")
         self.assertEqual(body, b"ok")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_builtin_jwks_verifier_is_default_server_side_callable(self):
         os.environ.pop("CONTROLADOR_OIDC_VERIFIER", None)
         verifier = load_oidc_verifier_from_environment()
         self.assertTrue(callable(verifier))
         self.assertEqual(verifier.__module__, "security.oidc_jwks_verifier")
         self.assertEqual(verifier.__name__, "verify_access_token")
+
+
+if __name__ == "__main__":
+    unittest.main()
