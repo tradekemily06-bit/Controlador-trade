@@ -294,6 +294,18 @@ def test_fiscal_snapshot_import_is_atomic_idempotent_and_reconciled(tmp_path) ->
         assert first["idempotent"] is True
         assert first["tables"]["fiscal_reserve_entries"]["row_count"] == 1
 
+        with connection_factory() as receipt_connection:
+            with receipt_connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('app.fiscal_owner_id', %s, true)", (owner_id,)
+                )
+                cursor.execute(
+                    "SELECT COUNT(*) FROM fiscal_migration_import_receipts "
+                    "WHERE owner_id = %s AND source_snapshot_sha256 = %s",
+                    (owner_id, snapshot["snapshot_sha256"]),
+                )
+                assert cursor.fetchone()[0] == 1
+
         target_repositories = (
             PostgresFiscalReserve(connection_factory),
             PostgresFiscalPendingQueue(connection_factory),
