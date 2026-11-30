@@ -206,3 +206,57 @@ def test_missing_bearer_is_rejected_without_trusting_identity_headers(keypair):
 
     assert response["status"] == "401 Unauthorized"
     assert memberships.calls == []
+
+def test_create_application_wraps_api_with_oidc_middleware(monkeypatch, keypair):
+    from standalone_app import create_application
+
+    private, public = keypair
+    memberships = Memberships({(ISSUER, "tenant-a", "user-1")})
+
+    class Runtime:
+        closed = False
+        tenant_membership_resolver = memberships
+        tenant_push_subscription_registry = None
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "1")
+    monkeypatch.setenv("CONTROLADOR_OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("CONTROLADOR_OIDC_AUDIENCE", AUDIENCE)
+    monkeypatch.setenv("CONTROLADOR_OIDC_JWKS_URL", "https://identity.example.test/.well-known/jwks.json")
+    monkeypatch.setenv("CONTROLADOR_OIDC_TENANT_CLAIM", "tenant_id")
+    monkeypatch.setattr(jwt, "PyJWKClient", lambda *args, **kwargs: FakeJWKS(public))
+
+    application = create_application(Runtime())
+    response, body, _ = invoke(application, make_token(private))
+
+    # The actual create_application factory enforces OIDC before the API.
+    # The unknown route is expected only after authentication succeeds.
+    assert response["status"] == "404 Not Found"
+    assert b"endpoint n\xc3\xa3o encontrado" in body
+    assert memberships.calls == [(ISSUER, "tenant-a", "user-1")]
+
+
+def test_create_application_rejects_missing_token_before_api(monkeypatch, keypair):
+    from standalone_app import create_application
+
+    _, public = keypair
+    memberships = Memberships({(ISSUER, "tenant-a", "user-1")})
+
+    class Runtime:
+        closed = False
+        tenant_membership_resolver = memberships
+        tenant_push_subscription_registry = None
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "1")
+    monkeypatch.setenv("CONTROLADOR_OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("CONTROLADOR_OIDC_AUDIENCE", AUDIENCE)
+    monkeypatch.setenv("CONTROLADOR_OIDC_JWKS_URL", "https://identity.example.test/.well-known/jwks.json")
+    monkeypatch.setattr(jwt, "PyJWKClient", lambda *args, **kwargs: FakeJWKS(public))
+
+    application = create_application(Runtime())
+    response, _, _ = invoke(
+        application,
+        extra={"HTTP_X_TENANT_ID": "tenant-a", "HTTP_X_USER_ID": "user-1"},
+    )
+
+    assert response["status"] == "401 Unauthorized"
+    assert memberships.calls == []
