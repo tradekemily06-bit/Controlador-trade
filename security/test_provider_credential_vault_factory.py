@@ -69,7 +69,7 @@ def test_postgres_backend_selects_all_vaults_without_sqlite_fallback(tmp_path):
     vaults = build_provider_credential_vaults(
         runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=True,
         ctrader_cipher=Cipher(), postgres_connection_factory=_postgres_factory(),
-        backend="postgresql",
+        postgres_worker_connection_factory=_postgres_factory(), backend="postgresql",
     )
     assert vaults.backend == "postgresql"
     assert isinstance(vaults.oauth_state, PostgresOAuthStateVault)
@@ -99,6 +99,16 @@ def test_postgres_backend_fails_closed_without_shared_durable_factory(tmp_path):
         build_provider_credential_vaults(
             runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=False,
             postgres_connection_factory=not_durable, backend="postgresql",
+        )
+    assert not list(Path(tmp_path).glob("*.sqlite3"))
+
+
+def test_postgres_ctrader_backend_requires_separate_refresh_worker_factory(tmp_path):
+    with pytest.raises(RuntimeError, match="dedicated refresh-worker"):
+        build_provider_credential_vaults(
+            runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=True,
+            ctrader_cipher=Cipher(), postgres_connection_factory=_postgres_factory(),
+            backend="postgresql",
         )
     assert not list(Path(tmp_path).glob("*.sqlite3"))
 
@@ -161,6 +171,10 @@ def test_standalone_runtime_bootstrap_requires_and_passes_postgres_factory(monke
         "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY",
         "deployment_provider_db:open_connection",
     )
+    monkeypatch.setenv(
+        "CONTROLADOR_PROVIDER_CREDENTIAL_WORKER_CONNECTION_FACTORY",
+        "deployment_provider_db:open_worker_connection",
+    )
     monkeypatch.setattr(
         standalone_runtime_module, "load_postgres_connection_factory",
         lambda specification: factory,
@@ -169,6 +183,7 @@ def test_standalone_runtime_bootstrap_requires_and_passes_postgres_factory(monke
     def fake_init(self, **kwargs):
         self.provider_credential_backend = kwargs["provider_credential_backend"]
         self.provider_credential_connection_factory = kwargs["provider_credential_connection_factory"]
+        self.provider_credential_worker_connection_factory = kwargs["provider_credential_worker_connection_factory"]
 
     monkeypatch.setattr(
         standalone_runtime_module.StandaloneRuntime, "__init__", fake_init
@@ -176,3 +191,4 @@ def test_standalone_runtime_bootstrap_requires_and_passes_postgres_factory(monke
     runtime = standalone_runtime_module.StandaloneRuntime.from_environment()
     assert runtime.provider_credential_backend == "postgresql"
     assert runtime.provider_credential_connection_factory is factory
+    assert runtime.provider_credential_worker_connection_factory is factory
