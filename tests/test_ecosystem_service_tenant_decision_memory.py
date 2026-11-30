@@ -184,3 +184,31 @@ def test_local_single_user_legacy_notifications_remain_read_only_visible(tmp_pat
         "legacy-notification"
     ]
     assert legacy.load_notifications()[0]["notification_id"] == "legacy-notification"
+
+
+def test_legacy_notifications_are_not_imported_into_other_tenant(tmp_path):
+    from core.ecosystem_state_store import EcosystemStateStore
+    from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+    from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    legacy = EcosystemStateStore(tmp_path / "legacy-ecosystem.sqlite3")
+    legacy.save_notifications([{
+        "notification_id": "legacy-private",
+        "kind": "MARKET",
+        "severity": "INFO",
+        "title": "Legacy private",
+        "message": "Must not cross tenant boundary",
+    }])
+    owner = TenantContext("tenant-b", "subject-b")
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+
+    service = EcosystemService(
+        notification_state_store=legacy,
+        tenant_context=owner,
+        tenant_notification_dispatcher=dispatcher,
+        news_provider=UnconfiguredNewsProvider(),
+    )
+
+    assert service.notifications.all() == []
+    assert legacy.load_notifications()[0]["notification_id"] == "legacy-private"
