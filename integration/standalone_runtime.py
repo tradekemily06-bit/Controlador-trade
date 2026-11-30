@@ -257,6 +257,7 @@ class StandaloneRuntime:
         tenant_tradingview_alert_storage=None,
         tenant_signal_evidence_storage=None,
         tenant_connection_timeframe_storage=None,
+        market_timeframe_storage=None,
         tenant_timeframe_cycle_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
@@ -290,6 +291,7 @@ class StandaloneRuntime:
                 "tradingview_alerts": tenant_tradingview_alert_storage,
                 "signal_evidence": tenant_signal_evidence_storage,
                 "tenant_market_data": tenant_connection_timeframe_storage,
+                "market_timeframe": market_timeframe_storage,
                 "timeframe_cycles": tenant_timeframe_cycle_storage,
             }.items() if adapter is not None
         }
@@ -720,10 +722,12 @@ class StandaloneRuntime:
                     )
 
                 self.market_monitor = MarketTimeframeMonitor(
-                    self.runtime_dir / "market-timeframe-monitor.sqlite3",
+                    None if market_timeframe_storage is not None
+                    else self.runtime_dir / "market-timeframe-monitor.sqlite3",
                     self.market_analysis_service,
                     on_result=publish_market_change,
                     default_context=self.local_tenant_context,
+                    storage=market_timeframe_storage,
                 )
                 self.market_monitor.start()
 

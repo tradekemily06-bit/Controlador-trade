@@ -9,6 +9,7 @@ or modifies the application's default schema.
 
 import os
 import unittest
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -30,6 +31,7 @@ from integration.postgres_tenant_tradingview_alert_storage import PostgresTenant
 from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
 from integration.postgres_tenant_connection_timeframe_storage import PostgresTenantConnectionTimeframeStorage
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
+from integration.market_timeframe_monitor import MarketTimeframeMonitor
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -507,6 +509,54 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
 
         other_owner = TenantContext("tenant-timeframe-other", "subject-a")
         self.assertEqual(monitor.subscriptions(other_owner), [])
+
+
+    def test_generic_market_timeframe_monitor_uses_shared_postgres_and_tenant_scope(self):
+        class Analyzer:
+            def __init__(self):
+                self.calls = []
+
+            def analyze(self, **kwargs):
+                self.calls.append(kwargs)
+                return {
+                    "signal": "COMPRA",
+                    "status": "ANALYZED",
+                    "market_data": {
+                        "last_candle_at": "2026-09-07T10:00:00+00:00"
+                    },
+                    "execution_authorized": False,
+                    "order_submitted": False,
+                }
+
+        analyzer = Analyzer()
+        monitor = MarketTimeframeMonitor(
+            None, analyzer, default_context=TenantContext("tenant-local", "owner"),
+            storage=self.timeframe_storage,
+        )
+        owner = TenantContext("tenant-local", "owner")
+        other = TenantContext("tenant-local", "other")
+        monitor.subscribe("EURUSD", "M5", context=owner)
+        monitor.subscribe("GBPUSD", "M5", context=other)
+        self.assertEqual([x["symbol"] for x in monitor.subscriptions(owner)], ["EURUSD"])
+        self.assertEqual([x["symbol"] for x in monitor.subscriptions(other)], ["GBPUSD"])
+
+        first = monitor.run_once(
+            now=datetime(2026, 9, 7, 10, 5, 5, tzinfo=timezone.utc)
+        )
+        second = monitor.run_once(
+            now=datetime(2026, 9, 7, 10, 5, 5, tzinfo=timezone.utc)
+        )
+        self.assertEqual(len(first), 2)
+        self.assertEqual(second, [])
+        self.assertEqual(len(analyzer.calls), 2)
+        self.assertEqual(len(monitor.latest_results(context=owner)), 1)
+        self.assertEqual(len(monitor.latest_results(context=other)), 1)
+
+        restored = MarketTimeframeMonitor(
+            None, analyzer, default_context=owner, storage=self.timeframe_storage
+        )
+        self.assertEqual(restored.subscriptions(owner)[0]["last_signal"], "COMPRA")
+        self.assertFalse(restored.status(owner)["execution_authorized"])
 
 
 if __name__ == "__main__":

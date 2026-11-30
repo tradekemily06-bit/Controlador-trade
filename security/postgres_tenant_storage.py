@@ -385,6 +385,49 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=10,
+                    name="generic_market_timeframe_monitor",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_market_timeframe_watch_v2 (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+                            created_at DOUBLE PRECISION NOT NULL,
+                            last_processed_candle TEXT,
+                            last_signal TEXT,
+                            last_status TEXT NOT NULL DEFAULT 'WAITING',
+                            last_error TEXT,
+                            PRIMARY KEY (tenant_id, subject_id, symbol, timeframe)
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_market_timeframe_results_v2 (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            candle_at TEXT NOT NULL,
+                            result_json TEXT NOT NULL,
+                            recorded_at DOUBLE PRECISION NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, symbol, timeframe, candle_at)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_market_timeframe_active
+                        ON controlador_market_timeframe_watch_v2
+                            (tenant_id, subject_id, enabled, symbol, timeframe)
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_market_timeframe_results_recent
+                        ON controlador_market_timeframe_results_v2
+                            (tenant_id, subject_id, recorded_at DESC)
+                        """,
+                    ),
+                ),
 
             ),
         )
