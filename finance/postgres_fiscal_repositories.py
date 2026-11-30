@@ -305,7 +305,8 @@ class _PostgresFiscalRepositoryMixin:
                     WHERE trigger_schema = current_schema()
                       AND trigger_name IN (
                         'fiscal_pending_reviews_immutable',
-                        'fiscal_domestic_pending_reviews_immutable'
+                        'fiscal_domestic_pending_reviews_immutable',
+                        'fiscal_migration_receipts_immutable'
                       )
                     """
                 )
@@ -313,6 +314,7 @@ class _PostgresFiscalRepositoryMixin:
                 if not {
                     ("fiscal_pending_reviews", "fiscal_pending_reviews_immutable"),
                     ("fiscal_domestic_pending_reviews", "fiscal_domestic_pending_reviews_immutable"),
+                    ("fiscal_migration_import_receipts", "fiscal_migration_receipts_immutable"),
                 }.issubset(triggers):
                     raise RuntimeError("triggers de histórico fiscal imutável ausentes")
             connection.commit()
