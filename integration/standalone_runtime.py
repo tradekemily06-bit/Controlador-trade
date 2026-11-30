@@ -24,7 +24,9 @@ from integration.deployment_topology_guard import validate_single_replica_sqlite
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayOnboardingService
-from security.provider_credential_vault_factory import build_provider_credential_vaults
+from security.provider_credential_vault_factory import (
+    build_provider_credential_vaults, load_postgres_connection_factory,
+)
 from integration.tenant_tradingview_webhook_vault import TenantTradingViewWebhookVault, TenantTradingViewWebhookOnboardingService
 from integration.tenant_tradingview_alert_inbox import TenantTradingViewAlertInbox
 from integration.tenant_ctrader_oauth_service import TenantCTraderOAuthService
@@ -785,7 +787,24 @@ class StandaloneRuntime:
 
     @classmethod
     def from_environment(cls) -> "StandaloneRuntime":
-        return cls()
+        backend = os.getenv("CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND", "sqlite").strip().lower()
+        if backend == "postgresql":
+            specification = os.getenv(
+                "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY", ""
+            ).strip()
+            if not specification:
+                raise RuntimeError(
+                    "PostgreSQL credential backend requires "
+                    "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY"
+                )
+            factory = load_postgres_connection_factory(specification)
+            return cls(
+                provider_credential_backend=backend,
+                provider_credential_connection_factory=factory,
+            )
+        if backend != "sqlite":
+            raise RuntimeError("CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND must be sqlite or postgresql")
+        return cls(provider_credential_backend=backend)
 
     def close(self) -> None:
         if self.closed:
