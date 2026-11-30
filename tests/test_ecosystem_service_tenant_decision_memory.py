@@ -120,3 +120,37 @@ def test_ecosystem_notifications_enter_tenant_outbox_once(tmp_path):
         item["notification_id"]
         for item in dispatcher.state.load_notifications(owner)
     ] == ["event-001"]
+
+
+def test_ecosystem_service_restores_notifications_from_tenant_inbox(tmp_path):
+    from core.ecosystem_notifications import (
+        EcosystemNotification,
+        NotificationKind,
+        NotificationSeverity,
+    )
+    from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+    from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    owner = TenantContext("tenant-a", "subject-a")
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+    first = EcosystemService(
+        tenant_context=owner,
+        tenant_notification_dispatcher=dispatcher,
+        news_provider=UnconfiguredNewsProvider(),
+    )
+    first.publish_notification(EcosystemNotification(
+        notification_id="restart-event",
+        kind=NotificationKind.MARKET,
+        severity=NotificationSeverity.INFO,
+        title="Restart test",
+        message="Persisted inbox event",
+    ))
+
+    restored = EcosystemService(
+        tenant_context=owner,
+        tenant_notification_dispatcher=dispatcher,
+        news_provider=UnconfiguredNewsProvider(),
+    )
+
+    assert [item.notification_id for item in restored.notifications.all()] == ["restart-event"]
