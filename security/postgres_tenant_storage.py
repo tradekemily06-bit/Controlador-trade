@@ -95,7 +95,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         FROM pg_class c
                         JOIN pg_namespace n ON n.oid = c.relnamespace
                         WHERE n.nspname = current_schema()
-                          AND c.relname = 'controlador_tenant_state'
+                          AND c.relname = ANY(ARRAY['controlador_tenant_state', 'controlador_tenant_state_import_receipts'])
                           AND c.relrowsecurity IS TRUE
                           AND c.relforcerowsecurity IS TRUE
                     )
@@ -109,6 +109,48 @@ class PostgresTenantStorage(TenantStorageBoundary):
                           AND qual LIKE '%app.subject_id%'
                           AND with_check LIKE '%app.tenant_id%'
                           AND with_check LIKE '%app.subject_id%'
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'controlador_tenant_state_import_receipts'
+                          AND (
+                            (column_name = 'tenant_id' AND data_type = 'text' AND is_nullable = 'NO')
+                            OR (column_name = 'subject_id' AND data_type = 'text' AND is_nullable = 'NO')
+                            OR (column_name = 'snapshot_sha256' AND data_type = 'text' AND is_nullable = 'NO')
+                            OR (column_name = 'manifest_json' AND data_type = 'jsonb' AND is_nullable = 'NO')
+                            OR (column_name = 'imported_at' AND data_type = 'timestamp with time zone' AND is_nullable = 'NO')
+                          )
+                        GROUP BY table_name
+                        HAVING COUNT(*) = 5
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = current_schema()
+                          AND c.relname = 'controlador_tenant_state_import_receipts'
+                          AND c.relrowsecurity IS TRUE
+                          AND c.relforcerowsecurity IS TRUE
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_policies
+                        WHERE schemaname = current_schema()
+                          AND tablename = 'controlador_tenant_state_import_receipts'
+                          AND policyname = 'controlador_tenant_subject_isolation'
+                          AND qual LIKE '%app.tenant_id%'
+                          AND qual LIKE '%app.subject_id%'
+                          AND with_check LIKE '%app.tenant_id%'
+                          AND with_check LIKE '%app.subject_id%'
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM information_schema.triggers
+                        WHERE trigger_schema = current_schema()
+                          AND event_object_table = 'controlador_tenant_state_import_receipts'
+                          AND trigger_name = 'controlador_tenant_state_receipts_immutable'
                     )
                     ) AS schema_valid,
                     EXISTS (
