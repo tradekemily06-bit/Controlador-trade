@@ -205,7 +205,7 @@ class PostgresAssistantConversationStore:
                     INSERT INTO controlador_assistant_messages(
                         conversation_id, role, content, idempotency_key
                     ) VALUES (%s, %s, %s, %s)
-                    ON CONFLICT (idempotency_key) DO NOTHING
+                    ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
                     """,
                     (conversation_id, message_role, message_content, storage_key),
                 )
