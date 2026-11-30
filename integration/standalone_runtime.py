@@ -261,6 +261,14 @@ class StandaloneRuntime:
         market_timeframe_storage=None,
         tenant_notification_outbox_storage=None,
     ) -> None:
+        if (
+            tenant_state_storage is not None
+            and not isinstance(tenant_state_storage, SQLiteTenantStorage)
+            and tenant_notification_outbox_storage is None
+        ):
+            raise RuntimeError(
+                "A non-SQLite tenant-state provider requires a matching tenant notification outbox adapter"
+            )
         if tenant_notification_outbox_storage is not None:
             state_factory = getattr(tenant_state_storage, "_connection_factory", None)
             outbox_factory = getattr(tenant_notification_outbox_storage, "connection_factory", None)
