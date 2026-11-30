@@ -136,7 +136,7 @@ def test_import_rejects_modified_archive_before_opening_database(tmp_path):
     with zipfile.ZipFile(archive_path) as original, zipfile.ZipFile(tampered, "w") as changed:
         changed.writestr("manifest.json", original.read("manifest.json"))
         changed.writestr("records.json", original.read("records.json") + b" ")
-    with pytest.raises(ValueError, match="checksum"):
+    with pytest.raises(ValueError, match="assinatura"):
         import_provider_credential_archive(
             archive_path=tampered,
             connection_factory=lambda: pytest.fail("database must not be opened"),
@@ -152,5 +152,5 @@ def test_effective_import_requires_kms_key_version_validation(tmp_path):
     )
     with pytest.raises(RuntimeError, match="validação KMS"):
         import_provider_credential_archive(
-            archive_path=archive_path, connection_factory=lambda: None, dry_run=False,
+            archive_path=archive_path, connection_factory=lambda: None, dry_run=False,\n            verification_keys={\"test-sign-v1\": b\"s\" * 32},
         )
