@@ -127,6 +127,14 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     )
                     AND EXISTS (
                         SELECT 1
+                        FROM pg_constraint
+                        WHERE conrelid = 'controlador_tenant_state_import_receipts'::regclass
+                          AND contype = 'p'
+                          AND pg_get_constraintdef(oid) =
+                              'PRIMARY KEY (tenant_id, subject_id, snapshot_sha256)'
+                    )
+                    AND EXISTS (
+                        SELECT 1
                         FROM pg_class c
                         JOIN pg_namespace n ON n.oid = c.relnamespace
                         WHERE n.nspname = current_schema()
