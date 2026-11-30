@@ -107,6 +107,8 @@ def build_provider_credential_vaults(
             raise RuntimeError(
                 "PostgreSQL cTrader vault requires a dedicated refresh-worker connection factory"
             )
+        if postgres_worker_connection_factory is postgres_connection_factory:
+            raise RuntimeError("PostgreSQL refresh-worker factory must be distinct from the application factory")
         if getattr(postgres_worker_connection_factory, "shared_database", False) is not True:
             raise RuntimeError("PostgreSQL refresh-worker factory is not attested as shared")
         if getattr(postgres_worker_connection_factory, "production_durable", False) is not True:
