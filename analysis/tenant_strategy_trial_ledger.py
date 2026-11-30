@@ -73,6 +73,14 @@ class TenantStrategyTrialLedger:
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""
+                CREATE TABLE IF NOT EXISTS tenant_strategy_experiment_locks (
+                    tenant_id TEXT NOT NULL,
+                    subject_id TEXT NOT NULL,
+                    experiment_id TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, subject_id, experiment_id)
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_strategy_trials (
                     tenant_id TEXT NOT NULL,
                     subject_id TEXT NOT NULL,
@@ -181,6 +189,22 @@ class TenantStrategyTrialLedger:
         record_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT OR IGNORE INTO tenant_strategy_experiment_locks
+                   (tenant_id, subject_id, experiment_id) VALUES (?, ?, ?)""",
+                (owner.tenant_id, owner.subject_id, experiment_id.strip()),
+            )
+            lock_sql = (
+                """SELECT experiment_id FROM tenant_strategy_experiment_locks
+                   WHERE tenant_id=? AND subject_id=? AND experiment_id=? FOR UPDATE"""
+                if self.storage is not None
+                else """SELECT experiment_id FROM tenant_strategy_experiment_locks
+                        WHERE tenant_id=? AND subject_id=? AND experiment_id=?"""
+            )
+            db.execute(
+                lock_sql,
+                (owner.tenant_id, owner.subject_id, experiment_id.strip()),
+            ).fetchone()
             rows = db.execute(
                 """SELECT phase, strategy_version, dataset_id, dataset_fingerprint,
                    window_start, window_end, evaluated_at, metrics_json, record_hash
