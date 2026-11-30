@@ -9,6 +9,7 @@ or modifies the application's default schema.
 
 import os
 import unittest
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -29,6 +30,9 @@ from integration.postgres_tenant_tradingview_webhook_storage import PostgresTena
 from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
 from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
 from integration.postgres_tenant_connection_timeframe_storage import PostgresTenantConnectionTimeframeStorage
+from integration.postgres_market_timeframe_storage import PostgresMarketTimeframeStorage
+from integration.market_timeframe_monitor import MarketTimeframeMonitor
+from analysis.tenant_timeframe_cycle_store import TenantTimeframeCycleStore
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
@@ -81,6 +85,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.signal_evidence_storage.initialize_schema()
         self.timeframe_storage = PostgresTenantConnectionTimeframeStorage(self.factory)
         self.timeframe_storage.initialize_schema()
+        self.market_timeframe_storage = PostgresMarketTimeframeStorage(self.factory)
+        self.market_timeframe_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -468,6 +474,58 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                     )
                 connection.commit()
 
+
+
+    def test_generic_market_timeframe_monitor_uses_shared_postgres_storage(self):
+        owner = TenantContext("tenant-generic-market", "subject-a")
+
+        class Analyzer:
+            def analyze(self, *, symbol, timeframe, **kwargs):
+                return {
+                    "signal": "COMPRA",
+                    "status": "ANALYZED",
+                    "market_data": {
+                        "last_candle_at": "2026-11-27T10:01:00+00:00",
+                    },
+                }
+
+        monitor = MarketTimeframeMonitor(
+            None, Analyzer(), default_context=owner,
+            storage=self.market_timeframe_storage,
+        )
+        monitor.subscribe("EURUSD", "M1", now=100.0)
+        processed = monitor.run_once(now=datetime(2026, 11, 27, 10, 2, 10, tzinfo=timezone.utc))
+        self.assertEqual(len(processed), 1)
+        self.assertEqual(processed[0]["candle_at"], "2026-11-27T10:01:00+00:00")
+        self.assertEqual(monitor.subscriptions()[0]["status"], "ANALYZED")
+        results = monitor.latest_results()
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["result"]["signal"], "COMPRA")
+
+        # The generic monitor's provider also backs the append-only cycle ledger,
+        # so a shared monitor cannot silently spill its cycle audit into local SQLite.
+        cycle_store = TenantTimeframeCycleStore(self.market_timeframe_storage)
+        cycle = cycle_store.record_cycle(
+            owner, source_id="generic-provider", symbol="EURUSD", timeframe="1m",
+            candle_at="2026-11-27T10:01:00+00:00",
+            observed_at="2026-11-27T10:01:02+00:00",
+            result={"signal": "COMPRA", "score": 76.0},
+        )
+        self.assertEqual(cycle["status"], "RECORDED")
+        self.assertEqual(
+            cycle_store.list_cycles(
+                owner, source_id="generic-provider", symbol="EURUSD",
+                timeframe="M1",
+            )[0]["result"]["signal"],
+            "COMPRA",
+        )
+
+        other = MarketTimeframeMonitor(
+            None, Analyzer(), default_context=TenantContext("tenant-other", "subject-a"),
+            storage=self.market_timeframe_storage,
+        )
+        self.assertEqual(other.subscriptions(), [])
+        self.assertEqual(other.latest_results(), [])
 
     def test_postgres_timeframe_monitor_persists_scoped_watches_and_fenced_leases(self):
         class Session:
