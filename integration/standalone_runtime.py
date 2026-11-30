@@ -253,6 +253,7 @@ class StandaloneRuntime:
         tenant_mt5_relay_token_storage=None,
         tenant_tradingview_webhook_storage=None,
         tenant_tradingview_alert_storage=None,
+        tenant_signal_evidence_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -283,6 +284,7 @@ class StandaloneRuntime:
                 "mt5_relay_tokens": tenant_mt5_relay_token_storage,
                 "tradingview_webhook_secrets": tenant_tradingview_webhook_storage,
                 "tradingview_alerts": tenant_tradingview_alert_storage,
+                "signal_evidence": tenant_signal_evidence_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -475,7 +477,9 @@ class StandaloneRuntime:
                 subject_id=configured_identity,
             )
             self.signal_evidence_store = TenantSignalEvidenceStore(
-                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+                None if tenant_signal_evidence_storage is not None
+                else self.runtime_dir / "tenant-signal-evidence.sqlite3",
+                storage=tenant_signal_evidence_storage,
             )
             self.signal_outcome_store = TenantSignalOutcomeStore(
                 self.signal_evidence_store
