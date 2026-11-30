@@ -164,7 +164,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         FROM pg_class c
                         JOIN pg_namespace n ON n.oid = c.relnamespace
                         WHERE n.nspname = current_schema()
-                          AND c.relname = 'controlador_tenant_state'
+                          AND c.relname = ANY(ARRAY['controlador_tenant_state', 'controlador_tenant_state_import_receipts'])
                           AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
                     ) AS runtime_role_safe
             """)
