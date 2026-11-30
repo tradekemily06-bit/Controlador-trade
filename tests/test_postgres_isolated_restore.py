@@ -76,8 +76,10 @@ class PostgresIsolatedRestoreTests(unittest.TestCase):
                     target_service_name="restore", expected_target_database_name="restore_sandbox",
                     service_file=self.service, passfile=self.passfile,
                 )
-            self.assertEqual(run.call_count, 1)
-            self.assertEqual(run.call_args.args[0][0], "psql")
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[0].args[0][0], "pg_restore")
+            self.assertIn("--list", run.call_args_list[0].args[0])
+            self.assertEqual(run.call_args_list[1].args[0][0], "psql")
 
 
 if __name__ == "__main__":
