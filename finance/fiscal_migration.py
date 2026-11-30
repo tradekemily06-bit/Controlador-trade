@@ -314,6 +314,10 @@ def import_fiscal_snapshot(
     if snapshot.get("snapshot_sha256") != _sha256(manifest):
         raise FiscalSnapshotError("hash global do snapshot fiscal inválido")
 
+    # Verify pre-applied RLS schema and a non-owner runtime role before import.
+    from finance.postgres_fiscal_repositories import PostgresFiscalReserve
+    PostgresFiscalReserve(connection_factory).initialize_schema()
+
     try:
         from psycopg import sql as pg_sql
     except ImportError as exc:
