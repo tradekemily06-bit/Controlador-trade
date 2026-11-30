@@ -10,6 +10,7 @@ on:
       - "security/postgres_tenant_storage.py"
       - "security/postgres_migrations/**"
       - "security/test_postgres_tenant_storage_live.py"
+      - "security/tenant_state_migration.py"
       - ".github/workflows/postgres-fiscal.yml"
   push:
     branches:
