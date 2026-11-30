@@ -42,6 +42,17 @@ def _tenant_owner(context: TenantContext) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _timestamp_key(value: Any) -> str:
+    from datetime import datetime, timezone
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
 class LegacyAssistantConversationMigrator:
     """Snapshot and import one legacy SQLite subject into one tenant+subject."""
 
@@ -75,7 +86,7 @@ class LegacyAssistantConversationMigrator:
         for conversation_id in ids:
             rows = source.execute(
                 """SELECT id,conversation_id,role,content,created_at,idempotency_key
-                FROM messages WHERE conversation_id=? ORDER BY id""",
+                FROM messages WHERE conversation_id=? ORDER BY created_at,id""",
                 (conversation_id,),
             ).fetchall()
             messages.extend({key: row[key] for key in (
@@ -202,20 +213,20 @@ class LegacyAssistantConversationMigrator:
                     ORDER BY created_at,id""", (cid,)
                 )
                 existing_rows = [
-                    (str(r[0]), str(r[1]), r[2].isoformat() if hasattr(r[2], "isoformat") else str(r[2]), r[3])
+                    (str(r[0]), str(r[1]), r[2], r[3])
                     for r in cursor.fetchall()
                 ]
                 source_rows = [
-                    (str(m["role"]), str(m["content"]), str(m["created_at"]), m["idempotency_key"])
+                    (str(m["role"]), str(m["content"]), m["created_at"], m["idempotency_key"])
                     for m in by_conversation.get(cid, [])
                 ]
                 if existing_rows:
                     normalized_existing = [
-                        (role, content, timestamp.replace("T", " "), key)
+                        (role, content, _timestamp_key(timestamp), key)
                         for role, content, timestamp, key in existing_rows
                     ]
                     normalized_source = [
-                        (role, content, timestamp.replace("T", " "), key)
+                        (role, content, _timestamp_key(timestamp), key)
                         for role, content, timestamp, key in source_rows
                     ]
                     if normalized_existing != normalized_source:
