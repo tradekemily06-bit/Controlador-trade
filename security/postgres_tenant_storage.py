@@ -315,6 +315,80 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=9,
+                    name="tenant_connection_timeframe_monitor",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_timeframe_watch (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+                            created_at DOUBLE PRECISION NOT NULL,
+                            last_processed_candle TEXT,
+                            last_signal TEXT,
+                            last_status TEXT NOT NULL DEFAULT 'WAITING',
+                            last_error TEXT,
+                            PRIMARY KEY (tenant_id, subject_id, connection_id, symbol, timeframe)
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_timeframe_results (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            candle_at TEXT NOT NULL,
+                            result_json TEXT NOT NULL,
+                            recorded_at DOUBLE PRECISION NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, connection_id, symbol, timeframe, candle_at)
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_timeframe_processing_lease (
+                            lease_key TEXT PRIMARY KEY,
+                            owner_token TEXT NOT NULL,
+                            expires_at DOUBLE PRECISION NOT NULL
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_notification_outbox (
+                            event_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            candle_at TEXT NOT NULL,
+                            result_json TEXT NOT NULL,
+                            created_at DOUBLE PRECISION NOT NULL,
+                            attempts INTEGER NOT NULL DEFAULT 0,
+                            lease_until DOUBLE PRECISION,
+                            lease_token TEXT,
+                            delivered_at DOUBLE PRECISION,
+                            dead_at DOUBLE PRECISION,
+                            last_error TEXT,
+                            UNIQUE (tenant_id, subject_id, connection_id, symbol, timeframe, candle_at)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_timeframe_active
+                        ON controlador_tenant_connection_timeframe_watch
+                            (tenant_id, subject_id, connection_id, enabled, symbol, timeframe)
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_timeframe_outbox_due
+                        ON controlador_tenant_connection_notification_outbox
+                            (created_at, event_id)
+                        WHERE delivered_at IS NULL AND dead_at IS NULL
+                        """,
+                    ),
+                ),
+
             ),
         )
         self._schema_initialized = True
