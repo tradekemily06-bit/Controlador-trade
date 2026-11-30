@@ -254,6 +254,7 @@ class StandaloneRuntime:
         tenant_tradingview_webhook_storage=None,
         tenant_tradingview_alert_storage=None,
         tenant_signal_evidence_storage=None,
+        tenant_connection_timeframe_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -285,6 +286,7 @@ class StandaloneRuntime:
                 "tradingview_webhook_secrets": tenant_tradingview_webhook_storage,
                 "tradingview_alerts": tenant_tradingview_alert_storage,
                 "signal_evidence": tenant_signal_evidence_storage,
+                "tenant_market_data": tenant_connection_timeframe_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -755,10 +757,12 @@ class StandaloneRuntime:
                 )
 
             self.tenant_market_monitor = TenantConnectionTimeframeMonitor(
-                self.runtime_dir / "tenant-connection-timeframe-monitor.sqlite3",
+                None if tenant_connection_timeframe_storage is not None
+                else self.runtime_dir / "tenant-connection-timeframe-monitor.sqlite3",
                 self.tenant_market_data_sessions,
                 build_account_analyzer,
                 on_result=publish_account_market_change,
+                storage=tenant_connection_timeframe_storage,
             )
             self.tenant_market_monitor.start()
 
