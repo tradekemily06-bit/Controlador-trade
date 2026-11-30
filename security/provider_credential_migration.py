@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sqlite3
 import tempfile
 import zipfile
@@ -124,6 +123,9 @@ def export_provider_credential_vaults(
                 "snapshot_size_bytes": snap.stat().st_size,
             }
             for raw in _rows(snap, table):
+                if (not isinstance(raw.get("tenant_id"), str) or not raw["tenant_id"]
+                        or not isinstance(raw.get("subject_id"), str) or not raw["subject_id"]):
+                    raise ValueError(f"owner inválido em {table}; exportação interrompida")
                 if table == "oauth_states":
                     if raw["consumed_at"] is not None:
                         skipped["oauth_states_consumed"] += 1
@@ -229,7 +231,7 @@ def export_provider_credential_vaults(
 
 def import_provider_credential_archive(
     *, archive_path: str | Path, connection_factory: Callable[[], Any],
-    dry_run: bool = True,
+    dry_run: bool = True, key_id_validator: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """Import encrypted/digest-only rows under owner RLS; dry-run is the default."""
     archive_path = Path(archive_path)
@@ -242,6 +244,9 @@ def import_provider_credential_archive(
     with zipfile.ZipFile(archive_path, "r") as archive:
         if set(archive.namelist()) != {"manifest.json", "records.json"}:
             raise ValueError("conteúdo inesperado no arquivo de migração")
+        if any(archive.getinfo(name).file_size > _MAX_ARCHIVE_BYTES
+               for name in ("manifest.json", "records.json")):
+            raise ValueError("conteúdo descompactado excede o limite")
         manifest_bytes = archive.read("manifest.json")
         records_bytes = archive.read("records.json")
     manifest = json.loads(manifest_bytes)
@@ -254,6 +259,33 @@ def import_provider_credential_archive(
         raise ValueError("tamanho do payload não confere")
     if manifest.get("secret_policy", {}).get("plaintext_credentials_exported") is not False:
         raise ValueError("política de segredos inválida")
+    expected_counts = {table: 0 for table in _TABLES}
+    owner_groups: dict[str, list[dict[str, Any]]] = {}
+    for item in records:
+        if not isinstance(item, dict) or item.get("table") not in _TABLES:
+            raise ValueError("registro inválido no arquivo")
+        owner_key = f"{item.get('tenant_id')}:{item.get('subject_id')}"
+        owner_groups.setdefault(owner_key, []).append(item)
+        expected_counts[item["table"]] += 1
+    if expected_counts != manifest.get("table_row_counts"):
+        raise ValueError("contagem de registros não confere com o manifesto")
+    expected_owner_counts = {}
+    expected_owner_hashes = {}
+    for owner_key, owner_records in owner_groups.items():
+        expected_owner_counts[owner_key] = {table: sum(1 for row in owner_records if row["table"] == table)
+                                            for table in _TABLES}
+        expected_owner_hashes[owner_key] = _sha256(_canonical(owner_records))
+    if expected_owner_counts != manifest.get("owner_row_counts"):
+        raise ValueError("contagem por owner não confere com o manifesto")
+    if expected_owner_hashes != manifest.get("owner_payload_sha256"):
+        raise ValueError("checksum por owner não confere com o manifesto")
+    key_ids = sorted({r["key_id"] for r in records if r.get("table") == "oauth_tokens"})
+    if not dry_run and not callable(key_id_validator):
+        raise RuntimeError("importação efetiva exige validação KMS de todas as versões de chave")
+    if key_id_validator is not None:
+        for key_id in key_ids:
+            if key_id_validator(key_id) is not True:
+                raise RuntimeError("KMS não confirmou disponibilidade de uma versão de chave")
     counts = {table: 0 for table in _TABLES}
     inserted = {table: 0 for table in _TABLES}
     existing = {table: 0 for table in _TABLES}
@@ -344,5 +376,6 @@ def import_provider_credential_archive(
         "status": "DRY_RUN_VALIDATED" if dry_run else "IMPORTED",
         "rows_seen": counts, "rows_inserted": inserted, "rows_already_identical": existing,
         "plaintext_credentials_imported": False,
+        "kms_key_versions_verified": bool(key_ids) and callable(key_id_validator),
         "archive_sha256": _sha256(archive_path.read_bytes()),
     }
