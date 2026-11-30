@@ -124,3 +124,47 @@ def test_decision_memory_never_imports_legacy_global_records(tmp_path):
     # A legacy record is not present in the tenant store unless explicitly
     # assigned by a trusted, separately reviewed migration process.
     assert memory.load(TenantContext("tenant-a", "subject-a")) == []
+
+
+def test_concurrent_outcome_compare_and_swap_allows_only_one_stale_writer(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    memory = TenantScopedDecisionMemory(storage)
+    owner = TenantContext("tenant-a", "subject-a")
+    record = _record()
+    memory.save(owner, record)
+    key = "analysis:decision:" + record.decision_id
+    original = storage.get(owner, key)
+    barrier = Barrier(2)
+
+    def write(outcome):
+        replacement = {**original, "outcome": outcome, "outcome_source": "MANUAL_STUDY"}
+        barrier.wait()
+        return storage.compare_and_swap(
+            owner, key, expected=original, replacement=replacement
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(write, ("WIN", "LOSS")))
+
+    assert sorted(results) == [False, True]
+    assert memory.load(owner)[0].outcome in {"WIN", "LOSS"}
+
+
+def test_decision_memory_requires_atomic_compare_and_swap_capability(tmp_path):
+    from security.tenant_storage import TenantStorageBoundary
+
+    class IncompleteStorage(TenantStorageBoundary):
+        def get(self, context, key):
+            return None
+
+        def put(self, context, key, value):
+            return None
+
+        def delete(self, context, key):
+            return None
+
+    with pytest.raises(TypeError, match="atomic list contract"):
+        TenantScopedDecisionMemory(IncompleteStorage())
