@@ -45,11 +45,15 @@ class EnvironmentPostgresConnectionFactory:
                 query = parse_qs(uri.query, keep_blank_values=True)
                 if len(query.get("sslmode", [])) != 1:
                     raise ValueError("sslmode must be specified exactly once")
+                if any(len(values) != 1 for values in query.values()):
+                    raise ValueError("duplicate PostgreSQL URI query parameter")
                 parsed = {
                     "host": uri.hostname,
+                    "port": str(uri.port or 5432),
                     "dbname": unquote(uri.path.lstrip("/")),
                     "user": unquote(uri.username or ""),
-                    "sslmode": query["sslmode"][0],
+                    "password": unquote(uri.password or ""),
+                    **{key: values[0] for key, values in query.items()},
                 }
             else:
                 parsed = {}
@@ -73,10 +77,28 @@ class EnvironmentPostgresConnectionFactory:
                 "PostgreSQL database and user are required"
             )
         self._dsn = dsn.strip()
+        self._conninfo = dict(parsed)
+        self.database_name = parsed.get("dbname") or parsed.get("database")
         self.connect_timeout = connect_timeout
         self.application_name = application_name
         self.shared_database = True
         self.production_durable = False
+
+    @classmethod
+    def from_dsn(
+        cls,
+        dsn: str,
+        *,
+        shared_database: bool = True,
+        connect_timeout: int = 5,
+        application_name: str = "controlador-trade",
+    ) -> "EnvironmentPostgresConnectionFactory":
+        return cls(
+            dsn,
+            shared_database=shared_database,
+            connect_timeout=connect_timeout,
+            application_name=application_name,
+        )
 
     @classmethod
     def from_environment(cls) -> "EnvironmentPostgresConnectionFactory":
@@ -108,6 +130,57 @@ class EnvironmentPostgresConnectionFactory:
             application_name=self.application_name,
             autocommit=False,
         )
+
+    def pg_cli_environment(self, directory: str | os.PathLike[str]) -> dict[str, str]:
+        """Create a private libpq password file and return non-secret connection env."""
+        selected = os.fspath(directory)
+        os.makedirs(selected, mode=0o700, exist_ok=True)
+        os.chmod(selected, 0o700)
+        host = self._conninfo.get("host") or self._conninfo.get("hostaddr")
+        if not host or "," in host:
+            raise PostgresConnectionConfigurationError(
+                "pg_dump requires one explicitly configured PostgreSQL host"
+            )
+        port = str(self._conninfo.get("port") or "5432")
+        database = self.database_name
+        user = self._conninfo.get("user")
+        if not database or not user:
+            raise PostgresConnectionConfigurationError("pg_dump database and user are required")
+
+        def escape_pgpass(value: str) -> str:
+            return value.replace("\\", "\\\\").replace(":", "\\:")
+
+        password_file = os.path.join(selected, ".pgpass")
+        password = self._conninfo.get("password", "")
+        with open(password_file, "w", encoding="utf-8") as handle:
+            if password:
+                handle.write(":".join(
+                    escape_pgpass(str(value))
+                    for value in (host, port, database, user, password)
+                ) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(password_file, 0o600)
+
+        environment = {
+            "PGHOST": str(host),
+            "PGPORT": port,
+            "PGDATABASE": str(database),
+            "PGUSER": str(user),
+            "PGSSLMODE": str(self._conninfo.get("sslmode", "verify-full")),
+            "PGCONNECT_TIMEOUT": str(self.connect_timeout),
+            "PGAPPNAME": self.application_name,
+            "PGPASSFILE": password_file,
+        }
+        for key, env_key in (
+            ("sslrootcert", "PGSSLROOTCERT"),
+            ("sslcert", "PGSSLCERT"),
+            ("sslkey", "PGSSLKEY"),
+        ):
+            value = self._conninfo.get(key)
+            if value:
+                environment[env_key] = str(value)
+        return environment
 
     def __repr__(self) -> str:
         return (
