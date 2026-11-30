@@ -577,6 +577,11 @@ class StandaloneRuntime:
                 if callable(initialize_memberships):
                     initialize_memberships()
             self.tenant_membership_resolver = tenant_membership_resolver
+            membership_connection_factory = getattr(
+                tenant_membership_resolver, "connection_factory", None
+            )
+            if membership_connection_factory is not None:
+                self.injected_storage_adapters["postgres_connection"] = membership_connection_factory
             # Available to trusted, explicitly addressed event producers.
             # No global broadcast or automatic legacy-event migration occurs.
             self.tenant_notification_dispatcher = TenantNotificationDispatcher(
@@ -958,7 +963,17 @@ class StandaloneRuntime:
 
     @classmethod
     def from_environment(cls) -> "StandaloneRuntime":
-        return cls()
+        remote_required = os.getenv(
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        if not remote_required:
+            return cls()
+        from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+        from security.postgres_tenant_membership import PostgresTenantMembershipStore
+
+        connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
+        membership_store = PostgresTenantMembershipStore(connection_factory)
+        return cls(tenant_membership_resolver=membership_store)
 
     def close(self) -> None:
         if self.closed:
