@@ -59,16 +59,24 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
         owner = TenantContext("research-tenant-a", "subject-a")
         other = TenantContext("research-tenant-b", "subject-a")
         with tempfile.TemporaryDirectory() as directory:
-            source_path = os.path.join(directory, "research.sqlite3")
-            TenantSignalEvidenceStore(source_path)
-            TenantSignalOutcomeStore(TenantSignalEvidenceStore(source_path))
-            TenantMarketSnapshotStore(source_path)
-            TenantStrategyTrialLedger(source_path)
-            TenantOperationLearningStore(source_path)
+            source_paths = {
+                "signal_evidence": os.path.join(directory, "tenant-signal-evidence.sqlite3"),
+                "market_snapshots": os.path.join(directory, "market-snapshots.sqlite3"),
+                "strategy_trials": os.path.join(directory, "strategy-trials.sqlite3"),
+                "operation_learning": os.path.join(directory, "operation-learning.sqlite3"),
+            }
+            TenantSignalEvidenceStore(source_paths["signal_evidence"])
+            TenantSignalOutcomeStore(TenantSignalEvidenceStore(source_paths["signal_evidence"]))
+            TenantMarketSnapshotStore(source_paths["market_snapshots"])
+            TenantStrategyTrialLedger(source_paths["strategy_trials"])
+            TenantOperationLearningStore(source_paths["operation_learning"])
 
-            db = sqlite3.connect(source_path)
-            try:
-                db.execute(
+            db_evidence = sqlite3.connect(source_paths["signal_evidence"])
+            db_snapshots = sqlite3.connect(source_paths["market_snapshots"])
+            db_strategy = sqlite3.connect(source_paths["strategy_trials"])
+            db_learning = sqlite3.connect(source_paths["operation_learning"])
+            try
+                db_evidence.execute(
                     """INSERT INTO tenant_signal_evidence
                     (tenant_id,subject_id,source_id,signal_id,symbol,timeframe,direction,
                      model_version,evidence_score,score_semantics,candle_close_at,observed_at,
@@ -79,7 +87,7 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
                      "2026-11-30T10:00:00+00:00","2026-11-30T10:00:01+00:00",
                      "2026-11-30T10:05:00+00:00","REAL_MARKET_DATA"),
                 )
-                db.execute(
+                db_evidence.execute(
                     """INSERT INTO tenant_signal_outcomes
                     (tenant_id,subject_id,signal_id,outcome,outcome_status,outcome_definition,
                      candle_open_at,candle_close_at,provenance,net_profit_status)
@@ -89,7 +97,7 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
                      "2026-11-30T10:10:00+00:00","REAL_MARKET_DATA","NOT_AVAILABLE"),
                 )
                 snapshot_payload = json.dumps({"symbol":"EURUSD","candles":[{"close":1.1}]},separators=(",",":"))
-                db.execute(
+                db_snapshots.execute(
                     """INSERT INTO tenant_market_snapshots
                     (tenant_id,subject_id,snapshot_id,source_id,symbol,timeframe,received_at,
                      first_candle_at,last_candle_at,candle_count,payload_json,payload_sha256,recorded_at)
@@ -99,9 +107,9 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
                      "2026-11-30T10:05:00+00:00",1,snapshot_payload,"a"*64,
                      "2026-11-30T10:10:01+00:00"),
                 )
-                db.execute("INSERT INTO tenant_strategy_experiment_locks VALUES (?,?,?)",
+                db_strategy.execute("INSERT INTO tenant_strategy_experiment_locks VALUES (?,?,?)",
                            (owner.tenant_id,owner.subject_id,"experiment-1"))
-                db.execute(
+                db_strategy.execute(
                     """INSERT INTO tenant_strategy_trials
                     (tenant_id,subject_id,experiment_id,trial_id,phase,strategy_version,dataset_id,
                      dataset_fingerprint,window_start,window_end,evaluated_at,metrics_json,record_hash)
@@ -111,16 +119,16 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
                      "2026-11-20T00:00:00+00:00","2026-11-21T00:00:00+00:00",
                      '{"sharpe":1.2}',"c"*64),
                 )
-                db.execute(
+                db_strategy.execute(
                     """INSERT INTO tenant_strategy_robustness_assessments
                     (tenant_id,subject_id,experiment_id,assessment_id,payload_json,record_hash,recorded_at)
                     VALUES (?,?,?,?,?,?,?)""",
                     (owner.tenant_id,owner.subject_id,"experiment-1","assessment-1",
                      '{"status":"REVIEW"}',"d"*64,"2026-11-21T00:00:01+00:00"),
                 )
-                db.execute("INSERT INTO tenant_operation_learning_locks VALUES (?,?)",
+                db_learning.execute("INSERT INTO tenant_operation_learning_locks VALUES (?,?)",
                            (owner.tenant_id,owner.subject_id))
-                db.execute(
+                db_learning.execute(
                     """INSERT INTO tenant_operation_learning
                     (tenant_id,subject_id,cycle_id,note_id,reconciliation_state,learning_eligible,
                      payload_json,previous_hash,record_hash,recorded_at)
@@ -129,7 +137,7 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
                      '{"record_class":"VERIFIED_LEARNING_EVIDENCE"}',None,"e"*64,
                      "2026-11-22T00:00:00+00:00"),
                 )
-                db.execute(
+                db_evidence.execute(
                     """INSERT INTO tenant_signal_evidence
                     (tenant_id,subject_id,source_id,signal_id,symbol,timeframe,direction,
                      model_version,evidence_score,score_semantics,candle_close_at,observed_at,
@@ -140,11 +148,13 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
                      "2026-11-30T10:00:00+00:00","2026-11-30T10:00:01+00:00",
                      "2026-11-30T10:05:00+00:00","REAL_MARKET_DATA"),
                 )
-                db.commit()
+                for db in (db_evidence, db_snapshots, db_strategy, db_learning):
+                    db.commit()
             finally:
-                db.close()
+                for db in (db_evidence, db_snapshots, db_strategy, db_learning):
+                    db.close()
 
-            migrator = TenantResearchLedgerSQLitePostgresMigrator(source_path, self.factory)
+            migrator = TenantResearchLedgerSQLitePostgresMigrator(source_paths, self.factory)
             snapshot = os.path.join(directory, "research.snapshot.json")
             manifest = migrator.export_snapshot(owner, snapshot)
             self.assertEqual(manifest["row_counts"]["tenant_signal_evidence"], 1)
@@ -167,5 +177,5 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
                         (owner.tenant_id, owner.subject_id),
                     )
                     self.assertEqual(cursor.fetchone()[0], 1)
-            self.assertTrue(os.path.isfile(source_path))
+            self.assertTrue(all(os.path.isfile(path) for path in source_paths.values()))
             self.assertTrue(os.path.isfile(snapshot))
