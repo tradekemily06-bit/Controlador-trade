@@ -1,4 +1,6 @@
 -- Provider credential vaults. Apply as a dedicated migration owner.
+-- Run with search_path set to the dedicated, non-user-writable application schema,
+-- followed by pg_catalog. SECURITY DEFINER functions capture that controlled path.
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS controlador_oauth_states (
@@ -23,11 +25,64 @@ CREATE POLICY controlador_oauth_states_owner ON controlador_oauth_states
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
        AND subject_id = NULLIF(current_setting('app.subject_id', true), ''));
 
+CREATE TABLE IF NOT EXISTS controlador_oauth_tokens (
+    tenant_id TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    key_id TEXT NOT NULL CHECK (length(key_id) BETWEEN 1 AND 256),
+    ciphertext BYTEA NOT NULL CHECK (octet_length(ciphertext) > 0),
+    expires_at TIMESTAMPTZ,
+    scopes JSONB NOT NULL DEFAULT '[]'::jsonb
+        CHECK (jsonb_typeof(scopes) = 'array'),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TIMESTAMPTZ,
+    PRIMARY KEY (tenant_id, subject_id, connection_id)
+);
+CREATE INDEX IF NOT EXISTS idx_controlador_oauth_tokens_refresh
+    ON controlador_oauth_tokens (tenant_id, subject_id, expires_at)
+    WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_controlador_oauth_tokens_provider
+    ON controlador_oauth_tokens (provider_id, tenant_id, subject_id)
+    WHERE revoked_at IS NULL;
+ALTER TABLE controlador_oauth_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE controlador_oauth_tokens FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS controlador_oauth_tokens_owner ON controlador_oauth_tokens;
+CREATE POLICY controlador_oauth_tokens_owner ON controlador_oauth_tokens
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
+       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''))
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
+       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''));
+
+CREATE TABLE IF NOT EXISTS controlador_mt5_relay_tokens (
+    token_hash TEXT PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+    tenant_id TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    source_id TEXT NOT NULL CHECK (source_id ~ '^mt5_[a-f0-9]{32}$'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_controlador_mt5_relay_scope
+    ON controlador_mt5_relay_tokens (tenant_id, subject_id, connection_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_controlador_mt5_relay_active
+    ON controlador_mt5_relay_tokens (tenant_id, subject_id, connection_id)
+    WHERE revoked_at IS NULL;
+ALTER TABLE controlador_mt5_relay_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE controlador_mt5_relay_tokens FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS controlador_mt5_relay_owner ON controlador_mt5_relay_tokens;
+CREATE POLICY controlador_mt5_relay_owner ON controlador_mt5_relay_tokens
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
+       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''))
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
+       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''));
+
 CREATE OR REPLACE FUNCTION controlador_consume_oauth_state(p_state_hash TEXT)
 RETURNS TABLE (tenant_id TEXT, subject_id TEXT, connection_id TEXT, provider_id TEXT)
-LANGUAGE plpgsql SECURITY DEFINER
+LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path FROM CURRENT
-AS $$
+AS $function$
 DECLARE
     consumed controlador_oauth_states%ROWTYPE;
 BEGIN
@@ -49,83 +104,30 @@ BEGIN
     provider_id := consumed.provider_id;
     RETURN NEXT;
 END;
-$$;
+$function$;
 REVOKE ALL ON FUNCTION controlador_consume_oauth_state(TEXT) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION controlador_resolve_mt5_relay_token(p_token_hash TEXT)
 RETURNS TABLE (tenant_id TEXT, subject_id TEXT, connection_id TEXT)
-LANGUAGE sql SECURITY DEFINER
+LANGUAGE sql
+SECURITY DEFINER
 SET search_path FROM CURRENT
-AS $
+AS $function$
     SELECT r.tenant_id, r.subject_id, r.connection_id
       FROM controlador_mt5_relay_tokens AS r
      WHERE r.token_hash = p_token_hash
        AND r.revoked_at IS NULL
-       AND p_token_hash ~ '^[0-9a-f]{64}
-
-CREATE TABLE IF NOT EXISTS controlador_oauth_tokens (
-    tenant_id TEXT NOT NULL,
-    subject_id TEXT NOT NULL,
-    connection_id TEXT NOT NULL,
-    provider_id TEXT NOT NULL,
-    key_id TEXT NOT NULL CHECK (length(key_id) BETWEEN 1 AND 256),
-    ciphertext BYTEA NOT NULL CHECK (octet_length(ciphertext) > 0),
-    expires_at TIMESTAMPTZ,
-    scopes JSONB NOT NULL DEFAULT '[]'::jsonb
-        CHECK (jsonb_typeof(scopes) = 'array'),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    revoked_at TIMESTAMPTZ,
-    PRIMARY KEY (tenant_id, subject_id, connection_id)
-);
-CREATE INDEX IF NOT EXISTS idx_controlador_oauth_tokens_refresh
-    ON controlador_oauth_tokens (tenant_id, subject_id, expires_at)
-    WHERE revoked_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_controlador_oauth_tokens_provider
-    ON controlador_oauth_tokens (provider_id, tenant_id, subject_id)
-    WHERE revoked_at IS NULL;
-ALTER TABLE controlador_oauth_tokens ENABLE ROW LEVEL SECURITY;
-ALTER TABLE controlador_oauth_tokens FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS controlador_oauth_tokens_owner ON controlador_oauth_tokens;
-CREATE POLICY controlador_oauth_tokens_owner ON controlador_oauth_tokens
-    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''))
-    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''));
-
-CREATE TABLE IF NOT EXISTS controlador_mt5_relay_tokens (
-    token_hash TEXT PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
-    tenant_id TEXT NOT NULL,
-    subject_id TEXT NOT NULL,
-    connection_id TEXT NOT NULL,
-    source_id TEXT NOT NULL CHECK (source_id ~ '^mt5_[a-f0-9]{32}$'),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    revoked_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_controlador_mt5_relay_scope
-    ON controlador_mt5_relay_tokens (tenant_id, subject_id, connection_id);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_controlador_mt5_relay_active
-    ON controlador_mt5_relay_tokens (tenant_id, subject_id, connection_id)
-    WHERE revoked_at IS NULL;
-ALTER TABLE controlador_mt5_relay_tokens ENABLE ROW LEVEL SECURITY;
-ALTER TABLE controlador_mt5_relay_tokens FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS controlador_mt5_relay_owner ON controlador_mt5_relay_tokens;
-CREATE POLICY controlador_mt5_relay_owner ON controlador_mt5_relay_tokens
-    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''))
-    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''));
-
-COMMIT;
-
+       AND p_token_hash ~ '^[0-9a-f]{64}$'
      LIMIT 1
-$;
+$function$;
 REVOKE ALL ON FUNCTION controlador_resolve_mt5_relay_token(TEXT) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION controlador_list_oauth_refresh_owners(p_limit INTEGER)
 RETURNS TABLE (tenant_id TEXT, subject_id TEXT)
-LANGUAGE plpgsql SECURITY DEFINER
+LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path FROM CURRENT
-AS $
+AS $function$
 BEGIN
     IF p_limit IS NULL OR p_limit < 1 OR p_limit > 1000 THEN
         RAISE EXCEPTION 'invalid owner enumeration limit' USING ERRCODE = '22023';
@@ -138,59 +140,7 @@ BEGIN
          ORDER BY t.tenant_id, t.subject_id
          LIMIT p_limit + 1;
 END;
-$;
+$function$;
 REVOKE ALL ON FUNCTION controlador_list_oauth_refresh_owners(INTEGER) FROM PUBLIC;
-
-CREATE TABLE IF NOT EXISTS controlador_oauth_tokens (
-    tenant_id TEXT NOT NULL,
-    subject_id TEXT NOT NULL,
-    connection_id TEXT NOT NULL,
-    provider_id TEXT NOT NULL,
-    key_id TEXT NOT NULL CHECK (length(key_id) BETWEEN 1 AND 256),
-    ciphertext BYTEA NOT NULL CHECK (octet_length(ciphertext) > 0),
-    expires_at TIMESTAMPTZ,
-    scopes JSONB NOT NULL DEFAULT '[]'::jsonb
-        CHECK (jsonb_typeof(scopes) = 'array'),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    revoked_at TIMESTAMPTZ,
-    PRIMARY KEY (tenant_id, subject_id, connection_id)
-);
-CREATE INDEX IF NOT EXISTS idx_controlador_oauth_tokens_refresh
-    ON controlador_oauth_tokens (tenant_id, subject_id, expires_at)
-    WHERE revoked_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_controlador_oauth_tokens_provider
-    ON controlador_oauth_tokens (provider_id, tenant_id, subject_id)
-    WHERE revoked_at IS NULL;
-ALTER TABLE controlador_oauth_tokens ENABLE ROW LEVEL SECURITY;
-ALTER TABLE controlador_oauth_tokens FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS controlador_oauth_tokens_owner ON controlador_oauth_tokens;
-CREATE POLICY controlador_oauth_tokens_owner ON controlador_oauth_tokens
-    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''))
-    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''));
-
-CREATE TABLE IF NOT EXISTS controlador_mt5_relay_tokens (
-    token_hash TEXT PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
-    tenant_id TEXT NOT NULL,
-    subject_id TEXT NOT NULL,
-    connection_id TEXT NOT NULL,
-    source_id TEXT NOT NULL CHECK (source_id ~ '^mt5_[a-f0-9]{32}$'),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    revoked_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_controlador_mt5_relay_scope
-    ON controlador_mt5_relay_tokens (tenant_id, subject_id, connection_id);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_controlador_mt5_relay_active
-    ON controlador_mt5_relay_tokens (tenant_id, subject_id, connection_id)
-    WHERE revoked_at IS NULL;
-ALTER TABLE controlador_mt5_relay_tokens ENABLE ROW LEVEL SECURITY;
-ALTER TABLE controlador_mt5_relay_tokens FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS controlador_mt5_relay_owner ON controlador_mt5_relay_tokens;
-CREATE POLICY controlador_mt5_relay_owner ON controlador_mt5_relay_tokens
-    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''))
-    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')
-       AND subject_id = NULLIF(current_setting('app.subject_id', true), ''));
 
 COMMIT;
