@@ -290,7 +290,7 @@ class EcosystemAssistant:
         if not isinstance(message, str) or not message.strip() or len(message) > 4000:
             raise ValueError("Mensagem deve ter de 1 a 4.000 caracteres.")
 
-        identity = tenant_context.key
+        identity = tenant_context
         context = collect_tenant_fiscal_context(fiscal_store_factory, tenant_context)
         try:
             context_payload = json.dumps(context, ensure_ascii=False, allow_nan=False)
