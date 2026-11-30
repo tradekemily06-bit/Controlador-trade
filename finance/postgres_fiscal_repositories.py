@@ -108,7 +108,7 @@ class _PostgresCompatConnection:
             self.raw.execute(
                 "SELECT set_config('app.fiscal_owner_id', %s, true)",
                 (owner,),
-            )
+            ).fetchone()
             self._owner_id = owner
 
     def execute(self, statement: str, parameters: Any = ()) -> _Cursor:
@@ -121,7 +121,9 @@ class _PostgresCompatConnection:
             # Serialize ledger idempotency checks. The unique index remains the
             # final guard. This conservative lock can be narrowed after profiling.
             cursor = self.raw.execute("SELECT pg_advisory_xact_lock(731946205)")
-            return _Cursor(cursor)
+            cursor.fetchone()
+            cursor.close()
+            return _Cursor(_EmptyCursor())
         self._set_owner(parameters)
         return _Cursor(self.raw.execute(self._sql(statement, parameters), parameters))
 
