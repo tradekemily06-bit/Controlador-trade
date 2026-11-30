@@ -88,6 +88,9 @@ class SQLiteBackupScheduler:
                     offsite.get("restore_drill", "NOT_VERIFIED") if offsite is not None
                     else "NOT_CONFIGURED"
                 ),
+                "postgres_restore_drill": components.get(
+                    "additional_2", {}
+                ).get("restore_drill", "NOT_CONFIGURED"),
                 "execution_authorized": False,
             }
         except Exception as exc:  # keep the long-running scheduler alive
@@ -142,6 +145,10 @@ class SQLiteBackupScheduler:
                 ),
                 "restore_drill": (
                     self._last_result.get("restore_drill", "NOT_VERIFIED")
+                    if self._last_result else "NOT_VERIFIED"
+                ),
+                "postgres_restore_drill": (
+                    self._last_result.get("postgres_restore_drill", "NOT_VERIFIED")
                     if self._last_result else "NOT_VERIFIED"
                 ),
                 "deployment_continuity": "PROCESS_LIFETIME_ONLY",
