@@ -122,6 +122,58 @@ CREATE TABLE IF NOT EXISTS fiscal_domestic_pending_reviews (
 CREATE INDEX IF NOT EXISTS ix_fiscal_domestic_reviews_owner_item
     ON fiscal_domestic_pending_reviews(owner_id, pending_id, created_at DESC, review_id);
 
+CREATE TABLE IF NOT EXISTS fiscal_migration_import_receipts (
+    owner_id TEXT NOT NULL,
+    source_snapshot_sha256 TEXT NOT NULL
+        CHECK (source_snapshot_sha256 ~ '^[0-9a-f]{64}RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'fiscal review history is append-only'
+        USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS fiscal_pending_reviews_immutable ON fiscal_pending_reviews;
+CREATE TRIGGER fiscal_pending_reviews_immutable
+    BEFORE UPDATE OR DELETE ON fiscal_pending_reviews
+    FOR EACH ROW EXECUTE FUNCTION controlador_reject_fiscal_review_mutation();
+DROP TRIGGER IF EXISTS fiscal_domestic_pending_reviews_immutable ON fiscal_domestic_pending_reviews;
+CREATE TRIGGER fiscal_domestic_pending_reviews_immutable
+    BEFORE UPDATE OR DELETE ON fiscal_domestic_pending_reviews
+    FOR EACH ROW EXECUTE FUNCTION controlador_reject_fiscal_review_mutation();
+
+-- Defense in depth. The application must set this transaction-locally after
+-- authenticating the tenant; unset context deliberately sees no tenant rows.
+DO $$
+DECLARE t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY[
+        'fiscal_reserve_settings',
+        'fiscal_reserve_entries',
+        'fiscal_reserve_pending_foreign',
+        'fiscal_pending_reviews',
+        'fiscal_reserve_pending_domestic',
+        'fiscal_domestic_pending_reviews',
+        'fiscal_migration_import_receipts'
+    ] LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+        EXECUTE format('DROP POLICY IF EXISTS fiscal_owner_isolation ON %I', t);
+        EXECUTE format(
+            'CREATE POLICY fiscal_owner_isolation ON %I USING (owner_id = NULLIF(current_setting(''app.fiscal_owner_id'', true), '''')) WITH CHECK (owner_id = NULLIF(current_setting(''app.fiscal_owner_id'', true), ''''))',
+            t
+        );
+    END LOOP;
+END;
+$$;
+
+COMMIT;
+),
+    source_kind TEXT NOT NULL CHECK (source_kind IN ('shared', 'tenant_shard')),
+    manifest_json JSONB NOT NULL,
+    imported_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (owner_id, source_snapshot_sha256)
+);
+
 CREATE OR REPLACE FUNCTION controlador_reject_fiscal_review_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
