@@ -972,3 +972,9 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added `import_fiscal_sources` to validate the global manifest and import owners sequentially using per-owner atomic transactions and durable receipts. If a later owner fails, earlier completed owners can be safely reconciled again on retry.
 - The new coordinator integration test is committed in `15846b05b185f62b11c26806a9a870144f815f6e`; its PostgreSQL workflow is queued/pending at this entry. The general full-suite rerun for the latest export/coordinator changes is also pending.
 - Still not performed: export of the actual production/runtime SQLite files, complete source-to-target reconciliation of all live data, backup/restore drill, controlled cutover, or removal of SQLite.
+
+## Multi-source fiscal import coordinator validation — 30 November 2026
+
+- PostgreSQL 16 run [46493507760](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46493507760) completed successfully for commit `15846b05b185f62b11c26806a9a870144f815f6e`.
+- The live test now exercises the global source manifest and resumable import coordinator, imports the snapshot, repeats the import, verifies the durable receipt, and confirms the imported reserve and both pending queues through the PostgreSQL adapters.
+- The global coordinator has passed its PostgreSQL test slice. The full general CI run for that exact commit was still in progress at the latest inspection.
