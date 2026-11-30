@@ -137,13 +137,15 @@ class TenantFiscalSQLitePostgresMigrator:
                 ]
                 if not primary_key:
                     raise sqlite3.DatabaseError(f"{table} has no primary key")
+                # Use the same explicit column order for export hashing and
+                # import/reconciliation. PRAGMA order can differ from SELECT *
+                # order after legacy ALTER TABLE migrations.
+                names = columns
                 rows = db.execute(
-                    f"SELECT * FROM {_quote(table)} ORDER BY " +
+                    f"SELECT " + ", ".join(_quote(column) for column in names) +
+                    f" FROM {_quote(table)} ORDER BY " +
                     ", ".join(_quote(column) for column in primary_key)
                 ).fetchall()
-                names = [item[0] for item in db.execute(
-                    f"SELECT * FROM {_quote(table)} LIMIT 0"
-                ).description]
                 owner_index = names.index("owner_id")
                 if any(row[owner_index] != owner_id for row in rows):
                     raise PermissionError(f"{table} contains rows outside the authenticated owner")
