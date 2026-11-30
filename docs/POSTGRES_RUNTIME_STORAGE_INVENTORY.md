@@ -222,3 +222,20 @@ Runtime wiring for the credential adapters is now explicit and fail-closed:
 - The calendar is global market context, not tenant data. Its PostgreSQL
   runtime flag remains off until migration, provider attestation and runtime
   cutover are separately approved.
+
+
+## Per-connection timeframe monitor history
+
+- Added `TenantConnectionTimeframeSQLitePostgresMigrator` for tenant+subject
+  watch definitions, candle analysis results and the per-connection notification
+  outbox. It clears stale worker lease tokens in the exported snapshot while
+  preserving attempts and terminal delivery state; ephemeral processing leases
+  are intentionally omitted.
+- The importer is owner-scoped, idempotent, conflict-detecting and transactional.
+  Live PostgreSQL tests are registered in
+  `security.test_postgres_tenant_connection_timeframe_migration`.
+- Operator procedure:
+  `docs/operations/tenant-connection-timeframe-sqlite-postgres-migration.md`.
+- Runtime selection uses the existing `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED`
+  flag and shared compatibility adapter. Dedicated repository composition and
+  post-restart cycle validation remain cutover gates.
