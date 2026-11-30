@@ -93,7 +93,7 @@ jobs:
           dbname=controlador_restore_sandbox
           user=controlador_test
           sslmode=verify-full
-          sslrootcert=$tls_dir/server.crt
+          sslrootcert=/tls/server.crt
           EOF
           printf '127.0.0.1:5432:*:controlador_test:controlador_test\n' > "$passfile"
           chmod 600 "$service_file" "$passfile"
