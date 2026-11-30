@@ -25,7 +25,7 @@ _KMS_ENCRYPTION_CONTEXT = {
 class AwsKmsBackupKeyManager:
     """AWS KMS envelope-key adapter using ambient IAM credentials only."""
 
-    def __init__(self, key_id: str, *, kms_client: Any | None = None, region_name: str | None = None) -> None:
+    def __init__(self, key_id: str, *, kms_client: Any | None = None, region_name: str | None = None, encryption_context: dict[str, str] | None = None) -> None:
         if not isinstance(key_id, str) or not key_id.strip():
             raise ValueError("AWS KMS key ID or ARN is required")
         self.key_id = key_id.strip()
@@ -64,7 +64,7 @@ class AwsKmsBackupKeyManager:
         response = self.client.decrypt(
             KeyId=key_id,
             CiphertextBlob=wrapped_key,
-            EncryptionContext=dict(_KMS_ENCRYPTION_CONTEXT),
+            EncryptionContext=dict(self.encryption_context),
         )
         plaintext = response.get("Plaintext")
         if not isinstance(plaintext, bytes) or len(plaintext) != 32:
