@@ -148,3 +148,14 @@ is an explicit operator-invoked migration primitive, not runtime startup behavio
   issuer/JWKS configuration, and production permission rehearsal remain
   deployment gates.
 - Operator procedure: `docs/operations/oidc-tenant-role-permissions.md`.
+
+
+### Additional notification history still pending
+
+The legacy `notification-outbox.sqlite3` / `PersistentNotificationOutbox`
+is global and has no tenant_id or subject_id columns. It is deliberately not
+included in the tenant-scoped notification migrator. Its historical payloads
+need recipient ownership classification and a separately reviewed destination
+contract. Preserve the file; do not assign those rows to a tenant by inference.
+Therefore the new tenant inbox/outbox migration does not yet mean every legacy
+notification history has been migrated.
