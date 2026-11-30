@@ -1,0 +1,115 @@
+# Provider credential PostgreSQL migration contract
+
+Date: 30 November 2026  
+Branch: `fix/six-visible-areas-memory-capability`
+
+## Scope and release rule
+
+This contract covers the security-sensitive SQLite stores:
+
+- `tenant-ctrader-oauth-state.sqlite3` — `TenantOAuthStateVault`.
+- `tenant-ctrader-oauth-tokens.sqlite3` — `TenantOAuthTokenVault`.
+- `tenant-mt5-relay-tokens.sqlite3` — `TenantMT5RelayTokenVault`.
+
+It is a design and acceptance contract, not a claim that PostgreSQL adapters or a production migration already exist. SQLite remains the active runtime backend. No production credential export, cutover, or secret rotation is authorized by this document.
+
+## Trust and cryptographic boundaries
+
+1. Tenant and subject identifiers must come only from a verified `TenantContext`; never accept owner IDs from request payloads.
+2. OAuth state is random, returned once, and stored only as a SHA-256 digest. It is short-lived, connection/provider-bound, and atomically consumable exactly once.
+3. OAuth access/refresh tokens remain encrypted before persistence. PostgreSQL stores only ciphertext, opaque KMS key version, nonce/envelope metadata, expiry, scopes and revocation metadata. Never export plaintext tokens.
+4. Token encryption AAD must remain byte-for-byte compatible with the current contract: canonical JSON containing tenant_id, subject_id, connection_id, provider_id and purpose `broker-oauth-token-v1`. Any AAD change requires an explicit decrypt/re-encrypt migration with both key versions available.
+5. MT5 relay tokens are high-entropy bearer secrets. Persist only SHA-256 token hashes; reveal the raw token once at issue time. Never store or export raw relay tokens.
+6. Secret values, authorization codes, OAuth state values, access/refresh tokens and relay tokens must never appear in logs, traces, exception messages, migration manifests or receipts.
+
+## PostgreSQL relational schema
+
+Use normalized relational tables; do not place the entire vault in a JSONB blob.
+
+### `controlador_oauth_states`
+
+- `state_hash TEXT PRIMARY KEY` (exactly 64 lowercase hexadecimal characters).
+- `tenant_id TEXT NOT NULL`, `subject_id TEXT NOT NULL`.
+- `connection_id TEXT NOT NULL`, `provider_id TEXT NOT NULL`.
+- `expires_at TIMESTAMPTZ NOT NULL`, `consumed_at TIMESTAMPTZ NULL`.
+- Index on `(tenant_id, subject_id, connection_id)` and an expiry cleanup index.
+- Enforce provider/connection ownership in the application transaction using the trusted connection registry. Do not expose a broad SELECT policy to browser/runtime roles.
+
+### `controlador_oauth_tokens`
+
+- Owner and connection columns: `tenant_id`, `subject_id`, `connection_id`, `provider_id`, all NOT NULL.
+- Envelope: `key_id TEXT NOT NULL`, `ciphertext BYTEA NOT NULL`.
+- Metadata: `expires_at TIMESTAMPTZ NULL`, `scopes JSONB NOT NULL`, `updated_at TIMESTAMPTZ NOT NULL`, `revoked_at TIMESTAMPTZ NULL`.
+- Composite primary key `(tenant_id, subject_id, connection_id)`.
+- Check that ciphertext is non-empty and scopes is a JSON array of strings.
+- Index for refresh candidates on `(tenant_id, subject_id, expires_at)` where `revoked_at IS NULL`; provider/owner index for bounded refresh-owner enumeration.
+
+### `controlador_mt5_relay_tokens`
+
+- `token_hash TEXT PRIMARY KEY` (64 lowercase hexadecimal characters).
+- `tenant_id TEXT NOT NULL`, `subject_id TEXT NOT NULL`, `connection_id TEXT NOT NULL`, `source_id TEXT NOT NULL`.
+- `created_at TIMESTAMPTZ NOT NULL`, `revoked_at TIMESTAMPTZ NULL`.
+- Owner/connection index and unique active credential constraint for each `(tenant_id, subject_id, connection_id)`.
+- Never persist the raw bearer token.
+
+## Row-level security and database roles
+
+- Enable and FORCE RLS on the OAuth token and relay tables. Policies must bind both `app.tenant_id` and `app.subject_id` for SELECT/INSERT/UPDATE/DELETE.
+- Set owner context with transaction-local settings (`SET LOCAL` or parameterized `set_config(..., true)`) inside every transaction; never use session-global tenant settings on pooled connections.
+- The OAuth state callback is intentionally resolved by a one-time opaque state digest before an authenticated browser session exists. Do not weaken tenant RLS with a permissive global policy. Implement a narrowly scoped SECURITY DEFINER consume function owned by a non-login migration role, with fixed search_path, minimal EXECUTE grants, atomic expiry/consumption checks, and only the minimum returned owner/connection/provider tuple. The application role must not have direct table-wide access to state rows.
+- Runtime roles must not own tables, bypass RLS, or inherit migration-role privileges. Revoke PUBLIC privileges.
+- Verify policies using a non-owner runtime role and two unrelated tenant/subject pairs.
+
+## Transaction and API compatibility requirements
+
+### OAuth state vault
+
+- Preserve the current `issue(context, connection_id, provider_id)` and `consume(state)` behavior.
+- Issue must verify that the trusted connection registry reports an owned PENDING connection for the allowlisted provider before inserting.
+- Consume must hash the supplied state, reject malformed/unknown/expired/already-consumed values, and atomically mark one matching row consumed. Concurrent consumers must yield exactly one success.
+- Expired and consumed rows may be cleaned up without changing observable callback semantics.
+
+### OAuth token vault
+
+- Preserve `store`, `resolve`, `list_refresh_owners`, `refresh_candidates` and `revoke`.
+- Validate the connection/provider binding against the trusted registry before writes or resolution.
+- Encrypt before opening the database transaction; persist the opaque key ID and ciphertext atomically. Upsert must not expose plaintext or reset revocation except through the explicit successful store path.
+- Resolve must check owner, provider, connection status, revocation and expiry before decrypting. Expired access tokens remain unavailable except for the existing explicit refresh path.
+- Refresh-owner enumeration must be bounded and fail rather than silently truncate; every returned owner must be revalidated against the registry.
+- Revoke must be owner-scoped and erase ciphertext in the same transaction.
+
+### MT5 relay token vault
+
+- Preserve `issue`, `resolve`, `source_id` and `revoke`.
+- Issue must verify an owned PENDING `mt5_relay` connection, revoke the previous active token and insert the new digest/source binding atomically.
+- Resolve hashes the bearer token and returns only the trusted owner/connection tuple for a non-revoked record.
+- Source lookup and revocation must be owner + subject + connection scoped.
+- A token rotation must invalidate the previous bearer token immediately; concurrent issue attempts must serialize.
+
+## Migration and reconciliation
+
+1. Take an immutable, access-controlled SQLite snapshot and record its SHA-256, file size, schema version and source identity. Never include raw secret material in a manifest.
+2. Export OAuth state digests and metadata only. Expired/consumed state rows may be excluded only under a documented deterministic cutoff and count reconciliation.
+3. For OAuth token rows, copy ciphertext, key ID, expiry, scopes and revocation metadata byte-for-byte. Do not decrypt or re-encrypt during the first migration. Confirm the destination KMS can resolve every referenced key version before cutover.
+4. For relay rows, copy token hashes and source/owner metadata only.
+5. Reconcile per table and owner: row counts, primary-key uniqueness, metadata checksums, active/revoked counts, expiry buckets, foreign owner mapping and key-version inventory. Receipts must contain no credential material.
+6. Run dry-run import, repeat-import idempotency, conflict detection, cross-owner access tests, concurrent consume/rotation tests, restart recovery, backup and restore against PostgreSQL.
+7. Keep SQLite read-only and available for rollback until the cutover acceptance checklist passes. Define a write freeze or dual-write protocol; never allow uncoordinated dual writes.
+8. After cutover, revoke/rotate any credential whose migration provenance or KMS key continuity cannot be proven.
+
+## Required automated and operational acceptance
+
+- Schema verification rejects missing columns, wrong types, missing constraints, missing RLS/FORCE RLS, permissive policies and unsafe role grants.
+- Runtime-role tests prove tenant A cannot read, mutate, revoke or infer tenant B credentials.
+- OAuth state tests prove exactly one winner under concurrent consume, correct expiry handling, provider/connection binding and no state-value persistence.
+- Token tests prove authenticated encryption/AAD binding, wrong-owner/wrong-connection decrypt failure, key-version lookup, expired-token behavior, refresh candidate ordering, revoke semantics and no secret leakage.
+- Relay tests prove one-time reveal, hash-only persistence, rotation invalidation, owner isolation and concurrent issue safety.
+- Failure injection proves transaction rollback on KMS/database errors and that a pooled connection cannot retain another tenant's session context.
+- Backup/restore drill proves encrypted token envelopes remain decryptable and relay hashes remain usable after restore.
+- Multi-process tests must use the real shared PostgreSQL backend; process-local locks are not evidence of distributed correctness.
+
+## Current implementation boundary
+
+The source vaults are currently SQLite implementations in `integration/tenant_oauth_state_vault.py`, `integration/tenant_oauth_token_vault.py` and `integration/tenant_mt5_relay_onboarding.py`. The runtime inventory identifies these stores as P0. The repository has a provider-neutral secret-management boundary and PostgreSQL tenant-state/push primitives, but this does not constitute PostgreSQL adapters for these credential vaults.
+
+No PostgreSQL migration, adapter, KMS-backed production key provider, production credential export, live provider handshake, or cutover is claimed here. The next code increment must implement and test the relational migration and repository adapters against PostgreSQL 16 before changing runtime selection.
