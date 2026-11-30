@@ -95,6 +95,7 @@ def restore_dump_to_isolated_database(
         "AND n.nspname NOT LIKE 'pg_toast%') + "
         "(SELECT count(*) FROM pg_namespace WHERE nspname NOT IN "
         "('pg_catalog','information_schema','public') AND nspname NOT LIKE 'pg_toast%');",
+        f"service={target_service_name}",
     ])
     fields = identity.split("|")
     if len(fields) != 2 or fields[0] != expected_target_database_name:
