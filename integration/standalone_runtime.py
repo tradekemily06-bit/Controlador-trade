@@ -52,6 +52,7 @@ from integration.standalone_market_data_providers import build_configured_market
 from core.unified_intelligence import UnifiedIntelligence
 from core.ecosystem_state_store import EcosystemStateStore
 from core.learning_state_store import LearningStateStore
+from core.tenant_ecosystem_learning_state_store import TenantEcosystemLearningStateStore
 from core.notification_outbox import PersistentNotificationOutbox
 from core.sqlite_backup_service import SQLiteBackupService
 from core.tenant_fiscal_backup import TenantFiscalBackupService
@@ -690,7 +691,11 @@ class StandaloneRuntime:
                 )
             self.ecosystem_service = EcosystemService(
                 decision_store=DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3")),
-                learning_state_store=LearningStateStore(ecosystem_state_store),
+                learning_state_store=LearningStateStore(
+                    TenantEcosystemLearningStateStore(
+                        selected_tenant_state_storage, self.local_tenant_context
+                    )
+                ),
                 notification_state_store=ecosystem_state_store,
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
