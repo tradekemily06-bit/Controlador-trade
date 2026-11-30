@@ -5,7 +5,10 @@ import json
 import os
 import unittest
 
-from security.oidc_identity_middleware import OIDCIdentityMiddleware
+from security.oidc_identity_middleware import (
+    OIDCIdentityMiddleware,
+    load_oidc_verifier_from_environment,
+)
 from security.tenant_context import TenantContext
 
 
@@ -152,3 +155,10 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_builtin_jwks_verifier_is_default_server_side_callable(self):
+        os.environ.pop("CONTROLADOR_OIDC_VERIFIER", None)
+        verifier = load_oidc_verifier_from_environment()
+        self.assertTrue(callable(verifier))
+        self.assertEqual(verifier.__module__, "security.oidc_jwks_verifier")
+        self.assertEqual(verifier.__name__, "verify_access_token")
