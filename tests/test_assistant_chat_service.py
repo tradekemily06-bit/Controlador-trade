@@ -391,3 +391,48 @@ def test_explicit_connection_test_sanitizes_provider_failure(monkeypatch):
         assert "must-not-leak" not in str(exc)
     else:
         raise AssertionError("provider failure must be reported as a sanitized failure")
+
+
+def test_ask_request_id_returns_cached_assistant_reply_without_second_provider_call(monkeypatch):
+    class IdempotentStore(FakeStore):
+        def __init__(self):
+            super().__init__()
+            self.idempotent = {}
+
+        def append(self, identity, conversation_id, role, content, *, idempotency_key=None):
+            cid = conversation_id or "conversation-idempotent"
+            if idempotency_key is not None:
+                existing = self.idempotent.get(idempotency_key)
+                if existing is not None:
+                    if existing["role"] != role or existing["content"] != content:
+                        raise ValueError("idempotency conflict")
+                    return existing["conversation_id"]
+                self.idempotent[idempotency_key] = {
+                    "conversation_id": cid, "role": role, "content": content,
+                }
+            self.messages.append((identity, cid, role, content))
+            return cid
+
+        def get_by_idempotency_key(self, identity, idempotency_key):
+            return self.idempotent.get(idempotency_key)
+
+    store = IdempotentStore()
+    first_completion = FakeCompletion("Resposta persistida")
+    first_assistant = _assistant(store, first_completion, monkeypatch)
+    first = first_assistant.ask(
+        identity="single:owner", message="Pergunta repetida",
+        fiscal_owner_id="single:owner", request_id="req-100",
+    )
+
+    second_completion = FakeCompletion("Resposta que não deve ser usada")
+    second_assistant = _assistant(store, second_completion, monkeypatch)
+    second = second_assistant.ask(
+        identity="single:owner", message="Pergunta repetida",
+        fiscal_owner_id="single:owner", request_id="req-100",
+    )
+
+    assert first["answer"] == "Resposta persistida"
+    assert second["answer"] == "Resposta persistida"
+    assert second_completion.calls == []
+    assert len([item for item in store.messages if item[2] == "user"]) == 1
+    assert len([item for item in store.messages if item[2] == "assistant"]) == 1

@@ -4,7 +4,7 @@ from math import isfinite
 from typing import Any
 
 from analysis.decision_record import DecisionRecord
-from security.tenant_storage import TenantStorageBoundary
+from security.tenant_storage import TenantStorageBoundary, TenantAtomicListStorage, TenantCompareAndSwapStorage
 from security.tenant_context import TenantContext
 
 
@@ -21,8 +21,10 @@ class TenantScopedDecisionMemory:
     def __init__(self, storage: TenantStorageBoundary) -> None:
         if not isinstance(storage, TenantStorageBoundary):
             raise TypeError("TenantStorageBoundary implementation is required")
-        if not callable(getattr(storage, "put_if_absent_with_index", None)):
-            raise TypeError("tenant decision storage must implement atomic indexed insert")
+        if not isinstance(storage, TenantAtomicListStorage):
+            raise TypeError("tenant decision storage must implement the complete atomic list contract")
+        if not isinstance(storage, TenantCompareAndSwapStorage):
+            raise TypeError("tenant decision storage must implement atomic compare-and-swap")
         self.storage = storage
 
     @staticmethod
@@ -124,11 +126,20 @@ class TenantScopedDecisionMemory:
         trusted = self._context(context)
         if not isinstance(decision_id, str) or not decision_id.strip() or len(decision_id.strip()) > 120:
             raise ValueError("decision_id is required and must not exceed 120 characters")
-        raw = self.storage.get(trusted, self._RECORD_PREFIX + decision_id.strip())
+        normalized_id = decision_id.strip()
+        record_key = self._RECORD_PREFIX + normalized_id
+        raw = self.storage.get(trusted, record_key)
         if raw is None:
             raise ValueError("decision_id não encontrado")
-        updated = self._record(raw).with_outcome(outcome, source="MANUAL_STUDY")
-        self.storage.put(trusted, self._RECORD_PREFIX + updated.decision_id, updated.to_dict())
+        current = self._record(raw)
+        updated = current.with_outcome(outcome, source="MANUAL_STUDY")
+        if not self.storage.compare_and_swap(
+            trusted,
+            record_key,
+            expected=raw,
+            replacement=updated.to_dict(),
+        ):
+            raise RuntimeError("decision outcome changed concurrently; reload before retrying")
         return updated
 
     def readiness(self) -> dict[str, object]:

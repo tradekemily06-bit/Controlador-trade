@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from analysis.decision_store import DecisionStore
 from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
 from analysis.tenant_signal_outcome_store import TenantSignalOutcomeStore
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
@@ -17,9 +16,11 @@ from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
 from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
+from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+from assistant.tenant_bound_postgres_conversation_store import TenantBoundPostgresAssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
-from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary
+from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary, TenantCompareAndSwapStorage
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
@@ -39,7 +40,6 @@ from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
 from core.runtime_process_lock import RuntimeProcessLock
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
-from finance.fiscal_identity import configured_fiscal_owner_id
 from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_reserve import FiscalReserve
 from finance.tenant_fiscal_store import TenantFiscalStoreFactory
@@ -52,6 +52,7 @@ from integration.standalone_market_data_providers import build_configured_market
 from core.unified_intelligence import UnifiedIntelligence
 from core.ecosystem_state_store import EcosystemStateStore
 from core.learning_state_store import LearningStateStore
+from core.tenant_ecosystem_learning_state_store import TenantEcosystemLearningStateStore
 from core.notification_outbox import PersistentNotificationOutbox
 from core.sqlite_backup_service import SQLiteBackupService
 from core.tenant_fiscal_backup import TenantFiscalBackupService
@@ -128,6 +129,8 @@ def _select_tenant_decision_memory_storage(default_storage: Any, injected_storag
         raise TypeError("tenant decision storage must implement TenantStorageBoundary")
     if not callable(getattr(selected, "put_if_absent_with_index", None)):
         raise TypeError("tenant decision storage must implement atomic indexed insert")
+    if not isinstance(selected, TenantCompareAndSwapStorage):
+        raise TypeError("tenant decision storage must implement atomic compare-and-swap")
     return selected
 
 
@@ -343,14 +346,9 @@ class StandaloneRuntime:
             _validate_runtime_store_location(
                 self.economic_calendar_store, self.runtime_dir, "economic-calendar.sqlite3"
             )
-            fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
-
-            # The process lock must be held before migrations or repositories
-            # touch the shared SQLite runtime.
-            self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
-            self.fiscal_reserve = FiscalReserve(str(fiscal_database))
-            self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
-            self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
+            # Fiscal repositories are initialized after the trusted tenant
+            # context is established, so primary and tenant stores share one
+            # owner-scoped contract when PostgreSQL is explicitly selected.
 
             ecosystem_state_store = EcosystemStateStore(
                 self.runtime_dir / "ecosystem-state.sqlite3"
@@ -363,6 +361,9 @@ class StandaloneRuntime:
             selected_tenant_state_storage = _select_tenant_state_storage(
                 tenant_storage, tenant_state_storage
             )
+            initialize_tenant_state = getattr(selected_tenant_state_storage, "initialize_schema", None)
+            if callable(initialize_tenant_state):
+                initialize_tenant_state()
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
             cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
@@ -506,6 +507,9 @@ class StandaloneRuntime:
             selected_decision_memory_storage = _select_tenant_decision_memory_storage(
                 tenant_storage, tenant_decision_memory_storage
             )
+            initialize_decision_storage = getattr(selected_decision_memory_storage, "initialize_schema", None)
+            if callable(initialize_decision_storage):
+                initialize_decision_storage()
             self.tenant_decision_memory = TenantScopedDecisionMemory(
                 selected_decision_memory_storage
             )
@@ -570,6 +574,24 @@ class StandaloneRuntime:
             self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(
                 self.runtime_dir, storage=tenant_fiscal_storage
             )
+            if tenant_fiscal_storage is not None:
+                # The primary Fiscal Reserve and tenant repositories use the
+                # exact same shared adapter and opaque tenant/subject owner key.
+                primary_fiscal_repositories = self.tenant_fiscal_store_factory.get(
+                    self.local_tenant_context
+                )
+                self.fiscal_owner_id = primary_fiscal_repositories.owner_id
+                self.fiscal_reserve = primary_fiscal_repositories.reserve
+                self.foreign_pending = primary_fiscal_repositories.foreign_pending
+                self.domestic_pending = primary_fiscal_repositories.domestic_pending
+            else:
+                # Preserve the existing single-owner SQLite store until an
+                # explicit, verified legacy migration is approved.
+                fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
+                self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
+                self.fiscal_reserve = FiscalReserve(str(fiscal_database))
+                self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
+                self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
             if tenant_membership_resolver is not None:
                 if not callable(getattr(tenant_membership_resolver, "is_active", None)):
                     raise TypeError("tenant membership resolver must implement is_active")
@@ -598,8 +620,15 @@ class StandaloneRuntime:
                 self.tenant_state,
                 outbox=tenant_notification_outbox,
             )
-            self.notification_outbox = PersistentNotificationOutbox(
-                self.runtime_dir / "notification-outbox.sqlite3"
+            # When a tenant-aware outbox is explicitly injected, it becomes
+            # the delivery queue for ecosystem notifications. Do not also
+            # enqueue the same events into the legacy global SQLite outbox.
+            self.notification_outbox = (
+                None
+                if tenant_notification_outbox is not None
+                else PersistentNotificationOutbox(
+                    self.runtime_dir / "notification-outbox.sqlite3"
+                )
             )
             self.tenant_notification_worker = None
             if tenant_notification_sink is not None:
@@ -608,7 +637,7 @@ class StandaloneRuntime:
                 )
                 self.tenant_notification_worker.start()
             self.notification_worker = None
-            if notification_sink is not None:
+            if notification_sink is not None and self.notification_outbox is not None:
                 self.notification_worker = NotificationOutboxWorker(
                     self.notification_outbox, notification_sink
                 )
@@ -689,8 +718,14 @@ class StandaloneRuntime:
                     evidence_store, self.runtime_dir, "news-evidence.sqlite3"
                 )
             self.ecosystem_service = EcosystemService(
-                decision_store=DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3")),
-                learning_state_store=LearningStateStore(ecosystem_state_store),
+                tenant_decision_memory=self.tenant_decision_memory,
+                tenant_context=self.local_tenant_context,
+                tenant_notification_dispatcher=self.tenant_notification_dispatcher,
+                learning_state_store=LearningStateStore(
+                    TenantEcosystemLearningStateStore(
+                        selected_tenant_state_storage, self.local_tenant_context
+                    )
+                ),
                 notification_state_store=ecosystem_state_store,
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
@@ -888,8 +923,14 @@ class StandaloneRuntime:
                 if not all(callable(getattr(assistant_conversation_storage, name, None))
                            for name in ("initialize_schema", "list", "history", "append", "delete")):
                     raise TypeError("assistant conversation storage adapter is incomplete")
-                assistant_conversation_storage.initialize_schema()
-                self.conversation_store = assistant_conversation_storage
+                if isinstance(assistant_conversation_storage, PostgresAssistantConversationStore):
+                    self.conversation_store = TenantBoundPostgresAssistantConversationStore(
+                        assistant_conversation_storage.connection_factory,
+                        self.local_tenant_context,
+                    )
+                else:
+                    self.conversation_store = assistant_conversation_storage
+                self.conversation_store.initialize_schema()
             self.assistant = EcosystemAssistant(
                 store=self.conversation_store,
                 service=self.ecosystem_service,
@@ -946,9 +987,6 @@ class StandaloneRuntime:
                     # Persist in the existing single-user notification center
                     # consumed by the current app/API, and in the tenant inbox/
                     # outbox used by the owner-scoped delivery boundary.
-                    self.tenant_notification_dispatcher.publish(
-                        self.local_tenant_context, notification
-                    )
                     self.ecosystem_service.publish_notification(notification)
 
                 self.news_polling_worker = NewsPollingWorker(
@@ -982,6 +1020,10 @@ class StandaloneRuntime:
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         storage_flags = {
+            "tenant_state_storage": "CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED",
+            "tenant_decision_memory_storage": "CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED",
+            "assistant_conversation_storage": "CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED",
+            "tenant_notification_outbox": "CONTROLADOR_TENANT_NOTIFICATION_OUTBOX_POSTGRES_ENABLED",
             "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
             "tenant_market_snapshot_storage": "CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED",
             "tenant_strategy_trial_storage": "CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED",
@@ -1017,25 +1059,49 @@ class StandaloneRuntime:
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
             kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
         if any(selected.values()):
-            from integration.postgres_tenant_connection_timeframe_storage import (
-                PostgresTenantConnectionTimeframeStorage,
-            )
-            shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
-            for key in (
+            from security.postgres_tenant_storage import PostgresTenantStorage
+            tenant_shared_storage = None
+            if any(selected[key] for key in (
+                "tenant_state_storage",
+                "tenant_decision_memory_storage",
+                "tenant_notification_outbox",
+            )):
+                tenant_shared_storage = PostgresTenantStorage(connection_factory)
+                if selected["tenant_state_storage"] or selected["tenant_notification_outbox"]:
+                    kwargs["tenant_state_storage"] = tenant_shared_storage
+                if selected["tenant_decision_memory_storage"]:
+                    kwargs["tenant_decision_memory_storage"] = tenant_shared_storage
+            if selected["assistant_conversation_storage"]:
+                from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+                kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
+                    connection_factory
+                )
+            if selected["tenant_notification_outbox"]:
+                from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+                kwargs["tenant_notification_outbox"] = PostgresTenantNotificationOutbox(
+                    connection_factory
+                )
+            shared_contract_keys = (
                 "tenant_fiscal_storage",
                 "tenant_market_snapshot_storage",
                 "tenant_strategy_trial_storage",
                 "tenant_operation_learning_storage",
                 "tenant_connection_timeframe_storage",
                 "market_timeframe_storage",
-            ):
-                if selected[key]:
-                    kwargs[key] = shared_storage
-            if selected["economic_calendar_store"]:
-                from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
-                kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(
-                    storage=shared_storage
+            )
+            if any(selected[key] for key in shared_contract_keys) or selected["economic_calendar_store"]:
+                from integration.postgres_tenant_connection_timeframe_storage import (
+                    PostgresTenantConnectionTimeframeStorage,
                 )
+                shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
+                for key in shared_contract_keys:
+                    if selected[key]:
+                        kwargs[key] = shared_storage
+                if selected["economic_calendar_store"]:
+                    from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
+                    kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(
+                        storage=shared_storage
+                    )
         return cls(**kwargs)
 
     def close(self) -> None:

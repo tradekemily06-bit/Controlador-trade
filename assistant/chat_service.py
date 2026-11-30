@@ -164,7 +164,7 @@ class EcosystemAssistant:
     def conversations(self,identity): return self.store.list(identity)
     def history(self,identity,cid): return self.store.history(identity,cid)
     def delete_conversation(self,identity,cid): return self.store.delete(identity,cid)
-    def ask(self,identity,message,fiscal_owner_id,cid=None,shared_intelligence_context=None):
+    def ask(self,identity,message,fiscal_owner_id,cid=None,shared_intelligence_context=None,request_id=None):
         if not isinstance(message,str) or not message.strip() or len(message)>4000: raise ValueError("Mensagem deve ter de 1 a 4.000 caracteres.")
         context=collect_read_only_context(self.service,self.fiscal,fiscal_owner_id,self.fiscal_pending_queue,self.fiscal_domestic_pending_queue)
         if shared_intelligence_context is not None:
@@ -195,7 +195,39 @@ class EcosystemAssistant:
             raise AssistantUnavailableError(
                 "Contexto do ecossistema indisponível; mensagem não foi enviada."
             ) from exc
-        cid=self.store.append(identity,cid,"user",message)
+        user_idempotency_key = assistant_idempotency_key = None
+        if request_id is not None:
+            if (
+                not isinstance(request_id, str)
+                or not request_id.strip()
+                or len(request_id) > 120
+                or any(ord(character) < 32 or ord(character) == 127 for character in request_id)
+            ):
+                raise ValueError("request_id inválido")
+            user_idempotency_key = f"assistant-request:{request_id.strip()}:user"
+            assistant_idempotency_key = f"assistant-request:{request_id.strip()}:assistant"
+            get_cached = getattr(self.store, "get_by_idempotency_key", None)
+            if not callable(get_cached):
+                raise RuntimeError("conversation store does not support request idempotency")
+            cid = self.store.append(
+                identity, cid, "user", message,
+                idempotency_key=user_idempotency_key,
+            )
+            cached = get_cached(identity, assistant_idempotency_key)
+            if cached is not None:
+                if cached.get("role") != "assistant" or not isinstance(cached.get("content"), str):
+                    raise ValueError("persisted idempotent assistant response is invalid")
+                return {
+                    "conversation_id": cid,
+                    "answer": cached["content"],
+                    "read_only": True,
+                    "execution_allowed": False,
+                    "may_execute_orders": False,
+                    "may_enable_real": False,
+                    "may_move_money": False,
+                }
+        else:
+            cid = self.store.append(identity,cid,"user",message)
         history=self.store.history(identity,cid,12)
         messages=[{"role":"system","content":SYSTEM_PROMPT}]
         messages.append({
@@ -217,7 +249,21 @@ class EcosystemAssistant:
             # exception replace it with an unrelated conversation identifier.
             raise AssistantUnavailableError(str(exc), conversation_id=cid) from exc
         except Exception as exc: raise AssistantUnavailableError("Não foi possível obter resposta agora; sua mensagem ficou no histórico.", conversation_id=cid) from exc
-        self.store.append(identity,cid,"assistant",answer)
+        if assistant_idempotency_key is not None:
+            try:
+                self.store.append(
+                    identity, cid, "assistant", answer,
+                    idempotency_key=assistant_idempotency_key,
+                )
+            except ValueError:
+                cached = self.store.get_by_idempotency_key(
+                    identity, assistant_idempotency_key
+                )
+                if cached is None or cached.get("role") != "assistant":
+                    raise
+                answer = cached["content"]
+        else:
+            self.store.append(identity,cid,"assistant",answer)
         return {
             "conversation_id": cid,
             "answer": answer,

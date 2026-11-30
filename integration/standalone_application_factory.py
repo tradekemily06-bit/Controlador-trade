@@ -534,6 +534,7 @@ def build_standalone_application(
             message=task,
             fiscal_owner_id=fiscal_owner_id,
             cid=context.get("conversation_id"),
+            request_id=context.get("request_id"),
             shared_intelligence_context={
                 "architecture": architecture["architecture"],
                 "area": intelligence_route.area.value,

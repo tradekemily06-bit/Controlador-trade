@@ -84,7 +84,6 @@ def _authorized(environ) -> tuple[bool, str]:
         )
     return True, "trusted_identity"
 
-
 def _tenant_context_for_request(environ, authorization_reason: str) -> TenantContext | None:
     """Resolve request scope from trusted remote middleware or configured local identity."""
     if authorization_reason == "trusted_identity":

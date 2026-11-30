@@ -65,6 +65,17 @@ class PostgresAssistantConversationStore:
             raise ValueError("mensagem inválida")
         return role, content.strip()
 
+    @classmethod
+    def _idempotency_key(cls, identity: Any, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            raise ValueError("chave de idempotência inválida")
+        owner = cls._owner(identity)
+        return hashlib.sha256(
+            f"{owner}\x1f{value.strip()}".encode("utf-8")
+        ).hexdigest()
+
     def list(self, identity: str) -> list[dict[str, Any]]:
         owner = self._owner(identity)
         connection = self._connect()
@@ -124,14 +135,40 @@ class PostgresAssistantConversationStore:
                 cursor.close()
             connection.close()
 
-    def append(self, identity: str, cid: str | None, role: str, content: str) -> str:
+    def append(
+        self, identity: str, cid: str | None, role: str, content: str,
+        *, idempotency_key: str | None = None,
+    ) -> str:
         owner = self._owner(identity)
         message_role, message_content = self._message(role, content)
         conversation_id = self._conversation_id(cid, optional=True)
+        storage_key = self._idempotency_key(identity, idempotency_key)
         connection = self._connect()
         cursor = None
+        created_conversation = False
         try:
             cursor = connection.cursor()
+            if storage_key is not None:
+                cursor.execute(
+                    """
+                    SELECT m.conversation_id, m.role, m.content
+                    FROM controlador_assistant_messages m
+                    JOIN controlador_assistant_conversations c ON c.id=m.conversation_id
+                    WHERE c.owner=%s AND m.idempotency_key=%s
+                    """,
+                    (owner, storage_key),
+                )
+                existing = cursor.fetchone()
+                if existing is not None:
+                    existing_cid = str(existing[0])
+                    if (
+                        existing[1] != message_role
+                        or existing[2] != message_content
+                        or (conversation_id is not None and conversation_id != existing_cid)
+                    ):
+                        raise ValueError("chave de idempotência reutilizada com conteúdo diferente")
+                    connection.commit()
+                    return existing_cid
             if conversation_id:
                 cursor.execute(
                     """
@@ -144,7 +181,7 @@ class PostgresAssistantConversationStore:
                     raise PermissionError("conversa não encontrada")
             else:
                 conversation_id = str(uuid.uuid4())
-                title = message_content.replace("\n", " ")[:72] or "Nova conversa"
+                title = message_content.replace("\\n", " ")[:72] or "Nova conversa"
                 cursor.execute(
                     """
                     INSERT INTO controlador_assistant_conversations(id, owner, title)
@@ -152,13 +189,50 @@ class PostgresAssistantConversationStore:
                     """,
                     (conversation_id, owner, title),
                 )
-            cursor.execute(
-                """
-                INSERT INTO controlador_assistant_messages(conversation_id, role, content)
-                VALUES (%s, %s, %s)
-                """,
-                (conversation_id, message_role, message_content),
-            )
+                created_conversation = True
+            if storage_key is None:
+                cursor.execute(
+                    """
+                    INSERT INTO controlador_assistant_messages(conversation_id, role, content)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (conversation_id, message_role, message_content),
+                )
+                inserted = True
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO controlador_assistant_messages(
+                        conversation_id, role, content, idempotency_key
+                    ) VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+                    """,
+                    (conversation_id, message_role, message_content, storage_key),
+                )
+                inserted = cursor.rowcount == 1
+            if not inserted:
+                if created_conversation:
+                    cursor.execute(
+                        "DELETE FROM controlador_assistant_conversations WHERE id=%s",
+                        (conversation_id,),
+                    )
+                cursor.execute(
+                    """
+                    SELECT m.conversation_id, m.role, m.content
+                    FROM controlador_assistant_messages m
+                    JOIN controlador_assistant_conversations c ON c.id=m.conversation_id
+                    WHERE c.owner=%s AND m.idempotency_key=%s
+                    """,
+                    (owner, storage_key),
+                )
+                existing = cursor.fetchone()
+                if existing is None or existing[1] != message_role or existing[2] != message_content:
+                    raise ValueError("chave de idempotência reutilizada com conteúdo diferente")
+                existing_cid = str(existing[0])
+                if cid is not None and str(cid).strip() != existing_cid:
+                    raise ValueError("chave de idempotência pertence a outra conversa")
+                connection.commit()
+                return existing_cid
             cursor.execute(
                 """
                 UPDATE controlador_assistant_conversations
@@ -171,6 +245,38 @@ class PostgresAssistantConversationStore:
         except Exception:
             connection.rollback()
             raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def get_by_idempotency_key(
+        self, identity: str, idempotency_key: str
+    ) -> dict[str, Any] | None:
+        owner = self._owner(identity)
+        storage_key = self._idempotency_key(identity, idempotency_key)
+        if storage_key is None:
+            return None
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT m.conversation_id, m.role, m.content, m.created_at
+                FROM controlador_assistant_messages m
+                JOIN controlador_assistant_conversations c ON c.id=m.conversation_id
+                WHERE c.owner=%s AND m.idempotency_key=%s
+                """,
+                (owner, storage_key),
+            )
+            row = cursor.fetchone()
+            return None if row is None else {
+                "conversation_id": str(row[0]),
+                "role": str(row[1]),
+                "content": str(row[2]),
+                "created_at": row[3].isoformat(),
+            }
         finally:
             if cursor is not None:
                 cursor.close()

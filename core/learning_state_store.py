@@ -16,16 +16,35 @@ from core.p128_learning_source_gate import (
 class LearningStateStore:
     """Typed, versioned persistence for the Study area.
 
-    The generic ecosystem SQLite store remains the durable backend; this
-    adapter validates and reconstructs domain objects instead of loading
-    untrusted JSON directly into application state.
+    This typed adapter validates and reconstructs domain objects while
+    delegating persistence to an injected backend. The backend may be the
+    legacy ecosystem SQLite store or the tenant-scoped learning state adapter.
     """
 
     KEY = "learning_state"
     SCHEMA_VERSION = 1
 
-    def __init__(self, state_store: EcosystemStateStore) -> None:
+    def __init__(self, state_store: Any) -> None:
+        if not callable(getattr(state_store, "load", None)) or not callable(
+            getattr(state_store, "save", None)
+        ):
+            raise TypeError("learning state backend must implement load/save")
         self.state_store = state_store
+
+    @property
+    def persistence_kind(self) -> str:
+        if hasattr(self.state_store, "context") and hasattr(self.state_store, "storage"):
+            storage = self.state_store.storage
+            return (
+                "TENANT_SCOPED_PRODUCTION"
+                if bool(getattr(storage, "ready_for_production", False))
+                else "TENANT_SCOPED_LOCAL"
+            )
+        if getattr(self.state_store, "database_path", None) or getattr(
+            self.state_store, "path", None
+        ):
+            return "SQLITE"
+        return "IN_MEMORY"
 
     @staticmethod
     def _enum(value: Any, enum_type):

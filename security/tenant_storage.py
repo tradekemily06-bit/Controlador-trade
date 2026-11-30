@@ -95,3 +95,14 @@ class TenantAtomicListStorage(Protocol):
         unique_fields: tuple[str, ...],
     ) -> bool:
         ...
+
+
+
+@runtime_checkable
+class TenantCompareAndSwapStorage(Protocol):
+    """Atomic compare-and-replace for one tenant-scoped JSON value."""
+
+    def compare_and_swap(
+        self, context: TenantContext, key: str, *, expected: Any, replacement: Any,
+    ) -> bool:
+        ...

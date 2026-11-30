@@ -8,7 +8,9 @@ or modifies the application's default schema.
 """
 
 import os
+import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -36,6 +38,8 @@ from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 from core.ecosystem_notifications import EcosystemNotification, NotificationKind, NotificationSeverity
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+from integration.ecosystem_service import EcosystemService
+from integration.rss_news_provider import UnconfiguredNewsProvider
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 from analysis.news_evidence_corroboration import NewsEvidenceRecord
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
@@ -44,6 +48,8 @@ from core.p122_broker_market_data import BrokerMarketDataSnapshot
 from data.models import Candle
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+from assistant.tenant_bound_postgres_conversation_store import TenantBoundPostgresAssistantConversationStore
+from integration.standalone_runtime import StandaloneRuntime
 from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
 from analysis.economic_calendar import EconomicCalendarEvent, CalendarImpact, CalendarStatus
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
@@ -134,6 +140,55 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(
             self.storage.get(context, "events"),
             [{"event_id": "same-event"}],
+        )
+
+    def test_postgres_tenant_value_compare_and_swap_fences_concurrent_outcome_updates(self):
+        owner = TenantContext("tenant-cas", "subject")
+        key = "analysis:decision:decision-1"
+        original = {"decision_id": "decision-1", "outcome": None}
+        self.storage.put(owner, key, original)
+
+        def replace(outcome):
+            return self.storage.compare_and_swap(
+                owner,
+                key,
+                expected=original,
+                replacement={**original, "outcome": outcome},
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(replace, ("WIN", "LOSS")))
+
+        self.assertEqual(sorted(results), [False, True])
+        self.assertIn(self.storage.get(owner, key)["outcome"], {"WIN", "LOSS"})
+
+    def test_tenant_bound_postgres_assistant_conversations_isolate_and_recover(self):
+        owner_a = TenantContext("tenant-chat-a", "same-subject")
+        owner_b = TenantContext("tenant-chat-b", "same-subject")
+        first = TenantBoundPostgresAssistantConversationStore(self.factory, owner_a)
+        first.initialize_schema()
+        conversation_id = first.append(
+            "same-subject", None, "user", "Private tenant A",
+            idempotency_key="request-tenant-a:user",
+        )
+        replay_id = first.append(
+            "same-subject", None, "user", "Private tenant A",
+            idempotency_key="request-tenant-a:user",
+        )
+        self.assertEqual(replay_id, conversation_id)
+
+        second = TenantBoundPostgresAssistantConversationStore(self.factory, owner_b)
+        second.initialize_schema()
+        self.assertEqual(first.list("same-subject")[0]["conversation_id"], conversation_id)
+        self.assertEqual(second.list("same-subject"), [])
+        with self.assertRaises(PermissionError):
+            second.history("same-subject", conversation_id)
+
+        restored = TenantBoundPostgresAssistantConversationStore(self.factory, owner_a)
+        restored.initialize_schema()
+        self.assertEqual(
+            [item["content"] for item in restored.history("same-subject", conversation_id)],
+            ["Private tenant A"],
         )
 
     def test_real_migration_runner_rejects_checksum_drift(self):
@@ -257,6 +312,191 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(foreign["status"], "PENDING_CLASSIFICATION")
         self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
         self.assertEqual(factory.readiness()["remote_request_wiring"], "NOT_ENABLED")
+
+    def test_primary_and_tenant_fiscal_repositories_share_postgres_contract_and_recover(self):
+        owner = TenantContext("tenant-fiscal-shared", "subject-a")
+        other = TenantContext("tenant-fiscal-shared", "subject-b")
+        factory = TenantFiscalStoreFactory("/tmp/controlador-fiscal-shared-test", storage=self.timeframe_storage)
+        primary = factory.get(owner)
+        self.assertIs(primary, factory.get(owner))
+        primary.reserve.update_rates(
+            primary.owner_id, {"BR_DAY_TRADE": 20.0}
+        )
+        recorded = primary.reserve.record_realized_result(
+            primary.owner_id,
+            {
+                "category": "BR_DAY_TRADE",
+                "realized_result_brl": 250.0,
+                "reference": "primary-shared-001",
+                "occurred_on": "2026-11-30",
+                "notes": "shared primary reserve test",
+            },
+        )
+        self.assertEqual(recorded["reserve_amount_brl"], 50.0)
+
+        foreign = primary.foreign_pending.add(
+            primary.owner_id,
+            {
+                "reference": "foreign-shared-001",
+                "instrument": "ETF",
+                "jurisdiction": "US",
+                "original_currency": "USD",
+                "original_amount": 100.0,
+                "occurred_on": "2026-11-30",
+            },
+        )
+        domestic = primary.domestic_pending.add(
+            primary.owner_id,
+            {
+                "reference": "domestic-shared-001",
+                "instrument": "WIN",
+                "occurred_on": "2026-11-30",
+            },
+        )
+        self.assertEqual(foreign["status"], "PENDING_CLASSIFICATION")
+        self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
+
+        def add_foreign_duplicate(_):
+            try:
+                primary.foreign_pending.add(
+                    primary.owner_id,
+                    {
+                        "reference": "foreign-race-001",
+                        "instrument": "ETF",
+                        "jurisdiction": "US",
+                        "original_currency": "USD",
+                        "original_amount": 50.0,
+                        "occurred_on": "2026-11-30",
+                    },
+                )
+                return True
+            except Exception:
+                return False
+
+        def add_domestic_duplicate(_):
+            try:
+                primary.domestic_pending.add(
+                    primary.owner_id,
+                    {
+                        "reference": "domestic-race-001",
+                        "instrument": "WIN",
+                        "occurred_on": "2026-11-30",
+                    },
+                )
+                return True
+            except Exception:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(add_foreign_duplicate, range(2))), [False, True])
+            self.assertEqual(sorted(pool.map(add_domestic_duplicate, range(2))), [False, True])
+
+        def record_duplicate(_):
+            try:
+                primary.reserve.record_realized_result(
+                    primary.owner_id,
+                    {
+                        "category": "BR_DAY_TRADE",
+                        "realized_result_brl": 10.0,
+                        "reference": "primary-race-001",
+                        "occurred_on": "2026-11-30",
+                    },
+                )
+                return True
+            except Exception:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(record_duplicate, range(2)))
+        self.assertEqual(sorted(outcomes), [False, True])
+        # A failed duplicate transaction must not poison the connection or next write.
+        self.assertEqual(
+            primary.reserve.record_realized_result(
+                primary.owner_id,
+                {
+                    "category": "BR_DAY_TRADE",
+                    "realized_result_brl": 20.0,
+                    "reference": "primary-after-rollback-001",
+                    "occurred_on": "2026-11-30",
+                },
+            )["reserve_amount_brl"],
+            4.0,
+        )
+
+        other_repositories = factory.get(other)
+        self.assertEqual(other_repositories.reserve.summary(
+            other_repositories.owner_id, as_of=date(2026, 11, 30)
+        )["periods"]["day"]["reserve_amount_brl"], 0.0)
+        self.assertEqual(other_repositories.foreign_pending.list_pending(
+            other_repositories.owner_id
+        )["total"], 0)
+        self.assertEqual(other_repositories.domestic_pending.list_pending(
+            other_repositories.owner_id
+        )["total"], 0)
+
+        recovered = TenantFiscalStoreFactory(
+            "/tmp/controlador-fiscal-shared-recovery-test",
+            storage=self.timeframe_storage,
+        ).get(owner)
+        self.assertEqual(recovered.reserve.settings(recovered.owner_id)["BR_DAY_TRADE"], 20.0)
+        self.assertEqual(recovered.foreign_pending.list_pending(recovered.owner_id)["total"], 2)
+        self.assertEqual(recovered.domestic_pending.list_pending(recovered.owner_id)["total"], 2)
+        self.assertEqual(recovered.reserve.summary(
+            recovered.owner_id, as_of=date(2026, 11, 30)
+        )["periods"]["day"]["reserve_amount_brl"], 56.0)
+
+    def test_runtime_primary_fiscal_reserve_uses_same_shared_adapter_as_tenant_repositories(self):
+        with tempfile.TemporaryDirectory(prefix="controlador-runtime-fiscal-") as runtime_dir:
+            with patch.dict(
+                os.environ,
+                {"CONTROLADOR_SINGLE_USER_IDENTITY": "runtime-fiscal-test-owner"},
+            ):
+                shared_state_storage = PostgresTenantStorage(self.factory)
+                shared_notification_outbox = PostgresTenantNotificationOutbox(self.factory)
+                runtime = StandaloneRuntime(
+                    runtime_dir=runtime_dir,
+                    tenant_fiscal_storage=self.timeframe_storage,
+                    tenant_state_storage=shared_state_storage,
+                    tenant_notification_outbox=shared_notification_outbox,
+                    assistant_conversation_storage=PostgresAssistantConversationStore(self.factory),
+                )
+                try:
+                    repositories = runtime.tenant_fiscal_store_factory.get(
+                        runtime.local_tenant_context
+                    )
+                    self.assertIs(runtime.fiscal_reserve, repositories.reserve)
+                    self.assertIs(runtime.foreign_pending, repositories.foreign_pending)
+                    self.assertIs(runtime.domestic_pending, repositories.domestic_pending)
+                    self.assertIs(runtime.fiscal_reserve.storage, self.timeframe_storage)
+                    self.assertEqual(runtime.fiscal_owner_id, repositories.owner_id)
+                    self.assertIsNone(runtime.notification_outbox)
+                    self.assertIs(
+                        runtime.ecosystem_service.tenant_notification_dispatcher.outbox,
+                        shared_notification_outbox,
+                    )
+                    conversation_id = runtime.conversation_store.append(
+                        runtime.local_tenant_context.subject_id,
+                        None,
+                        "user",
+                        "runtime assistant persistence",
+                        idempotency_key="runtime-request-001:user",
+                    )
+                    replay_id = runtime.conversation_store.append(
+                        runtime.local_tenant_context.subject_id,
+                        None,
+                        "user",
+                        "runtime assistant persistence",
+                        idempotency_key="runtime-request-001:user",
+                    )
+                    self.assertEqual(replay_id, conversation_id)
+                    self.assertEqual(
+                        len(runtime.conversation_store.history(
+                            runtime.local_tenant_context.subject_id, conversation_id
+                        )),
+                        1,
+                    )
+                finally:
+                    runtime.close()
 
     def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
@@ -564,6 +804,44 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(outbox.publish(owner_b, event, now=102.0))
         self.assertEqual(outbox.status_counts(owner_a)["PENDING"], 1)
         self.assertEqual(outbox.status_counts(owner_b)["PENDING"], 1)
+
+    def test_ecosystem_service_routes_notifications_to_shared_postgres_tenant_outbox(self):
+        owner = TenantContext("tenant-service-outbox", "subject-a")
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        dispatcher = TenantNotificationDispatcher(
+            TenantScopedEcosystemState(self.storage), outbox=outbox
+        )
+        service = EcosystemService(
+            tenant_context=owner,
+            tenant_notification_dispatcher=dispatcher,
+            news_provider=UnconfiguredNewsProvider(),
+        )
+        notification = EcosystemNotification(
+            notification_id="ecosystem-event-001",
+            kind=NotificationKind.MARKET,
+            severity=NotificationSeverity.IMPORTANT,
+            title="Market context updated",
+            message="Read-only market event",
+            requires_attention=True,
+        )
+
+        service.publish_notification(notification)
+
+        self.assertEqual(outbox.status_counts(owner)["PENDING"], 1)
+        self.assertEqual(
+            outbox.status_counts(TenantContext("tenant-service-outbox", "other-subject"))["PENDING"],
+            0,
+        )
+
+        restored = EcosystemService(
+            tenant_context=owner,
+            tenant_notification_dispatcher=dispatcher,
+            news_provider=UnconfiguredNewsProvider(),
+        )
+        self.assertEqual(
+            [item.notification_id for item in restored.notifications.all()],
+            ["ecosystem-event-001"],
+        )
 
     def test_concurrent_workers_claim_disjoint_notification_rows(self):
         outbox = PostgresTenantNotificationOutbox(self.factory)

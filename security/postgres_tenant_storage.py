@@ -32,6 +32,10 @@ class PostgresTenantStorage(TenantStorageBoundary):
     def ready_for_production(self) -> bool:
         return self._schema_initialized and self.production_durable
 
+    @property
+    def connection_factory(self):
+        return self._connection_factory
+
     @classmethod
     def _scope(cls, context: TenantContext | None, key: str) -> tuple[str, str, str]:
         owner = require_tenant_context(context)
@@ -562,6 +566,19 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 *tenant_ledger_migrations(),
                 *tenant_fiscal_migrations(),
                 *tenant_membership_migrations(),
+                PostgresMigration(
+                    version=20,
+                    name="assistant_message_idempotency",
+                    statements=(
+                        "ALTER TABLE controlador_assistant_messages "
+                        "ADD COLUMN IF NOT EXISTS idempotency_key TEXT",
+                        """
+                        CREATE UNIQUE INDEX IF NOT EXISTS idx_controlador_assistant_messages_idempotency
+                        ON controlador_assistant_messages (idempotency_key)
+                        WHERE idempotency_key IS NOT NULL
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
@@ -593,6 +610,33 @@ class PostgresTenantStorage(TenantStorageBoundary):
             ON CONFLICT (tenant_id, subject_id, key) DO UPDATE SET
                 value_json=EXCLUDED.value_json, updated_at=CURRENT_TIMESTAMP
         """, (tenant_id, subject_id, normalized, encoded))
+
+    def compare_and_swap(self, context: TenantContext, key: str, *,
+                         expected: Any, replacement: Any) -> bool:
+        tenant_id, subject_id, normalized = self._scope(context, key)
+        encoded_expected = self._encode(expected)
+        encoded_replacement = self._encode(replacement)
+        def op(connection: Any, cursor: Any) -> bool:
+            lock_name = f"{tenant_id}\x1f{subject_id}\x1f{normalized}"
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (lock_name,),
+            )
+            cursor.execute(
+                "SELECT value_json FROM controlador_tenant_state "
+                "WHERE tenant_id=%s AND subject_id=%s AND key=%s FOR UPDATE",
+                (tenant_id, subject_id, normalized),
+            )
+            row = cursor.fetchone()
+            if row is None or self._decode(row[0]) != json.loads(encoded_expected):
+                return False
+            cursor.execute(
+                "UPDATE controlador_tenant_state SET value_json=%s::jsonb, "
+                "updated_at=CURRENT_TIMESTAMP WHERE tenant_id=%s AND subject_id=%s AND key=%s",
+                (encoded_replacement, tenant_id, subject_id, normalized),
+            )
+            return cursor.rowcount == 1
+        return self._atomic(op)
 
     def delete(self, context: TenantContext, key: str) -> None:
         tenant_id, subject_id, normalized = self._scope(context, key)

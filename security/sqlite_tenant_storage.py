@@ -356,6 +356,30 @@ class SQLiteTenantStorage(TenantStorageBoundary):
             connection.commit()
         return True
 
+    def compare_and_swap(
+        self, context: TenantContext, key: str, *, expected: Any, replacement: Any,
+    ) -> bool:
+        """Atomically replace one JSON value only if its current value matches."""
+        tenant_id, subject_id, normalized_key = self._scope(context, key)
+        encoded_expected = json.dumps(expected, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        encoded_replacement = json.dumps(replacement, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT value_json FROM tenant_state WHERE tenant_id=? AND subject_id=? AND key=?",
+                (tenant_id, subject_id, normalized_key),
+            ).fetchone()
+            if row is None or json.loads(row[0]) != json.loads(encoded_expected):
+                connection.rollback()
+                return False
+            connection.execute(
+                """UPDATE tenant_state SET value_json=?, updated_at=CURRENT_TIMESTAMP
+                WHERE tenant_id=? AND subject_id=? AND key=?""",
+                (encoded_replacement, tenant_id, subject_id, normalized_key),
+            )
+            connection.commit()
+        return True
+
     def delete(self, context: TenantContext, key: str) -> None:
         tenant_id, subject_id, normalized_key = self._scope(context, key)
         with self._lock, self._connect() as connection:

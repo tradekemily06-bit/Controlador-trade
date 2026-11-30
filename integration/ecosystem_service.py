@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 
 from analysis.decision_record import DecisionRecord
 from analysis.decision_store import DecisionStore
+from security.tenant_context import TenantContext
+from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 from analysis.decision_report import build_decision_report, export_decision_report
 from analysis.statistics import summarize, summarize_breakdowns, summarize_periods
 from core.ecosystem_health import build_health_alerts
@@ -39,10 +41,22 @@ from storage.production_boundary import ProductionStoragePolicy
 class EcosystemService:
     """Application orchestration; broker execution remains outside this layer."""
 
-    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None) -> None:
+    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, tenant_context: TenantContext | None = None, tenant_notification_dispatcher=None) -> None:
+        if tenant_decision_memory is not None and tenant_context is None:
+            raise PermissionError("tenant decision memory requires trusted tenant context")
+        if tenant_decision_memory is not None and decision_store is not None:
+            raise ValueError("legacy decision store cannot be combined with tenant decision memory")
+        if tenant_notification_dispatcher is not None and tenant_context is None:
+            raise PermissionError("tenant notification dispatcher requires trusted tenant context")
         self.engine = engine or SignalEngine()
-        self.store = decision_store or DecisionStore()
-        self.memory: list[DecisionRecord] = self.store.load()
+        self.tenant_decision_memory = tenant_decision_memory
+        self.tenant_context = tenant_context
+        if self.tenant_decision_memory is not None:
+            self.store = None
+            self.memory = self.tenant_decision_memory.load(self.tenant_context)
+        else:
+            self.store = decision_store or DecisionStore()
+            self.memory: list[DecisionRecord] = self.store.load()
         self.risk = RiskManager()
         self.news = news_provider if news_provider is not None else RSSNewsProvider.from_environment()
         self.news_evidence_correlator = news_evidence_correlator
@@ -63,8 +77,30 @@ class EcosystemService:
         self.learning_attempts: list[LearningAttempt] = learning_state.get('attempts', [])
         self.notification_state_store = notification_state_store
         self.notification_outbox = notification_outbox
+        self.tenant_notification_dispatcher = tenant_notification_dispatcher
+        self.tenant_notification_context = tenant_context
         self.notifications = notification_center or EcosystemNotificationCenter()
-        if self.notification_state_store is not None:
+        tenant_inbox_reader = (
+            getattr(self.tenant_notification_dispatcher.outbox, "list_inbox", None)
+            if self.tenant_notification_dispatcher is not None
+            else None
+        )
+        self._tenant_notification_inbox_persistent = callable(tenant_inbox_reader)
+        if self._tenant_notification_inbox_persistent:
+            tenant_notifications = tenant_inbox_reader(self.tenant_notification_context)
+            legacy_notifications = (
+                self.notification_state_store.load_notifications()
+                if self.notification_state_store is not None
+                and self.tenant_notification_context.tenant_id == "local-single-user"
+                else []
+            )
+            merged = {}
+            for item in [*legacy_notifications, *tenant_notifications]:
+                notification_id = item.get("notification_id")
+                if isinstance(notification_id, str) and notification_id:
+                    merged[notification_id] = item
+            self.notifications.restore(list(merged.values()))
+        elif self.notification_state_store is not None:
             self.notifications.restore(self.notification_state_store.load_notifications())
         self.senior_context = SeniorContextOrchestrator()
         self.automation = ControlledAutomationService(
@@ -75,6 +111,9 @@ class EcosystemService:
         return isinstance(item, EcosystemNotification)
 
     def _persist_notifications(self) -> None:
+        if self._tenant_notification_inbox_persistent:
+            # The tenant inbox/outbox transaction is the durable source of truth.
+            return
         if self.notification_state_store is not None:
             self.notification_state_store.save_notifications([
                 asdict(item) | {"kind": item.kind.value, "severity": item.severity.value}
@@ -82,6 +121,10 @@ class EcosystemService:
             ])
 
     def publish_notification(self, notification: EcosystemNotification) -> EcosystemNotification:
+        if self.tenant_notification_dispatcher is not None:
+            self.tenant_notification_dispatcher.publish(
+                self.tenant_notification_context, notification
+            )
         published = self.notifications.publish(notification)
         self._persist_notifications()
         if self.notification_outbox is not None:
@@ -101,12 +144,45 @@ class EcosystemService:
 
     def notification_summary(self) -> dict[str, Any]:
         counts = self.notifications.summarize(self.notifications.all())
+        tenant_outbox = (
+            self.tenant_notification_dispatcher.outbox.status_counts(
+                self.tenant_notification_context
+            )
+            if self.tenant_notification_dispatcher is not None
+            else None
+        )
+        legacy_outbox = (
+            self.notification_outbox.status_counts()
+            if self.notification_outbox is not None
+            else None
+        )
         return {
             "total": len(self.notifications.all()),
             "by_severity": counts,
-            "persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY",
-            "external_delivery": "OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED",
-            "outbox": self.notification_outbox.status_counts() if self.notification_outbox is not None else None,
+            "persistence": (
+                "TENANT_SCOPED_POSTGRES"
+                if self.tenant_notification_dispatcher is not None
+                and bool(getattr(self.tenant_notification_dispatcher.outbox, "production_durable", False))
+                else (
+                    "TENANT_SCOPED_LOCAL"
+                    if self.tenant_notification_dispatcher is not None
+                    else ("SQLITE" if self.notification_state_store is not None else "IN_MEMORY")
+                )
+            ),
+            "external_delivery": (
+                "TENANT_SCOPED_OUTBOX"
+                if self.tenant_notification_dispatcher is not None
+                else ("OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED")
+            ),
+            "outbox": tenant_outbox if tenant_outbox is not None else legacy_outbox,
+            "tenant_outbox": tenant_outbox,
+            "legacy_outbox": legacy_outbox,
+            "legacy_history": (
+                "READ_ONLY_LOCAL_SINGLE_USER"
+                if self._tenant_notification_inbox_persistent
+                and self.tenant_notification_context.tenant_id == "local-single-user"
+                else ("NOT_IMPORTED" if self._tenant_notification_inbox_persistent else None)
+            ),
         }
 
     def _persist_learning_state(self) -> None:
@@ -133,8 +209,13 @@ class EcosystemService:
     def analyze(self, payload: dict[str, Any]) -> DecisionRecord:
         result = self.engine.evaluate(score=payload.get("score", 50), confirmed=payload.get("confirmed", False), filters_ok=payload.get("filters_ok", True), symbol=payload.get("symbol"), timeframe=payload.get("timeframe"))
         record = DecisionRecord.from_analysis(result)
-        self.memory.append(record)
-        self.store.save(record)
+        if self.tenant_decision_memory is not None:
+            inserted = self.tenant_decision_memory.save(self.tenant_context, record)
+            if inserted:
+                self.memory.append(record)
+        else:
+            self.memory.append(record)
+            self.store.save(record)
         return record
 
     def assess_senior_context(
@@ -180,6 +261,17 @@ class EcosystemService:
         return results
 
     def record_outcome(self, decision_id: str, outcome: str) -> DecisionRecord:
+        if self.tenant_decision_memory is not None:
+            updated = self.tenant_decision_memory.record_outcome(
+                self.tenant_context, decision_id, outcome
+            )
+            for index, record in enumerate(self.memory):
+                if record.decision_id == decision_id:
+                    self.memory[index] = updated
+                    break
+            else:
+                self.memory.append(updated)
+            return updated
         for index, record in enumerate(self.memory):
             if record.decision_id == decision_id:
                 updated = record.with_outcome(outcome, source="MANUAL_STUDY")
@@ -501,10 +593,20 @@ class EcosystemService:
         news_status_method = getattr(self.news, "status", None)
         news_provider_status = news_status_method() if callable(news_status_method) else {"configured": False, "live": False}
         news_component = "ONLINE" if news_provider_status.get("live") else ("FONTE_CONFIGURADA_SEM_DADOS" if news_provider_status.get("configured") else "AGUARDANDO_FONTE")
-        components = {"decision_engine": "ONLINE", "memory": "ONLINE", "replay": "ONLINE", "statistics": "ONLINE", "risk_gate": "ONLINE", "automation": "ONLINE", "learning": "ONLINE", "learning_persistence": "SQLITE" if self.learning_state_store is not None else "IN_MEMORY", "notification_persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY", "news": news_component, "mt5_demo": mt5_status, "real": "DESABILITADO", "saas": "FOUNDATION", "production_storage": str(production_storage["state"]), "production_operation_gate": str(production_gate["storage_state"]), "trusted_identity_provider": str(identity["trusted_identity_provider"]), "tenant_isolation": str(identity["tenant_isolation"])}
+        if self.tenant_decision_memory is not None:
+            decision_memory_status = self.tenant_decision_memory.readiness()
+            memory_persistence = (
+                "TENANT_SCOPED_PRODUCTION"
+                if decision_memory_status["production_durable"]
+                else "TENANT_SCOPED_LOCAL"
+            )
+        else:
+            decision_memory_status = self.store.persistence_status()
+            memory_persistence = "SQLITE" if decision_memory_status["configured"] else "IN_MEMORY"
+        components = {"decision_engine": "ONLINE", "memory": "ONLINE", "replay": "ONLINE", "statistics": "ONLINE", "risk_gate": "ONLINE", "automation": "ONLINE", "learning": "ONLINE", "memory_persistence": memory_persistence, "learning_persistence": self.learning_state_store.persistence_kind if self.learning_state_store is not None else "IN_MEMORY", "notification_persistence": ("TENANT_SCOPED_POSTGRES" if self.tenant_notification_dispatcher is not None and bool(getattr(self.tenant_notification_dispatcher.outbox, "production_durable", False)) else ("TENANT_SCOPED_LOCAL" if self.tenant_notification_dispatcher is not None else ("SQLITE" if self.notification_state_store is not None else "IN_MEMORY"))), "news": news_component, "mt5_demo": mt5_status, "real": "DESABILITADO", "saas": "FOUNDATION", "production_storage": str(production_storage["state"]), "production_operation_gate": str(production_gate["storage_state"]), "trusted_identity_provider": str(identity["trusted_identity_provider"]), "tenant_isolation": str(identity["tenant_isolation"])}
         alerts = build_health_alerts(components)
         health = "CRITICAL" if any(alert.severity == "CRITICAL" for alert in alerts) else ("WARNING" if alerts else "OK")
-        return {"mode": "SIMULACAO", "execution_allowed": False, "execution": "bloqueada_por_padrao", "decision_engine": components["decision_engine"], "memory": components["memory"], "replay": components["replay"], "statistics": components["statistics"], "risk_gate": components["risk_gate"], "learning": components["learning"], "news": components["news"], "mt5_demo": components["mt5_demo"], "real": components["real"], "saas": components["saas"], "components": components, "health": health, "alerts": [alert.to_dict() for alert in alerts], "memory_persistence": "SQLITE" if self.store.database_path else "IN_MEMORY", "learning_persistence": "SQLITE" if self.learning_state_store is not None else "IN_MEMORY", "notification_persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY", "production_storage": production_storage, "production_operation_gate": production_gate, "operational_observability": observability, **identity}
+        return {"mode": "SIMULACAO", "execution_allowed": False, "execution": "bloqueada_por_padrao", "decision_engine": components["decision_engine"], "memory": components["memory"], "replay": components["replay"], "statistics": components["statistics"], "risk_gate": components["risk_gate"], "learning": components["learning"], "news": components["news"], "mt5_demo": components["mt5_demo"], "real": components["real"], "saas": components["saas"], "components": components, "health": health, "alerts": [alert.to_dict() for alert in alerts], "memory_persistence": memory_persistence, "decision_memory_status": decision_memory_status, "learning_persistence": components["learning_persistence"], "notification_persistence": components["notification_persistence"], "production_storage": production_storage, "production_operation_gate": production_gate, "operational_observability": observability, **identity}
 
     def health_alerts(self) -> list[dict[str, Any]]:
         return [asdict(item) for item in build_health_alerts(self.operational_observability())]

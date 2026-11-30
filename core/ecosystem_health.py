@@ -29,6 +29,7 @@ def build_health_alerts(components: dict[str, str]) -> list[HealthAlert]:
             "ENFORCED",
             "DURABLE",
             "BOUNDARY_READY",
+            "TENANT_SCOPED_PRODUCTION",
         }:
             continue
         if normalized in {
@@ -38,6 +39,7 @@ def build_health_alerts(components: dict[str, str]) -> list[HealthAlert]:
             "FUTURO_NAO_BLOQUEANTE",
             "REQUIRED",
             "DEPLOYMENT_BOUNDARY",
+            "TENANT_SCOPED_LOCAL",
         }:
             alerts.append(HealthAlert(component, "WARNING", normalized, f"{component}: {normalized}"))
             continue

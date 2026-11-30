@@ -30,24 +30,18 @@ Variáveis operacionais relevantes:
 - `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`: confirmação explícita do operador de que o banco é compartilhado entre instâncias.
 - `CONTROLADOR_POSTGRES_CONNECT_TIMEOUT`: timeout de conexão entre 1 e 30 segundos (padrão 5).
 - `CONTROLADOR_POSTGRES_APPLICATION_NAME`: nome seguro para rastreamento de conexões.
-- `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED=1`: usa o armazenamento compartilhado PostgreSQL nas filas e reserva fiscal por tenant.
-- `CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED=1`: persiste snapshots de mercado no PostgreSQL.
-- `CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED=1`: persiste ensaios e holdouts de estratégia no PostgreSQL.
-- `CONTROLADOR_OPERATION_LEARNING_POSTGRES_ENABLED=1`: persiste o diário de aprendizado operacional no PostgreSQL.
-- `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED=1`: usa PostgreSQL no monitor de timeframes por conexão.
-- `CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED=1`: usa PostgreSQL no monitor genérico de timeframes.
-- `CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED=1`: persiste observações do calendário econômico no PostgreSQL.
-- Cada flag exige DSN TLS e `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`; o runtime mantém os adaptadores não habilitados no SQLite.
-- A fábrica não armazena credenciais em logs, não declara durabilidade de produção e não atesta backup/restore. O PostgreSQL ainda precisa de política de backup, recuperação e isolamento validados.
-- `CONTROLADOR_OIDC_ISSUER`: issuer HTTPS exato do provedor OIDC.
-- `CONTROLADOR_OIDC_AUDIENCE`: audience destinada à API standalone.
-- `CONTROLADOR_OIDC_JWKS_URL`: endpoint HTTPS de chaves públicas JWKS do provedor.
-- `CONTROLADOR_OIDC_TENANT_CLAIM`: claim que contém o tenant verificado (padrão: `tenant_id`).
-- O middleware valida assinatura RS256/ES256, issuer, audience, expiração, emissão e subject antes de consultar a associação provisionada e criar o TenantContext. Claims em headers HTTP do cliente são ignoradas.
+- As flags `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED`, `CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED`, `CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED`, `CONTROLADOR_OPERATION_LEARNING_POSTGRES_ENABLED`, `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED`, `CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED` e `CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED` identificam os módulos que têm adaptadores PostgreSQL em desenvolvimento; **não as habilite em produção neste estado**.
+- Bloqueio atual: `EnvironmentPostgresConnectionFactory` declara `production_durable=False`, enquanto os adaptadores compartilhados exigem uma factory com `production_durable=True`. Portanto, a configuração por ambiente falha de forma intencional antes de liberar esses adaptadores. Não contorne isso alterando a attestation manualmente.
+- Além disso, a inicialização padrão ainda mantém repositórios operacionais em SQLite; habilitar apenas algumas flags não converte o runtime inteiro para PostgreSQL. Não existe fallback seguro para tratar essa combinação como multiusuário.
+- A liberação exige: backup nativo PostgreSQL e restauração ensaiada; adaptadores de todos os repositórios críticos conectados ao runtime; migração e reconciliação de dados; isolamento tenant/subject; e teste integrado de startup, concorrência e recuperação. Até lá, use somente a topologia local/single-replica documentada, sem declarar durabilidade SaaS.
+- `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE`, `CONTROLADOR_OIDC_JWKS_URL` e `CONTROLADOR_OIDC_TENANT_CLAIM` são consumidos por `OIDCIdentityMiddleware`, conectado por `create_application()` quando `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`.
+- O middleware valida tokens bearer com allowlist RS256/ES256, assinatura via JWKS HTTPS, issuer, audience e claims temporais obrigatórias; depois consulta a associação ativa `(issuer, tenant_id, subject_id)` e só então injeta a identidade interna WSGI. Cabeçalhos de identidade enviados pelo cliente são ignorados. A falha do verificador ou do resolvedor bloqueia a requisição.
+- Cobertura já existente: token válido, assinatura inválida, issuer/audience incorretos, expiração, bearer ausente, cabeçalhos falsificados, associação revogada e mesmo subject em tenants distintos. Ainda faltam testes de rotação real de chaves JWKS com HTTP, tenant suspenso, runtime multi-tenant completo e autorização granular por papel nas rotas. Não declare SaaS pronto até esses testes e a configuração de produção serem comprovados.
 - Antes do primeiro login remoto, um operador deve provisionar o par issuer/tenant e o subject; não existe endpoint público de auto-provisionamento.
 - O CLI administrativo `python scripts/manage_tenant_membership.py` oferece `provision-tenant`, `add-member`, `revoke-member`, `suspend-tenant` e `activate-tenant`. Execute somente em ambiente administrativo com DSN e TLS configurados; não exponha o CLI no servidor HTTP.
 - A associação ativa é consultada a cada requisição; revogar um membro ou suspender o tenant bloqueia o próximo acesso. Os papéis ficam registrados, mas autorização granular por papel nas rotas ainda precisa ser concluída.
-- Não configure um bearer token compartilhado como identidade de usuário. O middleware OIDC é executado dentro do processo da API.
+- Não configure um bearer token compartilhado como identidade de usuário. A autenticação OIDC é por usuário e tenant; o runtime local single-user não substitui esse fluxo remoto.
+- O endpoint `POST /api/assistant/ask` aceita `request_id` para idempotência. O cliente deve gerar uma chave única por pergunta e reutilizar exatamente a mesma chave em retries; sem isso, a API não distingue uma repetição de uma nova pergunta.
 - `CONTROLADOR_ALLOWED_ORIGINS`: lista explícita de origens HTTPS autorizadas para CORS.
 
 Não publique o serviço remotamente com identidade local de demonstração ou sem a cadeia confiável de autenticação.

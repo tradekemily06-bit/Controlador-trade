@@ -91,6 +91,17 @@ class TenantFiscalBackupService:
                 raise sqlite3.DatabaseError("restored fiscal foreign key check failed")
 
     def backup(self, context: TenantContext) -> dict[str, Any]:
+        if not isinstance(context, TenantContext):
+            raise TypeError("TenantContext confiável é obrigatório")
+        if getattr(self.store_factory, "storage", None) is not None:
+            return {
+                "status": "BACKUP_PROVIDER_REQUIRED",
+                "provider": "POSTGRESQL_NATIVE_BACKUP",
+                "scope": "ONE_TENANT_AND_SUBJECT",
+                "backup_integrity": "NOT_VERIFIED",
+                "restore_tested": False,
+                "execution_authorized": False,
+            }
         repositories, source, digest = self._verified_owner_database(
             context, self.store_factory
         )
@@ -250,6 +261,16 @@ class TenantFiscalBackupService:
 
         The live tenant database is never replaced or modified.
         """
+        if not isinstance(context, TenantContext):
+            raise TypeError("TenantContext confiável é obrigatório")
+        if getattr(self.store_factory, "storage", None) is not None:
+            return {
+                "status": "RESTORE_PROVIDER_REQUIRED",
+                "provider": "POSTGRESQL_NATIVE_RESTORE",
+                "scope": "ONE_TENANT_AND_SUBJECT",
+                "live_database_modified": False,
+                "execution_authorized": False,
+            }
         repositories, _live_source, digest = self._verified_owner_database(
             context, self.store_factory
         )

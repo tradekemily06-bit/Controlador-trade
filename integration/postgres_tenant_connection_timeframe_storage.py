@@ -137,6 +137,10 @@ class PostgresTenantConnectionTimeframeStorage:
         if getattr(connection_factory,"production_durable",False) is not True: raise RuntimeError("production durability attestation is required")
         self._factory=connection_factory
         self._ready=False
+    @property
+    def connection_factory(self):
+        return self._factory
+
     def initialize_schema(self):
         PostgresTenantStorage(self._factory).initialize_schema()
         self._ready=True

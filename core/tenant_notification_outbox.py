@@ -52,6 +52,7 @@ class TenantNotificationSink(Protocol):
 
 
 class TenantNotificationOutbox:
+    production_durable = False
     """Tenant/subject-isolated transactional inbox + external-delivery outbox.
 
     Inbox append and outbox insert share one SQLite transaction. This is a
@@ -143,6 +144,20 @@ class TenantNotificationOutbox:
                 raise RuntimeError("tenant inbox/outbox idempotency boundary is inconsistent")
             db.commit()
         return True
+
+    def list_inbox(
+        self, context: TenantContext, *, inbox_key: str = "ecosystem:notifications",
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        self.storage._scope(context, inbox_key)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+            raise ValueError("inbox limit must be between 1 and 2000")
+        inbox = self.storage.get(context, inbox_key.strip())
+        if inbox is None:
+            return []
+        if not isinstance(inbox, list) or any(not isinstance(item, dict) for item in inbox):
+            raise ValueError("stored tenant inbox has invalid shape")
+        return inbox[-limit:]
 
     def claim_due(self, *, limit: int = 50, now: float | None = None,
                   lease_seconds: float = 60.0) -> tuple[TenantOutboxItem, ...]:

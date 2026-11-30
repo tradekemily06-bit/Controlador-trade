@@ -1,0 +1,58 @@
+# Standalone runtime persistence inventory
+
+This inventory is based on the current `integration/standalone_runtime.py` composition. It describes the backend actually selected by the runtime, not merely adapters or PostgreSQL tables that exist elsewhere.
+
+## Current composition
+
+| Domain / component | Runtime construction | Current default | Injection point | Status |
+|---|---|---|---|---|
+| Fiscal reserve + domestic/foreign pending queues | Primary repositories resolved through `TenantFiscalStoreFactory` when `tenant_fiscal_storage` is injected; legacy SQLite fallback otherwise | Legacy `fiscal-reserve.sqlite3` in local compatibility mode; shared PostgreSQL contract when `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED` is selected | Primary and tenant repositories now resolve through the same `TenantFiscalStoreFactory` and adapter in shared mode | Adapter contract has live PostgreSQL coverage for all three repositories; legacy SQLite history is not automatically imported; native PostgreSQL backup/restore remains unverified |
+| Ecosystem preferences | `EcosystemStateStore` | `ecosystem-state.sqlite3` | No constructor injection in current runtime | Preferences remain SQLite; notification history is now sourced from the tenant inbox when available |
+| Tenant state | `SQLiteTenantStorage` or `PostgresTenantStorage` -> `TenantScopedEcosystemState` | `tenant-state.sqlite3` by default | `tenant_state_storage`; `CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED` | PostgreSQL adapter initializes its schema before use; shared durability still depends on attested factory |
+| Timeframe cycle state | `TenantTimeframeCycleStore` | Reuses tenant storage unless separate adapter supplied | `tenant_timeframe_cycle_storage` | Injectable; separate adapter contract not verified by runtime tests |
+| Provider connections | `TenantProviderConnectionRegistry` | Reuses tenant storage | `tenant_provider_connection_storage` | Injectable; requires atomic list contract |
+| cTrader OAuth state/tokens | `TenantOAuthStateVault`, `TenantOAuthTokenVault` | Separate SQLite files | `tenant_oauth_state_storage`, `tenant_oauth_token_storage` | Injectable |
+| MT5 relay tokens | `TenantMT5RelayTokenVault` | Local SQLite by default | `tenant_mt5_relay_token_storage` | Injectable |
+| TradingView webhook secrets and alerts | `TenantTradingViewWebhookVault`, `TenantTradingViewAlertInbox` | Separate SQLite files | `tenant_tradingview_webhook_storage`, `tenant_tradingview_alert_storage` | Injectable |
+| Signal evidence and outcomes | `TenantSignalEvidenceStore`, `TenantSignalOutcomeStore` | `tenant-signal-evidence.sqlite3` | `tenant_signal_evidence_storage` | Injectable; evidence/outcome must share one atomic storage boundary |
+| Strategy trials | `TenantStrategyTrialLedger` | Shares signal-evidence SQLite file | `tenant_strategy_trial_storage` | Injectable |
+| Operation learning | `TenantOperationLearningStore` | Shares signal-evidence SQLite file | `tenant_operation_learning_storage` | Injectable |
+| Market snapshots | `TenantMarketSnapshotStore` | Shares signal-evidence SQLite file | `tenant_market_snapshot_storage` | Injectable |
+| Tenant fiscal repositories | `TenantFiscalStoreFactory` | Per-owner sharded SQLite when no adapter is supplied | `tenant_fiscal_storage`; `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED` | In shared mode the primary fiscal reserve and tenant repositories use the same adapter instance and opaque tenant/subject owner key |
+| Tenant notification outbox | `TenantNotificationDispatcher` + worker; ecosystem notifications are routed into this boundary | SQLite-backed by default | `tenant_notification_outbox`; `CONTROLADOR_TENANT_NOTIFICATION_OUTBOX_POSTGRES_ENABLED` | PostgreSQL implementation has tenant/subject scope, idempotency, leases and `SKIP LOCKED`; worker wiring is enabled only through explicit flag |
+| Legacy general notification outbox | `PersistentNotificationOutbox` | `notification-outbox.sqlite3` in local compatibility mode | Disabled when tenant-aware outbox is injected | SQLite-only compatibility queue; shared mode uses the tenant-scoped PostgreSQL inbox/outbox as the notification source of truth |
+| Decision memory | `TenantScopedDecisionMemory` via `EcosystemService` | `tenant-state.sqlite3` by default; tenant/subject-scoped indexed records | `tenant_decision_memory_storage`; `CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED` | Atomic indexed insert plus atomic compare-and-swap for manual outcomes; PostgreSQL option is explicitly selected; legacy global SQLite history remains separate |
+| Learning area state | `LearningStateStore(TenantEcosystemLearningStateStore)` | `tenant-state.sqlite3` through `SQLiteTenantStorage` by default; tenant/subject-scoped JSON key | Uses `tenant_state_storage` when injected | Tenant-scoped backend wired; domain schema validation remains in `LearningStateStore`; legacy global learning records are intentionally not auto-imported |
+| News evidence | News evidence correlator/store | `news-evidence.sqlite3` by default | `news_evidence_storage` | Injectable |
+| Economic calendar | `SQLiteEconomicCalendarStore` in environment factory | SQLite contract, optionally wraps shared storage | `economic_calendar_store` | Partial; environment factory currently routes through generic timeframe compatibility storage |
+| Generic market timeframe monitor | `MarketTimeframeMonitor` | `market-timeframe-monitor.sqlite3` | `market_timeframe_storage` | Injectable |
+| Per-connection timeframe monitor | `TenantConnectionTimeframeMonitor` | `tenant-connection-timeframe-monitor.sqlite3` | `tenant_connection_timeframe_storage` | Injectable |
+| Assistant conversations | `AssistantConversationStore` or tenant-bound PostgreSQL adapter | `assistant-conversations.sqlite3` by default | `assistant_conversation_storage`; `CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED` | Owner digest includes tenant and subject; message appends accept idempotency keys; request-level retries can return the cached assistant reply; legacy SQLite conversations are not imported |
+
+## Composition blockers to resolve before enabling PostgreSQL
+
+1. The environment factory currently constructs one `PostgresTenantConnectionTimeframeStorage` and assigns it to several unrelated flags (fiscal, snapshots, strategy trials, operation learning, account timeframe, generic timeframe). The adapters may share a connection pool/schema, but each repository contract must be verified independently; a common connection wrapper is not proof that each domain adapter is compatible.
+2. With `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED`, the primary fiscal reserve and its domestic/foreign queues now resolve from the same `TenantFiscalStoreFactory` as tenant repositories. Without that explicit flag, the existing single-owner SQLite database remains active; no legacy records are reassigned or automatically imported. PostgreSQL-native fiscal backup/restore is still a deployment prerequisite.
+3. The tenant notification outbox now receives ecosystem notifications, restores the notification center from the tenant inbox after restart, preserves legacy local single-user notifications as read-only history without importing them, and has a PostgreSQL implementation with explicit runtime selection. When that tenant-aware adapter is injected, the runtime disables the legacy global SQLite outbox and its non-tenant worker to avoid duplicate delivery; the legacy path remains for local compatibility mode.
+4. Decision memory now requires atomic indexed insertion and atomic compare-and-swap for outcomes. The runtime initializes an injected PostgreSQL tenant store before use, but CI must still prove live PostgreSQL behavior. Legacy `DecisionStore` history remains separate and is not migrated or assigned to the local tenant.
+5. `TenantSignalOutcomeStore` relies on the same evidence storage instance for atomic resolution. Any future PostgreSQL adapter must provide the complete evidence + outcome contract, not only CRUD for evidence rows.
+6. The runtime's single-replica topology guard and SQLite backup scheduler are still part of the active composition. Do not claim multi-replica readiness until worker coordination and backup/restore are independently proven.
+
+## Required proof for each migrated domain
+
+For each row moved to PostgreSQL, add a runtime-composition test that:
+- initializes the real runtime composition with that specific adapter;
+- asserts the selected adapter identity for the repository (not just a feature flag);
+- writes and reads a record using two distinct tenant/subject contexts and proves no cross-scope visibility;
+- verifies rollback on an induced failure and atomic uniqueness under concurrent writers;
+- closes and reconstructs the runtime and verifies the committed record survives;
+- confirms the SQLite file for that domain was not silently created or written.
+
+Do not enable production durability attestation until all applicable rows pass those tests and a native PostgreSQL backup/restore drill is recorded.
+
+## Safety constraints
+
+- SIMULAÇÃO remains the default.
+- REAL remains disabled.
+- No order submission, broker execution, or movement of funds is enabled by persistence work.
+- This document does not certify production readiness or backup/restore.
