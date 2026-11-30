@@ -847,3 +847,6 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added regression coverage for incompatible pre-existing schema and readiness revocation after a failed re-check.
 - Code commit: `047109b4caa10cf212aee9c058ba05475465317e`; test commit: `089bd3a938129ff56e8411998fda1cec5d1d16ad`.
 - Validation boundary: fake-connection regression tests were added, but no live PostgreSQL server or migration against production-like legacy schemas was exercised here. Exact-head CI is still required. The runtime remains wired to local SQLite and the topology guard must continue blocking multi-replica deployment.
+
+
+- Follow-up hardening: the readiness check now verifies the index definition and ordered columns, not merely the presence of an index with the expected name. Regression test asserts that the definition check remains part of schema verification. Code commit `60197170987640c4fcd198871f9e8bb7c850eb63`; test commit `95e41fbde6e4bc2b6e492ad1eab751b96b2012b9`. Exact-head CI and a live PostgreSQL verification remain pending.
