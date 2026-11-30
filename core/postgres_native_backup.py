@@ -6,11 +6,11 @@ reported as complete merely because a dump was produced.
 """
 from __future__ import annotations
 
+import configparser
 import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -20,7 +20,6 @@ from typing import Mapping
 
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_DUMP_BYTES = 8 * 1024 * 1024 * 1024
 
 
@@ -96,6 +95,16 @@ class PostgresNativeBackup:
     def _environment(self) -> dict[str, str]:
         self._private_regular_file(self.service_file, "PGSERVICEFILE")
         self._private_regular_file(self.passfile, "PGPASSFILE")
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read(self.service_file, encoding="utf-8")
+            service = parser[self.service_name]
+        except (OSError, KeyError, configparser.Error) as exc:
+            raise PostgresBackupError("PGSERVICEFILE does not contain the requested service") from exc
+        if service.get("sslmode", "").strip() != "verify-full":
+            raise PostgresBackupError("PostgreSQL service must enforce sslmode=verify-full")
+        if not all(service.get(key, "").strip() for key in ("host", "dbname", "user")):
+            raise PostgresBackupError("PostgreSQL service must define host, dbname and user")
         env = os.environ.copy()
         env.update(self.extra_env)
         env["PGSERVICEFILE"] = str(self.service_file)
@@ -152,6 +161,8 @@ class PostgresNativeBackup:
             prefix=".controlador-pg-", suffix=".dump", dir=self.output_directory
         )
         temporary = Path(temporary_name)
+        published_dump = False
+        published_manifest = False
         try:
             os.chmod(temporary, 0o600)
             with os.fdopen(descriptor, "wb") as output:
@@ -200,6 +211,7 @@ class PostgresNativeBackup:
             }
             # Publish both files without replacing any existing artifact.
             os.link(temporary, destination)
+            published_dump = True
             manifest_tmp = manifest_path.with_name(f".{manifest_path.name}.tmp")
             fd = os.open(manifest_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
@@ -209,6 +221,7 @@ class PostgresNativeBackup:
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.link(manifest_tmp, manifest_path)
+                published_manifest = True
             finally:
                 manifest_tmp.unlink(missing_ok=True)
             return PostgresDumpArtifact(
@@ -218,8 +231,10 @@ class PostgresNativeBackup:
                 created_at=created_at, manifest_path=manifest_path,
             )
         except Exception:
-            destination.unlink(missing_ok=True)
-            manifest_path.unlink(missing_ok=True)
+            if published_manifest:
+                manifest_path.unlink(missing_ok=True)
+            if published_dump:
+                destination.unlink(missing_ok=True)
             raise
         finally:
             temporary.unlink(missing_ok=True)
