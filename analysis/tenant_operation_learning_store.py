@@ -19,9 +19,18 @@ class TenantOperationLearningStore:
     records only. This store never promotes them into training evidence.
     """
 
-    def __init__(self, database_path: str | Path) -> None:
-        self.database_path = str(database_path)
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, database_path: str | Path | None = None, *, storage=None) -> None:
+        if storage is None and database_path is None:
+            raise ValueError("database_path is required when no shared learning storage is injected")
+        self.storage = storage
+        self.database_path = None if database_path is None else str(database_path)
+        if self.database_path is not None:
+            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        if self.storage is not None:
+            if not all(callable(getattr(self.storage, name, None))
+                       for name in ("record_post_demo_result", "list_for_owner")):
+                raise TypeError("operation learning storage adapter is incomplete")
+            return
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_operation_learning (
@@ -59,6 +68,8 @@ class TenantOperationLearningStore:
             """)
 
     def _connect(self) -> sqlite3.Connection:
+        if self.database_path is None:
+            raise RuntimeError("SQLite connection requested while shared operation learning storage is active")
         db = sqlite3.connect(self.database_path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
@@ -121,6 +132,12 @@ class TenantOperationLearningStore:
         }
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         recorded_at = datetime.now(timezone.utc).isoformat()
+        if self.storage is not None:
+            return self.storage.record_post_demo_result(
+                owner, cycle_id=cycle_id, note_id=note_id,
+                reconciliation_state=reconciliation_state, eligible=eligible,
+                payload=payload, encoded=encoded, recorded_at=recorded_at,
+            )
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
@@ -173,15 +190,18 @@ class TenantOperationLearningStore:
         owner = require_tenant_context(context)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
             raise ValueError("limit must be an integer between 1 and 500")
-        with self._connect() as db:
-            all_rows = db.execute(
-                """SELECT cycle_id, note_id, reconciliation_state, learning_eligible,
-                payload_json, previous_hash, record_hash, recorded_at
-                FROM tenant_operation_learning
-                WHERE tenant_id=? AND subject_id=?
-                ORDER BY rowid ASC""",
-                (owner.tenant_id, owner.subject_id),
-            ).fetchall()
+        if self.storage is not None:
+            all_rows = self.storage.list_for_owner(owner)
+        else:
+            with self._connect() as db:
+                all_rows = db.execute(
+                    """SELECT cycle_id, note_id, reconciliation_state, learning_eligible,
+                    payload_json, previous_hash, record_hash, recorded_at
+                    FROM tenant_operation_learning
+                    WHERE tenant_id=? AND subject_id=?
+                    ORDER BY rowid ASC""",
+                    (owner.tenant_id, owner.subject_id),
+                ).fetchall()
         expected_previous = None
         for row in all_rows:
             payload = json.loads(row["payload_json"])

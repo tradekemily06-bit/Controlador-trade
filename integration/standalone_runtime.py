@@ -256,6 +256,8 @@ class StandaloneRuntime:
         tenant_signal_evidence_storage=None,
         tenant_connection_timeframe_storage=None,
         tenant_notification_outbox_storage=None,
+        tenant_market_snapshot_storage=None,
+        tenant_operation_learning_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -299,6 +301,8 @@ class StandaloneRuntime:
                 "signal_evidence": tenant_signal_evidence_storage,
                 "tenant_market_data": tenant_connection_timeframe_storage,
                 "tenant_notification_outbox": tenant_notification_outbox_storage,
+                "market_snapshots": tenant_market_snapshot_storage,
+                "operation_learning": tenant_operation_learning_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -505,13 +509,17 @@ class StandaloneRuntime:
             # Post-operation notes are durably retained per tenant/subject.
             # Caller-matched outcomes remain investigation-only and cannot train.
             self.operation_learning_store = TenantOperationLearningStore(
-                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+                None if tenant_operation_learning_storage is not None
+                else self.runtime_dir / "tenant-signal-evidence.sqlite3",
+                storage=tenant_operation_learning_storage,
             )
             self.post_demo_learning_boundary = PostDemoLearningBoundary(
                 store=self.operation_learning_store
             )
             self.market_snapshot_store = TenantMarketSnapshotStore(
-                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+                None if tenant_market_snapshot_storage is not None
+                else self.runtime_dir / "tenant-signal-evidence.sqlite3",
+                storage=tenant_market_snapshot_storage,
             )
             _validate_runtime_store_location(
                 self.market_snapshot_store, self.runtime_dir, "tenant-signal-evidence.sqlite3"

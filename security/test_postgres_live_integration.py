@@ -29,6 +29,7 @@ from integration.postgres_tenant_tradingview_webhook_storage import PostgresTena
 from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
 from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
 from integration.postgres_tenant_connection_timeframe_storage import PostgresTenantConnectionTimeframeStorage
+from integration.postgres_tenant_evidence_storage import PostgresTenantMarketSnapshotStorage, PostgresTenantOperationLearningStorage
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
@@ -84,6 +85,10 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.signal_evidence_storage.initialize_schema()
         self.timeframe_storage = PostgresTenantConnectionTimeframeStorage(self.factory)
         self.timeframe_storage.initialize_schema()
+        self.market_snapshot_storage = PostgresTenantMarketSnapshotStorage(self.factory)
+        self.market_snapshot_storage.initialize_schema()
+        self.operation_learning_storage = PostgresTenantOperationLearningStorage(self.factory)
+        self.operation_learning_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -531,6 +536,99 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             state.load_notifications(owner)[0]["notification_id"],
             "postgres-notification-1",
         )
+
+
+    def test_postgres_market_snapshots_are_immutable_tenant_scoped_and_checksum_verified(self):
+        import hashlib
+        owner_a = TenantContext("tenant-snapshot-a", "subject-a")
+        owner_b = TenantContext("tenant-snapshot-b", "subject-a")
+        payload = {
+            "symbol": "EURUSD", "timeframe": "1m", "source": "provider",
+            "received_at": "2026-11-30T10:02:00+00:00",
+            "candles": [{
+                "timestamp": "2026-11-30T10:01:00+00:00",
+                "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.15, "volume": 10.0,
+            }],
+        }
+        encoded = __import__("json").dumps(
+            payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        identity = (
+            owner_a.tenant_id, owner_a.subject_id, "snapshot-1", "connection-1",
+            "EURUSD", "1m", payload["received_at"],
+            payload["candles"][0]["timestamp"], payload["candles"][0]["timestamp"],
+            1, encoded, digest, "2026-11-30T10:02:01+00:00",
+        )
+        self.assertEqual(
+            self.market_snapshot_storage.record(owner_a, identity)["status"], "RECORDED"
+        )
+        self.assertEqual(
+            self.market_snapshot_storage.record(owner_a, identity)["status"], "ALREADY_RECORDED"
+        )
+        self.assertEqual(
+            self.market_snapshot_storage.record(
+                owner_b, (owner_b.tenant_id, owner_b.subject_id, *identity[2:])
+            )["status"],
+            "RECORDED",
+        )
+        self.assertEqual(
+            self.market_snapshot_storage.get(owner_a, "snapshot-1")["payload_sha256"],
+            digest,
+        )
+        self.assertIsNone(
+            self.market_snapshot_storage.get(
+                TenantContext("tenant-snapshot-a", "different-subject"), "snapshot-1"
+            )
+        )
+        with self.factory() as connection:
+            with self.assertRaises(Exception):
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "DELETE FROM controlador_tenant_market_snapshots "
+                        "WHERE tenant_id=%s AND subject_id=%s AND snapshot_id=%s",
+                        (owner_a.tenant_id, owner_a.subject_id, "snapshot-1"),
+                    )
+                connection.commit()
+
+    def test_postgres_operation_learning_hash_chain_is_serialized_and_tenant_scoped(self):
+        import json
+        owner = TenantContext("tenant-learning", "subject-a")
+        other = TenantContext("tenant-learning-other", "subject-a")
+
+        def append(context, cycle_id, note_id):
+            payload = {
+                "cycle_id": cycle_id,
+                "note": {"note_id": note_id},
+                "outcome": {"state": "OBSERVED"},
+                "reconciliation": {"state": "UNVERIFIED"},
+                "learning_eligible": False,
+                "record_class": "INVESTIGATION_ONLY_UNVERIFIED",
+                "execution_authorized": False,
+            }
+            encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                 separators=(",", ":"), allow_nan=False)
+            return self.operation_learning_storage.record_post_demo_result(
+                context, cycle_id=cycle_id, note_id=note_id,
+                reconciliation_state="UNVERIFIED", eligible=False,
+                payload=payload, encoded=encoded,
+                recorded_at="2026-11-30T10:00:00+00:00",
+            )
+
+        first = append(owner, "cycle-1", "note-1")
+        replay = append(owner, "cycle-1", "note-1")
+        second = append(owner, "cycle-2", "note-2")
+        isolated = append(other, "cycle-1", "note-1")
+        self.assertEqual(first["status"], "RECORDED")
+        self.assertEqual(replay["status"], "IDEMPOTENT_REPLAY")
+        self.assertEqual(second["status"], "RECORDED")
+        self.assertEqual(isolated["status"], "RECORDED")
+        rows = self.operation_learning_storage.list_for_owner(owner)
+        self.assertEqual([row["cycle_id"] for row in rows], ["cycle-1", "cycle-2"])
+        self.assertIsNone(rows[0]["previous_hash"])
+        self.assertEqual(rows[1]["previous_hash"], rows[0]["record_hash"])
+        self.assertFalse(rows[0]["learning_eligible"])
+        self.assertEqual(self.operation_learning_storage.list_for_owner(other)[0]["cycle_id"], "cycle-1")
 
 
 if __name__ == "__main__":

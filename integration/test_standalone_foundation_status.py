@@ -106,20 +106,25 @@ def test_operation_learning_journal_schema_is_checked_in_shared_evidence_databas
     from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
     from analysis.tenant_operation_learning_store import TenantOperationLearningStore
     from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
+    from analysis.tenant_signal_outcome_store import TenantSignalOutcomeStore
     from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 
     database = tmp_path / "tenant-signal-evidence.sqlite3"
-    TenantSignalEvidenceStore(database)
+    evidence_store = TenantSignalEvidenceStore(database)
+    TenantSignalOutcomeStore(evidence_store)
     TenantOperationLearningStore(database)
     TenantStrategyTrialLedger(database)
-    # Match production runtime composition: this store creates the
-    # append-only snapshot table and its required SQLite guards.
     TenantMarketSnapshotStore(database)
     status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
-    evidence = next(item for item in status["stores"] if item["id"] == "tenant_signal_evidence")
+    states = {item["id"]: item for item in status["stores"]}
 
-    assert evidence["state"] == "HEALTHY"
-    assert evidence["missing_schema"] == {}
+    for store_id in (
+        "tenant_signal_evidence", "tenant_operation_learning",
+        "tenant_strategy_robustness", "tenant_market_snapshots",
+    ):
+        assert states[store_id]["state"] == "HEALTHY"
+        assert states[store_id]["missing_schema"] == {}
+
 
 
 def test_news_evidence_readiness_requires_append_only_triggers(tmp_path):

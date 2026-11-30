@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from integration.standalone_foundation_status import _DATABASES, _integrity, standalone_storage_status
+from integration.standalone_foundation_status import _DATABASES, _REQUIRED_TRIGGERS, _integrity, standalone_storage_status
 
 
 class StandaloneFoundationStatusTests(unittest.TestCase):
@@ -20,6 +20,12 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
                     for table, columns in expected_schema.items():
                         definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
                         connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+                        for trigger in _REQUIRED_TRIGGERS.get(table, set()):
+                            operation = "UPDATE" if "update" in trigger else "DELETE"
+                            connection.execute(
+                                f"CREATE TRIGGER \"{trigger}\" BEFORE {operation} "
+                                f"ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'immutable'); END"
+                            )
             result = standalone_storage_status(SimpleNamespace(runtime_dir=root))
         self.assertEqual(result["required_stores"], "HEALTHY")
         self.assertEqual(result["multi_tenant_isolation"], "NOT_IMPLEMENTED")
@@ -380,6 +386,12 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
                     for table, columns in schema.items():
                         definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
                         connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+                        for trigger in _REQUIRED_TRIGGERS.get(table, set()):
+                            operation = "UPDATE" if "update" in trigger else "DELETE"
+                            connection.execute(
+                                f"CREATE TRIGGER \"{trigger}\" BEFORE {operation} "
+                                f"ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'immutable'); END"
+                            )
 
             class InjectedAdapter:
                 def record_signal(self, *args, **kwargs):
@@ -407,7 +419,7 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(states["tenant_signal_evidence"], "INJECTED_UNVERIFIED")
         self.assertEqual(states["tenant_operation_learning"], "HEALTHY")
         self.assertEqual(states["tenant_strategy_robustness"], "HEALTHY")
-        self.assertEqual(states["tenant_market_snapshots"], "SCHEMA_INCOMPLETE")
+        self.assertEqual(states["tenant_market_snapshots"], "HEALTHY")
 
 
 if __name__ == "__main__":

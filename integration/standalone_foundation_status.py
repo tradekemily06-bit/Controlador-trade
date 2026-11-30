@@ -130,6 +130,11 @@ _DATABASES = (
         },
     }),
     ("tenant_strategy_robustness", "tenant-signal-evidence.sqlite3", False, {
+        "tenant_strategy_trials": {
+            "tenant_id", "subject_id", "experiment_id", "trial_id", "phase",
+            "strategy_version", "dataset_id", "dataset_fingerprint", "window_start",
+            "window_end", "evaluated_at", "metrics_json", "record_hash",
+        },
         "tenant_strategy_robustness_assessments": {
             "tenant_id", "subject_id", "experiment_id", "assessment_id",
             "payload_json", "record_hash", "recorded_at",
@@ -171,9 +176,25 @@ _DATABASES = (
 
 
 _REQUIRED_TRIGGERS = {
+    "tenant_operation_learning": {
+        "tenant_operation_learning_no_update",
+        "tenant_operation_learning_no_delete",
+    },
+    "tenant_strategy_trials": {
+        "strategy_trials_no_update",
+        "strategy_trials_no_delete",
+    },
+    "tenant_strategy_robustness_assessments": {
+        "strategy_robustness_no_update",
+        "strategy_robustness_no_delete",
+    },
     "tenant_signal_evidence": {
         "trg_tenant_signal_evidence_no_update",
         "trg_tenant_signal_evidence_no_delete",
+    },
+    "tenant_signal_outcomes": {
+        "trg_tenant_signal_outcomes_no_update",
+        "trg_tenant_signal_outcomes_no_delete",
     },
     "tenant_market_snapshots": {
         "trg_market_snapshots_no_update",
@@ -359,6 +380,8 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
         "tradingview_webhook_secrets": "tradingview_webhook_secrets",
         "tenant_tradingview_alerts": "tradingview_alerts",
         "tenant_signal_evidence": "signal_evidence",
+        "tenant_operation_learning": "operation_learning",
+        "tenant_market_snapshots": "market_snapshots",
         "ctrader_oauth_state": "oauth_state",
         "ctrader_oauth_tokens": "oauth_tokens",
     }
