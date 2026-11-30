@@ -11,13 +11,17 @@ from typing import Any
 
 
 class SQLiteBackupScheduler:
-    def __init__(self, backup_service, *, additional_backup_services=(), interval_seconds: int = 86400) -> None:
+    def __init__(self, backup_service, *, additional_backup_services=(),
+                 offsite_backup_service=None, interval_seconds: int = 86400) -> None:
         if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int):
             raise ValueError("interval_seconds must be an integer")
         if interval_seconds < 3600:
             raise ValueError("automatic backup interval must be at least one hour")
         self.backup_service = backup_service
         self.additional_backup_services = tuple(additional_backup_services)
+        self.offsite_backup_service = offsite_backup_service
+        if offsite_backup_service is not None and not callable(getattr(offsite_backup_service, "backup", None)):
+            raise ValueError("offsite_backup_service must implement backup(components)")
         self.interval_seconds = interval_seconds
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -35,7 +39,7 @@ class SQLiteBackupScheduler:
                 f"additional_{index + 1}": service.backup()
                 for index, service in enumerate(self.additional_backup_services)
             })
-            statuses = [
+            local_statuses = [
                 item.get("status")
                 for component in components.values()
                 for item in component.get("results", [])
@@ -44,19 +48,36 @@ class SQLiteBackupScheduler:
                 component.get("status") in {"SOURCE_UNSAFE", "PARTIAL_OR_FAILED", "FAILED"}
                 for component in components.values()
             )
+            offsite = None
+            if self.offsite_backup_service is not None:
+                offsite = self.offsite_backup_service.backup(components)
+                components["offsite_replication"] = offsite
+            offsite_ok = (
+                offsite is None
+                or offsite.get("status") in {"SUCCESS", "NO_BACKUPS_TO_REPLICATE"}
+            )
             succeeded = (
-                bool(statuses)
-                and all(status in {"BACKUP_CREATED", "NOT_INITIALIZED"} for status in statuses)
+                bool(local_statuses)
+                and all(status in {"BACKUP_CREATED", "NOT_INITIALIZED"} for status in local_statuses)
                 and not component_failures
+                and offsite_ok
             )
             state = "SUCCESS" if succeeded else "PARTIAL_OR_FAILED"
             result = {
                 "provider": "COMPOSITE_LOCAL_SQLITE_BACKUP",
                 "components": components,
                 "results": [
-                    item for component in components.values()
+                    item for name, component in components.items() if name != "offsite_replication"
                     for item in component.get("results", [])
                 ],
+                "off_host_replication": (
+                    "CONFIGURED_NOT_VERIFIED" if self.offsite_backup_service is not None
+                    else "NOT_CONFIGURED"
+                ),
+                "restore_drill": (
+                    offsite.get("restore_drill", "NOT_VERIFIED") if offsite is not None
+                    else "NOT_CONFIGURED"
+                ),
                 "execution_authorized": False,
             }
         except Exception as exc:  # keep the long-running scheduler alive
@@ -105,7 +126,14 @@ class SQLiteBackupScheduler:
                 "last_run_at": self._last_run_at,
                 "last_status": self._last_status,
                 "last_result": self._last_result,
-                "off_host_replication": "NOT_CONFIGURED",
+                "off_host_replication": (
+                    "CONFIGURED_NOT_VERIFIED" if self.offsite_backup_service is not None
+                    else "NOT_CONFIGURED"
+                ),
+                "restore_drill": (
+                    self._last_result.get("restore_drill", "NOT_VERIFIED")
+                    if self._last_result else "NOT_VERIFIED"
+                ),
                 "deployment_continuity": "PROCESS_LIFETIME_ONLY",
                 "execution_authorized": False,
             }
