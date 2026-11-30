@@ -159,3 +159,13 @@ need recipient ownership classification and a separately reviewed destination
 contract. Preserve the file; do not assign those rows to a tenant by inference.
 Therefore the new tenant inbox/outbox migration does not yet mean every legacy
 notification history has been migrated.
+
+
+Conversation runtime alignment: remote conversation routes and
+`EcosystemAssistant.ask_tenant` now pass the trusted `TenantContext` object
+into both SQLite and PostgreSQL conversation stores. Both stores derive the
+same unambiguous JSON tenant+subject owner digest; the migration imports legacy
+subject-only rows plus only the selected tenant-context slice. The live
+conversation migration test asserts the migrated history is visible through
+the exact PostgreSQL store used by runtime and remains invisible to another
+tenant with the same subject string.
