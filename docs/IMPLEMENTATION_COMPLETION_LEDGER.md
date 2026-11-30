@@ -1058,13 +1058,13 @@ The full test-suite step completed successfully for commit `34e65eb02dfad80187f8
 - No production role provisioning, live SQLite export, import, reconciliation, KMS validation, production backup/restore drill or rollback has occurred. SQLite remains the active runtime; no broker connection or real order execution has been enabled.
 
 
-- Role-provisioning read-back also rejects superuser roles, inherited superuser/BYPASSRLS memberships, any membership on the four dedicated credential roles, and runtime ownership of the vault schema. The refresh worker has only the OAuth token access required by its repository methods, still constrained by tenant/subject RLS; it has no state or relay table access.
+- Role-provisioning read-back also rejects superuser roles, inherited superuser/BYPASSRLS memberships, any membership on the four dedicated credential roles, and runtime ownership of the vault schema. The refresh worker has only EXECUTE on the bounded owner-enumeration function and no direct table privileges.
 
 
 ## Final credential-role and rollback test increment — 30 November 2026
 
 - Tightened the psql role script to reject superusers, inherited privileged roles, any memberships on the dedicated function/app/worker/import roles, and runtime ownership of the dedicated vault schema/tables. It resets direct grants before re-applying the allowlist.
-- Removed unnecessary DELETE grants from the application on OAuth token and MT5 relay tables. The refresh worker receives only owner-RLS-scoped SELECT/INSERT/UPDATE on cTrader OAuth token rows plus the bounded refresh-owner function; no OAuth state or relay access and no token DELETE. The importer has SELECT/INSERT only.
+- Removed unnecessary DELETE grants from the application on OAuth token and MT5 relay tables. The refresh worker receives only EXECUTE on the bounded refresh-owner function and no direct table privileges. The importer has SELECT/INSERT only.
 - Added integration assertions for the exact role grants, plus transactional rollback after a late archive conflict (earlier inserts must not survive), and pg_dump/pg_restore recovery of all vault data, forced RLS and function ownership.
 - The new tests have not yet been observed running in GitHub Actions for the latest branch head. Do not report them as passed. The actual deployment database and roles are not available in this workflow, so production provisioning is still unexecuted.
 - No production SQLite export/import, KMS key validation, data reconciliation, backup/restore drill or rollback has occurred. SQLite remains active; runtime cutover remains blocked.
