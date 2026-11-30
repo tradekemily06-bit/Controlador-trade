@@ -978,3 +978,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - PostgreSQL 16 run [46493507760](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46493507760) completed successfully for commit `15846b05b185f62b11c26806a9a870144f815f6e`.
 - The live test now exercises the global source manifest and resumable import coordinator, imports the snapshot, repeats the import, verifies the durable receipt, and confirms the imported reserve and both pending queues through the PostgreSQL adapters.
 - The global coordinator has passed its PostgreSQL test slice. The full general CI run for that exact commit was still in progress at the latest inspection.
+
+## PostgreSQL tenant-state RLS hardening — 30 November 2026
+
+- Added `security/postgres_migrations/0001_tenant_state.sql` with forced RLS and a policy requiring both transaction-local `app.tenant_id` and `app.subject_id`.
+- Updated `PostgresTenantStorage` so reads, writes, deletes and every atomic list/index transaction set both verified context values before accessing the table.
+- Changed `initialize_schema()` from creating production tables to verifying a pre-applied schema: exact column set/types, composite primary key, index, forced RLS and the tenant/subject policy. This prevents an application runtime role from silently creating an unprotected table.
+- Added runtime-role checks to reject superusers, BYPASSRLS roles and table owners. Added fake/unit coverage and a live PostgreSQL test for isolation across tenant and subject combinations, atomic list behavior, and direct-SQL cross-tenant write rejection.
+- PostgreSQL run [46494130093](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46494130093) passed the live RLS integration test for commit `b0226cdbf3ad0f09591f37088f3586b0b56b70a2`. A subsequent test was added for rejecting a superuser connection; its updated rerun is pending.
+- This hardens the existing PostgreSQL tenant-state adapter but does not migrate `tenant-state.sqlite3` data or switch the runtime default. SQLite remains default; host injection and data export/import/reconciliation are still required.
