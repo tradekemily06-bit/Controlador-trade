@@ -332,6 +332,39 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
                 assert cur.fetchone()[0] == 1
             cur.execute("SELECT ciphertext FROM controlador_oauth_tokens")
             assert bytes(cur.fetchone()[0]) == b"ciphertext-envelope"
+
+        # A later conflicting relay row must roll back earlier new state/token
+        # inserts from the same archive transaction.
+        with sqlite3.connect(relay_db) as db:
+            db.execute("UPDATE tenant_mt5_relay_tokens SET source_id=? WHERE token_hash=?",
+                       ("mt5_" + "f" * 32, "2" * 64))
+        with sqlite3.connect(state_db) as db:
+            db.execute("INSERT INTO tenant_oauth_states VALUES (?,?,?,?,?,?,NULL)",
+                       ("3" * 64, "tenant-b", "subject-b", "e" * 32,
+                        "ctrader_open_api", expiry.isoformat()))
+        with sqlite3.connect(token_db) as db:
+            db.execute("INSERT INTO tenant_oauth_tokens VALUES (?,?,?,?,?,?,?,?,?,NULL)",
+                       ("tenant-b", "subject-b", "f" * 32, "ctrader_open_api",
+                        "kms-key-v1", base64.b64encode(b"new-envelope").decode("ascii"),
+                        expiry.isoformat(), json.dumps(["accounts"]), now.isoformat()))
+        conflict_archive = tmp_path / "conflicting-provider-credentials.zip"
+        export_provider_credential_vaults(
+            oauth_state_db=state_db, oauth_token_db=token_db,
+            mt5_relay_db=relay_db, output_archive=conflict_archive,
+            signing_key=b"s" * 32, signing_key_id="test-sign-v1", now=now,
+        )
+        with pytest.raises(RuntimeError, match="conflito de dados no cofre"):
+            import_provider_credential_archive(
+                archive_path=conflict_archive, connection_factory=factory, dry_run=False,
+                verification_keys={"test-sign-v1": b"s" * 32},
+                key_id_validator=lambda key_id: key_id == "kms-key-v1",
+            )
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+            for table in ("controlador_oauth_states", "controlador_oauth_tokens",
+                          "controlador_mt5_relay_tokens"):
+                cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
+                assert cur.fetchone()[0] == 1
     finally:
         _cleanup(admin, schema, role, function_owner)
 
