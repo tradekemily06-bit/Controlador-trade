@@ -36,8 +36,17 @@ class SQLiteBackupScheduler:
         try:
             primary = self.backup_service.backup()
             components = {"runtime_databases": primary}
+            def run_additional_backup(service):
+                managed_shards = getattr(service, "backup_all_managed_shards", None)
+                if callable(managed_shards):
+                    return managed_shards()
+                backup = getattr(service, "backup", None)
+                if not callable(backup):
+                    raise TypeError("additional backup service has no scheduler entrypoint")
+                return backup()
+
             components.update({
-                f"additional_{index + 1}": service.backup()
+                f"additional_{index + 1}": run_additional_backup(service)
                 for index, service in enumerate(self.additional_backup_services)
             })
             local_statuses = [
