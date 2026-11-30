@@ -313,6 +313,7 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
         assert imported["status"] == "IMPORTED"
         repeated = import_provider_credential_archive(
             archive_path=archive, connection_factory=factory, dry_run=False,
+            verification_keys={"test-sign-v1": b"s" * 32},
             key_id_validator=lambda key_id: key_id == "kms-key-v1",
         )
         assert repeated["rows_inserted"] == {
