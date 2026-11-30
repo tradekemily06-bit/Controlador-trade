@@ -60,20 +60,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
         try:
             cursor = connection.cursor()
             cursor.execute("""
-                CREATE TABLE IF NOT EXISTS controlador_tenant_state (
-                    tenant_id TEXT NOT NULL,
-                    subject_id TEXT NOT NULL,
-                    key TEXT NOT NULL,
-                    value_json JSONB NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (tenant_id, subject_id, key)
-                )
-            """)
-            cursor.execute("""
-                CREATE INDEX IF NOT EXISTS idx_controlador_tenant_state_updated
-                ON controlador_tenant_state (tenant_id, subject_id, updated_at)
-            """)
-            cursor.execute("""
                 SELECT
                     (
                         SELECT COUNT(*) = 5
@@ -103,6 +89,26 @@ class PostgresTenantStorage(TenantStorageBoundary):
                           AND tablename = 'controlador_tenant_state'
                           AND indexname = 'idx_controlador_tenant_state_updated'
                           AND indexdef LIKE '%(tenant_id, subject_id, updated_at)%'
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = current_schema()
+                          AND c.relname = 'controlador_tenant_state'
+                          AND c.relrowsecurity IS TRUE
+                          AND c.relforcerowsecurity IS TRUE
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_policies
+                        WHERE schemaname = current_schema()
+                          AND tablename = 'controlador_tenant_state'
+                          AND policyname = 'controlador_tenant_subject_isolation'
+                          AND qual LIKE '%app.tenant_id%'
+                          AND qual LIKE '%app.subject_id%'
+                          AND with_check LIKE '%app.tenant_id%'
+                          AND with_check LIKE '%app.subject_id%'
                     ) AS schema_valid
             """)
             schema_row = cursor.fetchone()
@@ -124,6 +130,20 @@ class PostgresTenantStorage(TenantStorageBoundary):
         if not self._schema_initialized:
             raise RuntimeError("PostgreSQL tenant storage schema is not initialized")
 
+    @staticmethod
+    def _set_context(cursor: Any, tenant_id: str, subject_id: str) -> None:
+        if (
+            not isinstance(tenant_id, str) or not tenant_id
+            or not isinstance(subject_id, str) or not subject_id
+        ):
+            raise PermissionError("tenant and subject context are required")
+        cursor.execute(
+            "SELECT set_config('app.tenant_id', %s, true)", (tenant_id,)
+        )
+        cursor.execute(
+            "SELECT set_config('app.subject_id', %s, true)", (subject_id,)
+        )
+
     def get(self, context: TenantContext, key: str) -> Any | None:
         self._require_schema_initialized()
         tenant_id, subject_id, normalized = self._scope(context, key)
@@ -131,6 +151,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         cursor = None
         try:
             cursor = connection.cursor()
+            self._set_context(cursor, tenant_id, subject_id)
             cursor.execute(
                 "SELECT value_json FROM controlador_tenant_state "
                 "WHERE tenant_id=%s AND subject_id=%s AND key=%s",
@@ -166,6 +187,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         cursor = None
         try:
             cursor = connection.cursor()
+            self._set_context(cursor, params[0], params[1])
             cursor.execute(sql, params)
             connection.commit()
         except Exception:
@@ -206,12 +228,15 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 value_json=EXCLUDED.value_json, updated_at=CURRENT_TIMESTAMP
         """, (tenant_id, subject_id, key, self._encode(items)))
 
-    def _atomic(self, operation: Callable[[Any, Any], Any]) -> Any:
+    def _atomic(
+        self, operation: Callable[[Any, Any], Any], tenant_id: str, subject_id: str
+    ) -> Any:
         self._require_schema_initialized()
         connection = self._connection_factory()
         cursor = None
         try:
             cursor = connection.cursor()
+            self._set_context(cursor, tenant_id, subject_id)
             result = operation(connection, cursor)
             connection.commit()
             return result
@@ -241,7 +266,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             current.append(json.loads(encoded))
             self._save_list(cursor, tenant_id, subject_id, normalized, current[-limit:])
             return True
-        return self._atomic(op)
+        return self._atomic(op, tenant_id, subject_id)
 
     def put_if_absent_with_index(self, context: TenantContext, record_key: str,
                                  record_value: Any, index_key: str,
