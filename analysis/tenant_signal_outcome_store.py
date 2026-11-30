@@ -44,6 +44,20 @@ class TenantSignalOutcomeStore:
                     REFERENCES tenant_signal_evidence(tenant_id, subject_id, signal_id)
                 )
             """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_signal_outcomes_no_update
+                BEFORE UPDATE ON tenant_signal_outcomes
+                BEGIN
+                    SELECT RAISE(ABORT, 'tenant signal outcomes are immutable');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_tenant_signal_outcomes_no_delete
+                BEFORE DELETE ON tenant_signal_outcomes
+                BEGIN
+                    SELECT RAISE(ABORT, 'tenant signal outcomes are immutable');
+                END
+            """)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.evidence_store.database_path, timeout=10)
