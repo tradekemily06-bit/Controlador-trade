@@ -351,6 +351,12 @@ class PostgresMT5RelayTokenVault:
         with self.connection_factory() as db:
             with db.transaction():
                 _scope(db, owner)
+                # Serialize rotations for the same owner/connection across processes.
+                lock_key = f"{owner.tenant_id}\\0{owner.subject_id}\\0{connection_id}"
+                db.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (lock_key,),
+                )
                 db.execute(
                     """UPDATE controlador_mt5_relay_tokens SET revoked_at=CURRENT_TIMESTAMP
                        WHERE tenant_id=%s AND subject_id=%s AND connection_id=%s
