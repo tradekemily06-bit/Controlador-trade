@@ -44,7 +44,8 @@ Variáveis operacionais relevantes:
 - `CONTROLADOR_OIDC_JWKS_URL`: endpoint HTTPS de chaves públicas JWKS do provedor.
 - `CONTROLADOR_OIDC_TENANT_CLAIM`: claim que contém o tenant verificado (padrão: `tenant_id`).
 - O middleware valida assinatura RS256/ES256, issuer, audience, expiração, emissão e subject antes de consultar a associação provisionada e criar o TenantContext. Claims em headers HTTP do cliente são ignoradas.
-- Antes do primeiro login remoto, um operador deve provisionar o par issuer/tenant e o subject em `PostgresTenantMembershipStore`; não existe endpoint público de auto-provisionamento.
+- Antes do primeiro login remoto, um operador deve provisionar o par issuer/tenant e o subject; não existe endpoint público de auto-provisionamento.
+- O CLI administrativo `python scripts/manage_tenant_membership.py` oferece `provision-tenant`, `add-member`, `revoke-member`, `suspend-tenant` e `activate-tenant`. Execute somente em ambiente administrativo com DSN e TLS configurados; não exponha o CLI no servidor HTTP.
 - A associação ativa é consultada a cada requisição; revogar um membro ou suspender o tenant bloqueia o próximo acesso. Os papéis ficam registrados, mas autorização granular por papel nas rotas ainda precisa ser concluída.
 - Não configure um bearer token compartilhado como identidade de usuário. O middleware OIDC é executado dentro do processo da API.
 - `CONTROLADOR_ALLOWED_ORIGINS`: lista explícita de origens HTTPS autorizadas para CORS.
