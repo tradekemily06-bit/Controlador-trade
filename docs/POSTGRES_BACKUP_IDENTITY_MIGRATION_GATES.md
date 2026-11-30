@@ -98,7 +98,7 @@ The attestation must be immutable for a specific provider/configuration fingerpr
 The above are acceptance requirements, not completed features. At the time this document was added:
 
 - PostgreSQL-native backup/restore provider: not implemented.
-- In-process OIDC/JWKS verifier in the standalone request path: implemented and wired by `create_application()`; broad end-to-end and deployed-bootstrap verification remains outstanding.
+- In-process OIDC/JWKS verifier in the standalone request path: implemented and wired by `create_application()`. Added middleware tests for valid tokens, invalid signature, issuer/audience mismatch, expiration, missing bearer, spoofed identity headers, revoked membership and same-subject tenant separation. Still outstanding: actual JWKS HTTP/key-rotation behavior, route-level end-to-end through the runtime bootstrap, and a live PostgreSQL multi-tenant request test.
 - Legacy fiscal and assistant history migration: not implemented.
 - Production durability attestation based on verified deployment evidence: not implemented.
 - PostgreSQL flags remain fail-closed; REAL execution and order submission remain disabled.
