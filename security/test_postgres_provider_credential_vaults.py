@@ -5,7 +5,10 @@ Set POSTGRES_TEST_DSN to a disposable PostgreSQL database.
 """
 from __future__ import annotations
 
+import base64
+import json
 import os
+import sqlite3
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +26,9 @@ from security.postgres_provider_credential_vaults import (
     PostgresOAuthTokenVault,
 )
 from security.tenant_context import TenantContext
+from security.provider_credential_migration import (
+    export_provider_credential_vaults, import_provider_credential_archive,
+)
 
 DSN = os.environ.get("POSTGRES_TEST_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="POSTGRES_TEST_DSN is not configured")
@@ -248,3 +254,77 @@ def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
         assert hashlib_sha(second["relay_token"].encode()).hex() in hashes
     finally:
         _cleanup(admin, schema, role)
+
+
+def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(tmp_path):
+    admin, schema, role, function_owner, factory = _fixture()
+    try:
+        now = datetime.now(timezone.utc)
+        expiry = now + timedelta(minutes=10)
+        owner = ("tenant-migrate", "subject-migrate")
+        state_db = tmp_path / "state.sqlite3"
+        token_db = tmp_path / "tokens.sqlite3"
+        relay_db = tmp_path / "relay.sqlite3"
+        with sqlite3.connect(state_db) as db:
+            db.execute("""CREATE TABLE tenant_oauth_states (
+                state_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, subject_id TEXT NOT NULL,
+                connection_id TEXT NOT NULL, provider_id TEXT NOT NULL,
+                expires_at TEXT NOT NULL, consumed_at TEXT)""")
+            db.execute("INSERT INTO tenant_oauth_states VALUES (?,?,?,?,?,?,NULL)",
+                       ("1" * 64, *owner, "a" * 32, "ctrader_open_api", expiry.isoformat()))
+        with sqlite3.connect(token_db) as db:
+            db.execute("""CREATE TABLE tenant_oauth_tokens (
+                tenant_id TEXT NOT NULL, subject_id TEXT NOT NULL, connection_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL, key_id TEXT NOT NULL, ciphertext_b64 TEXT NOT NULL,
+                expires_at TEXT, scopes_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+                revoked_at TEXT, PRIMARY KEY (tenant_id,subject_id,connection_id))""")
+            db.execute("INSERT INTO tenant_oauth_tokens VALUES (?,?,?,?,?,?,?,?,?,NULL)",
+                       (*owner, "b" * 32, "ctrader_open_api", "kms-key-v1",
+                        base64.b64encode(b"ciphertext-envelope").decode("ascii"),
+                        expiry.isoformat(), json.dumps(["accounts"]), now.isoformat()))
+        with sqlite3.connect(relay_db) as db:
+            db.execute("""CREATE TABLE tenant_mt5_relay_tokens (
+                token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, subject_id TEXT NOT NULL,
+                connection_id TEXT NOT NULL, source_id TEXT NOT NULL,
+                created_at TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("INSERT INTO tenant_mt5_relay_tokens VALUES (?,?,?,?,?,?,0)",
+                       ("2" * 64, *owner, "c" * 32, "mt5_" + "d" * 32, now.isoformat()))
+
+        archive = tmp_path / "provider-credentials.zip"
+        export_provider_credential_vaults(
+            oauth_state_db=state_db, oauth_token_db=token_db,
+            mt5_relay_db=relay_db, output_archive=archive, now=now,
+        )
+        dry = import_provider_credential_archive(
+            archive_path=archive, connection_factory=factory, dry_run=True,
+            key_id_validator=lambda key_id: key_id == "kms-key-v1",
+        )
+        assert dry["status"] == "DRY_RUN_VALIDATED"
+        assert dry["rows_inserted"] == {
+            "oauth_states": 1, "oauth_tokens": 1, "mt5_relay_tokens": 1,
+        }
+        imported = import_provider_credential_archive(
+            archive_path=archive, connection_factory=factory, dry_run=False,
+            key_id_validator=lambda key_id: key_id == "kms-key-v1",
+        )
+        assert imported["status"] == "IMPORTED"
+        repeated = import_provider_credential_archive(
+            archive_path=archive, connection_factory=factory, dry_run=False,
+            key_id_validator=lambda key_id: key_id == "kms-key-v1",
+        )
+        assert repeated["rows_inserted"] == {
+            "oauth_states": 0, "oauth_tokens": 0, "mt5_relay_tokens": 0,
+        }
+        assert repeated["rows_already_identical"] == {
+            "oauth_states": 1, "oauth_tokens": 1, "mt5_relay_tokens": 1,
+        }
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+            for table in ("controlador_oauth_states", "controlador_oauth_tokens",
+                          "controlador_mt5_relay_tokens"):
+                cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
+                assert cur.fetchone()[0] == 1
+            cur.execute("SELECT ciphertext FROM controlador_oauth_tokens")
+            assert bytes(cur.fetchone()[0]) == b"ciphertext-envelope"
+    finally:
+        _cleanup(admin, schema, role, function_owner)
