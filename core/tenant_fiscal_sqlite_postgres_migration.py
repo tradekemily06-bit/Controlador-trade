@@ -319,10 +319,24 @@ class TenantFiscalSQLitePostgresMigrator:
                         "sha256": spec["sha256"],
                     }
                     if actual != expected:
+                        source_rows = source_db.execute(
+                            f"SELECT {quoted_columns} FROM {_quote(table)} "
+                            f"WHERE {_quote('owner_id')}=? ORDER BY " +
+                            ", ".join(_quote(column) for column in pk),
+                            (owner_id,),
+                        ).fetchall()
+                        mismatch_columns = []
+                        if len(source_rows) == len(target_rows):
+                            for index, column in enumerate(columns):
+                                if any(
+                                    _normalized(source_row[index]) != _normalized(target_row[index])
+                                    for source_row, target_row in zip(source_rows, target_rows)
+                                ):
+                                    mismatch_columns.append(column)
                         raise RuntimeError(
                             f"fiscal owner-scope reconciliation failed for {table}: "
                             f"actual_count={actual['row_count']} expected_count={expected['row_count']} "
-                            f"actual_sha256={actual['sha256']} expected_sha256={expected['sha256']}"
+                            f"mismatch_columns={mismatch_columns}"
                         )
                     reconciled[table] = actual
             connection.commit()
