@@ -1,4 +1,4 @@
-name: PostgreSQL fiscal schema contract
+name: PostgreSQL storage contracts
 
 on:
   pull_request:
@@ -7,6 +7,9 @@ on:
       - "finance/test_postgres_fiscal_schema.py"
       - "finance/postgres_fiscal_repositories.py"
       - "finance/fiscal_migration.py"
+      - "security/postgres_tenant_storage.py"
+      - "security/postgres_migrations/**"
+      - "security/test_postgres_tenant_storage_live.py"
       - ".github/workflows/postgres-fiscal.yml"
   push:
     branches:
@@ -42,4 +45,4 @@ jobs:
       - name: Run live PostgreSQL fiscal schema tests
         env:
           POSTGRES_TEST_DSN: postgresql://postgres:postgres@localhost:5432/controlador_test
-        run: pytest -q finance/test_postgres_fiscal_schema.py
+        run: pytest -q finance/test_postgres_fiscal_schema.py security/test_postgres_tenant_storage_live.py
