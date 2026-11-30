@@ -27,6 +27,7 @@ from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthT
 from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
 from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
 from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
+from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -74,6 +75,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.tradingview_storage.initialize_schema()
         self.tradingview_alert_storage = PostgresTenantTradingViewAlertStorage(self.factory)
         self.tradingview_alert_storage.initialize_schema()
+        self.signal_evidence_storage = PostgresTenantSignalEvidenceStorage(self.factory)
+        self.signal_evidence_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -412,6 +415,54 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         adapter = PostgresTenantTradingViewAlertStorage(Factory())
         with self.assertRaisesRegex(RuntimeError, "schema has not been initialized"):
             adapter.list_events(TenantContext("tenant", "subject"), "connection-1")
+
+
+    def test_postgres_signal_evidence_is_immutable_tenant_scoped_and_resolves_exact_next_candle(self):
+        owner_a = TenantContext("tenant-signal-a", "subject-a")
+        owner_b = TenantContext("tenant-signal-b", "subject-a")
+        expected = (
+            "connection-1", "signal-0001", "EURUSD", "1m", "COMPRA",
+            "technical-v1", 75.0, "EVIDENCE_STRENGTH_NOT_WIN_PROBABILITY",
+            "2026-11-27T10:01:00+00:00", "2026-11-27T10:01:02+00:00",
+            "2026-11-27T10:02:00+00:00", "REAL_MARKET_DATA",
+        )
+        self.assertTrue(self.signal_evidence_storage.record_signal(owner_a, expected))
+        self.assertFalse(self.signal_evidence_storage.record_signal(owner_a, expected))
+        self.assertTrue(self.signal_evidence_storage.record_signal(
+            owner_b, ("connection-1", "signal-0001", *expected[2:])
+        ))
+        self.assertEqual(
+            self.signal_evidence_storage.list_signals(owner_a)[0]["signal_id"],
+            "signal-0001",
+        )
+        self.assertEqual(self.signal_evidence_storage.list_signals(
+            TenantContext("tenant-signal-a", "different-subject")
+        ), [])
+        candle = {
+            "symbol": "EURUSD", "timeframe": "1m",
+            "open_time": "2026-11-27T10:01:00+00:00",
+            "open": 1.1500, "high": 1.1510, "low": 1.1490, "close": 1.1508,
+        }
+        outcomes = self.signal_evidence_storage.resolve_pending_for_candle(
+            owner_a, source_id="connection-1", candle=candle,
+            provenance="REAL_MARKET_DATA",
+        )
+        self.assertEqual(outcomes[0]["outcome_status"], "DIRECTIONAL_HIT")
+        self.assertIsNone(outcomes[0]["probability_of_profit"])
+        self.assertEqual(
+            self.signal_evidence_storage.list_outcomes(owner_a)[0]["outcome_status"],
+            "DIRECTIONAL_HIT",
+        )
+        self.assertEqual(self.signal_evidence_storage.list_outcomes(owner_b), [])
+        with self.factory() as connection:
+            with self.assertRaises(Exception):
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE controlador_tenant_signal_evidence SET direction='VENDA' "
+                        "WHERE tenant_id=%s AND subject_id=%s AND signal_id=%s",
+                        ("tenant-signal-a", "subject-a", "signal-0001"),
+                    )
+                connection.commit()
 
 
 if __name__ == "__main__":
