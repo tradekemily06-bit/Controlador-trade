@@ -325,6 +325,13 @@ class StandaloneRuntime:
             else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
         )
         try:
+            if self.economic_calendar_store is not None:
+                initialize_calendar_schema = getattr(self.economic_calendar_store, "initialize_schema", None)
+                if not callable(initialize_calendar_schema):
+                    raise TypeError("economic calendar store must implement initialize_schema")
+                initialize_calendar_schema()
+                if getattr(self.economic_calendar_store, "storage", None) is not None:
+                    self.injected_storage_adapters["economic_calendar"] = self.economic_calendar_store.storage
             _validate_runtime_store_location(
                 self.economic_calendar_store, self.runtime_dir, "economic-calendar.sqlite3"
             )
