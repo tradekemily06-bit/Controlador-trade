@@ -9,6 +9,7 @@ from security.tenant_context import TenantContext
 from security.tenant_state_migration import (
     TenantStateSnapshotError,
     export_tenant_state_database,
+    import_tenant_state_snapshot,
 )
 
 
@@ -67,3 +68,18 @@ def test_tenant_state_export_refuses_invalid_json_and_symlink(tmp_path) -> None:
     link.symlink_to(database)
     with pytest.raises(TenantStateSnapshotError, match="link simbólico"):
         export_tenant_state_database(link)
+
+def test_tenant_state_import_refuses_tampered_snapshot_before_connecting(tmp_path) -> None:
+    database = tmp_path / "tenant-state.sqlite3"
+    storage = SQLiteTenantStorage(database)
+    storage.put(TenantContext("tenant-a", "subject-a"), "preferences", {"theme": "dark"})
+    snapshot = export_tenant_state_database(database)
+    snapshot["rows"][0]["value"] = {"theme": "tampered"}
+
+    def must_not_connect():
+        raise AssertionError("snapshot inválido não pode abrir destino PostgreSQL")
+
+    must_not_connect.shared_database = True
+    must_not_connect.production_durable = True
+    with pytest.raises(TenantStateSnapshotError, match="hash global"):
+        import_tenant_state_snapshot(snapshot, connection_factory=must_not_connect)
