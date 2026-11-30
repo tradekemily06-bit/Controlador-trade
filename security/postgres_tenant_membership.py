@@ -224,6 +224,41 @@ class PostgresTenantMembershipStore:
                 cursor.close()
             connection.close()
 
+    def activate_tenant(self, issuer: str, tenant_id: str, *, actor_subject: str) -> bool:
+        issuer, tenant_id, _ = self._scope(issuer, tenant_id)
+        actor = self._actor(actor_subject)
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                UPDATE controlador_tenant_directory
+                SET status='ACTIVE', updated_at=CURRENT_TIMESTAMP
+                WHERE issuer=%s AND tenant_id=%s AND status='SUSPENDED'
+                """,
+                (issuer, tenant_id),
+            )
+            changed = cursor.rowcount == 1
+            if changed:
+                cursor.execute(
+                    """
+                    INSERT INTO controlador_tenant_membership_audit
+                        (issuer, tenant_id, subject_id, action, actor_subject, details_json)
+                    VALUES (%s, %s, NULL, 'TENANT_REACTIVATED', %s, %s::jsonb)
+                    """,
+                    (issuer, tenant_id, actor, json.dumps({"status": "ACTIVE"})),
+                )
+            connection.commit()
+            return changed
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
     def is_active(self, *, issuer: str, tenant_id: str, subject_id: str) -> bool:
         issuer, tenant_id, subject_id = self._scope(issuer, tenant_id, subject_id)
         connection = self._connect()
