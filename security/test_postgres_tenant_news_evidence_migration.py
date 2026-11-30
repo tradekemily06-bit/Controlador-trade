@@ -18,6 +18,7 @@ from analysis.news_evidence_corroboration import NewsEvidenceRecord, SQLiteNewsE
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from integration.tenant_news_evidence_sqlite_postgres_migration import TenantNewsEvidenceSQLitePostgresMigrator
 from security.tenant_context import TenantContext
+from security.postgres_tenant_storage import PostgresTenantStorage
 
 
 @unittest.skipUnless(_DSN and psycopg is not None, "requires live PostgreSQL integration environment")
@@ -44,6 +45,7 @@ class PostgreSQLTenantNewsEvidenceMigrationTests(unittest.TestCase):
                 return psycopg.connect(_DSN, options=f"-c search_path={self.schema}")
 
         self.factory = Factory()
+        PostgresTenantStorage(self.factory).initialize_schema()
 
     def _drop_schema(self):
         with self.admin.cursor() as cursor:
