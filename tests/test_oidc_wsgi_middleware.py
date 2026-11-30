@@ -57,10 +57,10 @@ def make_token(private_key, *, tenant="tenant-a", subject="user-1",
     )
 
 
-def invoke(app, token=None, extra=None):
+def invoke(app, token=None, extra=None, path="/api/assistant/status"):
     environ = {
         "REQUEST_METHOD": "GET",
-        "PATH_INFO": "/api/assistant/status",
+        "PATH_INFO": path,
         "REMOTE_ADDR": "203.0.113.10",
         "wsgi.url_scheme": "https",
     }
@@ -226,10 +226,12 @@ def test_create_application_wraps_api_with_oidc_middleware(monkeypatch, keypair)
     monkeypatch.setattr(jwt, "PyJWKClient", lambda *args, **kwargs: FakeJWKS(public))
 
     application = create_application(Runtime())
-    response, body, _ = invoke(application, make_token(private))
+    response, body, _ = invoke(
+        application, make_token(private), path="/__oidc_authenticated_probe__"
+    )
 
-    # The actual create_application factory enforces OIDC before the API.
-    # The unknown route is expected only after authentication succeeds.
+    # Probe an unknown route so this test isolates the authentication boundary
+    # instead of requiring an assistant service on the minimal Runtime fixture.
     assert response["status"] == "404 Not Found"
     assert b"endpoint n\xc3\xa3o encontrado" in body
     assert memberships.calls == [(ISSUER, "tenant-a", "user-1")]
