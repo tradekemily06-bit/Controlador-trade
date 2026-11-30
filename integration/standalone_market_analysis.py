@@ -27,6 +27,39 @@ from data.models import Candle
 from data.timeframes import get_timeframe_interval, normalize_timeframe
 
 
+def _closed_candle_attestation(
+    candles: Any,
+    timeframe: str,
+    received_at: datetime,
+) -> dict[str, Any]:
+    """Attest an intraday candle only after its normalized open-time interval elapsed."""
+    if not isinstance(candles, (list, tuple)) or not candles:
+        return {"closed": False, "reason": "NO_CANDLES"}
+    if not isinstance(received_at, datetime) or received_at.tzinfo is None or received_at.utcoffset() is None:
+        return {"closed": False, "reason": "RECEIPT_TIMESTAMP_UNVERIFIED"}
+    try:
+        interval = get_timeframe_interval(timeframe)
+        latest = candles[-1]
+        opened_at = latest.timestamp
+        if not isinstance(opened_at, datetime) or opened_at.tzinfo is None or opened_at.utcoffset() is None:
+            return {"closed": False, "reason": "CANDLE_TIMESTAMP_UNVERIFIED"}
+        # Daily and weekly bars require a provider/session calendar attestation.
+        if interval.total_seconds() >= 86400:
+            return {"closed": False, "reason": "SESSION_CALENDAR_ATTESTATION_REQUIRED"}
+        closed_at = opened_at + interval
+        closed = closed_at <= received_at.astimezone(timezone.utc)
+        return {
+            "closed": closed,
+            "reason": "CLOSED_INTERVAL_ELAPSED" if closed else "CURRENT_CANDLE_STILL_OPEN",
+            "candle_open_at": opened_at.astimezone(timezone.utc).isoformat(),
+            "candle_close_at": closed_at.astimezone(timezone.utc).isoformat(),
+            "received_at": received_at.astimezone(timezone.utc).isoformat(),
+            "method": "OPEN_TIMESTAMP_PLUS_FIXED_INTRADAY_INTERVAL",
+        }
+    except Exception:
+        return {"closed": False, "reason": "CANDLE_CLOSE_ATTESTATION_ERROR"}
+
+
 def _verified_provider_health(
     provider_status_provider: Callable[[], dict[str, Any]] | None,
     provider_id: str | None,
@@ -480,12 +513,18 @@ class StandaloneMarketAnalysisService:
             self.provider_status_provider, self.provider_id
         )
 
+        candle_close_attestation = _closed_candle_attestation(
+            result.market_data.candles,
+            timeframe,
+            result.market_data.received_at,
+        )
         recommendation_evidence_review = assess_recommendation_evidence(
             {
                 "symbol": symbol,
                 "timeframe": timeframe,
                 "signal": signal,
-                "candle_closed": False,
+                "candle_closed": candle_close_attestation["closed"],
+                "candle_close_attestation": candle_close_attestation,
                 "provider_id": self.signal_source_id or self.source,
                 "provider_verified": provider_verified,
                 "provider_health": provider_health,
