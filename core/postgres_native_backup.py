@@ -131,9 +131,10 @@ class PostgresNativeBackup:
 
     def _database_identity(self, env: dict[str, str]) -> tuple[str, str]:
         output = self._run(
-            [self.psql, f"service={self.service_name}", "--no-psqlrc", "--tuples-only",
-             "--no-align", "--set", "ON_ERROR_STOP=1", "--command",
-             "SELECT current_database(), current_setting('server_version');"],
+            [self.psql, "--no-psqlrc", "--tuples-only", "--no-align",
+             "--set", "ON_ERROR_STOP=1", "--command",
+             "SELECT current_database(), current_setting('server_version');",
+             f"service={self.service_name}"],
             env=env,
         )
         fields = output.split("|")
