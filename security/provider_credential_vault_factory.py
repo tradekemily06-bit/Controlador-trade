@@ -59,6 +59,7 @@ def build_provider_credential_vaults(
     ctrader_enabled: bool,
     ctrader_cipher: Any | None = None,
     postgres_connection_factory: Any | None = None,
+    postgres_worker_connection_factory: Any | None = None,
     backend: str | None = None,
 ) -> ProviderCredentialVaults:
     """Construct all enabled credential vaults from one backend atomically."""
@@ -102,9 +103,18 @@ def build_provider_credential_vaults(
         raise RuntimeError("PostgreSQL credential connection factory is not attested as durable")
 
     if ctrader_enabled:
+        if not callable(postgres_worker_connection_factory):
+            raise RuntimeError(
+                "PostgreSQL cTrader vault requires a dedicated refresh-worker connection factory"
+            )
+        if getattr(postgres_worker_connection_factory, "shared_database", False) is not True:
+            raise RuntimeError("PostgreSQL refresh-worker factory is not attested as shared")
+        if getattr(postgres_worker_connection_factory, "production_durable", False) is not True:
+            raise RuntimeError("PostgreSQL refresh-worker factory is not attested as durable")
         state_vault = PostgresOAuthStateVault(postgres_connection_factory, connections)
         token_vault = PostgresOAuthTokenVault(
-            postgres_connection_factory, connections, ctrader_cipher
+            postgres_connection_factory, connections, ctrader_cipher,
+            refresh_worker_connection_factory=postgres_worker_connection_factory,
         )
     else:
         state_vault = token_vault = None
