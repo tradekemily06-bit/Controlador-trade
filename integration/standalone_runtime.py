@@ -252,6 +252,7 @@ class StandaloneRuntime:
         tenant_oauth_token_storage=None,
         tenant_mt5_relay_token_storage=None,
         tenant_tradingview_webhook_storage=None,
+        tenant_tradingview_alert_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -281,6 +282,7 @@ class StandaloneRuntime:
                 "oauth_tokens": tenant_oauth_token_storage,
                 "mt5_relay_tokens": tenant_mt5_relay_token_storage,
                 "tradingview_webhook_secrets": tenant_tradingview_webhook_storage,
+                "tradingview_alerts": tenant_tradingview_alert_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -449,10 +451,12 @@ class StandaloneRuntime:
                 self.tenant_notification_dispatcher.publish(context, notification)
 
             self.tenant_tradingview_alert_inbox = TenantTradingViewAlertInbox(
-                self.runtime_dir / "tenant-tradingview-alerts.sqlite3",
+                None if tenant_tradingview_alert_storage is not None
+                else self.runtime_dir / "tenant-tradingview-alerts.sqlite3",
                 self.tenant_provider_connections,
                 self.tenant_tradingview_webhook_vault,
                 on_event=publish_tradingview_alert,
+                storage=tenant_tradingview_alert_storage,
             )
             self.tenant_provider_connection_service = TenantProviderConnectionService(
                 self.tenant_provider_connections,

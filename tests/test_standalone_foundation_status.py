@@ -296,5 +296,40 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(result["required_stores"], "DEGRADED")
 
 
+    def test_injected_tradingview_alert_storage_overrides_unused_local_sqlite_health(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            expected = next(
+                schema for store_id, _filename, _required, schema in _DATABASES
+                if store_id == "tenant_tradingview_alerts"
+            )
+            with sqlite3.connect(root / "tenant-tradingview-alerts.sqlite3") as connection:
+                for table, columns in expected.items():
+                    definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
+                    connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+
+            class InjectedAdapter:
+                def record_event(self, *args, **kwargs):
+                    return True
+
+                def list_events(self, *args, **kwargs):
+                    return []
+
+            runtime = SimpleNamespace(
+                runtime_dir=root,
+                injected_storage_adapters={"tradingview_alerts": InjectedAdapter()},
+            )
+            result = standalone_storage_status(runtime)
+
+        alert_store = next(
+            item for item in result["stores"] if item["id"] == "tenant_tradingview_alerts"
+        )
+        self.assertEqual(alert_store["state"], "INJECTED_UNVERIFIED")
+        self.assertEqual(
+            alert_store["integrity"], "READINESS_REPORT_NOT_IMPLEMENTED"
+        )
+        self.assertEqual(result["required_stores"], "DEGRADED")
+
+
 if __name__ == "__main__":
     unittest.main()

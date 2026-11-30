@@ -26,6 +26,7 @@ from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStor
 from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
 from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
 from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
+from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -71,6 +72,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.mt5_relay_storage.initialize_schema()
         self.tradingview_storage = PostgresTenantTradingViewWebhookStorage(self.factory)
         self.tradingview_storage.initialize_schema()
+        self.tradingview_alert_storage = PostgresTenantTradingViewAlertStorage(self.factory)
+        self.tradingview_alert_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -356,6 +359,59 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
     def test_postgres_tradingview_storage_rejects_non_sha256_hashes(self):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             self.tradingview_storage.resolve_secret("not-a-hash")
+
+
+    def test_postgres_tradingview_alert_events_are_deduplicated_and_tenant_scoped(self):
+        owner_a = TenantContext("tenant-alert-a", "subject-a")
+        owner_b = TenantContext("tenant-alert-b", "subject-a")
+        event = {
+            "event_id": "alert-000001",
+            "ticker": "EURUSD",
+            "interval": "5",
+            "action": "BUY",
+            "price": 1.085,
+            "fired_at": "2026-11-29T12:00:00+00:00",
+        }
+        received = "2026-11-29T12:00:01+00:00"
+        self.assertTrue(self.tradingview_alert_storage.record_event(
+            owner_a, "connection-1", event, received
+        ))
+        self.assertFalse(self.tradingview_alert_storage.record_event(
+            owner_a, "connection-1", event, received
+        ))
+        self.assertTrue(self.tradingview_alert_storage.record_event(
+            owner_b, "connection-1", event, received
+        ))
+        self.assertEqual(
+            self.tradingview_alert_storage.list_events(owner_a, "connection-1"),
+            [{
+                "event_id": "alert-000001", "ticker": "EURUSD",
+                "interval": "5", "action": "BUY", "price": 1.085,
+                "fired_at": event["fired_at"], "received_at": received,
+            }],
+        )
+        self.assertEqual(
+            self.tradingview_alert_storage.list_events(owner_b, "connection-1")[0]["event_id"],
+            "alert-000001",
+        )
+        self.assertEqual(
+            self.tradingview_alert_storage.list_events(
+                TenantContext("tenant-alert-a", "different-subject"), "connection-1"
+            ),
+            [],
+        )
+
+    def test_postgres_tradingview_alert_storage_requires_schema_initialization(self):
+        class Factory:
+            shared_database = True
+            production_durable = True
+
+            def __call__(_self):
+                return self.factory()
+
+        adapter = PostgresTenantTradingViewAlertStorage(Factory())
+        with self.assertRaisesRegex(RuntimeError, "schema has not been initialized"):
+            adapter.list_events(TenantContext("tenant", "subject"), "connection-1")
 
 
 if __name__ == "__main__":
