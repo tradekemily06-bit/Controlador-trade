@@ -183,7 +183,13 @@ class EncryptedPostgresOffsiteBackupService:
         encrypted = self._temp(suffix=".download")
         plain = self._temp(directory=staging, suffix=".dump")
         try:
-            self.object_store.download_file(object_key, encrypted)
+            # _temp creates a private placeholder; remove it because object stores
+            # require an absent destination and create it with exclusive semantics.
+            encrypted.unlink(missing_ok=True)
+            try:
+                self.object_store.download_file(object_key, encrypted)
+            except (FileNotFoundError, KeyError) as exc:
+                raise ValueError("PostgreSQL backup object is unavailable") from exc
             total = encrypted.stat().st_size
             if total < len(_MAGIC) + 4 + 16 or total > _MAX + _MAX_HEADER + 128:
                 raise ValueError("encrypted PostgreSQL backup size is invalid")
