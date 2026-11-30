@@ -159,3 +159,21 @@ def test_outcome_store_rejects_tampered_noncanonical_tenant_context(tmp_path):
     with pytest.raises(PermissionError):
         outcomes.list_outcomes(owner)
 
+
+
+def test_signal_outcomes_are_immutable_at_sqlite_storage_boundary(tmp_path):
+    import sqlite3
+
+    evidence, outcomes = _store(tmp_path)
+    owner = TenantContext("tenant-immutable", "subject-a")
+    _signal(evidence, owner)
+    outcomes.resolve(
+        owner, "s-1", _candle(), provenance="REAL_MARKET_DATA"
+    )
+    with sqlite3.connect(evidence.database_path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE tenant_signal_outcomes SET outcome=0 WHERE signal_id='s-1'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("DELETE FROM tenant_signal_outcomes WHERE signal_id='s-1'")
