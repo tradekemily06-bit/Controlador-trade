@@ -220,7 +220,7 @@ class TenantOperationLearningStore:
                 payload_json, previous_hash, record_hash, recorded_at
                 FROM tenant_operation_learning
                 WHERE tenant_id=? AND subject_id=?
-                ORDER BY {order_column} ASC"""",
+                ORDER BY {order_column} ASC""",
                 (owner.tenant_id, owner.subject_id),
             ).fetchall()
         expected_previous = None
