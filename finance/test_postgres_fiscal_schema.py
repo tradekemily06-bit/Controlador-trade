@@ -203,3 +203,110 @@ def test_postgres_repository_adapters_use_real_rls_scoped_repositories(tmp_path,
             cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema_name)))
             cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
         admin.close()
+
+def test_fiscal_snapshot_import_is_atomic_idempotent_and_reconciled(tmp_path) -> None:
+    from datetime import date
+
+    from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
+    from finance.fiscal_migration import export_fiscal_database, import_fiscal_snapshot
+    from finance.fiscal_pending_queue import FiscalPendingQueue
+    from finance.fiscal_reserve import FiscalReserve
+    from finance.fiscal_schema import migrate_fiscal_schema
+    from finance.postgres_fiscal_repositories import (
+        PostgresFiscalDomesticPendingQueue,
+        PostgresFiscalPendingQueue,
+        PostgresFiscalReserve,
+    )
+
+    migration = (
+        Path(__file__).parent / "postgres_migrations"
+        / "0001_fiscal_relational_schema.sql"
+    ).read_text(encoding="utf-8")
+    suffix = uuid.uuid4().hex[:12]
+    schema_name = f"fiscal_import_{suffix}"
+    runtime_role = f"fiscal_import_role_{suffix}"
+    password = uuid.uuid4().hex
+    admin = psycopg.connect(DSN, autocommit=True)
+    try:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
+            cur.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(runtime_role), sql.Literal(password)
+                )
+            )
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema_name)))
+            cur.execute(migration)
+            cur.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(schema_name), sql.Identifier(runtime_role)
+                )
+            )
+            cur.execute(
+                sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(
+                    sql.Identifier(schema_name), sql.Identifier(runtime_role)
+                )
+            )
+
+        def connection_factory():
+            return psycopg.connect(
+                DSN,
+                user=runtime_role,
+                password=password,
+                options=f"-c search_path={schema_name}",
+            )
+
+        connection_factory.shared_database = True
+        connection_factory.production_durable = True
+        owner_id = "tenant:" + ("d" * 64)
+        source_database = tmp_path / "source-fiscal.sqlite3"
+        migrate_fiscal_schema(str(source_database), trusted_owner_id=owner_id)
+        source_reserve = FiscalReserve(str(source_database))
+        source_foreign = FiscalPendingQueue(str(source_database))
+        source_domestic = FiscalDomesticPendingQueue(str(source_database))
+        today = date.today().isoformat()
+
+        source_reserve.update_rate(owner_id, "BR_DAY_TRADE", 18)
+        source_reserve.record_realized_result(
+            owner_id,
+            {"category": "BR_DAY_TRADE", "realized_result_brl": 250,
+             "reference": "import-reserve-1", "occurred_on": today},
+        )
+        source_foreign.add(
+            owner_id,
+            {"reference": "import-foreign-1", "original_amount": 20,
+             "original_currency": "EUR", "instrument": "ETF", "jurisdiction": "EU",
+             "occurred_on": today},
+        )
+        source_domestic.add(
+            owner_id,
+            {"reference": "import-domestic-1", "instrument": "WIN",
+             "occurred_on": today},
+        )
+        snapshot = export_fiscal_database(
+            source_database, expected_owner_id=owner_id, source_kind="tenant_shard"
+        )
+
+        first = import_fiscal_snapshot(snapshot, connection_factory=connection_factory)
+        second = import_fiscal_snapshot(snapshot, connection_factory=connection_factory)
+        assert first["status"] == "IMPORTED_AND_RECONCILED"
+        assert first["snapshot_sha256"] == second["snapshot_sha256"]
+        assert first["idempotent"] is True
+        assert first["tables"]["fiscal_reserve_entries"]["row_count"] == 1
+
+        target_repositories = (
+            PostgresFiscalReserve(connection_factory),
+            PostgresFiscalPendingQueue(connection_factory),
+            PostgresFiscalDomesticPendingQueue(connection_factory),
+        )
+        for repository in target_repositories:
+            repository.initialize_schema()
+        target_reserve, target_foreign, target_domestic = target_repositories
+        assert target_reserve.summary(owner_id)["periods"]["day"]["entries"] == 1
+        assert target_foreign.list_pending(owner_id)["total"] == 1
+        assert target_domestic.list_pending(owner_id)["total"] == 1
+    finally:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema_name)))
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
+        admin.close()
