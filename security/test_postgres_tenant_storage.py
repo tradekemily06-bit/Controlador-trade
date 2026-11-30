@@ -104,6 +104,9 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertIn("controlador_tenant_subject_isolation", verification_sql)
         self.assertIn("app.tenant_id", verification_sql)
         self.assertIn("app.subject_id", verification_sql)
+        self.assertIn("rolbypassrls", verification_sql)
+        self.assertIn("rolsuper", verification_sql)
+        self.assertIn("relowner", verification_sql)
 
     def test_incompatible_existing_schema_never_becomes_ready(self):
         connection = FakeConnection(schema_valid=False)
