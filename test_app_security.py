@@ -76,14 +76,12 @@ class AppSecurityTests(unittest.TestCase):
         from app import _authorize_remote_mutation
         names = {
             "CONTROLADOR_REMOTE_ACCESS_REQUIRED",
-            "CONTROLADOR_TRUSTED_IDENTITY_HEADER",
             "CONTROLADOR_LOCAL_MUTATIONS_ALLOWED",
             "CONTROLADOR_LOCAL_MUTATION_HOSTS",
         }
         old = {name: os.environ.get(name) for name in names}
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
-            os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = "X-Authenticated-User"
             os.environ["CONTROLADOR_LOCAL_MUTATIONS_ALLOWED"] = "true"
             os.environ["CONTROLADOR_LOCAL_MUTATION_HOSTS"] = "localhost,127.0.0.1"
             local_allowed, _ = _authorize_remote_mutation(
@@ -105,26 +103,45 @@ class AppSecurityTests(unittest.TestCase):
                 else:
                     os.environ[name] = value
 
-    def test_remote_access_requires_trusted_identity_when_enabled(self):
+    def test_client_supplied_identity_header_never_authenticates_remote_mutation(self):
         from app import _authorize_remote_mutation
-        old_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
-        old_header = os.environ.get("CONTROLADOR_TRUSTED_IDENTITY_HEADER")
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
-            os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = "X-Authenticated-User"
-            allowed, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1", "HTTP_X_AUTHENTICATED_USER": "user@example.com"})
-            denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1"})
-            self.assertTrue(allowed)
-            self.assertFalse(denied)
+            allowed, reason = _authorize_remote_mutation({
+                "REMOTE_ADDR": "10.0.0.25",
+                "HTTP_X_AUTHENTICATED_USER": "admin@example.com",
+            })
+            self.assertFalse(allowed)
+            self.assertIn("verified remote identity", reason)
         finally:
-            if old_required is None:
+            if old is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
             else:
-                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old_required
-            if old_header is None:
-                os.environ.pop("CONTROLADOR_TRUSTED_IDENTITY_HEADER", None)
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+    def test_only_server_installed_verified_tenant_context_authenticates_remote_mutation(self):
+        from app import _authorize_remote_mutation
+        from security.tenant_context import TenantContext
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            environ = {
+                "REMOTE_ADDR": "10.0.0.25",
+                "controlador.authenticated": True,
+                "controlador.tenant_context": TenantContext("tenant-a", "user-a"),
+            }
+            allowed, reason = _authorize_remote_mutation(environ)
+            self.assertTrue(allowed)
+            self.assertEqual(reason, "trusted")
+            environ["controlador.tenant_context"] = None
+            denied, _ = _authorize_remote_mutation(environ)
+            self.assertFalse(denied)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
             else:
-                os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = old_header
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
 
 if __name__ == "__main__":
