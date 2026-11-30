@@ -1024,3 +1024,14 @@ The full test-suite step completed successfully for commit `34e65eb02dfad80187f8
 - This is a design/acceptance contract, not implementation of PostgreSQL vault adapters. SQLite remains the active runtime store; no production credential export, KMS provisioning, live provider handshake or cutover occurred.
 - Current PR #534 remains draft/open/unmerged. The previously observed exact head `bfdfa1a3c445a6bc30a17bf63c1d472bc2ca48ba` had CI and PostgreSQL contract checks successful; this documentation commit requires its own CI result before it can be called validated.
 - Next implementation step: build and test the OAuth state, encrypted OAuth token and MT5 relay-token PostgreSQL repositories against PostgreSQL 16 with a non-owner runtime role, including concurrent consume/rotation and KMS key-version tests.
+
+
+## PostgreSQL provider credential repositories — implementation status
+
+- Added relational migration `security/postgres_migrations/0002_provider_credential_vaults.sql`.
+- Added `PostgresOAuthStateVault`, `PostgresOAuthTokenVault`, and `PostgresMT5RelayTokenVault` in `security/postgres_provider_credential_vaults.py`.
+- Added PostgreSQL 16 integration tests covering atomic one-time OAuth state consumption under concurrent calls, encrypted token envelopes and tenant isolation, refresh-owner enumeration, relay token hash-only persistence, rotation/revocation, and concurrent rotations.
+- Added dedicated GitHub Actions workflow `.github/workflows/postgres-provider-credentials.yml`.
+- Security functions have PUBLIC execution revoked. Production must provision a dedicated NOLOGIN BYPASSRLS function-owner role and explicitly grant only the needed function EXECUTE privileges; the runtime application role must not BYPASSRLS.
+- These are newly implemented adapters and test code, not yet CI-validated at the latest commit. Runtime remains SQLite; no production credential migration, KMS provisioning, cutover, or live broker connection has occurred.
+- Next: wait for and inspect the PostgreSQL 16 workflow; fix any failures; add deployment role/grant provisioning and schema-readiness checks; then implement secret-safe snapshot/import/reconciliation and backup/restore before considering runtime selection.
