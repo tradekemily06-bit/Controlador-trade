@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from security.postgres_connection_factory import (
@@ -42,6 +46,18 @@ class EnvironmentPostgresConnectionFactoryTests(unittest.TestCase):
         }, clear=True):
             with self.assertRaises(PostgresConnectionConfigurationError):
                 EnvironmentPostgresConnectionFactory.from_environment()
+
+    def test_pg_cli_environment_writes_private_pgpass_without_exposing_password_in_env(self):
+        factory = EnvironmentPostgresConnectionFactory(
+            "host=db.example port=5432 dbname=controlador user=backup password=secret\\:with\\:colons sslmode=verify-full",
+            shared_database=True,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            environment = factory.pg_cli_environment(directory)
+            passfile = Path(environment["PGPASSFILE"])
+            self.assertEqual(stat.S_IMODE(passfile.stat().st_mode), 0o600)
+            self.assertIn(r"secret\\:with\\:colons", passfile.read_text())
+            self.assertNotIn("secret", " ".join(environment.values()))
 
     def test_rejects_invalid_application_name_and_timeout(self):
         with self.assertRaises(PostgresConnectionConfigurationError):
