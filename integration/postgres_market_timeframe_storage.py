@@ -109,11 +109,65 @@ class PostgresMarketTimeframeStorage:
         if getattr(connection_factory, "production_durable", False) is not True:
             raise RuntimeError("production durability attestation is required")
         self._factory = connection_factory
+        self._tenant_storage = PostgresTenantStorage(connection_factory)
         self._ready = False
 
     def initialize_schema(self):
-        PostgresTenantStorage(self._factory).initialize_schema()
+        self._tenant_storage.initialize_schema()
         self._ready = True
+
+
+    # The same database provider also exposes the atomic tenant-state contract
+    # used by the append-only timeframe-cycle ledger.
+    def get(self, context, key):
+        self.initialize_schema()
+        return self._tenant_storage.get(context, key)
+
+    def put(self, context, key, value):
+        self.initialize_schema()
+        return self._tenant_storage.put(context, key, value)
+
+    def delete(self, context, key):
+        self.initialize_schema()
+        return self._tenant_storage.delete(context, key)
+
+    def append_unique_list_item(self, context, key, item, *, unique_field, limit):
+        self.initialize_schema()
+        return self._tenant_storage.append_unique_list_item(
+            context, key, item, unique_field=unique_field, limit=limit
+        )
+
+    def put_if_absent_with_index(
+        self, context, record_key, record_value, index_key, index_item,
+        *, unique_field, limit,
+    ):
+        self.initialize_schema()
+        return self._tenant_storage.put_if_absent_with_index(
+            context, record_key, record_value, index_key, index_item,
+            unique_field=unique_field, limit=limit,
+        )
+
+    def upsert_unique_list_item(self, context, key, item, *, unique_fields, limit):
+        self.initialize_schema()
+        return self._tenant_storage.upsert_unique_list_item(
+            context, key, item, unique_fields=unique_fields, limit=limit
+        )
+
+    def update_list_item(self, context, key, *, match_field, match_value, updates):
+        self.initialize_schema()
+        return self._tenant_storage.update_list_item(
+            context, key, match_field=match_field, match_value=match_value,
+            updates=updates,
+        )
+
+    def update_list_item_unique(
+        self, context, key, *, match_field, match_value, updates, unique_fields,
+    ):
+        self.initialize_schema()
+        return self._tenant_storage.update_list_item_unique(
+            context, key, match_field=match_field, match_value=match_value,
+            updates=updates, unique_fields=unique_fields,
+        )
 
     def connect(self):
         if not self._ready:
