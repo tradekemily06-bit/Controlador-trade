@@ -320,7 +320,9 @@ class TenantFiscalSQLitePostgresMigrator:
                     }
                     if actual != expected:
                         raise RuntimeError(
-                            f"fiscal owner-scope reconciliation failed for {table}"
+                            f"fiscal owner-scope reconciliation failed for {table}: "
+                            f"actual_count={actual['row_count']} expected_count={expected['row_count']} "
+                            f"actual_sha256={actual['sha256']} expected_sha256={expected['sha256']}"
                         )
                     reconciled[table] = actual
             connection.commit()
