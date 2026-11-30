@@ -329,6 +329,7 @@ class StandaloneRuntime:
             ctrader_state_vault = credential_vaults.oauth_state
             ctrader_token_vault = credential_vaults.oauth_tokens
             self.tenant_ctrader_token_vault = ctrader_token_vault
+            if ctrader_oauth_configured:
                 self.tenant_ctrader_oauth_service = TenantCTraderOAuthService(
                     self.tenant_provider_connections,
                     ctrader_state_vault,
