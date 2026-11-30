@@ -907,3 +907,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Updated `docs/FISCAL_POSTGRES_MIGRATION_CONTRACT.md` to distinguish the initial schema artifact from a deployed/validated PostgreSQL database.
 - This is **not** a completed migration: SQL has not been executed against PostgreSQL; no repository adapters, runtime injection, importer, ownership manifest, reconciliation, concurrency tests, PostgreSQL backup/restore drill or cutover exist. SQLite remains active and unchanged.
 - Next bounded step: implement repository adapters matching the three existing fiscal repository APIs, then execute the migration and test RLS/constraints/transactions against a real PostgreSQL service. Do not mark this front complete based on the SQL file alone.
+
+## Fiscal PostgreSQL live-test harness — 30 November 2026
+
+- Added `finance/test_postgres_fiscal_schema.py`: an opt-in integration test that connects to a disposable real PostgreSQL database, creates an isolated schema and non-owner runtime role, applies the fiscal migration, and checks row-level tenant isolation, composite owner/pending foreign-key rejection, and database-enforced immutable review history.
+- Added `.github/workflows/postgres-fiscal.yml` with a PostgreSQL 16 service so the test can run in CI on relevant pull-request and branch changes.
+- Corrected the trigger assertion to expect PostgreSQL SQLSTATE 55000 (`ObjectNotInPrerequisiteState`).
+- The workflow has been committed but has **not** run yet in the available session; no test is claimed as passed. The test currently validates the migration/schema security boundary only, not the Python repository adapters, import, concurrent posting, backup/restore or runtime integration.
+- The three Python PostgreSQL fiscal repository adapters remain unimplemented. Existing SQLite repositories are unchanged and remain active.
+- Relevant commits: `6f4d355ea7df93dea6c63326955699be7e74954f` (test), `7a1751f2bfa753f82db4b4b1118131aa18280885` (workflow), `fe0046eba4cbb0f592b9f76abf79078178e7ce9d` (SQLSTATE assertion), followed by this ledger update.
