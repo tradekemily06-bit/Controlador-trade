@@ -10,6 +10,7 @@ from finance.fiscal_migration import (
     FiscalSnapshotError,
     export_fiscal_database,
     export_tenant_fiscal_shards,
+    import_fiscal_snapshot,
 )
 from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_reserve import FiscalReserve
@@ -104,3 +105,25 @@ def test_export_refuses_symlink_source(tmp_path) -> None:
     link.symlink_to(actual)
     with pytest.raises(FiscalSnapshotError, match="link simbólico"):
         export_fiscal_database(link)
+
+def test_import_refuses_tampered_snapshot_before_opening_destination(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "fiscal-export-tamper-test")
+    owner_id = configured_fiscal_owner_id()
+    database = tmp_path / "fiscal.sqlite3"
+    reserve, _, _ = _create_fiscal_database(database, owner_id)
+    reserve.update_rate(owner_id, "BR_DAY_TRADE", 20)
+    reserve.record_realized_result(
+        owner_id,
+        {"category": "BR_DAY_TRADE", "realized_result_brl": 100,
+         "reference": "tamper-source-1", "occurred_on": "2026-11-30"},
+    )
+    snapshot = export_fiscal_database(database, expected_owner_id=owner_id)
+    snapshot["tables"]["fiscal_reserve_entries"]["rows"][0]["notes"] = "altered"
+
+    def must_not_connect():
+        raise AssertionError("snapshot inválido não pode abrir conexão de destino")
+
+    must_not_connect.shared_database = True
+    must_not_connect.production_durable = True
+    with pytest.raises(FiscalSnapshotError, match="hash de conteúdo"):
+        import_fiscal_snapshot(snapshot, connection_factory=must_not_connect)
