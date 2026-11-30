@@ -87,7 +87,9 @@ class EconomicCalendarSQLitePostgresMigrator:
         if _digest(raw) != manifest.get("snapshot_sha256") or len(raw) != manifest.get("snapshot_bytes"):
             raise ValueError("economic calendar snapshot checksum or size mismatch")
         payload = json.loads(raw)
-        rows = payload.get("observations") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict):
+            raise ValueError("economic calendar snapshot must be an object")
+        rows = payload.get("observations")
         if payload.get("format") != _FORMAT or manifest.get("format") != _FORMAT:
             raise ValueError("unsupported economic calendar snapshot format")
         if not isinstance(rows, list) or len(rows) != manifest.get("observation_count"):
