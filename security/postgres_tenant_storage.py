@@ -289,11 +289,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                         """
                         CREATE OR REPLACE FUNCTION controlador_reject_signal_audit_mutation()
-                        RETURNS trigger AS $
-                        BEGIN
-                            RAISE EXCEPTION 'signal audit records are append-only';
-                        END;
-                        $ LANGUAGE plpgsql
+                        RETURNS trigger LANGUAGE plpgsql
+                        AS 'BEGIN RAISE EXCEPTION ''signal audit records are append-only''; END;'
                         """,
                         """
                         DROP TRIGGER IF EXISTS trg_controlador_signal_evidence_immutable
