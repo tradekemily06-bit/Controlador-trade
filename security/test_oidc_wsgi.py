@@ -106,7 +106,8 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
                 lambda status, headers: responses.append(status),
             ))
             self.assertEqual(responses, ["401 Unauthorized"])
-            self.assertIn(b"401", body) if b"401" in body else None
+            import json
+            self.assertEqual(json.loads(body)["execution_authorized"], False)
 
     def test_preflight_does_not_require_user_token(self):
         called = []
