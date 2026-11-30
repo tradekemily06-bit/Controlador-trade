@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y postgresql-client openssl
+          sudo apt-get install -y openssl
           container_id="$(docker ps --filter ancestor=postgres:16 --format '{{.ID}}' | head -n 1)"
           test -n "$container_id"
           tls_dir="$RUNNER_TEMP/controlador-postgres-tls"
@@ -85,7 +85,7 @@ jobs:
           dbname=controlador_test
           user=controlador_test
           sslmode=verify-full
-          sslrootcert=$tls_dir/server.crt
+          sslrootcert=/tls/server.crt
 
           [restore_target]
           host=127.0.0.1
@@ -97,8 +97,33 @@ jobs:
           EOF
           printf '127.0.0.1:5432:*:controlador_test:controlador_test\n' > "$passfile"
           chmod 600 "$service_file" "$passfile"
+          wrapper_dir="$RUNNER_TEMP/controlador-pg-tools"
+          mkdir -p "$wrapper_dir"
+          for tool in pg_dump pg_restore psql; do
+            cat > "$wrapper_dir/$tool" <<'WRAPPER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          tool="${0##*/}"
+          args=()
+          for arg in "$@"; do
+            if [[ "$arg" == /* ]]; then args+=("/host$arg"); else args+=("$arg"); fi
+          done
+          exec docker run --rm --network host \
+            -v /:/host:ro \
+            -v "$CONTROLADOR_TEST_PG_SERVICE_FILE:/pgservice.conf:ro" \
+            -v "$CONTROLADOR_TEST_PG_PASSFILE:/pgpass:ro" \
+            -v "$CONTROLADOR_TEST_PG_TLS_DIR:/tls:ro" \
+            -e PGSERVICEFILE=/pgservice.conf -e PGPASSFILE=/pgpass \
+            postgres:16 "$tool" "${args[@]}"
+          WRAPPER
+            chmod 700 "$wrapper_dir/$tool"
+          done
           echo "CONTROLADOR_TEST_PG_SERVICE_FILE=$service_file" >> "$GITHUB_ENV"
           echo "CONTROLADOR_TEST_PG_PASSFILE=$passfile" >> "$GITHUB_ENV"
+          echo "CONTROLADOR_TEST_PG_TLS_DIR=$tls_dir" >> "$GITHUB_ENV"
+          echo "CONTROLADOR_TEST_PG_DUMP_BIN=$wrapper_dir/pg_dump" >> "$GITHUB_ENV"
+          echo "CONTROLADOR_TEST_PG_RESTORE_BIN=$wrapper_dir/pg_restore" >> "$GITHUB_ENV"
+          echo "CONTROLADOR_TEST_PSQL_BIN=$wrapper_dir/psql" >> "$GITHUB_ENV"
 
       - name: Run live PostgreSQL integration tests
         run: |
