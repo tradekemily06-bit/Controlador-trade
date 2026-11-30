@@ -828,3 +828,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Commit `7e592a2574227a1a7f2632eae5ad0158e5f86f9e` hardens readiness gating; commit `897c884871cdfa6576577e041963ff5207b6703b` adds tests.
 - No PostgreSQL server or production connection has been provisioned in this task. These are adapter unit tests, not live PostgreSQL concurrency/integration tests. No CI workflow run or commit status is visible for exact head `897c884871cdfa6576577e041963ff5207b6703b`; do not claim the new tests passed.
 - Runtime still uses multiple SQLite stores and still enforces single-replica topology. The PostgreSQL adapter is not wired into StandaloneRuntime, no production data migration has occurred, and the SQLite topology guard must remain in place.
+
+
+## PostgreSQL tenant storage readiness gate — 30 November 2026
+- Hardened `PostgresTenantStorage` so every repository read, write and atomic-list operation fails closed until `initialize_schema()` has completed successfully. Previously, the adapter exposed `ready_for_production=False` but still allowed callers to attempt repository operations against an uninitialized schema.
+- A schema re-initialization attempt now clears the readiness flag before opening the connection, so a failed re-check cannot leave stale readiness from an earlier successful initialization.
+- Added regression coverage for read, write and atomic-list rejection before schema initialization. Existing operation tests initialize the schema explicitly and isolate their transaction counters from setup.
+- Code commit: `352c7313f3acb396069255d7defb00dba70c70f0`; test commit: `f12e4ec77bf97df9252a979549293fbe209f4486`.
+- Validation boundary: these are committed changes only. The exact new head still requires a fresh full CI run; no live PostgreSQL server, real multi-connection concurrency test, production identity, KMS, or runtime cutover is established by this change.
+- Runtime remains SQLite-backed and single-replica. The SQLite topology guard stays active; no silent fallback, deployment, Lovable UI change, order execution, or REAL activation is permitted.
