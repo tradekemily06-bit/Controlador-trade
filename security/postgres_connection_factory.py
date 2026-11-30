@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
 
 
 _SAFE_APP_NAME = re.compile(r"^[A-Za-z0-9._-]{1,63}$")
@@ -38,8 +40,26 @@ class EnvironmentPostgresConnectionFactory:
         if not isinstance(application_name, str) or not _SAFE_APP_NAME.fullmatch(application_name):
             raise PostgresConnectionConfigurationError("PostgreSQL application name is invalid")
         try:
-            from psycopg.conninfo import conninfo_to_dict
-            parsed = conninfo_to_dict(dsn)
+            if dsn.startswith(("postgresql://", "postgres://")):
+                uri = urlsplit(dsn)
+                query = parse_qs(uri.query, keep_blank_values=True)
+                if len(query.get("sslmode", [])) != 1:
+                    raise ValueError("sslmode must be specified exactly once")
+                parsed = {
+                    "host": uri.hostname,
+                    "dbname": unquote(uri.path.lstrip("/")),
+                    "user": unquote(uri.username or ""),
+                    "sslmode": query["sslmode"][0],
+                }
+            else:
+                parsed = {}
+                for token in shlex.split(dsn):
+                    if "=" not in token:
+                        raise ValueError("invalid PostgreSQL conninfo token")
+                    key, value = token.split("=", 1)
+                    if not key or key in parsed:
+                        raise ValueError("duplicate or empty PostgreSQL conninfo key")
+                    parsed[key] = value
         except Exception as exc:
             raise PostgresConnectionConfigurationError("PostgreSQL DSN is invalid") from exc
         if parsed.get("sslmode") != "verify-full":
