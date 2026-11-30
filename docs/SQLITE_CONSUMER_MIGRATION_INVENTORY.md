@@ -122,3 +122,17 @@ acceptance contract for the fiscal domain is maintained in
 [`FISCAL_POSTGRES_MIGRATION_CONTRACT.md`](FISCAL_POSTGRES_MIGRATION_CONTRACT.md).
 It explicitly covers both the shared legacy fiscal database and the per-tenant
 SQLite shards; neither population has been migrated or cut over.
+
+## Migration implementation status update — 30 November 2026
+
+### Fiscal databases
+- Read-only deterministic export, shared+tenant-shard owner manifest, atomic PostgreSQL import, per-owner reconciliation and append-only import receipts are implemented and have passed PostgreSQL 16 integration tests.
+- Actual production SQLite sources have not yet been exported; no live data cutover has occurred.
+
+### Tenant state
+- The `tenant-state.sqlite3` scoped `tenant_state` table now has a deterministic exporter and PostgreSQL importer, per-tenant/subject reconciliation, durable append-only receipts, and live PostgreSQL RLS tests.
+- `tenant_state_legacy_unscoped` causes export to stop for manual review; it is never silently discarded.
+- PostgreSQL schema migration is separate from runtime startup. SQLite remains default and no actual production tenant-state database has been migrated.
+
+### Remaining SQLite consumers
+The remaining inventory items (ecosystem/learning state, OAuth and relay vaults, webhook secrets/inboxes, signal evidence/outcomes/strategy trials/operation learning/market snapshots, notification outbox, decision memory, timeframe monitors, assistant conversations, economic calendar/news evidence, fiscal/security audit stores) still require per-store schema and invariant analysis, export/import adapters, ownership mapping, reconciliation, and recovery tests. They are not considered migrated by the fiscal or tenant-state work above.
