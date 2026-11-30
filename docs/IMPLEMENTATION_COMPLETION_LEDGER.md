@@ -1016,3 +1016,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 ### OIDC automated test evidence
 
 The full test-suite step completed successfully for commit `34e65eb02dfad80187f85ef8edfef1fd7b9b3cb2`, including the generated-RSA OIDC verifier tests and middleware default-verifier test. The overall CI run [46495963886](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46495963886) was still completing dependency audit, compile and container checks at the latest inspection. This does not replace testing against the actual identity provider.
+
+
+## Provider credential migration boundary — 30 November 2026
+
+- Added [PROVIDER_CREDENTIAL_POSTGRES_MIGRATION_CONTRACT.md](PROVIDER_CREDENTIAL_POSTGRES_MIGRATION_CONTRACT.md) for the P0 cTrader OAuth state/token vaults and MT5 relay token vault. It specifies normalized PostgreSQL schemas, owner/subject RLS, the narrowly scoped one-time OAuth state consume function, KMS envelope/AAD continuity, hash-only relay token storage, transaction semantics, migration/reconciliation, and PostgreSQL runtime-role acceptance.
+- This is a design/acceptance contract, not implementation of PostgreSQL vault adapters. SQLite remains the active runtime store; no production credential export, KMS provisioning, live provider handshake or cutover occurred.
+- Current PR #534 remains draft/open/unmerged. The previously observed exact head `bfdfa1a3c445a6bc30a17bf63c1d472bc2ca48ba` had CI and PostgreSQL contract checks successful; this documentation commit requires its own CI result before it can be called validated.
+- Next implementation step: build and test the OAuth state, encrypted OAuth token and MT5 relay-token PostgreSQL repositories against PostgreSQL 16 with a non-owner runtime role, including concurrent consume/rotation and KMS key-version tests.
