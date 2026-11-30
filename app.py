@@ -20,6 +20,7 @@ from integration.ecosystem_configuration_runtime import ConfiguredEcosystemServi
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
 from security_audit import AUDIT
+from security.oidc_identity_middleware import build_oidc_identity_middleware
 from security.tenant_context import TenantContext
 from security.tenant_storage import require_tenant_context
 
@@ -698,10 +699,11 @@ def run(host: str | None = None, port: int | None = None) -> None:
     selected_port = port or int(os.environ.get("PORT", "8000"))
     lock = RuntimeProcessLock(RUNTIME_DIR / "controlador-runtime.lock")
     with lock:
+        wsgi_application = build_oidc_identity_middleware(application)
         with make_server(
             selected_host,
             selected_port,
-            application,
+            wsgi_application,
             server_class=ThreadingWSGIServer,
         ) as server:
             print(f"Controlador Trading em http://{selected_host}:{selected_port}")
