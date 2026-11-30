@@ -4,7 +4,7 @@ from math import isfinite
 from typing import Any
 
 from analysis.decision_record import DecisionRecord
-from security.tenant_storage import TenantStorageBoundary, TenantAtomicListStorage
+from security.tenant_storage import TenantStorageBoundary, TenantAtomicListStorage, TenantCompareAndSwapStorage
 from security.tenant_context import TenantContext
 
 
@@ -23,8 +23,8 @@ class TenantScopedDecisionMemory:
             raise TypeError("TenantStorageBoundary implementation is required")
         if not isinstance(storage, TenantAtomicListStorage):
             raise TypeError("tenant decision storage must implement the complete atomic list contract")
-        if not callable(getattr(storage, "update_list_item_if_matches", None)):
-            raise TypeError("tenant decision storage must implement conditional atomic updates")
+        if not isinstance(storage, TenantCompareAndSwapStorage):
+            raise TypeError("tenant decision storage must implement atomic compare-and-swap")
         self.storage = storage
 
     @staticmethod
@@ -133,36 +133,12 @@ class TenantScopedDecisionMemory:
             raise ValueError("decision_id não encontrado")
         current = self._record(raw)
         updated = current.with_outcome(outcome, source="MANUAL_STUDY")
-        changed = self.storage.update_list_item_if_matches(
-            trusted,
-            self._INDEX_KEY,
-            match_field="decision_id",
-            match_value=normalized_id,
-            expected={
-                "decision_id": normalized_id,
-            },
-            updates={
-                "decision_id": normalized_id,
-            },
-        )
-        if not changed:
-            raise RuntimeError("decision index changed while recording outcome")
-        changed = self.storage.update_list_item_if_matches(
+        if not self.storage.compare_and_swap(
             trusted,
             record_key,
-            match_field="decision_id",
-            match_value=normalized_id,
-            expected={
-                "decision_id": normalized_id,
-                "outcome": current.outcome,
-                "outcome_source": current.outcome_source,
-            },
-            updates={
-                "outcome": updated.outcome,
-                "outcome_source": updated.outcome_source,
-            },
-        )
-        if not changed:
+            expected=raw,
+            replacement=updated.to_dict(),
+        ):
             raise RuntimeError("decision outcome changed concurrently; reload before retrying")
         return updated
 
