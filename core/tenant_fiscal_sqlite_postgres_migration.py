@@ -12,7 +12,6 @@ import json
 import os
 import re
 import sqlite3
-import tempfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -96,9 +95,12 @@ class TenantFiscalSQLitePostgresMigrator:
         repositories = self.store_factory.get(context)
         if not repositories.database_path:
             raise RuntimeError("tenant fiscal SQLite source path is unavailable")
-        source = Path(repositories.database_path).resolve()
+        source_entry = Path(repositories.database_path).expanduser()
         root = self.store_factory.tenant_root.resolve()
-        if source.is_symlink() or not source.is_file() or not source.is_relative_to(root):
+        if source_entry.is_symlink() or not source_entry.is_file():
+            raise ValueError("tenant fiscal source is not a regular managed shard")
+        source = source_entry.resolve()
+        if not source.is_relative_to(root):
             raise ValueError("tenant fiscal source is not a regular managed shard")
         return source, repositories.owner_id
 
@@ -164,9 +166,10 @@ class TenantFiscalSQLitePostgresMigrator:
         self, context: TenantContext, destination: str | Path
     ) -> dict[str, Any]:
         source, owner_id = self._source(context)
-        target = Path(destination).expanduser().resolve()
-        if target.exists() or target.is_symlink():
+        target_entry = Path(destination).expanduser()
+        if target_entry.is_symlink() or target_entry.exists():
             raise FileExistsError("fiscal export destination already exists")
+        target = target_entry.resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         if target == source or target.is_relative_to(self.store_factory.runtime_dir):
             raise ValueError("fiscal export must be outside the live runtime directory")
@@ -210,12 +213,14 @@ class TenantFiscalSQLitePostgresMigrator:
         if not isinstance(context, TenantContext):
             raise TypeError("trusted TenantContext is required")
         _source, owner_id = self._source(context)
-        snapshot = Path(snapshot_path).expanduser().resolve()
-        manifest_file = Path(manifest_path).expanduser().resolve()
-        if snapshot.is_symlink() or not snapshot.is_file():
+        snapshot_entry = Path(snapshot_path).expanduser()
+        manifest_entry = Path(manifest_path).expanduser()
+        if snapshot_entry.is_symlink() or not snapshot_entry.is_file():
             raise ValueError("fiscal snapshot must be a regular file")
-        if manifest_file.is_symlink() or not manifest_file.is_file():
+        if manifest_entry.is_symlink() or not manifest_entry.is_file():
             raise ValueError("fiscal manifest must be a regular file")
+        snapshot = snapshot_entry.resolve()
+        manifest_file = manifest_entry.resolve()
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
         if (
             manifest.get("format") != "controlador-tenant-fiscal-migration-v1"
