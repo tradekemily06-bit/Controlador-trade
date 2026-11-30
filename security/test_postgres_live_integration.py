@@ -9,6 +9,7 @@ or modifies the application's default schema.
 
 import os
 import unittest
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -492,9 +493,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             storage=self.market_timeframe_storage,
         )
         monitor.subscribe("EURUSD", "M1", now=100.0)
-        processed = monitor.run_once(now=__import__("datetime").datetime(
-            2026, 11, 27, 10, 2, 10, tzinfo=__import__("datetime").timezone.utc
-        ))
+        processed = monitor.run_once(now=datetime(2026, 11, 27, 10, 2, 10, tzinfo=timezone.utc))
         self.assertEqual(len(processed), 1)
         self.assertEqual(processed[0]["candle_at"], "2026-11-27T10:01:00+00:00")
         self.assertEqual(monitor.subscriptions()[0]["last_status"], "ANALYZED")
