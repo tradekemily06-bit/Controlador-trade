@@ -963,3 +963,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - `import_fiscal_snapshot` now writes the import receipt in the same PostgreSQL transaction only after all six fiscal data tables reconcile. Re-import of the same owner/hash is idempotent; an existing receipt with a different source kind or manifest aborts the transaction.
 - Live PostgreSQL test now verifies exactly one durable receipt exists after two identical imports.
 - The new receipt implementation is awaiting its current PostgreSQL and full CI reruns; earlier PostgreSQL import success does not yet validate this new receipt-table revision.
+
+## Durable receipt hardening and cross-source coordinator — 30 November 2026
+
+- Added a PostgreSQL trigger that makes `fiscal_migration_import_receipts` append-only. All three fiscal adapters now refuse readiness if the receipt table, its forced RLS policy, or its immutability trigger is absent.
+- PostgreSQL 16 run [46493345777](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46493345777) passed for commit `05156099e950ce444a191257058af40bd094f6d6`, including receipt persistence, one-receipt idempotency and attempted-update rejection.
+- Added `export_fiscal_sources` to build a global owner manifest across the shared fiscal database and every discovered tenant shard; it rejects duplicate owners across sources.
+- Added `import_fiscal_sources` to validate the global manifest and import owners sequentially using per-owner atomic transactions and durable receipts. If a later owner fails, earlier completed owners can be safely reconciled again on retry.
+- The new coordinator integration test is committed in `15846b05b185f62b11c26806a9a870144f815f6e`; its PostgreSQL workflow is queued/pending at this entry. The general full-suite rerun for the latest export/coordinator changes is also pending.
+- Still not performed: export of the actual production/runtime SQLite files, complete source-to-target reconciliation of all live data, backup/restore drill, controlled cutover, or removal of SQLite.
