@@ -146,6 +146,7 @@ class PostgresOffsiteBackupService:
         )
         try:
             target_environment = dict(os.environ)
+            target_environment.pop("PGPASSWORD", None)
             with tempfile.TemporaryDirectory(prefix="controlador-pg-restore-auth-") as auth_dir:
                 target_environment.update(self.restore_target.pg_cli_environment(auth_dir))
                 self._run(
@@ -206,6 +207,7 @@ class PostgresOffsiteBackupService:
             with tempfile.TemporaryDirectory(prefix="controlador-pg-backup-") as directory:
                 dump_path = Path(directory) / f"{database_id}.dump"
                 source_environment = dict(os.environ)
+                source_environment.pop("PGPASSWORD", None)
                 with tempfile.TemporaryDirectory(prefix="controlador-pg-auth-") as auth_dir:
                     source_environment.update(self.source.pg_cli_environment(auth_dir))
                     self._run(
