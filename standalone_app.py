@@ -849,9 +849,15 @@ class StandaloneWSGIApplication:
             calendar_worker = getattr(self.runtime, "economic_calendar_worker", None)
             news_polling_worker = getattr(self.runtime, "news_polling_worker", None)
             news_evidence_correlator = getattr(ecosystem, "news_evidence_correlator", None)
-            identity_middleware = os.getenv(
-                "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE", ""
-            ).strip().lower() in {"1", "true", "yes"}
+            identity_middleware = (
+                os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+                and all(os.getenv(name, "").strip() for name in (
+                    "CONTROLADOR_OIDC_ISSUER",
+                    "CONTROLADOR_OIDC_AUDIENCE",
+                    "CONTROLADOR_OIDC_JWKS_URL",
+                ))
+            )
             readiness = {
                 "identity": IdentityPolicy().status(
                     remote_identity_middleware_configured=identity_middleware
