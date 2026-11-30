@@ -331,5 +331,41 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(result["required_stores"], "DEGRADED")
 
 
+    def test_injected_tenant_notification_outbox_overrides_local_sqlite_health(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            expected = next(
+                schema for store_id, _filename, _required, schema in _DATABASES
+                if store_id == "tenant_notification_outbox"
+            )
+            with sqlite3.connect(root / "tenant-state.sqlite3") as connection:
+                for table, columns in expected.items():
+                    definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
+                    connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+
+            class InjectedAdapter:
+                def publish(self, *args, **kwargs):
+                    return True
+
+                def dispatch_due(self, *args, **kwargs):
+                    return None
+
+                def status_counts(self, *args, **kwargs):
+                    return {}
+
+            runtime = SimpleNamespace(
+                runtime_dir=root,
+                injected_storage_adapters={"tenant_notification_outbox": InjectedAdapter()},
+            )
+            result = standalone_storage_status(runtime)
+
+        store = next(
+            item for item in result["stores"] if item["id"] == "tenant_notification_outbox"
+        )
+        self.assertEqual(store["state"], "INJECTED_UNVERIFIED")
+        self.assertEqual(store["integrity"], "READINESS_REPORT_NOT_IMPLEMENTED")
+        self.assertEqual(result["required_stores"], "DEGRADED")
+
+
 if __name__ == "__main__":
     unittest.main()
