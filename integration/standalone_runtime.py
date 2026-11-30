@@ -303,6 +303,15 @@ class StandaloneRuntime:
                 ctrader_oauth_client_id is not None,
                 ctrader_oauth_redirect_uri is not None,
             ))
+            if ctrader_oauth_configured:
+                if any(value is None for value in (
+                    ctrader_oauth_cipher, ctrader_oauth_exchange_code,
+                    ctrader_oauth_refresh_tokens, ctrader_oauth_client_id,
+                    ctrader_oauth_redirect_uri,
+                )):
+                    raise RuntimeError(
+                        "cTrader OAuth exige cipher KMS, cliente de troca, client_id e redirect_uri"
+                    )
             self.tenant_ctrader_oauth_service = None
             self.tenant_ctrader_account_service = None
             self.tenant_ctrader_token_vault = None
@@ -319,15 +328,6 @@ class StandaloneRuntime:
             ctrader_state_vault = credential_vaults.oauth_state
             ctrader_token_vault = credential_vaults.oauth_tokens
             self.tenant_ctrader_token_vault = ctrader_token_vault
-            if ctrader_oauth_configured:
-                if any(value is None for value in (
-                    ctrader_oauth_cipher, ctrader_oauth_exchange_code,
-                    ctrader_oauth_refresh_tokens, ctrader_oauth_client_id,
-                    ctrader_oauth_redirect_uri,
-                )):
-                    raise RuntimeError(
-                        "cTrader OAuth exige cipher KMS, cliente de troca, client_id e redirect_uri"
-                    )
                 self.tenant_ctrader_oauth_service = TenantCTraderOAuthService(
                     self.tenant_provider_connections,
                     ctrader_state_vault,
