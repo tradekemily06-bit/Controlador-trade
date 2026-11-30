@@ -359,6 +359,8 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
         "tradingview_webhook_secrets": "tradingview_webhook_secrets",
         "tenant_tradingview_alerts": "tradingview_alerts",
         "tenant_signal_evidence": "signal_evidence",
+        "tenant_operation_learning": "operation_learning",
+        "tenant_market_snapshots": "market_snapshots",
         "ctrader_oauth_state": "oauth_state",
         "ctrader_oauth_tokens": "oauth_tokens",
     }
