@@ -411,3 +411,34 @@ def import_fiscal_snapshot(
         },
         "idempotent": True,
     }
+
+def export_fiscal_sources(
+    shared_database_path: str | Path,
+    tenant_root: str | Path,
+) -> dict[str, Any]:
+    """Create one owner manifest spanning the shared fiscal DB and all tenant shards."""
+    shared = export_fiscal_database(shared_database_path, source_kind="shared")
+    shards = export_tenant_fiscal_shards(tenant_root)
+    snapshots = [shared, *shards]
+    owners = [snapshot["owner_id"] for snapshot in snapshots]
+    if len(owners) != len(set(owners)):
+        raise FiscalSnapshotError(
+            "o mesmo proprietário fiscal aparece no banco compartilhado e em partição tenant"
+        )
+    manifest = {
+        "format_version": FORMAT_VERSION,
+        "source_count": len(snapshots),
+        "owners": [
+            {
+                "owner_id": snapshot["owner_id"],
+                "source_kind": snapshot["source_kind"],
+                "snapshot_sha256": snapshot["snapshot_sha256"],
+            }
+            for snapshot in sorted(snapshots, key=lambda item: item["owner_id"])
+        ],
+    }
+    return {
+        **manifest,
+        "snapshots": snapshots,
+        "manifest_sha256": _sha256(manifest),
+    }
