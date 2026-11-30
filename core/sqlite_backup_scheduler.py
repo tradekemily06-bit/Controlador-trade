@@ -1,7 +1,8 @@
 """Opt-in periodic backups for a long-running standalone runtime.
 
-The scheduler only runs while the application process is alive. It does not
-claim off-host replication or deployment-level availability.
+The scheduler only runs while the application process is alive. Optional
+off-host replication is reported separately and does not imply deployment
+availability or a successful restore drill.
 """
 from __future__ import annotations
 
