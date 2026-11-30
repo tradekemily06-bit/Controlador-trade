@@ -63,6 +63,7 @@ class _Connection:
             "market_timeframe_watch_v2",
             "market_timeframe_results_v2",
             "market_timeframe_processing_lease",
+            "tenant_market_snapshots",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)

@@ -249,6 +249,7 @@ class StandaloneRuntime:
         news_evidence_correlator=None,
         news_evidence_storage=None,
         assistant_conversation_storage=None,
+        tenant_market_snapshot_storage=None,
         tenant_state_storage=None,
         tenant_notification_outbox=None,
         tenant_provider_connection_storage=None,
@@ -288,6 +289,7 @@ class StandaloneRuntime:
                 "tenant_notification_outbox": tenant_notification_outbox,
                 "news_evidence": news_evidence_storage,
                 "assistant_conversations": assistant_conversation_storage,
+                "market_snapshots": tenant_market_snapshot_storage,
                 "provider_connections": tenant_provider_connection_storage,
                 "decision_memory": tenant_decision_memory_storage,
                 "oauth_state": tenant_oauth_state_storage,
@@ -512,8 +514,10 @@ class StandaloneRuntime:
             self.post_demo_learning_boundary = PostDemoLearningBoundary(
                 store=self.operation_learning_store
             )
-            self.market_snapshot_store = TenantMarketSnapshotStore(
-                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            self.market_snapshot_store = (
+                TenantMarketSnapshotStore(self.runtime_dir / "tenant-signal-evidence.sqlite3")
+                if tenant_market_snapshot_storage is None
+                else TenantMarketSnapshotStore(storage=tenant_market_snapshot_storage)
             )
             _validate_runtime_store_location(
                 self.market_snapshot_store, self.runtime_dir, "tenant-signal-evidence.sqlite3"

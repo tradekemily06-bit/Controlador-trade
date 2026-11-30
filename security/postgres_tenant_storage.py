@@ -512,6 +512,49 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=14,
+                    name="tenant_market_snapshots_append_only",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_market_snapshots (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            snapshot_id TEXT NOT NULL,
+                            source_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            received_at TEXT NOT NULL,
+                            first_candle_at TEXT NOT NULL,
+                            last_candle_at TEXT NOT NULL,
+                            candle_count INTEGER NOT NULL CHECK (candle_count > 0),
+                            payload_json TEXT NOT NULL,
+                            payload_sha256 TEXT NOT NULL,
+                            recorded_at TEXT NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, snapshot_id)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_market_snapshots_lookup
+                        ON controlador_tenant_market_snapshots
+                            (tenant_id, subject_id, source_id, symbol, timeframe, last_candle_at)
+                        """,
+                        """
+                        CREATE OR REPLACE FUNCTION controlador_reject_market_snapshot_mutation()
+                        RETURNS trigger LANGUAGE plpgsql
+                        AS 'BEGIN RAISE EXCEPTION ''market snapshots are immutable''; END;'
+                        """,
+                        """
+                        DROP TRIGGER IF EXISTS trg_controlador_tenant_market_snapshots_immutable
+                        ON controlador_tenant_market_snapshots
+                        """,
+                        """
+                        CREATE TRIGGER trg_controlador_tenant_market_snapshots_immutable
+                        BEFORE UPDATE OR DELETE ON controlador_tenant_market_snapshots
+                        FOR EACH ROW EXECUTE FUNCTION controlador_reject_market_snapshot_mutation()
+                        """,
+                    ),
+                ),
 
             ),
         )

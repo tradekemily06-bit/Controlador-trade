@@ -38,6 +38,9 @@ from core.ecosystem_notifications import EcosystemNotification, NotificationKind
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 from analysis.news_evidence_corroboration import NewsEvidenceRecord
+from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
+from core.p122_broker_market_data import BrokerMarketDataSnapshot
+from data.models import Candle
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
 
@@ -135,6 +138,60 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             self.storage.initialize_schema()
 
 
+
+    def test_postgres_market_snapshot_store_is_immutable_and_owner_scoped(self):
+        storage = PostgresTenantConnectionTimeframeStorage(self.factory)
+        store = TenantMarketSnapshotStore(storage=storage)
+        owner = TenantContext("tenant-market", "subject-a")
+        other = TenantContext("tenant-market", "subject-b")
+        received = datetime(2026, 11, 30, 13, 0, tzinfo=timezone.utc)
+        candle = Candle(
+            timestamp=datetime(2026, 11, 30, 12, 55, tzinfo=timezone.utc),
+            open=1.10, high=1.12, low=1.09, close=1.11, volume=250.0,
+        )
+        snapshot = BrokerMarketDataSnapshot(
+            symbol="EURUSD", timeframe="M5", candles=(candle,),
+            source="read-only-test-provider", received_at=received,
+        )
+        recorded = store.record(
+            owner, snapshot_id="snapshot-001", source_id="provider-1", snapshot=snapshot
+        )
+        self.assertEqual(recorded["status"], "RECORDED")
+        replay = store.record(
+            owner, snapshot_id="snapshot-001", source_id="provider-1", snapshot=snapshot
+        )
+        self.assertEqual(replay["status"], "ALREADY_RECORDED")
+        self.assertIsNone(store.get(other, "snapshot-001"))
+        retrieved = store.get(owner, "snapshot-001")
+        self.assertEqual(retrieved["payload_sha256"], recorded["payload_sha256"])
+        self.assertEqual(retrieved["candle_count"], 1)
+
+        changed_candle = Candle(
+            timestamp=candle.timestamp, open=1.10, high=1.13,
+            low=1.09, close=1.12, volume=250.0,
+        )
+        changed_snapshot = BrokerMarketDataSnapshot(
+            symbol="EURUSD", timeframe="M5", candles=(changed_candle,),
+            source="read-only-test-provider", received_at=received,
+        )
+        with self.assertRaises(ValueError):
+            store.record(
+                owner, snapshot_id="snapshot-001",
+                source_id="provider-1", snapshot=changed_snapshot,
+            )
+
+        connection = self.factory()
+        try:
+            with connection.cursor() as cursor:
+                with self.assertRaises(Exception):
+                    cursor.execute(
+                        "DELETE FROM controlador_tenant_market_snapshots "
+                        "WHERE tenant_id=%s AND subject_id=%s AND snapshot_id=%s",
+                        ("tenant-market", "subject-a", "snapshot-001"),
+                    )
+            connection.rollback()
+        finally:
+            connection.close()
 
     def test_postgres_assistant_conversation_store_is_owner_scoped_and_transactional(self):
         store = PostgresAssistantConversationStore(self.factory)
