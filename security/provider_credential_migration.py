@@ -123,9 +123,13 @@ def export_provider_credential_vaults(
         }
         for table, source in paths.items():
             snap = root / f"{table}.sqlite3"
+            snapshot_hash = _snapshot(source, snap)
+            with sqlite3.connect(snap) as snapshot_db:
+                schema_version = snapshot_db.execute("PRAGMA user_version").fetchone()[0]
             sources[table] = {
-                "snapshot_sha256": _snapshot(source, snap),
+                "snapshot_sha256": snapshot_hash,
                 "snapshot_size_bytes": snap.stat().st_size,
+                "schema_version": schema_version,
             }
             for raw in _rows(snap, table):
                 if (not isinstance(raw.get("tenant_id"), str) or not raw["tenant_id"]
