@@ -600,7 +600,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         encoded_expected = self._encode(expected)
         encoded_replacement = self._encode(replacement)
         def op(connection: Any, cursor: Any) -> bool:
-            lock_name = f"{tenant_id}\\x1f{subject_id}\\x1f{normalized}"
+            lock_name = f"{tenant_id}\x1f{subject_id}\\x1f{normalized}"
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                 (lock_name,),
