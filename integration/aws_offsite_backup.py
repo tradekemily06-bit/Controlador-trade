@@ -29,6 +29,9 @@ class AwsKmsBackupKeyManager:
         if not isinstance(key_id, str) or not key_id.strip():
             raise ValueError("AWS KMS key ID or ARN is required")
         self.key_id = key_id.strip()
+        self.encryption_context = dict(encryption_context or _KMS_ENCRYPTION_CONTEXT)
+        if any(not isinstance(k, str) or not isinstance(v, str) for k, v in self.encryption_context.items()):
+            raise ValueError("KMS encryption context must contain text keys and values")
         if kms_client is None:
             try:
                 import boto3
@@ -43,7 +46,7 @@ class AwsKmsBackupKeyManager:
         response = self.client.encrypt(
             KeyId=self.key_id,
             Plaintext=data_key,
-            EncryptionContext=dict(_KMS_ENCRYPTION_CONTEXT),
+            EncryptionContext=dict(self.encryption_context),
         )
         key_id = response.get("KeyId")
         ciphertext = response.get("CiphertextBlob")
