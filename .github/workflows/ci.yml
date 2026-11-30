@@ -108,7 +108,7 @@ jobs:
           for arg in "$@"; do
             if [[ "$arg" == /* ]]; then args+=("/host$arg"); else args+=("$arg"); fi
           done
-          exec docker run --rm --network host \
+          exec docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v /:/host:ro \
             -v "$CONTROLADOR_TEST_PG_SERVICE_FILE:/pgservice.conf:ro" \
             -v "$CONTROLADOR_TEST_PG_PASSFILE:/pgpass:ro" \
