@@ -834,6 +834,7 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Hardened `PostgresTenantStorage` so every repository read, write and atomic-list operation fails closed until `initialize_schema()` has completed successfully. Previously, the adapter exposed `ready_for_production=False` but still allowed callers to attempt repository operations against an uninitialized schema.
 - A schema re-initialization attempt now clears the readiness flag before opening the connection, so a failed re-check cannot leave stale readiness from an earlier successful initialization.
 - Added regression coverage for read, write and atomic-list rejection before schema initialization. Existing operation tests initialize the schema explicitly and isolate their transaction counters from setup.
-- Code commit: `352c7313f3acb396069255d7defb00dba70c70f0`; test commit: `f12e4ec77bf97df9252a979549293fbe209f4486`.
+- Code commit: `352c7313f3acb396069255d7defb00dba70c70f0`; latest test commit: `760e4f47b1a0993b7d3c6797ab28c728f0a19ff9`.
+- The rollback regression fixture now initializes the schema before simulating an INSERT failure, preserving the intended rollback assertion under the new readiness gate.
 - Validation boundary: these are committed changes only. The exact new head still requires a fresh full CI run; no live PostgreSQL server, real multi-connection concurrency test, production identity, KMS, or runtime cutover is established by this change.
 - Runtime remains SQLite-backed and single-replica. The SQLite topology guard stays active; no silent fallback, deployment, Lovable UI change, order execution, or REAL activation is permitted.
