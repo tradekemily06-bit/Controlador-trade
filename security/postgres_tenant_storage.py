@@ -73,6 +73,42 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 CREATE INDEX IF NOT EXISTS idx_controlador_tenant_state_updated
                 ON controlador_tenant_state (tenant_id, subject_id, updated_at)
             """)
+            cursor.execute("""
+                SELECT
+                    (
+                        SELECT COUNT(*) = 5
+                        FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'controlador_tenant_state'
+                          AND (
+                            (column_name = 'tenant_id' AND data_type = 'text' AND is_nullable = 'NO')
+                            OR (column_name = 'subject_id' AND data_type = 'text' AND is_nullable = 'NO')
+                            OR (column_name = 'key' AND data_type = 'text' AND is_nullable = 'NO')
+                            OR (column_name = 'value_json' AND data_type = 'jsonb' AND is_nullable = 'NO')
+                            OR (column_name = 'updated_at' AND data_type = 'timestamp with time zone' AND is_nullable = 'NO')
+                          )
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_constraint
+                        WHERE conrelid = 'controlador_tenant_state'::regclass
+                          AND contype = 'p'
+                          AND pg_get_constraintdef(oid) =
+                              'PRIMARY KEY (tenant_id, subject_id, key)'
+                    )
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_indexes
+                        WHERE schemaname = current_schema()
+                          AND tablename = 'controlador_tenant_state'
+                          AND indexname = 'idx_controlador_tenant_state_updated'
+                    ) AS schema_valid
+            """)
+            schema_row = cursor.fetchone()
+            if not schema_row or schema_row[0] is not True:
+                raise RuntimeError(
+                    "PostgreSQL tenant storage schema verification failed"
+                )
             connection.commit()
             self._schema_initialized = True
         except Exception:
