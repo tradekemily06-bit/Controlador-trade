@@ -874,6 +874,56 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=16,
+                    name="tenant_operation_learning_journal",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_operation_learning_locks (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id)
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_operation_learning (
+                            journal_sequence BIGINT GENERATED ALWAYS AS IDENTITY,
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            cycle_id TEXT NOT NULL,
+                            note_id TEXT NOT NULL,
+                            reconciliation_state TEXT NOT NULL,
+                            learning_eligible BOOLEAN NOT NULL,
+                            payload_json TEXT NOT NULL,
+                            previous_hash TEXT,
+                            record_hash TEXT NOT NULL,
+                            recorded_at TEXT NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, cycle_id),
+                            UNIQUE (tenant_id, subject_id, note_id),
+                            UNIQUE (journal_sequence)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_operation_learning_owner_time
+                        ON controlador_tenant_operation_learning
+                            (tenant_id, subject_id, journal_sequence)
+                        """,
+                        """
+                        CREATE OR REPLACE FUNCTION controlador_reject_operation_learning_mutation()
+                        RETURNS trigger LANGUAGE plpgsql
+                        AS 'BEGIN RAISE EXCEPTION ''operation learning journal is append-only''; END;'
+                        """,
+                        """
+                        DROP TRIGGER IF EXISTS trg_controlador_operation_learning_immutable
+                        ON controlador_tenant_operation_learning
+                        """,
+                        """
+                        CREATE TRIGGER trg_controlador_operation_learning_immutable
+                        BEFORE UPDATE OR DELETE ON controlador_tenant_operation_learning
+                        FOR EACH ROW EXECUTE FUNCTION controlador_reject_operation_learning_mutation()
+                        """,
+                    ),
+                ),
 
             ),
         )
