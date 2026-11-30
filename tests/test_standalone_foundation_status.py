@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from integration.standalone_foundation_status import _DATABASES, _integrity, standalone_storage_status
+from integration.standalone_foundation_status import _DATABASES, _REQUIRED_TRIGGERS, _integrity, standalone_storage_status
 
 
 class StandaloneFoundationStatusTests(unittest.TestCase):
@@ -20,6 +20,12 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
                     for table, columns in expected_schema.items():
                         definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
                         connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+                        for trigger in _REQUIRED_TRIGGERS.get(table, set()):
+                            operation = "UPDATE" if "update" in trigger else "DELETE"
+                            connection.execute(
+                                f"CREATE TRIGGER \"{trigger}\" BEFORE {operation} "
+                                f"ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'immutable'); END"
+                            )
             result = standalone_storage_status(SimpleNamespace(runtime_dir=root))
         self.assertEqual(result["required_stores"], "HEALTHY")
         self.assertEqual(result["multi_tenant_isolation"], "NOT_IMPLEMENTED")
