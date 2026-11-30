@@ -206,3 +206,7 @@ Added `finance/postgres_fiscal_repositories.py` with PostgreSQL-backed subclasse
 The fiscal migration stores ISO timestamp strings in TEXT columns to match the existing repository contract. The PostgreSQL driver is declared in `requirements.txt`.
 
 The live PostgreSQL test now also instantiates all three adapters using a non-owner login role and verifies reserve posting/summary plus foreign and domestic pending-queue isolation. This test is committed but has not run in the available session. Adapter compatibility, transaction behavior, schema SQL, and RLS privileges remain unverified until CI succeeds. These adapters are not wired into `StandaloneRuntime`; SQLite remains active.
+
+### Validation evidence update
+
+GitHub Actions run [46491502603](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46491502603) completed successfully on commit `edcb8c6cb3ed9d2752e739cb54d3a8b3fddde3c6`. Its PostgreSQL 16 job passed the live schema/security test and the adapter-level exercises for all three repositories. Subsequent changes added exact-column verification and cursor handling; reruns for commit `adb6f73974090ced12fe9f0369c3a40020db50ef` were still in progress at the latest inspection. Treat the earlier run as successful evidence for the earlier commit only, not as proof for the latest code.
