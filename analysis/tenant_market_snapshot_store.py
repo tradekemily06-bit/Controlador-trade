@@ -70,9 +70,17 @@ def _snapshot_payload(snapshot: BrokerMarketDataSnapshot) -> dict[str, Any]:
 class TenantMarketSnapshotStore:
     """Append-only market snapshots partitioned by authenticated tenant/subject."""
 
-    def __init__(self, database_path: str | Path) -> None:
-        self.database_path = str(database_path)
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, database_path: str | Path | None = None, *, storage=None) -> None:
+        if storage is None and database_path is None:
+            raise ValueError("database_path is required when no shared snapshot storage is injected")
+        self.storage = storage
+        self.database_path = None if database_path is None else str(database_path)
+        if self.database_path is not None:
+            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        if self.storage is not None:
+            if not all(callable(getattr(self.storage, name, None)) for name in ("record", "get")):
+                raise TypeError("market snapshot storage adapter is incomplete")
+            return
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_market_snapshots (
@@ -115,6 +123,8 @@ class TenantMarketSnapshotStore:
             """)
 
     def _connect(self) -> sqlite3.Connection:
+        if self.database_path is None:
+            raise RuntimeError("SQLite connection requested while shared market snapshot storage is active")
         db = sqlite3.connect(self.database_path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
@@ -142,6 +152,8 @@ class TenantMarketSnapshotStore:
             candles[0]["timestamp"], candles[-1]["timestamp"], len(candles),
             payload_json, digest, recorded_at,
         )
+        if self.storage is not None:
+            return self.storage.record(owner, identity)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("""
@@ -182,6 +194,8 @@ class TenantMarketSnapshotStore:
         owner = require_tenant_context(context)
         if not isinstance(snapshot_id, str) or not snapshot_id.strip():
             raise ValueError("snapshot_id is required")
+        if self.storage is not None:
+            return self.storage.get(owner, snapshot_id.strip())
         with self._connect() as db:
             row = db.execute("""
                 SELECT snapshot_id, source_id, symbol, timeframe, received_at,
