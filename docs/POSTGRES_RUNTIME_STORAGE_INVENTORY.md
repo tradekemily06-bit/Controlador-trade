@@ -6,7 +6,7 @@ This inventory is based on the current `integration/standalone_runtime.py` compo
 
 | Domain / component | Runtime construction | Current default | Injection point | Status |
 |---|---|---|---|---|
-| Fiscal reserve + domestic/foreign pending queues | Primary repositories resolved through `TenantFiscalStoreFactory` when `tenant_fiscal_storage` is injected; legacy SQLite fallback otherwise | Legacy `fiscal-reserve.sqlite3` in local compatibility mode; shared PostgreSQL contract when `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED` is selected | Primary and tenant repositories now resolve through the same `TenantFiscalStoreFactory` and adapter in shared mode | Adapter contract has live PostgreSQL coverage for all three repositories; legacy SQLite history is not automatically imported; native PostgreSQL backup/restore remains unverified |
+| Fiscal reserve + domestic/foreign pending queues | Primary repositories resolved through `TenantFiscalStoreFactory` when `tenant_fiscal_storage` is injected; legacy SQLite fallback otherwise | Legacy `fiscal-reserve.sqlite3` in local compatibility mode; shared PostgreSQL contract when `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED` is selected | Primary and tenant repositories now resolve through the same `TenantFiscalStoreFactory` and adapter in shared mode | Live PostgreSQL repository coverage exists; a controlled per-owner SQLite export/import tool now creates a consistent snapshot + SHA-256 manifest, validates owner scope, imports idempotently, rejects conflicting rows, and reconciles the complete target owner slice in one transaction. Live migration CI is pending; runtime auto-migration remains disabled; native PostgreSQL backup/restore remains unverified |
 | Ecosystem preferences | `EcosystemStateStore` | `ecosystem-state.sqlite3` | No constructor injection in current runtime | Preferences remain SQLite; notification history is now sourced from the tenant inbox when available |
 | Tenant state | `SQLiteTenantStorage` or `PostgresTenantStorage` -> `TenantScopedEcosystemState` | `tenant-state.sqlite3` by default | `tenant_state_storage`; `CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED` | PostgreSQL adapter initializes its schema before use; shared durability still depends on attested factory |
 | Timeframe cycle state | `TenantTimeframeCycleStore` | Reuses tenant storage unless separate adapter supplied | `tenant_timeframe_cycle_storage` | Injectable; separate adapter contract not verified by runtime tests |
@@ -32,7 +32,7 @@ This inventory is based on the current `integration/standalone_runtime.py` compo
 ## Composition blockers to resolve before enabling PostgreSQL
 
 1. The environment factory currently constructs one `PostgresTenantConnectionTimeframeStorage` and assigns it to several unrelated flags (fiscal, snapshots, strategy trials, operation learning, account timeframe, generic timeframe). The adapters may share a connection pool/schema, but each repository contract must be verified independently; a common connection wrapper is not proof that each domain adapter is compatible.
-2. With `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED`, the primary fiscal reserve and its domestic/foreign queues now resolve from the same `TenantFiscalStoreFactory` as tenant repositories. Without that explicit flag, the existing single-owner SQLite database remains active; no legacy records are reassigned or automatically imported. PostgreSQL-native fiscal backup/restore is still a deployment prerequisite.
+2. With `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED`, the primary fiscal reserve and its domestic/foreign queues now resolve from the same `TenantFiscalStoreFactory` as tenant repositories. Without that explicit flag, the existing single-owner SQLite database remains active; no legacy records are reassigned or automatically imported. The manual per-owner migration primitive is `core/tenant_fiscal_sqlite_postgres_migration.py`; it does not run at startup and does not delete SQLite sources. Its live PostgreSQL test must pass before operational use. PostgreSQL-native fiscal backup/restore is still a deployment prerequisite.
 3. The tenant notification outbox now receives ecosystem notifications, restores the notification center from the tenant inbox after restart, preserves legacy local single-user notifications as read-only history without importing them, and has a PostgreSQL implementation with explicit runtime selection. When that tenant-aware adapter is injected, the runtime disables the legacy global SQLite outbox and its non-tenant worker to avoid duplicate delivery; the legacy path remains for local compatibility mode.
 4. Decision memory now requires atomic indexed insertion and atomic compare-and-swap for outcomes. The runtime initializes an injected PostgreSQL tenant store before use, but CI must still prove live PostgreSQL behavior. Legacy `DecisionStore` history remains separate and is not migrated or assigned to the local tenant.
 5. `TenantSignalOutcomeStore` relies on the same evidence storage instance for atomic resolution. Any future PostgreSQL adapter must provide the complete evidence + outcome contract, not only CRUD for evidence rows.
@@ -56,3 +56,18 @@ Do not enable production durability attestation until all applicable rows pass t
 - REAL remains disabled.
 - No order submission, broker execution, or movement of funds is enabled by persistence work.
 - This document does not certify production readiness or backup/restore.
+
+
+## Controlled fiscal migration primitive
+
+`TenantFiscalSQLitePostgresMigrator` in `core/tenant_fiscal_sqlite_postgres_migration.py`
+is an explicit operator-invoked migration primitive, not runtime startup behavior.
+
+- Exports a consistent SQLite online-backup snapshot without modifying or deleting the source.
+- Writes a manifest containing the tenant/subject opaque owner key, snapshot size and SHA-256, per-table row counts, primary keys and row hashes.
+- Revalidates the snapshot and manifest before import; refuses owner mismatch, missing tables, invalid SQLite integrity, foreign-key violations, and altered snapshots.
+- Imports only into the pre-provisioned shared PostgreSQL fiscal tables, using one database transaction.
+- Existing rows with the same primary key must be byte-value equivalent after type normalization; divergent rows abort the import.
+- Reconciles the complete target owner slice against every source table before commit; extra or missing target rows abort the transaction.
+- A failed import rolls back all writes in that transaction. The SQLite source and exported snapshot remain intact. No post-commit destructive rollback is provided; fiscal review history is append-only.
+- The implementation is not wired to runtime flags and does not attest production durability. Do not enable PostgreSQL or begin production migration until the live integration tests, backup/restore drill, and operator-approved sandbox rehearsal pass.
