@@ -36,15 +36,21 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _timestamp(value: Any, *, nullable: bool = False) -> datetime | None:
+def _timestamp(value: Any, *, nullable: bool = False, assume_utc: bool = False) -> datetime | None:
     if value is None and nullable:
         return None
     if not isinstance(value, str) or not value:
         raise ValueError("timestamp ausente ou inválido no cofre SQLite")
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
-        raise ValueError("timestamp SQLite sem fuso horário; exportação interrompida")
+        if not assume_utc:
+            raise ValueError("timestamp SQLite sem fuso horário; exportação interrompida")
+        parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+class _DryRunRollback(Exception):
+    """Internal sentinel used to roll back a validated dry-run transaction."""
 
 
 def _snapshot(source_path: str | Path, target_path: Path) -> str:
@@ -97,7 +103,10 @@ def export_provider_credential_vaults(
     if output.exists() or output.is_symlink():
         raise FileExistsError("o arquivo de exportação já existe ou é link simbólico")
     output.parent.mkdir(parents=True, exist_ok=True)
-    observed_at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    observed_at = now or datetime.now(timezone.utc)
+    if observed_at.tzinfo is None:
+        raise ValueError("now deve conter fuso horário")
+    observed_at = observed_at.astimezone(timezone.utc)
     records: list[dict[str, Any]] = []
     sources = {}
     skipped = {"oauth_states_consumed": 0, "oauth_states_expired": 0}
@@ -166,7 +175,7 @@ def export_provider_credential_vaults(
                         "table": table, "token_hash": raw["token_hash"],
                         "tenant_id": raw["tenant_id"], "subject_id": raw["subject_id"],
                         "connection_id": raw["connection_id"], "source_id": raw["source_id"],
-                        "created_at": _timestamp(raw["created_at"]).isoformat(),
+                        "created_at": _timestamp(raw["created_at"], assume_utc=True).isoformat(),
                         # Legacy SQLite stores only a boolean, not a revocation timestamp.
                         # Preserve revoked state using the archive observation time.
                         "revoked_at": observed_at.isoformat() if bool(raw["revoked"]) else None,
@@ -250,88 +259,85 @@ def import_provider_credential_archive(
     existing = {table: 0 for table in _TABLES}
     connection = connection_factory()
     try:
-        with connection.transaction():
-            for record in records:
-                table = record.get("table")
-                if table not in _TABLES:
-                    raise ValueError("tabela desconhecida no arquivo")
-                owner_tenant, owner_subject = record.get("tenant_id"), record.get("subject_id")
-                if not isinstance(owner_tenant, str) or not owner_tenant or not isinstance(owner_subject, str) or not owner_subject:
-                    raise ValueError("owner inválido no arquivo")
-                connection.execute(
-                    "SELECT set_config('app.tenant_id', %s, true), "
-                    "set_config('app.subject_id', %s, true)",
-                    (owner_tenant, owner_subject),
-                )
-                if table == "oauth_states":
-                    params = (record["state_hash"], owner_tenant, owner_subject,
-                              record["connection_id"], record["provider_id"],
-                              _timestamp(record["expires_at"]))
-                    result = connection.execute(
-                        """INSERT INTO controlador_oauth_states
-                           (state_hash,tenant_id,subject_id,connection_id,provider_id,expires_at,consumed_at)
-                           VALUES (%s,%s,%s,%s,%s,%s,NULL) ON CONFLICT DO NOTHING""", params)
-                    key, select_sql, expected = record["state_hash"], (
-                        "SELECT state_hash,tenant_id,subject_id,connection_id,provider_id,expires_at,consumed_at "
-                        "FROM controlador_oauth_states WHERE state_hash=%s"), params + (None,)
-                elif table == "oauth_tokens":
-                    ciphertext = base64.b64decode(record["ciphertext_b64"], validate=True)
-                    params = (owner_tenant, owner_subject, record["connection_id"],
-                              record["provider_id"], record["key_id"], ciphertext,
-                              _timestamp(record["expires_at"], nullable=True),
-                              json.dumps(record["scopes"]), _timestamp(record["updated_at"]),
-                              _timestamp(record["revoked_at"], nullable=True))
-                    result = connection.execute(
-                        """INSERT INTO controlador_oauth_tokens
-                           (tenant_id,subject_id,connection_id,provider_id,key_id,ciphertext,
-                            expires_at,scopes,updated_at,revoked_at)
-                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s)
-                           ON CONFLICT DO NOTHING""", params)
-                    key = record["connection_id"]
-                    select_sql = ("SELECT tenant_id,subject_id,connection_id,provider_id,key_id,"
-                                  "ciphertext,expires_at,scopes,updated_at,revoked_at "
-                                  "FROM controlador_oauth_tokens WHERE tenant_id=%s AND subject_id=%s AND connection_id=%s")
-                    expected = params
-                else:
-                    params = (record["token_hash"], owner_tenant, owner_subject,
-                              record["connection_id"], record["source_id"],
-                              _timestamp(record["created_at"]), _timestamp(record["revoked_at"], nullable=True))
-                    result = connection.execute(
-                        """INSERT INTO controlador_mt5_relay_tokens
-                           (token_hash,tenant_id,subject_id,connection_id,source_id,created_at,revoked_at)
-                           VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", params)
-                    key = record["token_hash"]
-                    select_sql = ("SELECT token_hash,tenant_id,subject_id,connection_id,source_id,created_at,revoked_at "
-                                  "FROM controlador_mt5_relay_tokens WHERE token_hash=%s")
-                    expected = params
-                counts[table] += 1
-                if result.rowcount == 1:
-                    inserted[table] += 1
-                else:
-                    existing_row = connection.execute(select_sql, (key,) if table != "oauth_tokens" else (
-                        owner_tenant, owner_subject, record["connection_id"])).fetchone()
-                    if existing_row is None:
-                        raise RuntimeError("conflito de chave ou isolamento RLS durante importação")
-                    existing[table] += 1
-                    normalized = tuple(existing_row)
+        try:
+            with connection.transaction():
+                for record in records:
+                    table = record.get("table")
+                    if table not in _TABLES:
+                        raise ValueError("tabela desconhecida no arquivo")
+                    owner_tenant, owner_subject = record.get("tenant_id"), record.get("subject_id")
+                    if not isinstance(owner_tenant, str) or not owner_tenant or not isinstance(owner_subject, str) or not owner_subject:
+                        raise ValueError("owner inválido no arquivo")
+                    connection.execute(
+                        "SELECT set_config('app.tenant_id', %s, true), "
+                        "set_config('app.subject_id', %s, true)",
+                        (owner_tenant, owner_subject),
+                    )
                     if table == "oauth_states":
-                        comparable = (normalized[0], normalized[1], normalized[2], normalized[3],
-                                      normalized[4], normalized[5], normalized[6])
-                        if comparable != expected:
-                            raise RuntimeError("conflito de dados OAuth state; importação abortada")
+                        params = (record["state_hash"], owner_tenant, owner_subject,
+                                  record["connection_id"], record["provider_id"],
+                                  _timestamp(record["expires_at"]))
+                        result = connection.execute(
+                            """INSERT INTO controlador_oauth_states
+                               (state_hash,tenant_id,subject_id,connection_id,provider_id,expires_at,consumed_at)
+                               VALUES (%s,%s,%s,%s,%s,%s,NULL) ON CONFLICT DO NOTHING""", params)
+                        key = record["state_hash"]
+                        select_sql = ("SELECT state_hash,tenant_id,subject_id,connection_id,provider_id,expires_at,consumed_at "
+                                      "FROM controlador_oauth_states WHERE state_hash=%s")
+                        expected = params + (None,)
                     elif table == "oauth_tokens":
-                        values = list(normalized)
-                        values[7] = json.dumps(values[7], sort_keys=True, separators=(",", ":"))
-                        expected_values = list(expected)
-                        expected_values[7] = json.dumps(record["scopes"], sort_keys=True, separators=(",", ":"))
-                        if tuple(values) != tuple(expected_values):
-                            raise RuntimeError("conflito de envelope OAuth; importação abortada")
-                    elif normalized != expected:
-                        raise RuntimeError("conflito de hash relay; importação abortada")
-            if dry_run:
-                connection.execute("ROLLBACK")
-            else:
-                connection.execute("COMMIT")
+                        ciphertext = base64.b64decode(record["ciphertext_b64"], validate=True)
+                        params = (owner_tenant, owner_subject, record["connection_id"],
+                                  record["provider_id"], record["key_id"], ciphertext,
+                                  _timestamp(record["expires_at"], nullable=True),
+                                  json.dumps(record["scopes"]), _timestamp(record["updated_at"]),
+                                  _timestamp(record["revoked_at"], nullable=True))
+                        result = connection.execute(
+                            """INSERT INTO controlador_oauth_tokens
+                               (tenant_id,subject_id,connection_id,provider_id,key_id,ciphertext,
+                                expires_at,scopes,updated_at,revoked_at)
+                               VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s)
+                               ON CONFLICT DO NOTHING""", params)
+                        key = record["connection_id"]
+                        select_sql = ("SELECT tenant_id,subject_id,connection_id,provider_id,key_id,"
+                                      "ciphertext,expires_at,scopes,updated_at,revoked_at "
+                                      "FROM controlador_oauth_tokens WHERE tenant_id=%s AND subject_id=%s AND connection_id=%s")
+                        expected = params
+                    else:
+                        params = (record["token_hash"], owner_tenant, owner_subject,
+                                  record["connection_id"], record["source_id"],
+                                  _timestamp(record["created_at"]), _timestamp(record["revoked_at"], nullable=True))
+                        result = connection.execute(
+                            """INSERT INTO controlador_mt5_relay_tokens
+                               (token_hash,tenant_id,subject_id,connection_id,source_id,created_at,revoked_at)
+                               VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", params)
+                        key = record["token_hash"]
+                        select_sql = ("SELECT token_hash,tenant_id,subject_id,connection_id,source_id,created_at,revoked_at "
+                                      "FROM controlador_mt5_relay_tokens WHERE token_hash=%s")
+                        expected = params
+                    counts[table] += 1
+                    if result.rowcount == 1:
+                        inserted[table] += 1
+                    else:
+                        lookup_params = (owner_tenant, owner_subject, record["connection_id"]) if table == "oauth_tokens" else (key,)
+                        existing_row = connection.execute(select_sql, lookup_params).fetchone()
+                        if existing_row is None:
+                            raise RuntimeError("conflito de chave ou isolamento RLS durante importação")
+                        existing[table] += 1
+                        normalized = tuple(existing_row)
+                        if table == "oauth_tokens":
+                            values = list(normalized)
+                            values[7] = json.dumps(values[7], sort_keys=True, separators=(",", ":"))
+                            expected_values = list(expected)
+                            expected_values[7] = json.dumps(record["scopes"], sort_keys=True, separators=(",", ":"))
+                            if tuple(values) != tuple(expected_values):
+                                raise RuntimeError("conflito de envelope OAuth; importação abortada")
+                        elif normalized != expected:
+                            raise RuntimeError("conflito de dados no cofre; importação abortada")
+                if dry_run:
+                    raise _DryRunRollback()
+        except _DryRunRollback:
+            pass
     finally:
         connection.close()
     return {
