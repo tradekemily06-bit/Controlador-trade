@@ -270,6 +270,7 @@ class StandaloneRuntime:
         market_timeframe_storage=None,
         tenant_timeframe_cycle_storage=None,
         tenant_fiscal_storage=None,
+        tenant_membership_resolver=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -311,6 +312,7 @@ class StandaloneRuntime:
                 "market_timeframe": market_timeframe_storage,
                 "timeframe_cycles": tenant_timeframe_cycle_storage,
                 "tenant_fiscal": tenant_fiscal_storage,
+                "tenant_membership": tenant_membership_resolver,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -568,6 +570,13 @@ class StandaloneRuntime:
             self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(
                 self.runtime_dir, storage=tenant_fiscal_storage
             )
+            if tenant_membership_resolver is not None:
+                if not callable(getattr(tenant_membership_resolver, "is_active", None)):
+                    raise TypeError("tenant membership resolver must implement is_active")
+                initialize_memberships = getattr(tenant_membership_resolver, "initialize_schema", None)
+                if callable(initialize_memberships):
+                    initialize_memberships()
+            self.tenant_membership_resolver = tenant_membership_resolver
             # Available to trusted, explicitly addressed event producers.
             # No global broadcast or automatic legacy-event migration occurs.
             self.tenant_notification_dispatcher = TenantNotificationDispatcher(
