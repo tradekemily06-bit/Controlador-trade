@@ -391,6 +391,74 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     ),
                 ),
 
+                PostgresMigration(
+                    version=10,
+                    name="tenant_market_snapshots",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_market_snapshots (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            snapshot_id TEXT NOT NULL,
+                            source_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            received_at TEXT NOT NULL,
+                            first_candle_at TEXT NOT NULL,
+                            last_candle_at TEXT NOT NULL,
+                            candle_count INTEGER NOT NULL CHECK (candle_count > 0 AND candle_count <= 50000),
+                            payload_json TEXT NOT NULL,
+                            payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+                            recorded_at TEXT NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, snapshot_id)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_market_snapshots
+                        ON controlador_tenant_market_snapshots
+                            (tenant_id, subject_id, source_id, symbol, timeframe, last_candle_at)
+                        """,
+                        """
+                        CREATE TRIGGER trg_controlador_market_snapshots_immutable
+                        BEFORE UPDATE OR DELETE ON controlador_tenant_market_snapshots
+                        FOR EACH ROW EXECUTE FUNCTION controlador_reject_signal_audit_mutation()
+                        """,
+                    ),
+                ),
+                PostgresMigration(
+                    version=11,
+                    name="tenant_operation_learning_hash_chain",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_operation_learning (
+                            sequence_id BIGSERIAL NOT NULL UNIQUE,
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            cycle_id TEXT NOT NULL,
+                            note_id TEXT NOT NULL,
+                            reconciliation_state TEXT NOT NULL,
+                            learning_eligible BOOLEAN NOT NULL,
+                            payload_json TEXT NOT NULL,
+                            previous_hash TEXT,
+                            record_hash TEXT NOT NULL CHECK (length(record_hash) = 64),
+                            recorded_at TEXT NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, cycle_id),
+                            UNIQUE (tenant_id, subject_id, note_id)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_operation_learning_order
+                        ON controlador_tenant_operation_learning
+                            (tenant_id, subject_id, sequence_id)
+                        """,
+                        """
+                        CREATE TRIGGER trg_controlador_operation_learning_immutable
+                        BEFORE UPDATE OR DELETE ON controlador_tenant_operation_learning
+                        FOR EACH ROW EXECUTE FUNCTION controlador_reject_signal_audit_mutation()
+                        """,
+                    ),
+                ),
+
             ),
         )
         self._schema_initialized = True
