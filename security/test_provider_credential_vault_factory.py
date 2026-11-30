@@ -14,6 +14,7 @@ from security.postgres_provider_credential_vaults import (
     PostgresOAuthStateVault,
     PostgresOAuthTokenVault,
 )
+from integration import standalone_runtime as standalone_runtime_module
 from security.provider_credential_vault_factory import (
     build_provider_credential_vaults, load_postgres_connection_factory,
 )
@@ -146,3 +147,32 @@ def test_postgres_connection_factory_loader_requires_explicit_attestation(monkey
         load_postgres_connection_factory(
             "untrusted_credential_factory_fixture:open_connection"
         )
+
+
+
+def test_standalone_runtime_bootstrap_requires_and_passes_postgres_factory(monkeypatch):
+    monkeypatch.setenv("CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND", "postgresql")
+    monkeypatch.delenv("CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY", raising=False)
+    with pytest.raises(RuntimeError, match="CONNECTION_FACTORY"):
+        standalone_runtime_module.StandaloneRuntime.from_environment()
+
+    factory = _postgres_factory()
+    monkeypatch.setenv(
+        "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY",
+        "deployment_provider_db:open_connection",
+    )
+    monkeypatch.setattr(
+        standalone_runtime_module, "load_postgres_connection_factory",
+        lambda specification: factory,
+    )
+
+    def fake_init(self, **kwargs):
+        self.provider_credential_backend = kwargs["provider_credential_backend"]
+        self.provider_credential_connection_factory = kwargs["provider_credential_connection_factory"]
+
+    monkeypatch.setattr(
+        standalone_runtime_module.StandaloneRuntime, "__init__", fake_init
+    )
+    runtime = standalone_runtime_module.StandaloneRuntime.from_environment()
+    assert runtime.provider_credential_backend == "postgresql"
+    assert runtime.provider_credential_connection_factory is factory
