@@ -64,12 +64,13 @@ If any input is missing, stop. Do not substitute local SQLite, a test cipher, a 
 
 ## Phase 5 — runtime integration gate
 
-The current `StandaloneRuntime` still constructs the three SQLite vault classes directly. The PostgreSQL repositories are tested independently but are not yet selected by the live runtime. Do not set a backend environment variable or change runtime selection based on this runbook.
+The standalone runtime now has an explicit atomic credential-vault factory. SQLite remains the default. PostgreSQL selection is available only when the deployment injects a trusted shared connection factory through `CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY=module:callable`; that callable must attest `shared_database=True` and `production_durable=True`. The runtime bootstrap loads it only when `CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND=postgresql`. The factory selects all enabled provider credential vaults together and does not create SQLite credential files or fall back after PostgreSQL is selected.
 
-Before any runtime cutover, a separate implementation must:
-- Add explicit dependency injection for the shared PostgreSQL connection factory and the production KMS cipher.
-- Select all three PostgreSQL vaults atomically; mixed SQLite/PostgreSQL credential backends are forbidden.
-- Fail startup if any adapter, database role, RLS check, KMS key version, or schema readiness check is unavailable. No automatic fallback to SQLite after PostgreSQL selection.
+Before any runtime cutover:
+- Configure the host-provided factory to connect as the non-BYPASSRLS application role using TLS and deployment-managed secrets. Do not put a database password in the module path or repository.
+- Configure the production KMS cipher already used by the cTrader OAuth service; it must preserve the exact current AAD and resolve every migrated key version.
+- Validate schema, RLS, role grants, KMS readiness and all three repositories from the actual runtime identity. The boolean factory attestations are configuration guards, not proof that the live database is healthy.
+- Keep SQLite as the active backend until the deployment-specific migration and rollback gates below have been signed off. No automatic fallback to SQLite occurs after PostgreSQL selection.
 - Add runtime-level integration tests proving OAuth callbacks, token refresh/revocation, relay bootstrap/rotation and process restart all use PostgreSQL.
 - Keep order execution and money movement disabled; these vault migrations do not authorize trading.
 
