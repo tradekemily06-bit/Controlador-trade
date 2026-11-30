@@ -77,3 +77,31 @@ def test_postgres_provider_rejects_invalid_connection_timeout(monkeypatch):
     monkeypatch.setenv("CONTROLADOR_POSTGRES_CONNECT_TIMEOUT_SECONDS", "0")
     with pytest.raises(ValueError, match="connect_timeout"):
         PostgresConnectionFactory.from_environment()
+
+
+def test_connection_factory_uses_psycopg3_without_exposing_dsn(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    calls = []
+    sentinel = object()
+    fake_psycopg = SimpleNamespace(
+        connect=lambda *args, **kwargs: calls.append((args, kwargs)) or sentinel
+    )
+    monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
+    dsn = "postgresql://runtime-user:secret@db.example.test/controlador?sslmode=verify-full"
+    factory = PostgresConnectionFactory(
+        dsn,
+        connect_timeout=7,
+        shared_database_acknowledged=True,
+        durability_acknowledged=True,
+    )
+    assert factory() is sentinel
+    assert calls == [(
+        (dsn,),
+        {
+            "connect_timeout": 7,
+            "application_name": "controlador-trade-standalone",
+        },
+    )]
+    assert "secret" not in repr(factory)
