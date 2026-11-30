@@ -916,3 +916,15 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - The workflow has been committed but has **not** run yet in the available session; no test is claimed as passed. The test currently validates the migration/schema security boundary only, not the Python repository adapters, import, concurrent posting, backup/restore or runtime integration.
 - The three Python PostgreSQL fiscal repository adapters remain unimplemented. Existing SQLite repositories are unchanged and remain active.
 - Relevant commits: `6f4d355ea7df93dea6c63326955699be7e74954f` (test), `7a1751f2bfa753f82db4b4b1118131aa18280885` (workflow), `fe0046eba4cbb0f592b9f76abf79078178e7ce9d` (SQLSTATE assertion), followed by this ledger update.
+
+## Initial PostgreSQL fiscal repository adapters — 30 November 2026
+
+- Added `finance/postgres_fiscal_repositories.py` with `PostgresFiscalReserve`, `PostgresFiscalPendingQueue`, and `PostgresFiscalDomesticPendingQueue`. The classes reuse the existing SQLite repositories' validation and return contracts while routing SQL through psycopg.
+- Added transaction-local `app.fiscal_owner_id` setup for every owner-scoped statement, strict opaque tenant-owner validation, mixed-owner transaction rejection, and a transaction-scoped advisory lock for reserve idempotency checks.
+- Adapters require a connection factory explicitly attesting `shared_database=True` and `production_durable=True`; they do not run DDL. `initialize_schema()` verifies the six tables, exact expected column sets, forced RLS, owner-isolation policies, and immutable-review triggers before setting readiness.
+- Updated the fiscal SQL migration to store repository ISO timestamps as TEXT, matching the existing repository contract rather than silently relying on PostgreSQL casts.
+- Added `psycopg[binary]>=3.2,<4` to `requirements.txt`.
+- Extended `finance/test_postgres_fiscal_schema.py` to exercise reserve posting/summary and foreign/domestic pending queues through all three adapters under a non-owner login role, including tenant separation.
+- Added/updated the PostgreSQL CI workflow to trigger on adapter changes. Latest inspected commit status has no status checks and no workflow run was returned. **No tests are claimed as passed.**
+- The adapters are not integrated into `StandaloneRuntime`; SQLite remains the active runtime store. Import/export, ownership manifest, full reconciliation, concurrency stress, backup/restore, OIDC production verifier/JWKS, distributed queues, secrets and end-to-end runtime wiring remain open.
+- Relevant commits: `9f54d4d2b95077fa874623d29fd1912b55182d37` (adapters), `5259cfbaef35ea258d4b7251bf6687be65c74e70` (adapter integration test), `c3d9ede151cfa2b6a4596b0a65002d894c8477b4` (timestamp contract correction), `d6cff83eb59aa61ce1d83032bad716ef02e8b594` (schema column verification), `001032e744056a943da88ce4ba4b5f5c2c42b541` (driver dependency), `5c56698a520095e66813c684c90cca307df35c46` (contract update).
