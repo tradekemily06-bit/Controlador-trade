@@ -42,8 +42,8 @@ class EcosystemService:
     """Application orchestration; broker execution remains outside this layer."""
 
     def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, tenant_context: TenantContext | None = None, tenant_notification_dispatcher=None) -> None:
-        if (tenant_decision_memory is None) != (tenant_context is None):
-            raise PermissionError("tenant decision memory and trusted tenant context must be provided together")
+        if tenant_decision_memory is not None and tenant_context is None:
+            raise PermissionError("tenant decision memory requires trusted tenant context")
         if tenant_decision_memory is not None and decision_store is not None:
             raise ValueError("legacy decision store cannot be combined with tenant decision memory")
         if tenant_notification_dispatcher is not None and tenant_context is None:
