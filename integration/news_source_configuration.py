@@ -23,6 +23,7 @@ def build_news_evidence_from_environment(
     tenant_id: str,
     subject_id: str,
     raw_policies: str | None = None,
+    store_adapter: Any | None = None,
 ) -> NewsEvidenceCorroborator | None:
     """Build the owner-scoped evidence stack from explicit trusted host policy.
 
@@ -91,10 +92,21 @@ def build_news_evidence_from_environment(
             if matches != [source_id]:
                 raise ValueError("host de notícias atribuído a mais de uma fonte confiável")
 
-    store = SQLiteNewsEvidenceStore(
-        Path(runtime_dir) / "news-evidence.sqlite3",
-        tenant_id=tenant_id,
-        subject_id=subject_id,
-    )
+    if store_adapter is None:
+        store = SQLiteNewsEvidenceStore(
+            Path(runtime_dir) / "news-evidence.sqlite3",
+            tenant_id=tenant_id,
+            subject_id=subject_id,
+        )
+    else:
+        if not all(callable(getattr(store_adapter, name, None))
+                   for name in ("initialize_schema", "append", "load")):
+            raise TypeError("news evidence storage adapter is incomplete")
+        if (
+            getattr(store_adapter, "tenant_id", None) != tenant_id
+            or getattr(store_adapter, "subject_id", None) != subject_id
+        ):
+            raise PermissionError("news evidence storage must match the trusted runtime owner")
+        store = store_adapter
     store.initialize_schema()
     return NewsEvidenceCorroborator(policies, store=store)
