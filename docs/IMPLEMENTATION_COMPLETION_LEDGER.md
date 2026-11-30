@@ -1012,3 +1012,7 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added PyJWT to `requirements.txt` and CI setup. Added generated-RSA tests for signatures, algorithms, issuer, expiry, audience/azp, tenant claims and discovery host restrictions.
 - Configuration and limitations are documented in `docs/OIDC_PRODUCTION_VERIFIER.md`.
 - The OIDC verifier's current full CI run is pending. No real issuer, audience, tenant claim mapping, production JWKS endpoint, HTTPS proxy or multi-user deployment has been configured/tested. Do not mark production identity complete until those environment-specific checks pass.
+
+### OIDC automated test evidence
+
+The full test-suite step completed successfully for commit `34e65eb02dfad80187f85ef8edfef1fd7b9b3cb2`, including the generated-RSA OIDC verifier tests and middleware default-verifier test. The overall CI run [46495963886](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46495963886) was still completing dependency audit, compile and container checks at the latest inspection. This does not replace testing against the actual identity provider.
