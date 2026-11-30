@@ -259,7 +259,15 @@ class StandaloneRuntime:
         tenant_connection_timeframe_storage=None,
         tenant_timeframe_cycle_storage=None,
         market_timeframe_storage=None,
+        tenant_notification_outbox_storage=None,
     ) -> None:
+        if tenant_notification_outbox_storage is not None:
+            state_factory = getattr(tenant_state_storage, "_connection_factory", None)
+            outbox_factory = getattr(tenant_notification_outbox_storage, "connection_factory", None)
+            if state_factory is None or outbox_factory is not state_factory:
+                raise RuntimeError(
+                    "PostgreSQL tenant notification outbox requires the same injected tenant-state connection factory"
+                )
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
@@ -293,6 +301,7 @@ class StandaloneRuntime:
                 "tenant_market_data": tenant_connection_timeframe_storage,
                 "timeframe_cycles": (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else market_timeframe_storage),
                 "market_timeframe_monitor": market_timeframe_storage,
+                "tenant_notification_outbox": tenant_notification_outbox_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -538,7 +547,7 @@ class StandaloneRuntime:
             # Available to trusted, explicitly addressed event producers.
             # No global broadcast or automatic legacy-event migration occurs.
             self.tenant_notification_dispatcher = TenantNotificationDispatcher(
-                self.tenant_state
+                self.tenant_state, outbox=tenant_notification_outbox_storage
             )
             self.notification_outbox = PersistentNotificationOutbox(
                 self.runtime_dir / "notification-outbox.sqlite3"
