@@ -60,6 +60,7 @@ from integration.aws_offsite_backup import (
     EncryptedSQLiteOffsiteBackupReplicator,
     build_aws_offsite_backup_service_from_environment,
 )
+from integration.postgres_offsite_backup import PostgresOffsiteBackupService
 from core.ecosystem_notifications import EcosystemNotification, NotificationKind, NotificationSeverity
 from integration.market_timeframe_monitor import MarketTimeframeMonitor
 from integration.notification_outbox_worker import NotificationOutboxWorker
@@ -642,12 +643,8 @@ class StandaloneRuntime:
                 backup_service = SQLiteBackupService(
                     self.runtime_dir, backup_dir_value
                 )
-                tenant_fiscal_backup_service = TenantFiscalBackupService(
-                    self.tenant_fiscal_store_factory,
-                    backup_dir_value,
-                    shared_postgres_connection_factory=self.postgres_connection_factory,
-                )
                 offsite_backup_service = None
+                postgres_backup_service = None
                 if offsite_backup_enabled:
                     aws_backup_service = build_aws_offsite_backup_service_from_environment()
                     restore_drill_enabled = os.getenv(
@@ -662,9 +659,50 @@ class StandaloneRuntime:
                         restore_drill_enabled=restore_drill_enabled,
                     )
                     self.injected_storage_adapters["offsite_backup"] = offsite_backup_service
+                    if self.postgres_connection_factory is not None:
+                        from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+                        pg_restore_enabled = os.getenv(
+                            "CONTROLADOR_POSTGRES_RESTORE_DRILL_ENABLED", ""
+                        ).strip().lower() in {"1", "true", "yes"}
+                        restore_factory = None
+                        restore_acknowledged = (
+                            os.getenv("CONTROLADOR_POSTGRES_RESTORE_DATABASE_ACK", "").strip()
+                            == "I_UNDERSTAND_THIS_DATABASE_IS_DISPOSABLE"
+                        )
+                        if pg_restore_enabled:
+                            restore_dsn = os.getenv("CONTROLADOR_POSTGRES_RESTORE_DSN", "").strip()
+                            if not restore_dsn or not restore_acknowledged:
+                                raise RuntimeError(
+                                    "PostgreSQL restore drill requires a dedicated restore DSN and explicit disposable-database acknowledgement"
+                                )
+                            restore_factory = EnvironmentPostgresConnectionFactory.from_dsn(
+                                restore_dsn,
+                                shared_database=True,
+                                connect_timeout=5,
+                                application_name="controlador-pg-restore",
+                            )
+                        postgres_backup_service = PostgresOffsiteBackupService(
+                            self.postgres_connection_factory,
+                            aws_backup_service,
+                            restore_connection_factory=restore_factory,
+                            restore_drill_enabled=pg_restore_enabled,
+                            restore_target_acknowledged=restore_acknowledged,
+                            pg_dump_executable=os.getenv("CONTROLADOR_PG_DUMP_PATH", "pg_dump"),
+                            pg_restore_executable=os.getenv("CONTROLADOR_PG_RESTORE_PATH", "pg_restore"),
+                        )
+                        self.injected_storage_adapters["postgres_offsite_backup"] = postgres_backup_service
+                tenant_fiscal_backup_service = TenantFiscalBackupService(
+                    self.tenant_fiscal_store_factory,
+                    backup_dir_value,
+                    shared_postgres_connection_factory=self.postgres_connection_factory,
+                    shared_postgres_backup_service=postgres_backup_service,
+                )
+                additional_backup_services = [tenant_fiscal_backup_service]
+                if postgres_backup_service is not None:
+                    additional_backup_services.append(postgres_backup_service)
                 self.backup_scheduler = SQLiteBackupScheduler(
                     backup_service,
-                    additional_backup_services=(tenant_fiscal_backup_service,),
+                    additional_backup_services=tuple(additional_backup_services),
                     offsite_backup_service=offsite_backup_service,
                     interval_seconds=backup_interval,
                 )
