@@ -136,3 +136,8 @@ SQLite shards; neither population has been migrated or cut over.
 
 ### Remaining SQLite consumers
 The remaining inventory items (ecosystem/learning state, OAuth and relay vaults, webhook secrets/inboxes, signal evidence/outcomes/strategy trials/operation learning/market snapshots, notification outbox, decision memory, timeframe monitors, assistant conversations, economic calendar/news evidence, fiscal/security audit stores) still require per-store schema and invariant analysis, export/import adapters, ownership mapping, reconciliation, and recovery tests. They are not considered migrated by the fiscal or tenant-state work above.
+
+
+## Provider credential migration contract — 30 November 2026
+
+The detailed security, relational schema, RLS/role, transaction, migration, reconciliation and acceptance contract for the P0 cTrader OAuth state/token vaults and MT5 relay token vault is maintained in [PROVIDER_CREDENTIAL_POSTGRES_MIGRATION_CONTRACT.md](PROVIDER_CREDENTIAL_POSTGRES_MIGRATION_CONTRACT.md). This is a design contract only: no PostgreSQL provider-vault adapters, production KMS provisioning, credential export, or cutover are claimed. SQLite remains active.
