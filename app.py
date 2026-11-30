@@ -20,6 +20,8 @@ from integration.ecosystem_configuration_runtime import ConfiguredEcosystemServi
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
 from security_audit import AUDIT
+from security.tenant_context import TenantContext
+from security.tenant_storage import require_tenant_context
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
@@ -129,9 +131,8 @@ def _blocked_cycle_payload(orchestration, reason: str) -> dict:
 
 
 def _authorize_remote_mutation(environ) -> tuple[bool, str]:
-    """Authorize remote mutations through the deployment's trusted identity boundary."""
+    """Authorize remote mutations only from a server-installed verified identity boundary."""
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
-    identity_header = os.environ.get("CONTROLADOR_TRUSTED_IDENTITY_HEADER", "").strip()
     client = str(environ.get("REMOTE_ADDR") or "").strip()
 
     if not remote_access_required and (not client or client in {"127.0.0.1", "::1"}):
@@ -154,12 +155,17 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     if not remote_access_required:
         return False, "trusted remote identity provider is not configured"
 
-    if not identity_header:
-        return False, "trusted identity header is not configured"
-
-    identity = str(environ.get("HTTP_" + identity_header.upper().replace("-", "_")) or "").strip()
-    if not identity:
-        return False, "trusted identity is required"
+    # HTTP headers are client-controlled and must never be treated as proof of
+    # authentication. Only trusted server middleware may set these WSGI keys.
+    if environ.get("controlador.authenticated") is not True:
+        return False, "verified remote identity is required"
+    context = environ.get("controlador.tenant_context")
+    try:
+        if type(context) is not TenantContext:
+            return False, "trusted tenant context is required"
+        require_tenant_context(context)
+    except (PermissionError, ValueError):
+        return False, "trusted tenant context is invalid"
 
     return True, "trusted"
 
