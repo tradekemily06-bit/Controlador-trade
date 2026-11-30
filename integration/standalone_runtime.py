@@ -901,7 +901,16 @@ class StandaloneRuntime:
 
     @classmethod
     def from_environment(cls) -> "StandaloneRuntime":
-        return cls()
+        from integration.postgres_runtime_provider import (
+            PostgresConnectionFactory,
+            build_postgres_runtime_adapters,
+        )
+
+        factory = PostgresConnectionFactory.from_environment()
+        if factory is None:
+            return cls()
+        adapters = build_postgres_runtime_adapters(factory)
+        return cls(**adapters)
 
     def close(self) -> None:
         if self.closed:
