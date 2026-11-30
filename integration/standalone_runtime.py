@@ -265,6 +265,7 @@ class StandaloneRuntime:
         tenant_connection_timeframe_storage=None,
         market_timeframe_storage=None,
         tenant_timeframe_cycle_storage=None,
+        tenant_fiscal_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -305,6 +306,7 @@ class StandaloneRuntime:
                 "tenant_market_data": tenant_connection_timeframe_storage,
                 "market_timeframe": market_timeframe_storage,
                 "timeframe_cycles": tenant_timeframe_cycle_storage,
+                "tenant_fiscal": tenant_fiscal_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -559,7 +561,9 @@ class StandaloneRuntime:
             # Prepared owner-sharded fiscal repositories are available as an
             # internal primitive; remote HTTP requests remain fail-closed until
             # trusted identity, durable storage and recovery are production-ready.
-            self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(self.runtime_dir)
+            self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(
+                self.runtime_dir, storage=tenant_fiscal_storage
+            )
             # Available to trusted, explicitly addressed event producers.
             # No global broadcast or automatic legacy-event migration occurs.
             self.tenant_notification_dispatcher = TenantNotificationDispatcher(

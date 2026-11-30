@@ -70,10 +70,17 @@ class _Connection:
             "tenant_operation_learning",
             "tenant_operation_learning_locks",
             "economic_calendar_observations",
+            "fiscal_reserve_settings",
+            "fiscal_reserve_entries",
+            "fiscal_reserve_pending_foreign",
+            "fiscal_pending_reviews",
+            "fiscal_reserve_pending_domestic",
+            "fiscal_domestic_pending_reviews",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
         sql=sql.replace("?","%s")
+        sql=re.sub(r"(?<!:):([A-Za-z_][A-Za-z0-9_]*)", r"%(\1)s", sql)
         cursor=self._connection.cursor()
         cursor.execute(sql,params)
         return _Cursor(cursor)
@@ -97,10 +104,17 @@ class _Connection:
             "tenant_operation_learning",
             "tenant_operation_learning_locks",
             "economic_calendar_observations",
+            "fiscal_reserve_settings",
+            "fiscal_reserve_entries",
+            "fiscal_reserve_pending_foreign",
+            "fiscal_pending_reviews",
+            "fiscal_reserve_pending_domestic",
+            "fiscal_domestic_pending_reviews",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
         sql=sql.replace("?","%s")
+        sql=re.sub(r"(?<!:):([A-Za-z_][A-Za-z0-9_]*)", r"%(\1)s", sql)
         cursor=self._connection.cursor()
         cursor.executemany(sql,seq_of_params)
         return _Cursor(cursor)

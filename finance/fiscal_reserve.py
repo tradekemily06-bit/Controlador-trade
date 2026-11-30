@@ -45,7 +45,19 @@ class FiscalReserveEntry:
 class FiscalReserve:
     """Persistent, auditable reserve ledger; never moves money or authorizes trades."""
 
-    def __init__(self, database_path: str = ":memory:") -> None:
+    def __init__(self, database_path: str = ":memory:", *, storage: Any | None = None) -> None:
+        if storage is not None:
+            if not all(callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")):
+                raise TypeError("fiscal reserve storage adapter is incomplete")
+            if database_path != ":memory:":
+                raise ValueError("provide either database_path or shared storage, not both")
+            self.storage = storage
+            self.database_path = None
+            self._memory_uri = None
+            self._memory_anchor = None
+            self.storage.initialize_schema()
+            return
+        self.storage = None
         self.database_path = str(database_path)
         self._memory_uri: str | None = None
         self._memory_anchor: sqlite3.Connection | None = None
@@ -59,6 +71,17 @@ class FiscalReserve:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        if self.storage is not None:
+            connection = self.storage.connect()
+            try:
+                yield connection
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
+            return
         if self._memory_uri:
             connection = sqlite3.connect(self._memory_uri, uri=True, timeout=10)
         else:
@@ -78,6 +101,8 @@ class FiscalReserve:
             connection.close()
 
     def _initialize(self) -> None:
+        if self.storage is not None:
+            return
         with self._connect() as db:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(fiscal_reserve_settings)")}
             if "owner_id" in columns:
@@ -167,6 +192,16 @@ class FiscalReserve:
         if not owner or len(owner) > 160:
             raise ValueError("identidade proprietária obrigatória e inválida")
         return owner
+
+    def initialize_owner_defaults(self, owner_id: str) -> None:
+        owner_id = self._require_owner(owner_id)
+        with self._connect() as db:
+            db.executemany(
+                """INSERT OR IGNORE INTO fiscal_reserve_settings
+                   (owner_id, category, rate, rate_source)
+                   VALUES (?, ?, ?, 'DEFAULT')""",
+                [(owner_id, category, rate) for category, rate in DEFAULT_RATES.items()],
+            )
 
     def settings(self, owner_id: str) -> dict[str, float]:
         owner_id = self._require_owner(owner_id)
