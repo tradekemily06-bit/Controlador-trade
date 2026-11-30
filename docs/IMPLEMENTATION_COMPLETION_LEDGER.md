@@ -838,3 +838,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - The rollback regression fixture now initializes the schema before simulating an INSERT failure, preserving the intended rollback assertion under the new readiness gate.
 - Validation boundary: these are committed changes only. The exact new head still requires a fresh full CI run; no live PostgreSQL server, real multi-connection concurrency test, production identity, KMS, or runtime cutover is established by this change.
 - Runtime remains SQLite-backed and single-replica. The SQLite topology guard stays active; no silent fallback, deployment, Lovable UI change, order execution, or REAL activation is permitted.
+
+
+## PostgreSQL schema compatibility verification — 30 November 2026
+- Strengthened `PostgresTenantStorage.initialize_schema()`: successful `CREATE TABLE IF NOT EXISTS` is no longer treated as sufficient evidence of readiness. This matters because PostgreSQL leaves a pre-existing incompatible table untouched when that statement uses `IF NOT EXISTS`.
+- Before setting readiness, the adapter now checks the five required columns, their expected PostgreSQL types and nullability, the composite primary key `(tenant_id, subject_id, key)`, and the expected tenant/update index in the active schema.
+- A failed compatibility check rolls back and leaves `ready_for_production=False`; a failed re-check also revokes any earlier readiness.
+- Added regression coverage for incompatible pre-existing schema and readiness revocation after a failed re-check.
+- Code commit: `047109b4caa10cf212aee9c058ba05475465317e`; test commit: `089bd3a938129ff56e8411998fda1cec5d1d16ad`.
+- Validation boundary: fake-connection regression tests were added, but no live PostgreSQL server or migration against production-like legacy schemas was exercised here. Exact-head CI is still required. The runtime remains wired to local SQLite and the topology guard must continue blocking multi-replica deployment.
