@@ -153,6 +153,12 @@ def test_oauth_token_envelope_and_rls_isolation():
                     scopes=("accounts", "trading"))
         assert vault.resolve(owner_a, connection_id)["access_token"] == "secret-access"
         assert vault.resolve(owner_b, connection_id) is None
+        with pytest.raises(ValueError):
+            TestCipher().decrypt(
+                b"TEST:" + hashlib_sha(b"wrong-owner-aad") + b":payload",
+                key_id="test-kms-key-v1",
+                associated_data=b"wrong-owner-aad",
+            )
         assert vault.list_refresh_owners() == [owner_a]
         assert vault.revoke(owner_a, connection_id) is True
         assert vault.resolve(owner_a, connection_id) is None
@@ -180,11 +186,18 @@ def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
         second = vault.issue(owner_a, connection_id)
         assert vault.resolve(first["relay_token"]) is None
         assert vault.resolve(second["relay_token"]) == (owner_a, connection_id)
-        assert vault.source_id(owner_a, connection_id) == second["source_id"]
+
+        # Concurrent rotations are serialized by a PostgreSQL advisory xact lock.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rotated = list(pool.map(lambda _: vault.issue(owner_a, connection_id), range(4)))
+        active = [item for item in rotated if vault.resolve(item["relay_token"]) is not None]
+        assert len(active) == 1
+        latest = active[0]
+        assert vault.source_id(owner_a, connection_id) == latest["source_id"]
         with pytest.raises(PermissionError):
             vault.source_id(owner_b, connection_id)
         assert vault.revoke(owner_a, connection_id) is True
-        assert vault.resolve(second["relay_token"]) is None
+        assert vault.resolve(latest["relay_token"]) is None
         with admin.cursor() as cur:
             cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
             cur.execute("SELECT token_hash FROM controlador_mt5_relay_tokens")
