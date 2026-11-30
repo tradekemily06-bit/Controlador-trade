@@ -38,6 +38,14 @@ class TenantNotificationDispatcher:
                 initialize()
             self.outbox = outbox
 
+    def list_inbox(self, context: TenantContext) -> list[dict[str, Any]]:
+        if not isinstance(context, TenantContext):
+            raise PermissionError("trusted tenant context is required")
+        reader = getattr(self.outbox, "list_inbox", None)
+        if not callable(reader):
+            raise RuntimeError("tenant notification outbox does not support inbox recovery")
+        return reader(context)
+
     def publish(self, context: TenantContext, notification: EcosystemNotification) -> bool:
         if not isinstance(context, TenantContext):
             raise PermissionError("trusted tenant context is required")
