@@ -1,0 +1,194 @@
+"""PostgreSQL 16 integration tests for provider credential vaults.
+
+The suite uses a real non-owner application role and two tenant identities.
+Set POSTGRES_TEST_DSN to a disposable PostgreSQL database.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+from psycopg import sql
+
+from security.postgres_provider_credential_vaults import (
+    PostgresMT5RelayTokenVault,
+    PostgresOAuthStateVault,
+    PostgresOAuthTokenVault,
+)
+from security.tenant_context import TenantContext
+
+DSN = os.environ.get("POSTGRES_TEST_DSN")
+pytestmark = pytest.mark.skipif(not DSN, reason="POSTGRES_TEST_DSN is not configured")
+
+
+class Connections:
+    def __init__(self):
+        self.items = {}
+
+    def add(self, owner, connection_id, provider, status="PENDING"):
+        self.items[(owner.tenant_id, owner.subject_id, connection_id)] = {
+            "connection_id": connection_id, "provider_id": provider, "status": status,
+        }
+
+    def list_connections(self, owner):
+        return [v for (tenant, subject, _), v in self.items.items()
+                if tenant == owner.tenant_id and subject == owner.subject_id]
+
+
+class TestCipher:
+    def encrypt(self, plaintext, *, associated_data):
+        return {"key_id": "test-kms-key-v1",
+                "ciphertext": b"TEST:" + hashlib_sha(associated_data) + b":" + plaintext}
+
+    def decrypt(self, ciphertext, *, key_id, associated_data):
+        if key_id != "test-kms-key-v1":
+            raise ValueError("unknown key")
+        prefix = b"TEST:" + hashlib_sha(associated_data) + b":"
+        if not ciphertext.startswith(prefix):
+            raise ValueError("AAD mismatch")
+        return ciphertext[len(prefix):]
+
+
+def hashlib_sha(value):
+    import hashlib
+    return hashlib.sha256(value).digest()
+
+
+def _fixture():
+    migration = (Path(__file__).parent / "postgres_migrations"
+                 / "0002_provider_credential_vaults.sql").read_text(encoding="utf-8")
+    suffix = uuid.uuid4().hex[:12]
+    schema_name = f"credential_test_{suffix}"
+    role = f"credential_runtime_{suffix}"
+    password = uuid.uuid4().hex
+    admin = psycopg.connect(DSN, autocommit=True)
+    with admin.cursor() as cur:
+        cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
+        cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+            sql.Identifier(role), sql.Literal(password)))
+        cur.execute(sql.SQL("SET search_path TO {}, pg_catalog").format(
+            sql.Identifier(schema_name)))
+        cur.execute(migration)
+        cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+            sql.Identifier(schema_name), sql.Identifier(role)))
+        cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON "
+                            "controlador_oauth_tokens, controlador_mt5_relay_tokens TO {}").format(
+            sql.Identifier(role)))
+        cur.execute(sql.SQL("GRANT INSERT, DELETE ON controlador_oauth_states TO {}").format(
+            sql.Identifier(role)))
+        for signature in (
+            "controlador_consume_oauth_state(text)",
+            "controlador_resolve_mt5_relay_token(text)",
+            "controlador_list_oauth_refresh_owners(integer)",
+        ):
+            cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}").format(
+                sql.SQL(signature), sql.Identifier(role)))
+
+    def factory():
+        return psycopg.connect(DSN, user=role, password=password,
+                               options=f"-c search_path={schema_name},pg_catalog")
+    factory.shared_database = True
+    factory.production_durable = True
+    return admin, schema_name, role, factory
+
+
+def _cleanup(admin, schema, role):
+    with admin.cursor() as cur:
+        cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+        cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+    admin.close()
+
+
+def test_oauth_state_is_owner_scoped_and_exactly_once_under_concurrency():
+    admin, schema, role, factory = _fixture()
+    try:
+        owner = TenantContext("tenant-a", "subject-a")
+        connections = Connections()
+        connection_id = "a" * 32
+        connections.add(owner, connection_id, "ctrader_open_api")
+        vault = PostgresOAuthStateVault(factory, connections)
+        issued = vault.issue(owner, connection_id=connection_id, provider_id="ctrader_open_api")
+        assert issued["state_reveal"] == "ONE_TIME"
+
+        barrier = threading.Barrier(8)
+        def consume():
+            barrier.wait()
+            return vault.consume(issued["state"])
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: consume(), range(8)))
+        successes = [item for item in results if item is not None]
+        assert len(successes) == 1
+        assert successes[0] == (owner, connection_id, "ctrader_open_api")
+        assert vault.consume(issued["state"]) is None
+
+        # The raw state is never persisted.
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+            cur.execute("SELECT state_hash FROM controlador_oauth_states")
+            stored = cur.fetchone()[0]
+        assert stored != issued["state"]
+    finally:
+        _cleanup(admin, schema, role)
+
+
+def test_oauth_token_envelope_and_rls_isolation():
+    admin, schema, role, factory = _fixture()
+    try:
+        owner_a = TenantContext("tenant-a", "subject-a")
+        owner_b = TenantContext("tenant-b", "subject-b")
+        connection_id = "b" * 32
+        connections = Connections()
+        connections.add(owner_a, connection_id, "ctrader_open_api")
+        connections.add(owner_b, connection_id, "ctrader_open_api")
+        vault = PostgresOAuthTokenVault(factory, connections, TestCipher())
+        vault.store(owner_a, connection_id=connection_id, provider_id="ctrader_open_api",
+                    token_set={"access_token": "secret-access", "refresh_token": "secret-refresh"},
+                    scopes=("accounts", "trading"))
+        assert vault.resolve(owner_a, connection_id)["access_token"] == "secret-access"
+        assert vault.resolve(owner_b, connection_id) is None
+        assert vault.list_refresh_owners() == [owner_a]
+        assert vault.revoke(owner_a, connection_id) is True
+        assert vault.resolve(owner_a, connection_id) is None
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+            cur.execute("SELECT ciphertext FROM controlador_oauth_tokens")
+            ciphertext = bytes(cur.fetchone()[0])
+        assert b"secret-access" not in ciphertext
+    finally:
+        _cleanup(admin, schema, role)
+
+
+def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
+    admin, schema, role, factory = _fixture()
+    try:
+        owner_a = TenantContext("tenant-a", "subject-a")
+        owner_b = TenantContext("tenant-b", "subject-b")
+        connection_id = "c" * 32
+        connections = Connections()
+        connections.add(owner_a, connection_id, "mt5_relay")
+        connections.add(owner_b, connection_id, "mt5_relay")
+        vault = PostgresMT5RelayTokenVault(factory, connections)
+        first = vault.issue(owner_a, connection_id)
+        assert vault.resolve(first["relay_token"]) == (owner_a, connection_id)
+        second = vault.issue(owner_a, connection_id)
+        assert vault.resolve(first["relay_token"]) is None
+        assert vault.resolve(second["relay_token"]) == (owner_a, connection_id)
+        assert vault.source_id(owner_a, connection_id) == second["source_id"]
+        with pytest.raises(PermissionError):
+            vault.source_id(owner_b, connection_id)
+        assert vault.revoke(owner_a, connection_id) is True
+        assert vault.resolve(second["relay_token"]) is None
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+            cur.execute("SELECT token_hash FROM controlador_mt5_relay_tokens")
+            hashes = {r[0] for r in cur.fetchall()}
+        assert hashlib_sha(second["relay_token"].encode()).hex() in hashes
+    finally:
+        _cleanup(admin, schema, role)
