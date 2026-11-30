@@ -96,8 +96,13 @@ class TenantAtomicListStorage(Protocol):
     ) -> bool:
         ...
 
-    def update_list_item_if_matches(
-        self, context: TenantContext, key: str, *, match_field: str,
-        match_value: str, expected: dict[str, Any], updates: dict[str, Any],
+
+
+@runtime_checkable
+class TenantCompareAndSwapStorage(Protocol):
+    """Atomic compare-and-replace for one tenant-scoped JSON value."""
+
+    def compare_and_swap(
+        self, context: TenantContext, key: str, *, expected: Any, replacement: Any,
     ) -> bool:
         ...
