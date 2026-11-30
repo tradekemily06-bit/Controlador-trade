@@ -35,6 +35,70 @@ class TenantNotificationDispatcherTests(unittest.TestCase):
             self.assertEqual(dispatcher.outbox.status_counts(alice)["PENDING"], 1)
             self.assertEqual(dispatcher.outbox.status_counts(bob)["PENDING"], 0)
 
+
+    def test_dispatcher_initializes_and_uses_injected_shared_outbox(self):
+        class SharedOutbox:
+            def __init__(self):
+                self.initialized = False
+                self.events = []
+
+            def initialize_schema(self):
+                self.initialized = True
+
+            def publish(self, context, notification):
+                self.events.append((context, dict(notification)))
+                return True
+
+            def dispatch_due(self, sink, *, limit=50):
+                return None
+
+            def status_counts(self, context=None):
+                return {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = TenantScopedEcosystemState(
+                SQLiteTenantStorage(Path(directory) / "tenant.sqlite3")
+            )
+            outbox = SharedOutbox()
+            dispatcher = TenantNotificationDispatcher(state, outbox=outbox)
+            event = EcosystemNotification(
+                notification_id="shared-outbox-event",
+                kind=NotificationKind.MARKET,
+                severity=NotificationSeverity.INFO,
+                title="EURUSD",
+                message="Ciclo concluído",
+            )
+            owner = TenantContext("tenant-a", "alice")
+            self.assertTrue(outbox.initialized)
+            self.assertIs(dispatcher.outbox, outbox)
+            self.assertTrue(dispatcher.publish(owner, event))
+            self.assertEqual(outbox.events[0][0], owner)
+            self.assertEqual(
+                outbox.events[0][1]["notification_id"],
+                "shared-outbox-event",
+            )
+
+
+    def test_dispatcher_rejects_split_state_and_postgres_outbox_connections(self):
+        class SharedOutbox:
+            connection_factory = lambda self: None
+
+            def publish(self, *args, **kwargs):
+                return True
+
+            def dispatch_due(self, *args, **kwargs):
+                return None
+
+            def status_counts(self, *args, **kwargs):
+                return {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = TenantScopedEcosystemState(
+                SQLiteTenantStorage(Path(directory) / "tenant.sqlite3")
+            )
+            with self.assertRaisesRegex(ValueError, "share one connection factory"):
+                TenantNotificationDispatcher(state, outbox=SharedOutbox())
+
     def test_dispatch_rejects_malformed_dataclass_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             state = TenantScopedEcosystemState(SQLiteTenantStorage(Path(directory) / "tenant.sqlite3"))

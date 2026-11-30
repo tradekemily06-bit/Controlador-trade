@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 
 from security.tenant_context import TenantContext
+from security.postgres_tenant_storage import PostgresTenantStorage
 
 
 def _finite(value: Any, field: str, *, positive: bool = False) -> float:
@@ -70,9 +71,17 @@ class PostgresTenantNotificationOutbox:
         if maximum < base or maximum > 86400:
             raise ValueError("invalid retry backoff")
         self.connection_factory = connection_factory
+        self._schema_storage = PostgresTenantStorage(connection_factory)
+        self._schema_ready = False
         self.max_attempts = max_attempts
         self.base_backoff_seconds = base
         self.max_backoff_seconds = maximum
+
+    def initialize_schema(self) -> None:
+        if self._schema_ready:
+            return
+        self._schema_storage.initialize_schema()
+        self._schema_ready = True
 
     @staticmethod
     def _scope(context: TenantContext) -> tuple[str, str]:
