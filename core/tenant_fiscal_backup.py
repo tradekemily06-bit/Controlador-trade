@@ -29,10 +29,15 @@ _FISCAL_TABLES = (
 
 class TenantFiscalBackupService:
     def __init__(
-        self, store_factory: TenantFiscalStoreFactory, backup_dir: str | Path
+        self,
+        store_factory: TenantFiscalStoreFactory,
+        backup_dir: str | Path,
+        *,
+        shared_postgres_connection_factory=None,
     ) -> None:
         self.store_factory = store_factory
         self.backup_dir = Path(backup_dir).expanduser().resolve()
+        self.shared_postgres_connection_factory = shared_postgres_connection_factory
         runtime = store_factory.runtime_dir
         if self.backup_dir == runtime or runtime in self.backup_dir.parents:
             raise ValueError("backup directory must be outside runtime data directory")
@@ -137,7 +142,10 @@ class TenantFiscalBackupService:
         each copied database's owner_id against its digest, and fails closed
         on unexpected files or symlinks.
         """
-        if getattr(self.store_factory, "storage", None) is not None:
+        if (
+            self.shared_postgres_connection_factory is not None
+            or getattr(self.store_factory, "storage", None) is not None
+        ):
             return {
                 "status": "BACKUP_PROVIDER_REQUIRED",
                 "results": [],
