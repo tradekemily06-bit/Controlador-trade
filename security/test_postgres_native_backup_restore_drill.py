@@ -7,6 +7,7 @@ from uuid import uuid4
 
 _DSN_SERVICE_FILE = os.getenv("CONTROLADOR_TEST_PG_SERVICE_FILE", "").strip()
 _DSN_PASSFILE = os.getenv("CONTROLADOR_TEST_PG_PASSFILE", "").strip()
+_POSTGRES_DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN", "").strip()
 try:
     import psycopg
 except ImportError:
@@ -17,7 +18,7 @@ from core.postgres_isolated_restore import restore_dump_to_isolated_database
 
 
 @unittest.skipUnless(
-    _DSN_SERVICE_FILE and _DSN_PASSFILE and psycopg is not None,
+    _DSN_SERVICE_FILE and _DSN_PASSFILE and _POSTGRES_DSN and psycopg is not None,
     "requires CI PostgreSQL TLS service and pass files",
 )
 class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
@@ -27,9 +28,13 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
         target_database = "controlador_restore_sandbox"
         service_file = _DSN_SERVICE_FILE
         passfile = _DSN_PASSFILE
-        os.environ["PGSERVICEFILE"] = service_file
-        os.environ["PGPASSFILE"] = passfile
-        source_conninfo = "service=backup_source"
+        source_conninfo = psycopg.conninfo.conninfo_to_dict(_POSTGRES_DSN)
+        source_conninfo.update({
+            "sslmode": "verify-full",
+            "sslrootcert": os.path.join(os.getenv("CONTROLADOR_TEST_PG_TLS_DIR", ""), "server.crt"),
+        })
+        target_conninfo = dict(source_conninfo)
+        target_conninfo["dbname"] = target_database
         target_service = "restore_target"
 
         with tempfile.TemporaryDirectory(prefix="controlador-pg-restore-drill-") as directory:
@@ -37,7 +42,7 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
             source_created = False
             artifact = None
             try:
-                with psycopg.connect(source_conninfo, autocommit=True) as connection:
+                with psycopg.connect(**source_conninfo, autocommit=True) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute(f'CREATE SCHEMA "{schema}"')
                         source_created = True
@@ -70,17 +75,17 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
                 self.assertTrue(result["target_was_empty_before_restore"])
                 self.assertFalse(result["live_database_modified"])
 
-                with psycopg.connect(f"service={target_service}") as restored:
+                with psycopg.connect(**target_conninfo) as restored:
                     with restored.cursor() as cursor:
                         cursor.execute(f'SELECT proof FROM "{schema}"."{table}" WHERE id=1')
                         self.assertEqual(cursor.fetchone()[0], "source-survives-restore")
-                with psycopg.connect(source_conninfo) as source:
+                with psycopg.connect(**source_conninfo) as source:
                     with source.cursor() as cursor:
                         cursor.execute(f'SELECT proof FROM "{schema}"."{table}" WHERE id=1')
                         self.assertEqual(cursor.fetchone()[0], "source-survives-restore")
             finally:
                 try:
-                    with psycopg.connect(source_conninfo, autocommit=True) as connection:
+                    with psycopg.connect(**source_conninfo, autocommit=True) as connection:
                         with connection.cursor() as cursor:
                             if target_created:
                                 cursor.execute(f'DROP DATABASE IF EXISTS "{target_database}"')
