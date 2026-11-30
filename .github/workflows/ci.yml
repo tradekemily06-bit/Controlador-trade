@@ -48,7 +48,7 @@ jobs:
       - name: Run live PostgreSQL integration tests
         run: |
           python -m pip install "psycopg[binary]>=3.2,<4"
-          python -m unittest -v security.test_postgres_live_integration security.test_postgres_fiscal_migration_integration security.test_postgres_tenant_state_migration_integration security.test_postgres_legacy_conversation_migration
+          python -m unittest -v security.test_postgres_live_integration security.test_postgres_fiscal_migration_integration security.test_postgres_tenant_state_migration_integration security.test_postgres_legacy_conversation_migration security.test_postgres_tenant_notification_outbox_migration
 
       - name: Dependency security audit
         run: |
