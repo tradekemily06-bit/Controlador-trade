@@ -80,6 +80,7 @@ def test_export_is_digest_and_ciphertext_only_and_records_snapshot_hashes(tmp_pa
     result = export_provider_credential_vaults(
         oauth_state_db=sources[0], oauth_token_db=sources[1],
         mt5_relay_db=sources[2], output_archive=archive_path,
+            signing_key=b"s" * 32, signing_key_id="test-sign-v1",
     )
 
     assert result["plaintext_credentials_exported"] is False
@@ -114,6 +115,7 @@ def test_export_refuses_to_overwrite_existing_archive_and_symlinked_sources(tmp_
         export_provider_credential_vaults(
             oauth_state_db=sources[0], oauth_token_db=sources[1],
             mt5_relay_db=sources[2], output_archive=archive_path,
+            signing_key=b"s" * 32, signing_key_id="test-sign-v1",
         )
     archive_path.unlink()
     linked = tmp_path / "linked.sqlite3"
@@ -122,6 +124,7 @@ def test_export_refuses_to_overwrite_existing_archive_and_symlinked_sources(tmp_
         export_provider_credential_vaults(
             oauth_state_db=linked, oauth_token_db=sources[1],
             mt5_relay_db=sources[2], output_archive=archive_path,
+            signing_key=b"s" * 32, signing_key_id="test-sign-v1",
         )
 
 
@@ -131,6 +134,7 @@ def test_import_rejects_modified_archive_before_opening_database(tmp_path):
     export_provider_credential_vaults(
         oauth_state_db=sources[0], oauth_token_db=sources[1],
         mt5_relay_db=sources[2], output_archive=archive_path,
+            signing_key=b"s" * 32, signing_key_id="test-sign-v1",
     )
     tampered = tmp_path / "tampered.zip"
     with zipfile.ZipFile(archive_path) as original, zipfile.ZipFile(tampered, "w") as changed:
@@ -140,6 +144,7 @@ def test_import_rejects_modified_archive_before_opening_database(tmp_path):
         import_provider_credential_archive(
             archive_path=tampered,
             connection_factory=lambda: pytest.fail("database must not be opened"),
+            verification_keys={"test-sign-v1": b"s" * 32},
         )
 
 
@@ -149,8 +154,10 @@ def test_effective_import_requires_kms_key_version_validation(tmp_path):
     export_provider_credential_vaults(
         oauth_state_db=sources[0], oauth_token_db=sources[1],
         mt5_relay_db=sources[2], output_archive=archive_path,
+            signing_key=b"s" * 32, signing_key_id="test-sign-v1",
     )
     with pytest.raises(RuntimeError, match="validação KMS"):
         import_provider_credential_archive(
-            archive_path=archive_path, connection_factory=lambda: None, dry_run=False,\n            verification_keys={\"test-sign-v1\": b\"s\" * 32},
+            archive_path=archive_path, connection_factory=lambda: None, dry_run=False,
+            verification_keys={"test-sign-v1": b"s" * 32},
         )
