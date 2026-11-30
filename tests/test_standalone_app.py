@@ -144,7 +144,7 @@ class FakeRuntime:
     market_monitor = MarketMonitor()
 
 
-def call_wsgi(app, path, method="GET", body=None, remote_addr="127.0.0.1", origin=None, include_headers=False, authorization=None, identity_verified=False, remote_user=None, tenant_id=None, scheme="http"):
+def call_wsgi(app, path, method="GET", body=None, remote_addr="127.0.0.1", origin=None, include_headers=False, authorization=None, identity_verified=False, remote_user=None, tenant_id=None, scheme="http", roles=("admin",)):
     raw = json.dumps(body or {}).encode("utf-8")
     parsed_path = urlsplit(path)
     environ = {
@@ -162,6 +162,7 @@ def call_wsgi(app, path, method="GET", body=None, remote_addr="127.0.0.1", origi
         environ["HTTP_AUTHORIZATION"] = authorization
     if identity_verified:
         environ["controlador.identity_verified"] = True
+        environ["controlador.roles"] = roles
     if remote_user is not None:
         environ["REMOTE_USER"] = remote_user
     if tenant_id is not None:
