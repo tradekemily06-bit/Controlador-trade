@@ -40,7 +40,7 @@ def test_learning_state_schema_validation_remains_in_domain_store(tmp_path):
 
 def test_learning_state_backend_rejects_invalid_keys_and_missing_context(tmp_path):
     storage = SQLiteTenantStorage(tmp_path / "tenant-state.sqlite3")
-    with pytest.raises(Exception):
+    with pytest.raises(PermissionError):
         TenantEcosystemLearningStateStore(storage, None)  # type: ignore[arg-type]
 
     backend = TenantEcosystemLearningStateStore(
