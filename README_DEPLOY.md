@@ -77,7 +77,7 @@ O runtime pode replicar snapshots SQLite para S3 com envelope AES-256-GCM, data 
 
 A autenticação AWS usa a cadeia de credenciais padrão do SDK (por exemplo, IAM role de workload). Não grave access keys no repositório ou em arquivos versionados. As permissões IAM devem cobrir multipart upload/download/abort, leitura de versionamento/Object Lock/criptografia, retenção de objetos e KMS Encrypt/Decrypt/DescribeKey/GetKeyRotationStatus.
 
-**Limite conhecido:** o teste de restauração cobre artefatos SQLite. O backup nativo do PostgreSQL compartilhado ainda não foi implementado. Se o runtime usar fiscal PostgreSQL, o scheduler falha fechado em vez de declarar esse banco protegido. Os testes automatizados usam clientes simulados; não comprovam que exista bucket, chave KMS, IAM role ou restauração real configurados.
+**Limite conhecido:** o teste de restauração cobre artefatos SQLite. O backup nativo do PostgreSQL compartilhado ainda não foi implementado. Se o runtime detectar qualquer conexão PostgreSQL compartilhada (incluindo diretório OIDC ou fiscal), o scheduler falha fechado em vez de declarar esse banco protegido. Os testes automatizados usam clientes simulados; não comprovam que exista bucket, chave KMS, IAM role ou restauração real configurados.
 
 ## Provedores de dados de mercado (somente leitura)
 
