@@ -91,17 +91,16 @@ class _AllowlistedPyJWKClient:
 
         class Client(PyJWKClient):
             def fetch_data(self):
-                document = None
-                try:
-                    document = _fetch_json(self.uri, allowed_hosts)
-                    if not isinstance(document.get("keys"), list) or not document["keys"]:
-                        raise RuntimeError("OIDC JWKS document contains no signing keys")
-                    if len(document["keys"]) > 100:
-                        raise RuntimeError("OIDC JWKS document contains too many keys")
-                    return document
-                finally:
-                    if self.jwk_set_cache is not None:
-                        self.jwk_set_cache.put(document)
+                document = _fetch_json(self.uri, allowed_hosts)
+                if not isinstance(document.get("keys"), list) or not document["keys"]:
+                    raise RuntimeError("OIDC JWKS document contains no signing keys")
+                if len(document["keys"]) > 100:
+                    raise RuntimeError("OIDC JWKS document contains too many keys")
+                # Cache only successful fetches. A transient outage must not
+                # clear the last known-good JWKS set.
+                if self.jwk_set_cache is not None:
+                    self.jwk_set_cache.put(document)
+                return document
 
         return Client(
             jwks_uri,
