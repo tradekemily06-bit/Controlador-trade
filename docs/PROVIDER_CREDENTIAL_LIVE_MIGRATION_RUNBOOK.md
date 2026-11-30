@@ -82,3 +82,6 @@ Cutover requires a separately approved maintenance window, a write freeze, a fin
 - PostgreSQL storage/fiscal contracts: passing; see [run 46501809690](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46501809690).
 - Full CI run, including full test suite, dependency audit, Python compile, production-container build/smoke test and standalone analyst-container build/smoke test: see [run 46501809741](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46501809741). Check the final run conclusion before treating it as accepted.
 - No production role provisioning, live SQLite snapshot/export, production KMS check, import, reconciliation, production backup/restore or runtime cutover has occurred. These require deployment infrastructure and authorized secret-manager/KMS access that are not available in this repository session.
+
+
+- Least-privilege refinement: the refresh-worker role now has EXECUTE only on `controlador_list_oauth_refresh_owners`; it receives no direct table privileges. The SECURITY DEFINER function owner performs the bounded token-owner read. The application role has no EXECUTE on this enumeration function.
