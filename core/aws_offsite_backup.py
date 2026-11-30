@@ -308,7 +308,10 @@ class EncryptedSQLiteOffsiteBackupReplicator:
         object_report = object_report_fn() if callable(object_report_fn) else {}
         key_report = key_report_fn() if callable(key_report_fn) else {}
         object_healthy = object_report.get("health_check_passed") is True
-        key_healthy = key_report.get("health_check_passed") is True
+        key_healthy = (
+            key_report.get("health_check_passed") is True
+            and key_report.get("key_rotation_verified") is True
+        )
         bucket = object_report.get("bucket")
         key_id = key_report.get("key_id")
         return {
