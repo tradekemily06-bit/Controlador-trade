@@ -16,6 +16,8 @@ from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
 from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
+from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+from assistant.tenant_bound_postgres_conversation_store import TenantBoundPostgresAssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary, TenantCompareAndSwapStorage
@@ -365,6 +367,9 @@ class StandaloneRuntime:
             selected_tenant_state_storage = _select_tenant_state_storage(
                 tenant_storage, tenant_state_storage
             )
+            initialize_tenant_state = getattr(selected_tenant_state_storage, "initialize_schema", None)
+            if callable(initialize_tenant_state):
+                initialize_tenant_state()
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
             cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
@@ -508,6 +513,9 @@ class StandaloneRuntime:
             selected_decision_memory_storage = _select_tenant_decision_memory_storage(
                 tenant_storage, tenant_decision_memory_storage
             )
+            initialize_decision_storage = getattr(selected_decision_memory_storage, "initialize_schema", None)
+            if callable(initialize_decision_storage):
+                initialize_decision_storage()
             self.tenant_decision_memory = TenantScopedDecisionMemory(
                 selected_decision_memory_storage
             )
@@ -895,8 +903,14 @@ class StandaloneRuntime:
                 if not all(callable(getattr(assistant_conversation_storage, name, None))
                            for name in ("initialize_schema", "list", "history", "append", "delete")):
                     raise TypeError("assistant conversation storage adapter is incomplete")
-                assistant_conversation_storage.initialize_schema()
-                self.conversation_store = assistant_conversation_storage
+                if isinstance(assistant_conversation_storage, PostgresAssistantConversationStore):
+                    self.conversation_store = TenantBoundPostgresAssistantConversationStore(
+                        assistant_conversation_storage.connection_factory,
+                        self.local_tenant_context,
+                    )
+                else:
+                    self.conversation_store = assistant_conversation_storage
+                self.conversation_store.initialize_schema()
             self.assistant = EcosystemAssistant(
                 store=self.conversation_store,
                 service=self.ecosystem_service,
@@ -989,6 +1003,10 @@ class StandaloneRuntime:
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         storage_flags = {
+            "tenant_state_storage": "CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED",
+            "tenant_decision_memory_storage": "CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED",
+            "assistant_conversation_storage": "CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED",
+            "tenant_notification_outbox": "CONTROLADOR_TENANT_NOTIFICATION_OUTBOX_POSTGRES_ENABLED",
             "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
             "tenant_market_snapshot_storage": "CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED",
             "tenant_strategy_trial_storage": "CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED",
@@ -1024,6 +1042,28 @@ class StandaloneRuntime:
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
             kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
         if any(selected.values()):
+            from security.postgres_tenant_storage import PostgresTenantStorage
+            tenant_shared_storage = None
+            if any(selected[key] for key in (
+                "tenant_state_storage",
+                "tenant_decision_memory_storage",
+                "tenant_notification_outbox",
+            )):
+                tenant_shared_storage = PostgresTenantStorage(connection_factory)
+                if selected["tenant_state_storage"] or selected["tenant_notification_outbox"]:
+                    kwargs["tenant_state_storage"] = tenant_shared_storage
+                if selected["tenant_decision_memory_storage"]:
+                    kwargs["tenant_decision_memory_storage"] = tenant_shared_storage
+            if selected["assistant_conversation_storage"]:
+                from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+                kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
+                    connection_factory
+                )
+            if selected["tenant_notification_outbox"]:
+                from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+                kwargs["tenant_notification_outbox"] = PostgresTenantNotificationOutbox(
+                    connection_factory
+                )
             from integration.postgres_tenant_connection_timeframe_storage import (
                 PostgresTenantConnectionTimeframeStorage,
             )
