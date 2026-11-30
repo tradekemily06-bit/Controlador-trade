@@ -117,7 +117,7 @@ def test_requires_authorized_party_for_multiple_audiences(verifier):
 def test_rejects_invalid_tenant_claim(verifier):
     instance, private_key, _ = verifier
     with pytest.raises(ValueError):
-        instance(_token(private_key, tenant_id=" "))
+        instance(_token(private_key, tenant_id=" tenant-456 "))
 
 
 def test_discovery_rejects_untrusted_jwks_host(signing_keys):
