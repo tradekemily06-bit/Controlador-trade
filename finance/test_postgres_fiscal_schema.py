@@ -108,3 +108,97 @@ def test_fiscal_schema_enforces_tenant_rls_and_immutable_reviews() -> None:
             cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema_name)))
             cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
         admin.close()
+
+def test_postgres_repository_adapters_use_real_rls_scoped_repositories() -> None:
+    from datetime import date
+
+    from finance.postgres_fiscal_repositories import (
+        PostgresFiscalDomesticPendingQueue,
+        PostgresFiscalPendingQueue,
+        PostgresFiscalReserve,
+    )
+
+    migration = (
+        Path(__file__).parent / "postgres_migrations"
+        / "0001_fiscal_relational_schema.sql"
+    ).read_text(encoding="utf-8")
+    suffix = uuid.uuid4().hex[:12]
+    schema_name = f"fiscal_adapter_{suffix}"
+    runtime_role = f"fiscal_adapter_role_{suffix}"
+    password = uuid.uuid4().hex
+    admin = psycopg.connect(DSN, autocommit=True)
+    try:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
+            cur.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(runtime_role), sql.Literal(password)
+                )
+            )
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema_name)))
+            cur.execute(migration)
+            cur.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(schema_name), sql.Identifier(runtime_role)
+                )
+            )
+            cur.execute(
+                sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(
+                    sql.Identifier(schema_name), sql.Identifier(runtime_role)
+                )
+            )
+
+        def connection_factory():
+            return psycopg.connect(
+                DSN,
+                user=runtime_role,
+                password=password,
+                options=f"-c search_path={schema_name}",
+            )
+
+        connection_factory.shared_database = True
+        connection_factory.production_durable = True
+
+        owner_a = "tenant:" + ("a" * 64)
+        owner_b = "tenant:" + ("b" * 64)
+        today = date.today().isoformat()
+
+        reserve = PostgresFiscalReserve(connection_factory)
+        foreign = PostgresFiscalPendingQueue(connection_factory)
+        domestic = PostgresFiscalDomesticPendingQueue(connection_factory)
+        for repository in (reserve, foreign, domestic):
+            repository.initialize_schema()
+
+        reserve.update_rate(owner_a, "BR_DAY_TRADE", 20)
+        entry = reserve.record_realized_result(
+            owner_a,
+            {"category": "BR_DAY_TRADE", "realized_result_brl": 1000,
+             "reference": "pg-adapter-reserve-1", "occurred_on": today},
+        )
+        assert entry["reserve_amount_brl"] == 200.0
+        assert reserve.summary(owner_a)["periods"]["day"]["entries"] == 1
+        assert reserve.summary(owner_b)["periods"]["day"]["entries"] == 0
+
+        foreign_item = foreign.add(
+            owner_a,
+            {"reference": "pg-adapter-foreign-1", "original_amount": 10,
+             "original_currency": "USD", "instrument": "ETF", "jurisdiction": "US",
+             "occurred_on": today},
+        )
+        assert foreign_item["status"] == "PENDING_CLASSIFICATION"
+        assert foreign.list_pending(owner_a)["total"] == 1
+        assert foreign.list_pending(owner_b)["total"] == 0
+
+        domestic_item = domestic.add(
+            owner_a,
+            {"reference": "pg-adapter-domestic-1", "instrument": "WIN",
+             "occurred_on": today},
+        )
+        assert domestic_item["status"] == "PENDING_CLASSIFICATION"
+        assert domestic.list_pending(owner_a)["total"] == 1
+        assert domestic.list_pending(owner_b)["total"] == 0
+    finally:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema_name)))
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
+        admin.close()
