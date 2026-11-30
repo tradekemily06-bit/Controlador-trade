@@ -87,8 +87,8 @@ def restore_dump_to_isolated_database(
     run([pg_restore, "--list", str(dump)])
 
     identity = run([
-        psql, f"service={target_service_name}", "--no-psqlrc", "--tuples-only",
-        "--no-align", "--set", "ON_ERROR_STOP=1", "--command",
+        psql, "--no-psqlrc", "--tuples-only", "--no-align",
+        "--set", "ON_ERROR_STOP=1", "--command",
         "SELECT current_database(), (SELECT count(*) FROM pg_class c "
         "JOIN pg_namespace n ON n.oid=c.relnamespace "
         "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
@@ -110,9 +110,9 @@ def restore_dump_to_isolated_database(
         f"--dbname=service={target_service_name}", str(dump),
     ])
     post_identity = run([
-        psql, f"service={target_service_name}", "--no-psqlrc", "--tuples-only",
-        "--no-align", "--set", "ON_ERROR_STOP=1", "--command",
-        "SELECT current_database();",
+        psql, "--no-psqlrc", "--tuples-only", "--no-align",
+        "--set", "ON_ERROR_STOP=1", "--command",
+        "SELECT current_database();", f"service={target_service_name}",
     ])
     if post_identity != expected_target_database_name:
         raise PostgresIsolatedRestoreError("target identity changed during restore")
