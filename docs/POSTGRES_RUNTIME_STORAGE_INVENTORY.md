@@ -76,3 +76,34 @@ is an explicit operator-invoked migration primitive, not runtime startup behavio
 ## Tenant state and decision-memory migration
 
 `TenantStateSQLitePostgresMigrator` in `core/tenant_state_sqlite_postgres_migration.py` now has an operator runbook at `docs/operations/tenant-state-sqlite-postgres-migration.md`. The runbook documents trusted owner resolution, provider prerequisites, snapshot/manifest validation, idempotent import, conflict handling, transaction rollback, reconciliation, and cutover gates. Live PostgreSQL integration tests passed in CI run 46533939465. This is not a production migration: the environment connection factory still reports `production_durable=False`, feature flags remain off, and no provider attestation or restore drill has been completed.
+
+
+## Conversation and notification history migrations
+
+- Legacy assistant conversation migration is implemented in
+  `assistant/legacy_conversation_postgres_migration.py`. It exports the
+  selected legacy subject's conversations/messages to a SHA-256-bound snapshot,
+  binds them to one trusted tenant+subject context, imports transactionally,
+  rejects conflicting metadata/history, supports idempotent re-import, and
+  preserves the SQLite source.
+- Important identity limitation: legacy conversations contain only a subject
+  digest and no tenant ID. The migration is permitted only for a verified
+  single-user legacy source with an explicitly established tenant binding.
+  Never fan the same legacy file out to multiple tenants.
+- Tenant notification inbox/outbox migration is implemented in
+  `core/tenant_notification_outbox_sqlite_postgres_migration.py`. It migrates
+  the selected tenant+subject inbox and all delivery states, validates
+  snapshot ownership/hash/size, imports transactionally, rejects conflicts and
+  target-only rows, and preserves source data.
+- Live PostgreSQL tests are registered in CI:
+  `security.test_postgres_legacy_conversation_migration` and
+  `security.test_postgres_tenant_notification_outbox_migration`. The tests
+  cover owner scoping, idempotent re-import, source preservation, and rollback
+  on conflicts. Their result must be checked on the latest commit before
+  describing these paths as CI-validated.
+- Operator procedure:
+  `docs/operations/assistant-conversations-notification-outbox-migration.md`.
+- Neither migration has been executed against production data. PostgreSQL
+  runtime flags remain disabled; SQLite remains the active default until
+  OIDC, provider attestation, AWS backup publication, isolated restore, and
+  approved cutover are complete.
