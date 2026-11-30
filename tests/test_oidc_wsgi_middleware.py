@@ -369,4 +369,6 @@ def test_remote_role_policy_distinguishes_viewer_member_and_operator():
     assert _role_authorized(member, "trusted_identity", "PUT", "/api/user/preferences")
     assert not _role_authorized(member, "trusted_identity", "POST", "/api/market-monitor/subscriptions")
     assert _role_authorized(operator, "trusted_identity", "POST", "/api/market-monitor/subscriptions")
+    assert not _role_authorized(member, "trusted_identity", "POST", "/api/bridge/mt5/connections/")
+    assert _role_authorized(operator, "trusted_identity", "POST", "/api/bridge/mt5/connections/")
     assert not _role_authorized({}, "trusted_identity", "GET", "/api/fiscal/summary")
