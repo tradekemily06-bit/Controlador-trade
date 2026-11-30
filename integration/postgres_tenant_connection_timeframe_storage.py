@@ -69,12 +69,40 @@ class _Connection:
             "tenant_strategy_experiment_locks",
             "tenant_operation_learning",
             "tenant_operation_learning_locks",
+            "economic_calendar_observations",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
         sql=sql.replace("?","%s")
         cursor=self._connection.cursor()
         cursor.execute(sql,params)
+        return _Cursor(cursor)
+    def executemany(self,statement,seq_of_params):
+        sql=statement.strip()
+        if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\b",sql,re.IGNORECASE):
+            sql=re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\b","INSERT INTO",sql,count=1,flags=re.IGNORECASE)
+            sql=sql.rstrip().rstrip(";")+" ON CONFLICT DO NOTHING"
+        table_names = (
+            "tenant_connection_timeframe_watch",
+            "tenant_connection_timeframe_results",
+            "tenant_connection_timeframe_processing_lease",
+            "tenant_connection_notification_outbox",
+            "market_timeframe_watch_v2",
+            "market_timeframe_results_v2",
+            "market_timeframe_processing_lease",
+            "tenant_market_snapshots",
+            "tenant_strategy_trials",
+            "tenant_strategy_robustness_assessments",
+            "tenant_strategy_experiment_locks",
+            "tenant_operation_learning",
+            "tenant_operation_learning_locks",
+            "economic_calendar_observations",
+        )
+        for table_name in table_names:
+            sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
+        sql=sql.replace("?","%s")
+        cursor=self._connection.cursor()
+        cursor.executemany(sql,seq_of_params)
         return _Cursor(cursor)
     def commit(self): self._connection.commit()
     def rollback(self): self._connection.rollback()
