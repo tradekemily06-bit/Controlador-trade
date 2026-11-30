@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 
 from analysis.decision_record import DecisionRecord
 from analysis.decision_store import DecisionStore
+from security.tenant_context import TenantContext
+from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 from analysis.decision_report import build_decision_report, export_decision_report
 from analysis.statistics import summarize, summarize_breakdowns, summarize_periods
 from core.ecosystem_health import build_health_alerts
@@ -39,10 +41,20 @@ from storage.production_boundary import ProductionStoragePolicy
 class EcosystemService:
     """Application orchestration; broker execution remains outside this layer."""
 
-    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None) -> None:
+    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, tenant_context: TenantContext | None = None) -> None:
+        if (tenant_decision_memory is None) != (tenant_context is None):
+            raise PermissionError("tenant decision memory and trusted tenant context must be provided together")
+        if tenant_decision_memory is not None and decision_store is not None:
+            raise ValueError("legacy decision store cannot be combined with tenant decision memory")
         self.engine = engine or SignalEngine()
-        self.store = decision_store or DecisionStore()
-        self.memory: list[DecisionRecord] = self.store.load()
+        self.tenant_decision_memory = tenant_decision_memory
+        self.tenant_context = tenant_context
+        if self.tenant_decision_memory is not None:
+            self.store = None
+            self.memory = self.tenant_decision_memory.load(self.tenant_context)
+        else:
+            self.store = decision_store or DecisionStore()
+            self.memory: list[DecisionRecord] = self.store.load()
         self.risk = RiskManager()
         self.news = news_provider if news_provider is not None else RSSNewsProvider.from_environment()
         self.news_evidence_correlator = news_evidence_correlator
@@ -133,8 +145,13 @@ class EcosystemService:
     def analyze(self, payload: dict[str, Any]) -> DecisionRecord:
         result = self.engine.evaluate(score=payload.get("score", 50), confirmed=payload.get("confirmed", False), filters_ok=payload.get("filters_ok", True), symbol=payload.get("symbol"), timeframe=payload.get("timeframe"))
         record = DecisionRecord.from_analysis(result)
-        self.memory.append(record)
-        self.store.save(record)
+        if self.tenant_decision_memory is not None:
+            inserted = self.tenant_decision_memory.save(self.tenant_context, record)
+            if inserted:
+                self.memory.append(record)
+        else:
+            self.memory.append(record)
+            self.store.save(record)
         return record
 
     def assess_senior_context(
@@ -180,6 +197,17 @@ class EcosystemService:
         return results
 
     def record_outcome(self, decision_id: str, outcome: str) -> DecisionRecord:
+        if self.tenant_decision_memory is not None:
+            updated = self.tenant_decision_memory.record_outcome(
+                self.tenant_context, decision_id, outcome
+            )
+            for index, record in enumerate(self.memory):
+                if record.decision_id == decision_id:
+                    self.memory[index] = updated
+                    break
+            else:
+                self.memory.append(updated)
+            return updated
         for index, record in enumerate(self.memory):
             if record.decision_id == decision_id:
                 updated = record.with_outcome(outcome, source="MANUAL_STUDY")
