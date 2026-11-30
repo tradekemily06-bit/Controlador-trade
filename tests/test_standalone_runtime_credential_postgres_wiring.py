@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from integration.standalone_runtime import StandaloneRuntime
+from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
 from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
 from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
@@ -29,6 +30,7 @@ class StandaloneRuntimeCredentialPostgresWiringTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {
             "CONTROLADOR_SINGLE_USER_IDENTITY": "runtime-test-user",
+            "CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED": "1",
             "CONTROLADOR_TENANT_OAUTH_STATE_POSTGRES_ENABLED": "1",
             "CONTROLADOR_TENANT_OAUTH_TOKENS_POSTGRES_ENABLED": "1",
             "CONTROLADOR_TENANT_MT5_RELAY_TOKENS_POSTGRES_ENABLED": "1",
@@ -47,6 +49,9 @@ class StandaloneRuntimeCredentialPostgresWiringTests(unittest.TestCase):
             return_value=factory,
         ):
             runtime = _CapturingRuntime.from_environment()
+        self.assertIsInstance(runtime.kwargs["news_evidence_storage"], PostgresNewsEvidenceStore)
+        self.assertEqual(runtime.kwargs["news_evidence_storage"].tenant_id, "local-single-user")
+        self.assertEqual(runtime.kwargs["news_evidence_storage"].subject_id, "runtime-test-user")
         self.assertIsInstance(runtime.kwargs["tenant_oauth_state_storage"], PostgresTenantOAuthStateStorage)
         self.assertIsInstance(runtime.kwargs["tenant_oauth_token_storage"], PostgresTenantOAuthTokenStorage)
         self.assertIsInstance(runtime.kwargs["tenant_mt5_relay_token_storage"], PostgresTenantMT5RelayTokenStorage)
