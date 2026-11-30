@@ -41,11 +41,13 @@ from storage.production_boundary import ProductionStoragePolicy
 class EcosystemService:
     """Application orchestration; broker execution remains outside this layer."""
 
-    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, tenant_context: TenantContext | None = None) -> None:
+    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, tenant_context: TenantContext | None = None, tenant_notification_dispatcher=None) -> None:
         if (tenant_decision_memory is None) != (tenant_context is None):
             raise PermissionError("tenant decision memory and trusted tenant context must be provided together")
         if tenant_decision_memory is not None and decision_store is not None:
             raise ValueError("legacy decision store cannot be combined with tenant decision memory")
+        if tenant_notification_dispatcher is not None and tenant_context is None:
+            raise PermissionError("tenant notification dispatcher requires trusted tenant context")
         self.engine = engine or SignalEngine()
         self.tenant_decision_memory = tenant_decision_memory
         self.tenant_context = tenant_context
@@ -75,6 +77,8 @@ class EcosystemService:
         self.learning_attempts: list[LearningAttempt] = learning_state.get('attempts', [])
         self.notification_state_store = notification_state_store
         self.notification_outbox = notification_outbox
+        self.tenant_notification_dispatcher = tenant_notification_dispatcher
+        self.tenant_notification_context = tenant_context
         self.notifications = notification_center or EcosystemNotificationCenter()
         if self.notification_state_store is not None:
             self.notifications.restore(self.notification_state_store.load_notifications())
@@ -94,6 +98,10 @@ class EcosystemService:
             ])
 
     def publish_notification(self, notification: EcosystemNotification) -> EcosystemNotification:
+        if self.tenant_notification_dispatcher is not None:
+            self.tenant_notification_dispatcher.publish(
+                self.tenant_notification_context, notification
+            )
         published = self.notifications.publish(notification)
         self._persist_notifications()
         if self.notification_outbox is not None:
