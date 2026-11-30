@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.sqlite_backup_scheduler import SQLiteBackupScheduler
-from core.aws_offsite_backup import (
+from integration.aws_offsite_backup import (
     AwsKmsBackupKeyManager,
     AwsS3BackupObjectStore,
     EncryptedSQLiteOffsiteBackupReplicator,
@@ -268,7 +268,7 @@ class AwsBackupProviderTests(unittest.TestCase):
         self.assertIn("runtime_databases", offsite.components)
 
     def test_environment_builder_fails_closed_without_cloud_configuration(self):
-        from core.aws_offsite_backup import build_aws_offsite_backup_service_from_environment
+        from integration.aws_offsite_backup import build_aws_offsite_backup_service_from_environment
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "AWS offsite backup requires"):
                 build_aws_offsite_backup_service_from_environment()
