@@ -125,9 +125,10 @@ class OIDCIdentityMiddleware:
 def load_oidc_verifier_from_environment() -> Callable[[str], Mapping[str, Any]] | None:
     """Load a trusted verifier callable from server configuration.
 
-    CONTROLADOR_OIDC_VERIFIER must be a dotted Python path
-    (for example: package.module:verify_access_token). The referenced callable
-    is deployment code, never a request parameter.
+    CONTROLADOR_OIDC_VERIFIER may override the built-in JWKS verifier with a
+    dotted Python callable path. The default uses
+    security.oidc_jwks_verifier:verify_access_token. This is server configuration,
+    never a request parameter.
     """
     target = os.environ.get(
         "CONTROLADOR_OIDC_VERIFIER",
