@@ -69,7 +69,7 @@ class LegacyAssistantConversationMigrator:
         self.connection_factory = connection_factory
 
     @staticmethod
-    def _snapshot_rows(source: sqlite3.Connection, owner: str) -> dict[str, Any]:
+    def _snapshot_rows(source: sqlite3.Connection, owners: tuple[str, ...]) -> dict[str, Any]:
         tables = {
             str(row[0]) for row in source.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -78,8 +78,9 @@ class LegacyAssistantConversationMigrator:
         if not {"conversations", "messages"}.issubset(tables):
             raise ValueError("legacy assistant conversation schema is incomplete")
         conversations = source.execute(
-            "SELECT id,owner,title,updated_at FROM conversations WHERE owner=? ORDER BY id",
-            (owner,),
+            "SELECT id,owner,title,updated_at FROM conversations WHERE owner IN (" +
+            ",".join("?" for _ in owners) + ") ORDER BY id",
+            owners,
         ).fetchall()
         ids = [str(row["id"]) for row in conversations]
         messages: list[dict[str, Any]] = []
@@ -110,7 +111,10 @@ class LegacyAssistantConversationMigrator:
         source.row_factory = sqlite3.Row
         try:
             source.execute("BEGIN")
-            rows = self._snapshot_rows(source, _legacy_owner(trusted.subject_id))
+            rows = self._snapshot_rows(
+                source,
+                (_legacy_owner(trusted.subject_id), _tenant_owner(trusted)),
+            )
             source.rollback()
         finally:
             source.close()
