@@ -250,6 +250,7 @@ class StandaloneRuntime:
         news_evidence_storage=None,
         assistant_conversation_storage=None,
         tenant_market_snapshot_storage=None,
+        tenant_strategy_trial_storage=None,
         tenant_state_storage=None,
         tenant_notification_outbox=None,
         tenant_provider_connection_storage=None,
@@ -290,6 +291,7 @@ class StandaloneRuntime:
                 "news_evidence": news_evidence_storage,
                 "assistant_conversations": assistant_conversation_storage,
                 "market_snapshots": tenant_market_snapshot_storage,
+                "strategy_trials": tenant_strategy_trial_storage,
                 "provider_connections": tenant_provider_connection_storage,
                 "decision_memory": tenant_decision_memory_storage,
                 "oauth_state": tenant_oauth_state_storage,
@@ -503,8 +505,10 @@ class StandaloneRuntime:
                 self.signal_evidence_store
             )
             # Share the already allowlisted and backed-up signal-evidence database.
-            self.strategy_trial_ledger = TenantStrategyTrialLedger(
-                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            self.strategy_trial_ledger = (
+                TenantStrategyTrialLedger(self.runtime_dir / "tenant-signal-evidence.sqlite3")
+                if tenant_strategy_trial_storage is None
+                else TenantStrategyTrialLedger(storage=tenant_strategy_trial_storage)
             )
             # Post-operation notes are durably retained per tenant/subject.
             # Caller-matched outcomes remain investigation-only and cannot train.

@@ -58,6 +58,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
             apply_postgres_migrations,
         )
 
+        from security.postgres_tenant_ledger_migrations import tenant_ledger_migrations
+
         apply_postgres_migrations(
             self._connection_factory,
             (
@@ -555,7 +557,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
-
+                *tenant_ledger_migrations(),
             ),
         )
         self._schema_initialized = True

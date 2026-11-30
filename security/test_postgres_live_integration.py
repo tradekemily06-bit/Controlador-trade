@@ -39,6 +39,7 @@ from integration.tenant_notification_dispatcher import TenantNotificationDispatc
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 from analysis.news_evidence_corroboration import NewsEvidenceRecord
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
+from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from core.p122_broker_market_data import BrokerMarketDataSnapshot
 from data.models import Candle
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
@@ -138,6 +139,61 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             self.storage.initialize_schema()
 
 
+
+    def test_postgres_strategy_trial_ledger_enforces_holdout_and_owner_isolation(self):
+        storage = PostgresTenantConnectionTimeframeStorage(self.factory)
+        ledger = TenantStrategyTrialLedger(storage=storage)
+        owner = TenantContext("tenant-strategy", "subject-a")
+        other = TenantContext("tenant-strategy", "subject-b")
+        base = {
+            "experiment_id": "experiment-001",
+            "strategy_version": "strategy-v1",
+            "dataset_id": "selection-data",
+            "dataset_fingerprint": "a" * 64,
+            "window_start": "2026-11-01T00:00:00+00:00",
+            "window_end": "2026-11-10T00:00:00+00:00",
+            "evaluated_at": "2026-11-11T00:00:00+00:00",
+            "metrics": {"observations": 100, "drawdown": 0.12},
+        }
+        first = ledger.record_selection_trial(owner, trial_id="trial-001", **base)
+        self.assertEqual(first["status"], "RECORDED")
+        replay = ledger.record_selection_trial(owner, trial_id="trial-001", **base)
+        self.assertEqual(replay["status"], "ALREADY_RECORDED")
+        self.assertEqual(ledger.list_experiment(other, "experiment-001"), [])
+        with self.assertRaises(ValueError):
+            ledger.record_holdout_evaluation(
+                owner,
+                experiment_id="experiment-001",
+                trial_id="holdout-001",
+                strategy_version="strategy-v1",
+                dataset_id="holdout-data",
+                dataset_fingerprint="a" * 64,
+                window_start="2026-11-12T00:00:00+00:00",
+                window_end="2026-11-20T00:00:00+00:00",
+                evaluated_at="2026-11-21T00:00:00+00:00",
+                metrics={"observations": 20},
+            )
+        holdout = ledger.record_holdout_evaluation(
+            owner,
+            experiment_id="experiment-001",
+            trial_id="holdout-001",
+            strategy_version="strategy-v1",
+            dataset_id="holdout-data",
+            dataset_fingerprint="b" * 64,
+            window_start="2026-11-12T00:00:00+00:00",
+            window_end="2026-11-20T00:00:00+00:00",
+            evaluated_at="2026-11-21T00:00:00+00:00",
+            metrics={"observations": 20},
+        )
+        self.assertEqual(holdout["status"], "RECORDED")
+        with self.assertRaises(ValueError):
+            ledger.record_selection_trial(
+                owner, trial_id="trial-after-holdout", **base
+            )
+        self.assertEqual(
+            [item["phase"] for item in ledger.list_experiment(owner, "experiment-001")],
+            ["SELECTION", "HOLDOUT"],
+        )
 
     def test_postgres_market_snapshot_store_is_immutable_and_owner_scoped(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
