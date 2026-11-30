@@ -335,6 +335,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
     local_store_adapter = {
         "tenant_state": "tenant_state",
         "tenant_market_data": "tenant_market_data",
+        "market_timeframe_monitor": "market_timeframe",
         "mt5_relay_tokens": "mt5_relay_tokens",
         "tradingview_webhook_secrets": "tradingview_webhook_secrets",
         "tenant_tradingview_alerts": "tradingview_alerts",
