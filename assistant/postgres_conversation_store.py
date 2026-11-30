@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from typing import Any, Callable
 
@@ -31,6 +32,14 @@ class PostgresAssistantConversationStore:
 
     @staticmethod
     def _owner(identity: Any) -> str:
+        if isinstance(identity, TenantContext):
+            trusted = require_tenant_context(identity)
+            value = json.dumps(
+                [trusted.tenant_id, trusted.subject_id],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            return hashlib.sha256(value.encode("utf-8")).hexdigest()
         if not isinstance(identity, str):
             raise ValueError("identidade inválida")
         value = identity.strip().casefold()
