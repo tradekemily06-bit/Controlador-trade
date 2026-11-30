@@ -60,6 +60,8 @@ class _Connection:
             "tenant_connection_timeframe_results",
             "tenant_connection_timeframe_processing_lease",
             "tenant_connection_notification_outbox",
+            "market_timeframe_watch_v2",
+            "market_timeframe_results_v2",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
