@@ -36,6 +36,7 @@ _REQUIRED_TABLES = (
     "fiscal_pending_reviews",
     "fiscal_reserve_pending_domestic",
     "fiscal_domestic_pending_reviews",
+    "fiscal_migration_import_receipts",
 )
 
 
@@ -248,6 +249,10 @@ class _PostgresFiscalRepositoryMixin:
                         "confirmed_jurisdiction", "reviewer_name", "reviewer_role",
                         "professional_registration", "evidence_reference", "reviewed_on",
                         "review_notes", "created_at",
+                    },
+                    "fiscal_migration_import_receipts": {
+                        "owner_id", "source_snapshot_sha256", "source_kind",
+                        "manifest_json", "imported_at",
                     },
                 }
                 cursor.execute(
