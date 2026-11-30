@@ -255,6 +255,8 @@ class StandaloneRuntime:
         tenant_mt5_relay_token_storage=None,
         tenant_tradingview_webhook_storage=None,
         tenant_tradingview_alert_storage=None,
+        tenant_signal_evidence_storage=None,
+        tenant_connection_timeframe_storage=None,
         tenant_timeframe_cycle_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
@@ -286,6 +288,8 @@ class StandaloneRuntime:
                 "mt5_relay_tokens": tenant_mt5_relay_token_storage,
                 "tradingview_webhook_secrets": tenant_tradingview_webhook_storage,
                 "tradingview_alerts": tenant_tradingview_alert_storage,
+                "signal_evidence": tenant_signal_evidence_storage,
+                "tenant_market_data": tenant_connection_timeframe_storage,
                 "timeframe_cycles": tenant_timeframe_cycle_storage,
             }.items() if adapter is not None
         }
@@ -481,7 +485,9 @@ class StandaloneRuntime:
                 subject_id=configured_identity,
             )
             self.signal_evidence_store = TenantSignalEvidenceStore(
-                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+                None if tenant_signal_evidence_storage is not None
+                else self.runtime_dir / "tenant-signal-evidence.sqlite3",
+                storage=tenant_signal_evidence_storage,
             )
             self.signal_outcome_store = TenantSignalOutcomeStore(
                 self.signal_evidence_store
@@ -773,10 +779,12 @@ class StandaloneRuntime:
                 )
 
             self.tenant_market_monitor = TenantConnectionTimeframeMonitor(
-                self.runtime_dir / "tenant-connection-timeframe-monitor.sqlite3",
+                None if tenant_connection_timeframe_storage is not None
+                else self.runtime_dir / "tenant-connection-timeframe-monitor.sqlite3",
                 self.tenant_market_data_sessions,
                 build_account_analyzer,
                 on_result=publish_account_market_change,
+                storage=tenant_connection_timeframe_storage,
             )
             self.tenant_market_monitor.start()
 
