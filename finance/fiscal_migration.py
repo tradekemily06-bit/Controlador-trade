@@ -466,6 +466,8 @@ def import_fiscal_sources(
         or not isinstance(owners, list)
     ):
         raise FiscalSnapshotError("manifesto fiscal global incompleto")
+    if any(not isinstance(snapshot, dict) for snapshot in snapshots):
+        raise FiscalSnapshotError("snapshot inválido no manifesto fiscal global")
     expected_owners = [
         {
             "owner_id": snapshot.get("owner_id"),
@@ -473,9 +475,8 @@ def import_fiscal_sources(
             "snapshot_sha256": snapshot.get("snapshot_sha256"),
         }
         for snapshot in sorted(snapshots, key=lambda item: item.get("owner_id", ""))
-        if isinstance(snapshot, dict)
     ]
-    if len(expected_owners) != len(snapshots) or owners != expected_owners:
+    if owners != expected_owners:
         raise FiscalSnapshotError("lista de proprietários diverge dos snapshots")
     owner_ids = [item["owner_id"] for item in owners]
     if len(owner_ids) != len(set(owner_ids)):
