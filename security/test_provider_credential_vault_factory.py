@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +14,9 @@ from security.postgres_provider_credential_vaults import (
     PostgresOAuthStateVault,
     PostgresOAuthTokenVault,
 )
-from security.provider_credential_vault_factory import build_provider_credential_vaults
+from security.provider_credential_vault_factory import (
+    build_provider_credential_vaults, load_postgres_connection_factory,
+)
 
 
 class Connections:
@@ -114,3 +118,31 @@ def test_unknown_backend_is_rejected_without_creating_any_vault(tmp_path):
             backend="mysql",
         )
     assert not list(Path(tmp_path).glob("*.sqlite3"))
+
+
+
+def test_postgres_connection_factory_loader_requires_explicit_attestation(monkeypatch):
+    factory = _postgres_factory()
+    monkeypatch.setitem(
+        sys.modules, "credential_factory_fixture",
+        SimpleNamespace(open_connection=factory),
+    )
+    assert load_postgres_connection_factory(
+        "credential_factory_fixture:open_connection"
+    ) is factory
+
+    with pytest.raises(RuntimeError, match="module:callable"):
+        load_postgres_connection_factory("credential_factory_fixture")
+    with pytest.raises(RuntimeError, match="could not be loaded"):
+        load_postgres_connection_factory("missing_credential_factory:open_connection")
+
+    untrusted = _postgres_factory()
+    untrusted.shared_database = False
+    monkeypatch.setitem(
+        sys.modules, "untrusted_credential_factory_fixture",
+        SimpleNamespace(open_connection=untrusted),
+    )
+    with pytest.raises(RuntimeError, match="not attested as shared"):
+        load_postgres_connection_factory(
+            "untrusted_credential_factory_fixture:open_connection"
+        )
