@@ -272,6 +272,122 @@ class AwsS3BackupObjectStore:
         }
 
 
+class EncryptedSQLiteOffsiteBackupReplicator:
+    """Replicate completed local SQLite backups to encrypted immutable offsite storage."""
+
+    def __init__(
+        self,
+        backup_service: EncryptedOffsiteBackupService,
+        *,
+        backup_directories: dict[str, str | Path],
+        restore_drill_enabled: bool = False,
+    ) -> None:
+        if not callable(getattr(backup_service, "backup_file", None)) or not callable(
+            getattr(backup_service, "restore_to_staging", None)
+        ):
+            raise ValueError("encrypted backup service is incomplete")
+        if not isinstance(backup_directories, dict) or not backup_directories:
+            raise ValueError("backup directory mapping is required")
+        self.backup_service = backup_service
+        self.backup_directories = {
+            name: Path(directory).expanduser().resolve()
+            for name, directory in backup_directories.items()
+        }
+        if any(not isinstance(name, str) or not name for name in self.backup_directories):
+            raise ValueError("backup component names must be non-empty strings")
+        if not isinstance(restore_drill_enabled, bool):
+            raise ValueError("restore_drill_enabled must be boolean")
+        self.restore_drill_enabled = restore_drill_enabled
+
+    @staticmethod
+    def _identity(component: str, item: dict[str, Any], filename: str) -> tuple[str, str]:
+        database_id = item.get("id") or item.get("database_id")
+        stem = Path(filename).stem
+        if not isinstance(database_id, str) or not database_id:
+            if stem.startswith("tenant-fiscal-"):
+                parts = stem.split("-")
+                if len(parts) < 4:
+                    raise ValueError("tenant fiscal backup filename is invalid")
+                database_id = "-".join(parts[:3])
+                backup_id = "-".join(parts[3:])
+                return database_id, backup_id
+            raise ValueError("backup result is missing database identity")
+        prefix = database_id + "-"
+        if not stem.startswith(prefix):
+            raise ValueError("backup filename does not match its database identity")
+        backup_id = stem[len(prefix):]
+        if not backup_id:
+            raise ValueError("backup filename is missing backup identity")
+        return database_id, backup_id
+
+    def backup(self, components: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        results: list[dict[str, Any]] = []
+        for component_name, component in components.items():
+            directory = self.backup_directories.get(component_name)
+            if directory is None or not isinstance(component, dict):
+                continue
+            for item in component.get("results", []):
+                if not isinstance(item, dict) or item.get("status") != "BACKUP_CREATED":
+                    continue
+                filename = item.get("filename")
+                if not isinstance(filename, str) or Path(filename).name != filename:
+                    results.append({"component": component_name, "status": "OFFSITE_BACKUP_FAILED",
+                                    "reason": "INVALID_BACKUP_FILENAME"})
+                    continue
+                source = directory / filename
+                try:
+                    if source.is_symlink() or not source.is_file():
+                        raise ValueError("local backup file is missing or unsafe")
+                    database_id, backup_id = self._identity(component_name, item, filename)
+                    receipt = self.backup_service.backup_file(
+                        source, database_id=database_id, backup_id=backup_id
+                    )
+                    drill = "NOT_RUN"
+                    if self.restore_drill_enabled:
+                        with tempfile.TemporaryDirectory(prefix="controlador-restore-drill-") as staging:
+                            artifact = self.backup_service.restore_to_staging(
+                                receipt.object_key, staging_directory=staging
+                            )
+                            if artifact.integrity_check != "ok" or artifact.live_database_modified:
+                                raise RuntimeError("offsite restore drill did not pass integrity checks")
+                            artifact.path.unlink(missing_ok=True)
+                        drill = "PASSED"
+                    results.append({
+                        "component": component_name,
+                        "database_id": database_id,
+                        "backup_id": backup_id,
+                        "status": "OFFSITE_BACKUP_CREATED",
+                        "object_key": receipt.object_key,
+                        "plaintext_sha256": receipt.plaintext_sha256,
+                        "plaintext_size": receipt.plaintext_size,
+                        "restore_drill": drill,
+                    })
+                except Exception as exc:
+                    results.append({
+                        "component": component_name,
+                        "filename": filename,
+                        "status": "OFFSITE_BACKUP_FAILED",
+                        "error_class": type(exc).__name__,
+                    })
+        created = [item for item in results if item.get("status") == "OFFSITE_BACKUP_CREATED"]
+        failed = [item for item in results if item.get("status") != "OFFSITE_BACKUP_CREATED"]
+        if not results:
+            overall = "NO_BACKUPS_TO_REPLICATE"
+        else:
+            overall = "SUCCESS" if created and not failed else "PARTIAL_OR_FAILED"
+        return {
+            "provider": "AWS_S3_KMS_ENCRYPTED_OFFSITE",
+            "status": overall,
+            "results": results,
+            "restore_drill_enabled": self.restore_drill_enabled,
+            "restore_drill": (
+                "PASSED" if created and all(item["restore_drill"] == "PASSED" for item in created)
+                else "NOT_VERIFIED"
+            ),
+            "execution_authorized": False,
+        }
+
+
 def build_aws_offsite_backup_service_from_environment() -> EncryptedOffsiteBackupService:
     """Build the optional AWS KMS + S3 provider from workload identity configuration."""
     bucket = os.getenv("CONTROLADOR_BACKUP_S3_BUCKET", "").strip()
