@@ -55,9 +55,9 @@ class _Connection:
 
     def execute(self, statement, params=()):
         sql = statement.strip()
-        if re.match(r"^INSERT\\s+OR\\s+IGNORE\\s+INTO\\b", sql, re.IGNORECASE):
+        if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\b", sql, re.IGNORECASE):
             sql = re.sub(
-                r"^INSERT\\s+OR\\s+IGNORE\\s+INTO\\b",
+                r"^INSERT\s+OR\s+IGNORE\s+INTO\b",
                 "INSERT INTO", sql, count=1, flags=re.IGNORECASE,
             )
             sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
@@ -66,7 +66,7 @@ class _Connection:
             "market_timeframe_results_v2",
         ):
             sql = re.sub(
-                r"\\b" + table_name + r"\\b",
+                r"\b" + table_name + r"\b",
                 "controlador_" + table_name,
                 sql,
             )
