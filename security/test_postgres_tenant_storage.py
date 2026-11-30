@@ -160,6 +160,9 @@ class PostgresTenantStorageTests(unittest.TestCase):
     def test_database_error_rolls_back_and_closes_connection(self):
         broken = FakeConnection(fail_on="INSERT INTO controlador_tenant_state")
         storage = PostgresTenantStorage(AttestedFactory(broken))
+        storage.initialize_schema()
+        broken.statements.clear()
+        broken.commits = 0
         with self.assertRaisesRegex(RuntimeError, "simulated"):
             storage.put(self.context, "prefs", {"theme": "dark"})
         self.assertEqual(broken.rollbacks, 1)
