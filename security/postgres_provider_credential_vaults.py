@@ -263,9 +263,7 @@ class PostgresOAuthTokenVault:
         # database grant; it never returns credential material.
         with self.connection_factory() as db:
             rows = db.execute(
-                """SELECT DISTINCT tenant_id,subject_id FROM controlador_oauth_tokens
-                   WHERE provider_id='ctrader_open_api' AND revoked_at IS NULL
-                   ORDER BY tenant_id,subject_id LIMIT %s""", (limit + 1,)
+                """SELECT tenant_id,subject_id FROM controlador_list_oauth_refresh_owners(%s)""", (limit,)
             ).fetchall()
         if len(rows) > limit:
             raise RuntimeError("OAuth refresh owner capacity exceeded; refusing partial startup")
@@ -321,7 +319,7 @@ class PostgresOAuthTokenVault:
                 _scope(db, owner)
                 cur = db.execute(
                     """UPDATE controlador_oauth_tokens
-                       SET revoked_at=%s,ciphertext='\\x',updated_at=%s
+                       SET revoked_at=%s,ciphertext=decode('00','hex'),updated_at=%s
                        WHERE tenant_id=%s AND subject_id=%s AND connection_id=%s
                          AND revoked_at IS NULL""",
                     (now, now, owner.tenant_id, owner.subject_id, connection_id),
@@ -378,8 +376,7 @@ class PostgresMT5RelayTokenVault:
         with self.connection_factory() as db:
             row = db.execute(
                 """SELECT tenant_id,subject_id,connection_id
-                   FROM controlador_mt5_relay_tokens
-                   WHERE token_hash=%s AND revoked_at IS NULL""", (digest,)
+                   FROM controlador_resolve_mt5_relay_token(%s)""", (digest,)
             ).fetchone()
         if row is None:
             return None
