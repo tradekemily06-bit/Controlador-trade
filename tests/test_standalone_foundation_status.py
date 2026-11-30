@@ -386,6 +386,12 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
                     for table, columns in schema.items():
                         definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
                         connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+                        for trigger in _REQUIRED_TRIGGERS.get(table, set()):
+                            operation = "UPDATE" if "update" in trigger else "DELETE"
+                            connection.execute(
+                                f"CREATE TRIGGER \"{trigger}\" BEFORE {operation} "
+                                f"ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'immutable'); END"
+                            )
 
             class InjectedAdapter:
                 def record_signal(self, *args, **kwargs):
