@@ -19,10 +19,29 @@ class TenantOperationLearningStore:
     records only. This store never promotes them into training evidence.
     """
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(self, database_path: str | Path | None = None, *, storage: Any | None = None) -> None:
+        if storage is not None:
+            if not all(callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")):
+                raise TypeError("operation learning storage adapter is incomplete")
+            if database_path is not None:
+                raise ValueError("provide either database_path or shared storage, not both")
+            self.storage = storage
+            self.database_path = None
+            self.storage.initialize_schema()
+            return
+        if database_path is None:
+            raise ValueError("database_path is required when no shared storage is injected")
+        self.storage = None
         self.database_path = str(database_path)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS tenant_operation_learning_locks (
+                    tenant_id TEXT NOT NULL,
+                    subject_id TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, subject_id)
+                )
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_operation_learning (
                     tenant_id TEXT NOT NULL,
@@ -58,7 +77,9 @@ class TenantOperationLearningStore:
                 END
             """)
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self):
+        if self.storage is not None:
+            return self.storage.connect()
         db = sqlite3.connect(self.database_path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
@@ -120,9 +141,22 @@ class TenantOperationLearningStore:
             "execution_authorized": False,
         }
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        recorded_at = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT OR IGNORE INTO tenant_operation_learning_locks
+                   (tenant_id, subject_id) VALUES (?, ?)""",
+                (owner.tenant_id, owner.subject_id),
+            )
+            lock_sql = (
+                """SELECT subject_id FROM tenant_operation_learning_locks
+                   WHERE tenant_id=? AND subject_id=? FOR UPDATE"""
+                if self.storage is not None
+                else """SELECT subject_id FROM tenant_operation_learning_locks
+                        WHERE tenant_id=? AND subject_id=?"""
+            )
+            db.execute(lock_sql, (owner.tenant_id, owner.subject_id)).fetchone()
+            recorded_at = datetime.now(timezone.utc).isoformat()
             existing = db.execute(
                 """SELECT payload_json, record_hash FROM tenant_operation_learning
                 WHERE tenant_id=? AND subject_id=? AND cycle_id=?""",
@@ -138,8 +172,13 @@ class TenantOperationLearningStore:
                     "execution_authorized": False,
                 }
             previous = db.execute(
-                """SELECT record_hash FROM tenant_operation_learning
-                WHERE tenant_id=? AND subject_id=? ORDER BY rowid DESC LIMIT 1""",
+                (
+                    """SELECT record_hash FROM tenant_operation_learning
+                    WHERE tenant_id=? AND subject_id=? ORDER BY journal_sequence DESC LIMIT 1"""
+                    if self.storage is not None
+                    else """SELECT record_hash FROM tenant_operation_learning
+                            WHERE tenant_id=? AND subject_id=? ORDER BY rowid DESC LIMIT 1"""
+                ),
                 (owner.tenant_id, owner.subject_id),
             ).fetchone()
             previous_hash = previous["record_hash"] if previous else None
@@ -174,12 +213,13 @@ class TenantOperationLearningStore:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
             raise ValueError("limit must be an integer between 1 and 500")
         with self._connect() as db:
+            order_column = "journal_sequence" if self.storage is not None else "rowid"
             all_rows = db.execute(
-                """SELECT cycle_id, note_id, reconciliation_state, learning_eligible,
+                f"""SELECT cycle_id, note_id, reconciliation_state, learning_eligible,
                 payload_json, previous_hash, record_hash, recorded_at
                 FROM tenant_operation_learning
                 WHERE tenant_id=? AND subject_id=?
-                ORDER BY rowid ASC""",
+                ORDER BY {order_column} ASC"""",
                 (owner.tenant_id, owner.subject_id),
             ).fetchall()
         expected_previous = None
