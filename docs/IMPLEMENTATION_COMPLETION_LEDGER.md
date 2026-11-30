@@ -955,3 +955,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Extended live PostgreSQL integration tests to import a tenant snapshot twice, verify idempotency, and read the reconciled reserve/foreign/domestic data through PostgreSQL repositories.
 - Evidence: general CI run [46492396980](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46492396980) succeeded for commit `1f7a55dc08316473dbc496385e8b3be8772a5bf5` (full suite and Windows PowerShell validation). PostgreSQL 16 run [46492630305](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46492630305) succeeded for commit `1850ca31ee65735cead4252c44fe0be23bd89292`, including the new import/idempotency/reconciliation test.
 - This is a validated import primitive, not a production migration: no real customer/production SQLite databases have been exported, no multi-database source inventory has been reconciled, no import receipt is durably persisted in PostgreSQL, no backup/restore rehearsal or cutover has occurred, and the runtime remains on SQLite by default.
+
+## Durable fiscal import receipts — 30 November 2026
+
+- Added `fiscal_migration_import_receipts` to the PostgreSQL migration with owner-scoped primary key `(owner_id, source_snapshot_sha256)`, validated SHA-256 format, source-kind constraint, JSONB manifest and database timestamp.
+- Included the receipt table in forced RLS policies and adapter schema-readiness verification. A repository cannot report ready if the receipt table or owner policy is absent.
+- `import_fiscal_snapshot` now writes the import receipt in the same PostgreSQL transaction only after all six fiscal data tables reconcile. Re-import of the same owner/hash is idempotent; an existing receipt with a different source kind or manifest aborts the transaction.
+- Live PostgreSQL test now verifies exactly one durable receipt exists after two identical imports.
+- The new receipt implementation is awaiting its current PostgreSQL and full CI reruns; earlier PostgreSQL import success does not yet validate this new receipt-table revision.
