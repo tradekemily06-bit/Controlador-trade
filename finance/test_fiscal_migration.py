@@ -10,6 +10,7 @@ from finance.fiscal_migration import (
     FiscalSnapshotError,
     export_fiscal_database,
     export_tenant_fiscal_shards,
+    export_fiscal_sources,
     import_fiscal_snapshot,
 )
 from finance.fiscal_pending_queue import FiscalPendingQueue
@@ -127,3 +128,41 @@ def test_import_refuses_tampered_snapshot_before_opening_destination(tmp_path, m
     must_not_connect.production_durable = True
     with pytest.raises(FiscalSnapshotError, match="hash de conteúdo"):
         import_fiscal_snapshot(snapshot, connection_factory=must_not_connect)
+
+def test_export_fiscal_sources_builds_complete_cross_database_owner_manifest(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "fiscal-global-manifest-test")
+    shared_owner = configured_fiscal_owner_id()
+    shared_database = tmp_path / "fiscal-reserve.sqlite3"
+    _create_fiscal_database(shared_database, shared_owner)
+
+    tenant_root = tmp_path / "tenant-fiscal"
+    digest = "e" * 64
+    shard = tenant_root / digest[:2]
+    shard.mkdir(parents=True)
+    tenant_database = shard / f"{digest}.sqlite3"
+    tenant_owner = "tenant:" + ("f" * 64)
+    _create_fiscal_database(tenant_database, tenant_owner)
+
+    manifest = export_fiscal_sources(shared_database, tenant_root)
+
+    assert manifest["source_count"] == 2
+    assert {item["owner_id"] for item in manifest["owners"]} == {
+        shared_owner, tenant_owner
+    }
+    assert len(manifest["manifest_sha256"]) == 64
+
+
+def test_export_fiscal_sources_rejects_owner_duplicated_across_sources(tmp_path, monkeypatch) -> None:
+    owner_id = "tenant:" + ("9" * 64)
+    shared_database = tmp_path / "fiscal-reserve.sqlite3"
+    _create_fiscal_database(shared_database, owner_id)
+
+    tenant_root = tmp_path / "tenant-fiscal"
+    digest = "8" * 64
+    shard = tenant_root / digest[:2]
+    shard.mkdir(parents=True)
+    tenant_database = shard / f"{digest}.sqlite3"
+    _create_fiscal_database(tenant_database, owner_id)
+
+    with pytest.raises(FiscalSnapshotError, match="mesmo proprietário"):
+        export_fiscal_sources(shared_database, tenant_root)
