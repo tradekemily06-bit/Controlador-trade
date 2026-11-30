@@ -97,3 +97,26 @@ um único usuário. Por isso, o guard aceita apenas o tenant, subject e role
 explicitamente configurados; não é uma API multi-tenant. Não amplie a lista de
 identidades nem libere múltiplos tenants até que cada rota e repositório use
 contexto autenticado e isolamento tenant/subject de ponta a ponta.
+
+
+## PostgreSQL compartilhado no runtime analista
+
+O `StandaloneRuntime.from_environment()` seleciona os adapters PostgreSQL suportados
+quando `CONTROLADOR_POSTGRES_DSN` está configurada. Use uma URI PostgreSQL com
+TLS explícito, preferencialmente `sslmode=verify-full`:
+
+- `CONTROLADOR_POSTGRES_DSN=postgresql://.../controlador?sslmode=verify-full`
+- `CONTROLADOR_POSTGRES_SHARED_DATABASE_ACK=true`
+- `CONTROLADOR_POSTGRES_DURABILITY_ACK=true`
+- `CONTROLADOR_POSTGRES_CONNECT_TIMEOUT_SECONDS=5` (opcional, de 1 a 30)
+
+Para desenvolvimento exclusivamente local, `CONTROLADOR_POSTGRES_ALLOW_INSECURE_LOCAL=true`
+permite `sslmode=disable` somente com host loopback e DSN local. Não use isso em produção.
+Se a DSN estiver configurada sem os dois acknowledgements, o runtime falha ao iniciar;
+não volta silenciosamente para SQLite. Sem DSN, mantém o caminho SQLite atual.
+
+Os acknowledgements são declarações explícitas do operador para satisfazer as
+precondições dos adapters; não provam que o banco é gerenciado, replicado,
+durável, isolado ou recuperável. O inventário continua marcando adapters sem
+evidência independente como `INJECTED_UNVERIFIED`. Os stores ainda não migrados
+permanecem em SQLite e o bloqueio single-instance/multi-replica continua ativo.
