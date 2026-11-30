@@ -49,3 +49,6 @@ configured or tested in this repository session. Therefore production OIDC is
 not marked complete. Before enabling remote access, the deployment must supply
 the real issuer/audience, verify tenant claim mapping, and run an end-to-end
 login test through the actual HTTPS proxy and runtime.
+
+Automated test evidence: the full test-suite step passed for commit
+`34e65eb02dfad80187f85ef8edfef1fd7b9b3cb2` in [CI run 46495963886](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46495963886).
