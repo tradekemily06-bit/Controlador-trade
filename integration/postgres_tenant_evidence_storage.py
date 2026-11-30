@@ -43,11 +43,11 @@ class PostgresTenantMarketSnapshotStorage(_PostgresAdapter):
             FROM controlador_tenant_market_snapshots WHERE tenant_id=%s AND subject_id=%s AND snapshot_id=%s""",(tenant,subject,snapshot_id))
             row=cursor.fetchone()
             if row is None: raise RuntimeError("snapshot insert could not be verified")
-            expected=(values[1],values[2],values[3],values[4],values[5],values[6],values[7],values[10])
+            expected=(values[1],values[2],values[3],values[4],values[5],values[6],values[7],values[9])
             actual=tuple(row)
             if actual!=expected: raise ValueError("snapshot_id already exists with different immutable data")
             connection.commit()
-            return {"snapshot_id":snapshot_id,"status":"RECORDED" if inserted else "ALREADY_RECORDED","payload_sha256":values[10],"candle_count":values[7]}
+            return {"snapshot_id":snapshot_id,"status":"RECORDED" if inserted else "ALREADY_RECORDED","payload_sha256":values[9],"candle_count":values[7]}
         except Exception: connection.rollback(); raise
         finally:
             if cursor is not None: cursor.close()
@@ -75,7 +75,7 @@ class PostgresTenantOperationLearningStorage(_PostgresAdapter):
         tenant,subject=self._scope(context); connection=self._connection(); cursor=None
         try:
             cursor=connection.cursor()
-            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f"{tenant}\\x1f{subject}\\x1foperation-learning",))
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f"{tenant}{chr(31)}{subject}{chr(31)}operation-learning",))
             cursor.execute("SELECT payload_json,record_hash FROM controlador_tenant_operation_learning WHERE tenant_id=%s AND subject_id=%s AND cycle_id=%s",(tenant,subject,cycle_id))
             existing=cursor.fetchone()
             if existing is not None:
