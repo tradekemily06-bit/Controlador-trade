@@ -44,6 +44,8 @@ from core.p122_broker_market_data import BrokerMarketDataSnapshot
 from data.models import Candle
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
+from analysis.economic_calendar import EconomicCalendarEvent, CalendarImpact, CalendarStatus
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
 from core.operation_learning_journal import OperationLearningNote, OperationOutcome
 from core.p48_automation_outcome import AutomationOutcome
@@ -145,6 +147,46 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             self.storage.initialize_schema()
 
 
+
+    def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
+        storage = PostgresTenantConnectionTimeframeStorage(self.factory)
+        store = SQLiteEconomicCalendarStore(storage=storage)
+        store.initialize_schema()
+        event = EconomicCalendarEvent(
+            source_id="federal-reserve",
+            source_event_id="fomc-2026-12-01",
+            source_url="https://www.federalreserve.gov/newsevents/calendar.htm",
+            source_tier="OFFICIAL_PRIMARY",
+            title="Federal Open Market Committee decision",
+            country_code="US",
+            currency="USD",
+            scheduled_at=datetime(2026, 12, 1, 19, 0, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 11, 30, 14, 0, tzinfo=timezone.utc),
+            impact=CalendarImpact.HIGH,
+            status=CalendarStatus.SCHEDULED,
+        )
+        self.assertEqual(store.append_batch([event]), 1)
+        self.assertEqual(store.append_batch([event]), 0)
+        rows = store.list_latest(
+            start_at="2026-12-01T00:00:00+00:00",
+            end_at="2026-12-02T00:00:00+00:00",
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["source_id"], "federal-reserve")
+        self.assertEqual(rows[0]["status"], "SCHEDULED")
+
+        connection = self.factory()
+        try:
+            with connection.cursor() as cursor:
+                with self.assertRaises(Exception):
+                    cursor.execute(
+                        "DELETE FROM controlador_economic_calendar_observations "
+                        "WHERE source_id=%s AND source_event_id=%s",
+                        ("federal-reserve", "fomc-2026-12-01"),
+                    )
+            connection.rollback()
+        finally:
+            connection.close()
 
     def test_postgres_operation_learning_journal_is_owner_scoped_and_hash_chained(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)

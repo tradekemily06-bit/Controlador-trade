@@ -133,4 +133,42 @@ def tenant_ledger_migrations() -> tuple[PostgresMigration, ...]:
                 """,
             ),
         ),
+        PostgresMigration(
+            version=17,
+            name="economic_calendar_observations_append_only",
+            statements=(
+                """
+                CREATE TABLE IF NOT EXISTS controlador_economic_calendar_observations (
+                    source_id TEXT NOT NULL,
+                    source_event_id TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    scheduled_at TEXT,
+                    scheduled_date TEXT,
+                    status TEXT NOT NULL,
+                    impact TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (source_id, source_event_id, observed_at)
+                )
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS idx_controlador_economic_calendar_scheduled
+                ON controlador_economic_calendar_observations
+                    (scheduled_at, scheduled_date, source_id)
+                """,
+                """
+                CREATE OR REPLACE FUNCTION controlador_reject_economic_calendar_mutation()
+                RETURNS trigger LANGUAGE plpgsql
+                AS 'BEGIN RAISE EXCEPTION ''economic calendar observations are append-only''; END;'
+                """,
+                """
+                DROP TRIGGER IF EXISTS trg_controlador_economic_calendar_immutable
+                ON controlador_economic_calendar_observations
+                """,
+                """
+                CREATE TRIGGER trg_controlador_economic_calendar_immutable
+                BEFORE UPDATE OR DELETE ON controlador_economic_calendar_observations
+                FOR EACH ROW EXECUTE FUNCTION controlador_reject_economic_calendar_mutation()
+                """,
+            ),
+        ),
     )

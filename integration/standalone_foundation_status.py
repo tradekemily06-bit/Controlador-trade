@@ -344,6 +344,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
         "tenant_signal_evidence": "signal_evidence",
         "ctrader_oauth_state": "oauth_state",
         "ctrader_oauth_tokens": "oauth_tokens",
+        "economic_calendar": "economic_calendar",
     }
     for store_id, filename, required, expected_schema in _DATABASES:
         path = root / filename
