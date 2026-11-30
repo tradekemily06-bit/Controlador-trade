@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
+
+from security.tenant_context import TenantContext
+from security.tenant_storage import require_tenant_context
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -52,6 +56,14 @@ class AssistantConversationStore:
 
     @staticmethod
     def _owner(identity):
+        if isinstance(identity, TenantContext):
+            trusted = require_tenant_context(identity)
+            value = json.dumps(
+                [trusted.tenant_id, trusted.subject_id],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            return hashlib.sha256(value.encode("utf-8")).hexdigest()
         if not isinstance(identity, str):
             raise ValueError("identidade inválida")
         value = identity.strip().casefold()
