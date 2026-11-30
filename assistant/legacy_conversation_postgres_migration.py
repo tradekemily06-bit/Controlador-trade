@@ -191,8 +191,11 @@ class LegacyAssistantConversationMigrator:
                 expected_ids.add(cid)
                 existing = existing_conversations.get(cid)
                 if existing is not None:
-                    if existing[0] != item["title"]:
-                        raise ValueError("conversation conflict: existing title differs")
+                    if (
+                        existing[0] != item["title"]
+                        or _timestamp_key(existing[1]) != _timestamp_key(item["updated_at"])
+                    ):
+                        raise ValueError("conversation conflict: existing metadata differs")
                     unchanged_conversations += 1
                     continue
                 cursor.execute(
