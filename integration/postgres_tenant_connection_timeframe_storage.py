@@ -43,7 +43,14 @@ class _Connection:
     def execute(self,statement,params=()):
         sql=statement.strip()
         if sql.upper()=="BEGIN IMMEDIATE":
-            # psycopg starts a transaction with the first statement; no-op here.
+            # SQLite explicitly begins a write transaction. Preserve that boundary
+            # for autocommit PostgreSQL connections, but avoid nested BEGIN calls.
+            info=getattr(self._connection,"info",None)
+            status=getattr(info,"transaction_status",None)
+            if status is not None and int(status)==0:
+                cursor=self._connection.cursor()
+                cursor.execute("BEGIN")
+                return _Cursor(cursor)
             return _EmptyCursor()
         if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\b",sql,re.IGNORECASE):
             sql=re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\b","INSERT INTO",sql,count=1,flags=re.IGNORECASE)
