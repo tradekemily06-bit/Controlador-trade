@@ -214,3 +214,20 @@ def test_scheduled_tenant_backup_rejects_owner_digest_mismatch(tmp_path):
     assert result["status"] == "PARTIAL_OR_FAILED"
     assert result["results"][0]["status"] == "BACKUP_FAILED"
     assert not list(backups.glob("tenant-fiscal-*.sqlite3"))
+
+
+def test_shared_postgres_fiscal_backup_and_restore_fail_closed_without_native_provider(tmp_path):
+    from types import SimpleNamespace
+
+    factory = SimpleNamespace(storage=object(), runtime_dir=tmp_path / "runtime")
+    service = TenantFiscalBackupService(factory, tmp_path / "backups")
+    context = TenantContext("tenant-postgres", "subject-a")
+
+    backup = service.backup(context)
+    restore = service.verify_restore(context, "tenant-fiscal-placeholder.sqlite3")
+
+    assert backup["status"] == "BACKUP_PROVIDER_REQUIRED"
+    assert backup["provider"] == "POSTGRESQL_NATIVE_BACKUP"
+    assert backup["restore_tested"] is False
+    assert restore["status"] == "RESTORE_PROVIDER_REQUIRED"
+    assert restore["live_database_modified"] is False
