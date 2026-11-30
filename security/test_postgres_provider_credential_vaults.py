@@ -217,7 +217,7 @@ def test_oauth_token_envelope_and_rls_isolation():
             ciphertext = bytes(cur.fetchone()[0])
         assert b"secret-access" not in ciphertext
     finally:
-        _cleanup(admin, schema, role)
+        _cleanup(admin, schema, role, function_owner)
 
 
 def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
@@ -253,7 +253,7 @@ def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
             hashes = {r[0] for r in cur.fetchall()}
         assert hashlib_sha(second["relay_token"].encode()).hex() in hashes
     finally:
-        _cleanup(admin, schema, role)
+        _cleanup(admin, schema, role, function_owner)
 
 
 def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(tmp_path):
