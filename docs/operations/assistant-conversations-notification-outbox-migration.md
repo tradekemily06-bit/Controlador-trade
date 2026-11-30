@@ -113,3 +113,15 @@ Do not enable conversation or notification PostgreSQL runtime flags until:
 The migration tools are implementation, not evidence of a production
 migration or an operational cutover. SIMULAÇÃO remains the default; REAL and
 broker order submission remain disabled.
+
+
+## Separate legacy global notification queue
+
+The runtime also has `notification-outbox.sqlite3`, used by
+`PersistentNotificationOutbox`. Unlike the tenant inbox/outbox above, this
+legacy table has no tenant_id or subject_id columns. It is therefore not part
+of the tenant-scoped migrator and must not be copied into an arbitrary tenant.
+Its payloads require a separate inventory and explicit recipient/owner mapping.
+Until that mapping and a destination contract are reviewed, keep this file
+preserved and treat its migration as pending; do not claim that all historical
+notifications have been migrated.
