@@ -963,17 +963,49 @@ class StandaloneRuntime:
 
     @classmethod
     def from_environment(cls) -> "StandaloneRuntime":
-        remote_required = os.getenv(
-            "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
-        ).strip().lower() in {"1", "true", "yes"}
-        if not remote_required:
+        enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
+        remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        storage_flags = {
+            "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
+            "tenant_market_snapshot_storage": "CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED",
+            "tenant_strategy_trial_storage": "CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED",
+            "tenant_operation_learning_storage": "CONTROLADOR_OPERATION_LEARNING_POSTGRES_ENABLED",
+            "tenant_connection_timeframe_storage": "CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED",
+            "market_timeframe_storage": "CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED",
+            "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
+        }
+        selected = {key: enabled(flag) for key, flag in storage_flags.items()}
+        if not remote_required and not any(selected.values()):
             return cls()
+
         from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
-        from security.postgres_tenant_membership import PostgresTenantMembershipStore
 
         connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
-        membership_store = PostgresTenantMembershipStore(connection_factory)
-        return cls(tenant_membership_resolver=membership_store)
+        kwargs: dict[str, Any] = {}
+        if remote_required:
+            from security.postgres_tenant_membership import PostgresTenantMembershipStore
+            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
+        if any(selected.values()):
+            from integration.postgres_tenant_connection_timeframe_storage import (
+                PostgresTenantConnectionTimeframeStorage,
+            )
+            shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
+            for key in (
+                "tenant_fiscal_storage",
+                "tenant_market_snapshot_storage",
+                "tenant_strategy_trial_storage",
+                "tenant_operation_learning_storage",
+                "tenant_connection_timeframe_storage",
+                "market_timeframe_storage",
+            ):
+                if selected[key]:
+                    kwargs[key] = shared_storage
+            if selected["economic_calendar_store"]:
+                from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
+                kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(
+                    storage=shared_storage
+                )
+        return cls(**kwargs)
 
     def close(self) -> None:
         if self.closed:
