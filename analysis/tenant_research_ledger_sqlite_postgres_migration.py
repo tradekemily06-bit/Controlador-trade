@@ -15,6 +15,8 @@ from security.tenant_storage import require_tenant_context
 _FORMAT = "controlador-tenant-research-ledgers-v1"
 
 # Source table, PostgreSQL table, stable key columns, copied columns.
+_SOURCE_DB = {"tenant_signal_evidence":"signal_evidence","tenant_signal_outcomes":"signal_evidence","tenant_market_snapshots":"market_snapshots","tenant_strategy_experiment_locks":"strategy_trials","tenant_strategy_trials":"strategy_trials","tenant_strategy_robustness_assessments":"strategy_trials","tenant_operation_learning_locks":"operation_learning","tenant_operation_learning":"operation_learning"}
+
 _TABLES = (
     ("tenant_signal_evidence", "controlador_tenant_signal_evidence",
      ("signal_id",),
@@ -58,10 +60,13 @@ def _digest(data: bytes) -> str:
 class TenantResearchLedgerSQLitePostgresMigrator:
     """Snapshot and import all append-only evidence/research rows for one owner."""
 
-    def __init__(self, sqlite_path: str | Path, connection_factory) -> None:
-        self.sqlite_path = Path(sqlite_path)
-        if not self.sqlite_path.is_file() or self.sqlite_path.is_symlink():
-            raise ValueError("research SQLite database must be an existing regular file")
+    def __init__(self, sqlite_paths: dict[str, str | Path], connection_factory) -> None:
+        required = {"signal_evidence", "market_snapshots", "strategy_trials", "operation_learning"}
+        if not isinstance(sqlite_paths, dict) or set(sqlite_paths) != required:
+            raise ValueError("sqlite_paths must map all four research domains to their database files")
+        self.sqlite_paths = {key: Path(value) for key, value in sqlite_paths.items()}
+        if any(not path.is_file() or path.is_symlink() for path in self.sqlite_paths.values()):
+            raise ValueError("each research SQLite source must be an existing regular file")
         if not callable(connection_factory):
             raise ValueError("PostgreSQL connection factory is required")
         if getattr(connection_factory, "shared_database", False) is not True:
@@ -71,12 +76,11 @@ class TenantResearchLedgerSQLitePostgresMigrator:
         self.connection_factory = connection_factory
 
     @staticmethod
-    def _read(source: sqlite3.Connection, context: TenantContext) -> dict[str, list[dict[str, Any]]]:
-        tables = {str(row[0]) for row in source.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()}
+    def _read(sources: dict[str, sqlite3.Connection], context: TenantContext) -> dict[str, list[dict[str, Any]]]:
         result: dict[str, list[dict[str, Any]]] = {}
         for source_table, _, keys, columns in _TABLES:
+            source = sources[_SOURCE_DB[source_table]]
+            tables = {str(row[0]) for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             if source_table not in tables:
                 raise ValueError(f"required research source table is missing: {source_table}")
             order = "recorded_at,cycle_id" if source_table == "tenant_operation_learning" else (",".join(keys) if keys else "tenant_id,subject_id")
@@ -96,14 +100,17 @@ class TenantResearchLedgerSQLitePostgresMigrator:
         if path.exists() or path.is_symlink():
             raise FileExistsError("snapshot destination already exists")
         path.parent.mkdir(parents=True, exist_ok=True)
-        source = sqlite3.connect(f"file:{self.sqlite_path.resolve().as_posix()}?mode=ro", uri=True)
-        source.row_factory = sqlite3.Row
+        sources = {key: sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True) for key, path in self.sqlite_paths.items()}
         try:
-            source.execute("BEGIN")
-            tables = self._read(source, trusted)
-            source.rollback()
+            for source in sources.values():
+                source.row_factory = sqlite3.Row
+                source.execute("BEGIN")
+            tables = self._read(sources, trusted)
+            for source in sources.values():
+                source.rollback()
         finally:
-            source.close()
+            for source in sources.values():
+                source.close()
         payload = {
             "format": _FORMAT, "tenant_id": trusted.tenant_id,
             "subject_id": trusted.subject_id, "tables": tables,
