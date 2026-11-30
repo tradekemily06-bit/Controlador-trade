@@ -169,3 +169,26 @@ def test_hash_chain_detects_tampering_of_indexed_metadata(tmp_path):
 
     with pytest.raises(RuntimeError, match="hash chain integrity"):
         store.list_for_owner(owner)
+
+
+def test_shared_storage_injection_routes_operation_learning_record_and_history():
+    class SharedStorage:
+        def __init__(self):
+            self.record_args = None
+
+        def record_post_demo_result(self, owner, **kwargs):
+            self.record_args = (owner.tenant_id, kwargs)
+            return {"status": "RECORDED", "record_hash": "a" * 64,
+                    "learning_eligible": False, "execution_authorized": False}
+
+        def list_for_owner(self, owner):
+            return []
+
+    shared = SharedStorage()
+    store = TenantOperationLearningStore(storage=shared)
+    owner = TenantContext("tenant-shared", "subject-a")
+    result = store.record_post_demo_result(owner, _result("shared-cycle"))
+    assert result["status"] == "RECORDED"
+    assert shared.record_args[0] == owner.tenant_id
+    assert shared.record_args[1]["cycle_id"] == "shared-cycle"
+    assert store.list_for_owner(owner) == []
