@@ -975,13 +975,28 @@ class StandaloneRuntime:
             "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
-        if not remote_required and not any(selected.values()):
+        provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
+        if not remote_required and not any(selected.values()) and not provider_ids:
             return cls()
 
-        from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
-
-        connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
         kwargs: dict[str, Any] = {}
+        if provider_ids:
+            from integration.standalone_market_data_providers import (
+                build_configured_market_data_providers,
+            )
+            kwargs["market_data_providers"] = build_configured_market_data_providers(
+                provider_ids
+            )
+            selected_provider = os.getenv(
+                "CONTROLADOR_SELECTED_MARKET_DATA_PROVIDER", ""
+            ).strip()
+            if selected_provider:
+                kwargs["selected_market_data_provider"] = selected_provider
+
+        connection_factory = None
+        if remote_required or any(selected.values()):
+            from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+            connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
         if remote_required:
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
             kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
