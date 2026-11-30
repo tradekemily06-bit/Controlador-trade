@@ -164,3 +164,14 @@ The runtime factory has not been switched. No production vault data was exported
 - Added explicit rollback-on-conflict coverage: an import that inserts earlier state/token rows and later encounters a relay metadata conflict must roll back all writes in that transaction.
 - Added a real `pg_dump` / `pg_restore` integration drill that verifies all three vault datasets, forced RLS flags, and SECURITY DEFINER function ownership after restore.
 - These tests and the deployment script are present in the branch; they remain pending execution in a fresh CI run and against the actual deployment roles/database.
+
+ 
+## CI failure analysis and corrective changes — 30 November 2026
+
+- Inspected failed PostgreSQL credential workflow run [46500570617](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46500570617) and general CI [46500570641](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46500570641).
+- The three general-suite failures shared one export bug: the exporter queried generic table names, while the legacy SQLite databases use `tenant_oauth_states`, `tenant_oauth_tokens`, and `tenant_mt5_relay_tokens`. The exporter now maps logical archive names to the actual source tables.
+- The PostgreSQL test fixture returned five values but two tests unpacked four; those tests now unpack the dedicated function-owner role as well. The fixture's OAuth state cleanup now has SELECT/INSERT/DELETE privileges, with SELECT constrained by forced tenant/subject RLS. The deployment role script grants the same scoped state-hash access; it does not expose plaintext OAuth state.
+- The archive import integration test now revokes importer grants before dropping its temporary role, avoiding a teardown failure.
+- The backup/restore test used a newer PostgreSQL client against PostgreSQL 16; the workflow now explicitly installs PostgreSQL 16 client utilities so `pg_restore` does not issue unsupported server settings.
+- Added the missing standard-library `hmac` import to the archive signer/verifier.
+- These corrections have been committed, but no subsequent CI result has yet been observed. They must not be described as passing until GitHub Actions executes the updated head.
