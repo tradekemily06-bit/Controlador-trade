@@ -65,6 +65,11 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
                         candle_at TEXT, result_json TEXT, recorded_at REAL
                     )
                 """)
+                connection.execute("""
+                    CREATE TABLE market_timeframe_processing_lease (
+                        lease_key TEXT, owner_token TEXT, expires_at REAL
+                    )
+                """)
             result = standalone_storage_status(SimpleNamespace(runtime_dir=root))
         monitor = next(item for item in result["stores"] if item["id"] == "market_timeframe_monitor")
         self.assertEqual(monitor["state"], "HEALTHY")
