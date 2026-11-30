@@ -2065,7 +2065,10 @@ def create_application(runtime: StandaloneRuntime | None = None):
     ).strip().lower() in {"1", "true", "yes"}
     if remote_required:
         from security.oidc_wsgi import OIDCIdentityMiddleware
-        return OIDCIdentityMiddleware.from_environment(application)
+        resolver = getattr(owned_runtime, "tenant_membership_resolver", None)
+        return OIDCIdentityMiddleware.from_environment(
+            application, membership_resolver=resolver
+        )
     return application
 
 
