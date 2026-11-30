@@ -40,7 +40,9 @@ class LearningStateStore:
                 if bool(getattr(storage, "ready_for_production", False))
                 else "TENANT_SCOPED_LOCAL"
             )
-        if getattr(self.state_store, "database_path", None):
+        if getattr(self.state_store, "database_path", None) or getattr(
+            self.state_store, "path", None
+        ):
             return "SQLITE"
         return "IN_MEMORY"
 
