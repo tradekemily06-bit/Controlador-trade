@@ -93,7 +93,11 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
                     {"REQUEST_METHOD": "GET", "HTTP_AUTHORIZATION": "Bearer " + token},
                     lambda status, headers: responses.append((status, headers)),
                 ))
-                self.assertEqual(body, b'{"error": "OIDC access token inv\xc3\xa1lido ou ausente", "execution_authorized": false}')
+                import json
+                self.assertEqual(json.loads(body), {
+                    "error": "OIDC access token inválido ou ausente",
+                    "execution_authorized": False,
+                })
                 self.assertEqual(responses[0][0], "401 Unauthorized")
                 self.assertEqual(called, [])
 
