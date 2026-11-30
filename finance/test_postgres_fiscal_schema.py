@@ -305,6 +305,13 @@ def test_fiscal_snapshot_import_is_atomic_idempotent_and_reconciled(tmp_path) ->
                     (owner_id, snapshot["snapshot_sha256"]),
                 )
                 assert cursor.fetchone()[0] == 1
+                with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+                    cursor.execute(
+                        "UPDATE fiscal_migration_import_receipts SET source_kind='shared' "
+                        "WHERE owner_id = %s AND source_snapshot_sha256 = %s",
+                        (owner_id, snapshot["snapshot_sha256"]),
+                    )
+                receipt_connection.rollback()
 
         target_repositories = (
             PostgresFiscalReserve(connection_factory),
