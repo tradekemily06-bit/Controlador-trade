@@ -231,3 +231,9 @@ Remaining gates: export the actual configured shared SQLite database and every t
 ### Durable import receipt
 
 The migration now includes `fiscal_migration_import_receipts`, protected by the same forced owner RLS policy. The importer writes an owner/hash-keyed JSONB manifest receipt in the same transaction after the six fiscal data tables reconcile. A repeated import leaves one receipt and verifies its manifest/source kind. The live PostgreSQL integration test checks this receipt. This latest receipt-table revision is awaiting its own CI rerun.
+
+### Global owner manifest and resumable import
+
+`export_fiscal_sources` now combines the shared fiscal database and discovered tenant shards into one deterministic owner manifest, rejecting duplicate owners across sources. `import_fiscal_sources` validates that manifest and imports each owner snapshot in a separate atomic transaction. Per-owner durable receipts make the operation safely resumable after partial failure; the coordinator does not claim a single distributed transaction across every owner.
+
+The import-receipt table is append-only at the database layer. PostgreSQL adapters verify its RLS policy and immutability trigger before reporting schema readiness. PostgreSQL 16 run [46493345777](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46493345777) passed receipt persistence and immutability tests. The global coordinator's latest live test is awaiting its CI result.
