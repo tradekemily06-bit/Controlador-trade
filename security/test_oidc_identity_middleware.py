@@ -75,6 +75,16 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
         self.assertEqual(status["status"], "401 Unauthorized")
         self.assertIn(b"Bearer token required", body)
 
+    def test_oversized_bearer_token_is_rejected_before_verifier(self):
+        called = []
+        status, body, _ = self.request(
+            self.middleware(verifier=lambda token: (called.append(token) or self.claims())),
+            authorization="Bearer " + ("x" * 16385),
+        )
+        self.assertEqual(status["status"], "401 Unauthorized")
+        self.assertIn(b"Invalid bearer token", body)
+        self.assertEqual(called, [])
+
     def test_verifier_rejection_does_not_leak_details(self):
         def reject(_token):
             raise RuntimeError("secret token material")
