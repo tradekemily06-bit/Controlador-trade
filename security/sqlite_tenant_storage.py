@@ -310,6 +310,42 @@ class SQLiteTenantStorage(TenantStorageBoundary):
             connection.commit()
         return True
 
+    def update_list_item_if_matches(
+        self, context: TenantContext, key: str, *, match_field: str,
+        match_value: str, expected: dict[str, Any], updates: dict[str, Any],
+    ) -> bool:
+        """Atomically update a list item only while its expected fields still match."""
+        tenant_id, subject_id, normalized_key = self._scope(context, key)
+        if not isinstance(match_field, str) or not match_field or not isinstance(match_value, str):
+            raise ValueError("match field and value are required")
+        if not isinstance(expected, dict) or not expected or not isinstance(updates, dict) or not updates:
+            raise ValueError("expected fields and updates are required")
+        encoded_expected = json.dumps(expected, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        encoded_updates = json.dumps(updates, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        expected_values = json.loads(encoded_expected)
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT value_json FROM tenant_state WHERE tenant_id=? AND subject_id=? AND key=?",
+                (tenant_id, subject_id, normalized_key),
+            ).fetchone()
+            current = [] if row is None else json.loads(row[0])
+            if not isinstance(current, list) or any(not isinstance(entry, dict) for entry in current):
+                raise ValueError("stored tenant list has an invalid shape")
+            target = next((entry for entry in current if entry.get(match_field) == match_value), None)
+            if target is None or any(target.get(field) != value for field, value in expected_values.items()):
+                connection.rollback()
+                return False
+            target.update(json.loads(encoded_updates))
+            encoded = json.dumps(current, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            connection.execute(
+                """UPDATE tenant_state SET value_json=?, updated_at=CURRENT_TIMESTAMP
+                WHERE tenant_id=? AND subject_id=? AND key=?""",
+                (encoded, tenant_id, subject_id, normalized_key),
+            )
+            connection.commit()
+        return True
+
     def update_list_item_unique(
         self, context: TenantContext, key: str, *, match_field: str,
         match_value: str, updates: dict[str, Any], unique_fields: tuple[str, ...],
