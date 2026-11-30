@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from integration.tenant_oauth_state_vault import TenantOAuthStateVault
+from integration.tenant_oauth_token_vault import TenantOAuthTokenVault
+from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault
+from security.postgres_provider_credential_vaults import (
+    PostgresMT5RelayTokenVault,
+    PostgresOAuthStateVault,
+    PostgresOAuthTokenVault,
+)
+from security.provider_credential_vault_factory import build_provider_credential_vaults
+
+
+class Connections:
+    def list_connections(self, owner):
+        return []
+
+
+class Cipher:
+    def encrypt(self, plaintext, *, associated_data):
+        return {"key_id": "fixture", "ciphertext": b"fixture"}
+
+    def decrypt(self, ciphertext, *, key_id, associated_data):
+        return b"{}"
+
+
+def _postgres_factory():
+    def factory():
+        raise AssertionError("constructor must not open a database connection")
+    factory.shared_database = True
+    factory.production_durable = True
+    return factory
+
+
+def test_sqlite_backend_remains_default_and_constructs_all_enabled_vaults(tmp_path):
+    vaults = build_provider_credential_vaults(
+        runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=True,
+        ctrader_cipher=Cipher(), backend="sqlite",
+    )
+    assert vaults.backend == "sqlite"
+    assert isinstance(vaults.oauth_state, TenantOAuthStateVault)
+    assert isinstance(vaults.oauth_tokens, TenantOAuthTokenVault)
+    assert isinstance(vaults.mt5_relay_tokens, TenantMT5RelayTokenVault)
+    assert (tmp_path / "tenant-ctrader-oauth-state.sqlite3").is_file()
+    assert (tmp_path / "tenant-ctrader-oauth-tokens.sqlite3").is_file()
+    assert (tmp_path / "tenant-mt5-relay-tokens.sqlite3").is_file()
+
+
+def test_sqlite_backend_omits_disabled_ctrader_vaults(tmp_path):
+    vaults = build_provider_credential_vaults(
+        runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=False,
+        backend="sqlite",
+    )
+    assert vaults.oauth_state is None
+    assert vaults.oauth_tokens is None
+    assert isinstance(vaults.mt5_relay_tokens, TenantMT5RelayTokenVault)
+
+
+def test_postgres_backend_selects_all_vaults_without_sqlite_fallback(tmp_path):
+    vaults = build_provider_credential_vaults(
+        runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=True,
+        ctrader_cipher=Cipher(), postgres_connection_factory=_postgres_factory(),
+        backend="postgresql",
+    )
+    assert vaults.backend == "postgresql"
+    assert isinstance(vaults.oauth_state, PostgresOAuthStateVault)
+    assert isinstance(vaults.oauth_tokens, PostgresOAuthTokenVault)
+    assert isinstance(vaults.mt5_relay_tokens, PostgresMT5RelayTokenVault)
+    assert not (tmp_path / "tenant-ctrader-oauth-state.sqlite3").exists()
+    assert not (tmp_path / "tenant-ctrader-oauth-tokens.sqlite3").exists()
+    assert not (tmp_path / "tenant-mt5-relay-tokens.sqlite3").exists()
+
+
+def test_postgres_backend_fails_closed_without_shared_durable_factory(tmp_path):
+    with pytest.raises(RuntimeError, match="no shared connection factory"):
+        build_provider_credential_vaults(
+            runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=False,
+            backend="postgresql",
+        )
+    not_shared = _postgres_factory()
+    not_shared.shared_database = False
+    with pytest.raises(RuntimeError, match="not attested as shared"):
+        build_provider_credential_vaults(
+            runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=False,
+            postgres_connection_factory=not_shared, backend="postgresql",
+        )
+    not_durable = _postgres_factory()
+    not_durable.production_durable = False
+    with pytest.raises(RuntimeError, match="not attested as durable"):
+        build_provider_credential_vaults(
+            runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=False,
+            postgres_connection_factory=not_durable, backend="postgresql",
+        )
+    assert not list(Path(tmp_path).glob("*.sqlite3"))
+
+
+def test_postgres_backend_requires_kms_when_ctrader_is_enabled(tmp_path):
+    with pytest.raises(RuntimeError, match="production KMS cipher"):
+        build_provider_credential_vaults(
+            runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=True,
+            postgres_connection_factory=_postgres_factory(), backend="postgresql",
+        )
+    assert not list(Path(tmp_path).glob("*.sqlite3"))
+
+
+def test_unknown_backend_is_rejected_without_creating_any_vault(tmp_path):
+    with pytest.raises(ValueError, match="must be sqlite or postgresql"):
+        build_provider_credential_vaults(
+            runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=False,
+            backend="mysql",
+        )
+    assert not list(Path(tmp_path).glob("*.sqlite3"))
