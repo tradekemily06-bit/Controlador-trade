@@ -690,7 +690,8 @@ class StandaloneRuntime:
                     evidence_store, self.runtime_dir, "news-evidence.sqlite3"
                 )
             self.ecosystem_service = EcosystemService(
-                decision_store=DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3")),
+                tenant_decision_memory=self.tenant_decision_memory,
+                tenant_context=self.local_tenant_context,
                 learning_state_store=LearningStateStore(
                     TenantEcosystemLearningStateStore(
                         selected_tenant_state_storage, self.local_tenant_context
