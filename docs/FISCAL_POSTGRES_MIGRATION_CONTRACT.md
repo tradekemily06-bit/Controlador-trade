@@ -215,3 +215,15 @@ GitHub Actions run [46491502603](https://github.com/tradekemily06-bit/Controlado
 ### Standalone runtime selection boundary
 
 `integration/standalone_runtime.py` accepts a host-injected `fiscal_connection_factory` and uses `CONTROLADOR_FISCAL_BACKEND` to select the backend. The default remains SQLite. PostgreSQL startup fails closed if the factory is missing, the factory does not attest a shared durable database, or any of the three adapters fails schema/RLS verification. The runtime does not execute migrations or copy data. This selector covers the existing single-user fiscal repositories only; per-tenant fiscal shards remain SQLite and the broader runtime retains other SQLite stores and a single-replica guard.
+
+## Export/import implementation and validation update
+
+`finance/fiscal_migration.py` now implements deterministic read-only export for a single owner database and safe discovery of tenant fiscal shards. The exporter checks SQLite integrity and foreign keys, requires all six fiscal tables and owner columns, rejects mixed/invalid owners and symlinks, and produces per-table counts/content hashes plus an aggregate snapshot hash.
+
+The same module now imports a validated snapshot into PostgreSQL in one transaction under transaction-local RLS owner context. It imports parent rows before review children, uses conflict-safe inserts, and then compares the complete owner partition's row counts and canonical content hashes. Re-import of an identical snapshot is idempotent; any mismatch aborts the transaction.
+
+Validation evidence:
+- [General CI run 46492396980](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46492396980) passed the full test suite, including the SQLite export tests and updated runtime backend-selection test, on commit `1f7a55dc08316473dbc496385e8b3be8772a5bf5`.
+- [PostgreSQL 16 run 46492630305](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46492630305) passed the live PostgreSQL import, repeated import/idempotency, and post-import repository readback test on commit `1850ca31ee65735cead4252c44fe0be23bd89292`.
+
+Remaining gates: export the actual configured shared SQLite database and every tenant shard, verify complete owner manifests, store durable import receipts, reconcile source/target snapshots, test concurrent cutover behavior, perform encrypted backup/restore, and only then authorize a controlled production cutover. No production data has been migrated; SQLite remains the default.
