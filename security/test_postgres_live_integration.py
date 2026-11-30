@@ -38,6 +38,8 @@ from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 from core.ecosystem_notifications import EcosystemNotification, NotificationKind, NotificationSeverity
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+from integration.ecosystem_service import EcosystemService
+from integration.rss_news_provider import UnconfiguredNewsProvider
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 from analysis.news_evidence_corroboration import NewsEvidenceRecord
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
@@ -736,6 +738,34 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(outbox.publish(owner_b, event, now=102.0))
         self.assertEqual(outbox.status_counts(owner_a)["PENDING"], 1)
         self.assertEqual(outbox.status_counts(owner_b)["PENDING"], 1)
+
+    def test_ecosystem_service_routes_notifications_to_shared_postgres_tenant_outbox(self):
+        owner = TenantContext("tenant-service-outbox", "subject-a")
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        dispatcher = TenantNotificationDispatcher(
+            TenantScopedEcosystemState(self.storage), outbox=outbox
+        )
+        service = EcosystemService(
+            tenant_context=owner,
+            tenant_notification_dispatcher=dispatcher,
+            news_provider=UnconfiguredNewsProvider(),
+        )
+        notification = EcosystemNotification(
+            notification_id="ecosystem-event-001",
+            kind=NotificationKind.MARKET,
+            severity=NotificationSeverity.IMPORTANT,
+            title="Market context updated",
+            message="Read-only market event",
+            requires_attention=True,
+        )
+
+        service.publish_notification(notification)
+
+        self.assertEqual(outbox.status_counts(owner)["PENDING"], 1)
+        self.assertEqual(
+            outbox.status_counts(TenantContext("tenant-service-outbox", "other-subject"))["PENDING"],
+            0,
+        )
 
     def test_concurrent_workers_claim_disjoint_notification_rows(self):
         outbox = PostgresTenantNotificationOutbox(self.factory)
