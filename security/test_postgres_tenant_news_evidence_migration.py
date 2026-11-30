@@ -66,7 +66,7 @@ class PostgreSQLTenantNewsEvidenceMigrationTests(unittest.TestCase):
             event_categories=("INFLATION",),
             affected_assets=("USD","EURUSD"),
             fingerprint=("a" if title == "US CPI" else "b") * 64,
-            fact_status="CONFIRMED",
+            fact_status="UNVERIFIED_REPORT",
             corroboration_status="SINGLE_SOURCE",
             corroborating_source_ids=(),
             limitations=("single primary source",),
