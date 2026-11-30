@@ -251,6 +251,7 @@ class StandaloneRuntime:
         assistant_conversation_storage=None,
         tenant_market_snapshot_storage=None,
         tenant_strategy_trial_storage=None,
+        tenant_operation_learning_storage=None,
         tenant_state_storage=None,
         tenant_notification_outbox=None,
         tenant_provider_connection_storage=None,
@@ -292,6 +293,7 @@ class StandaloneRuntime:
                 "assistant_conversations": assistant_conversation_storage,
                 "market_snapshots": tenant_market_snapshot_storage,
                 "strategy_trials": tenant_strategy_trial_storage,
+                "operation_learning": tenant_operation_learning_storage,
                 "provider_connections": tenant_provider_connection_storage,
                 "decision_memory": tenant_decision_memory_storage,
                 "oauth_state": tenant_oauth_state_storage,
@@ -512,8 +514,10 @@ class StandaloneRuntime:
             )
             # Post-operation notes are durably retained per tenant/subject.
             # Caller-matched outcomes remain investigation-only and cannot train.
-            self.operation_learning_store = TenantOperationLearningStore(
-                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            self.operation_learning_store = (
+                TenantOperationLearningStore(self.runtime_dir / "tenant-signal-evidence.sqlite3")
+                if tenant_operation_learning_storage is None
+                else TenantOperationLearningStore(storage=tenant_operation_learning_storage)
             )
             self.post_demo_learning_boundary = PostDemoLearningBoundary(
                 store=self.operation_learning_store
