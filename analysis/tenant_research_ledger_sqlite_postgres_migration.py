@@ -177,7 +177,14 @@ class TenantResearchLedgerSQLitePostgresMigrator:
                 for item in rows:
                     if not isinstance(item, dict) or set(item) != set(columns):
                         raise ValueError(f"invalid row shape for {source_table}")
-                    values = tuple(item[column] for column in columns)
+                    values = tuple(
+                        (None if item[column] is None else bool(item[column]))
+                        if (source_table, column) == ("tenant_signal_outcomes", "outcome")
+                        else bool(item[column])
+                        if (source_table, column) == ("tenant_operation_learning", "learning_eligible")
+                        else item[column]
+                        for column in columns
+                    )
                     key = tuple(item[column] for column in keys) if keys else owner
                     if key in expected:
                         raise ValueError(f"duplicate source key in {source_table}")
