@@ -9,6 +9,8 @@ import base64
 import json
 import os
 import sqlite3
+import shutil
+import subprocess
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -330,5 +332,67 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
                 assert cur.fetchone()[0] == 1
             cur.execute("SELECT ciphertext FROM controlador_oauth_tokens")
             assert bytes(cur.fetchone()[0]) == b"ciphertext-envelope"
+    finally:
+        _cleanup(admin, schema, role, function_owner)
+
+
+def test_postgres_backup_restore_preserves_vault_data_rls_and_function_owner(tmp_path):
+    if not shutil.which("pg_dump") or not shutil.which("pg_restore"):
+        pytest.skip("PostgreSQL client utilities are not installed")
+    admin, schema, role, function_owner, factory = _fixture()
+    dump_path = tmp_path / "credential-vaults.dump"
+    try:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+            cur.execute("""INSERT INTO controlador_oauth_states
+                (state_hash,tenant_id,subject_id,connection_id,provider_id,expires_at)
+                VALUES (%s,%s,%s,%s,%s,%s)""",
+                ("a" * 64, "tenant-backup", "subject-backup", "a" * 32,
+                 "ctrader_open_api", datetime.now(timezone.utc) + timedelta(minutes=5)))
+            cur.execute("""INSERT INTO controlador_oauth_tokens
+                (tenant_id,subject_id,connection_id,provider_id,key_id,ciphertext,scopes)
+                VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb)""",
+                ("tenant-backup", "subject-backup", "b" * 32, "ctrader_open_api",
+                 "kms-key-v1", b"encrypted-envelope", json.dumps(["accounts"])))
+            cur.execute("""INSERT INTO controlador_mt5_relay_tokens
+                (token_hash,tenant_id,subject_id,connection_id,source_id)
+                VALUES (%s,%s,%s,%s,%s)""",
+                ("c" * 64, "tenant-backup", "subject-backup", "c" * 32,
+                 "mt5_" + "d" * 32))
+
+        subprocess.run(
+            ["pg_dump", "--format=custom", "--schema", schema,
+             "--file", str(dump_path), DSN],
+            check=True, capture_output=True, text=True,
+        )
+        assert dump_path.is_file() and dump_path.stat().st_size > 0
+
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+        subprocess.run(
+            ["pg_restore", "--exit-on-error", "--dbname", DSN, str(dump_path)],
+            check=True, capture_output=True, text=True,
+        )
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+            for table in ("controlador_oauth_states", "controlador_oauth_tokens",
+                          "controlador_mt5_relay_tokens"):
+                cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
+                assert cur.fetchone()[0] == 1
+                cur.execute(
+                    """SELECT c.relrowsecurity, c.relforcerowsecurity
+                         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                        WHERE n.nspname=%s AND c.relname=%s""", (schema, table))
+                assert cur.fetchone() == (True, True)
+            cur.execute("""
+                SELECT count(DISTINCT pg_get_userbyid(p.proowner)),
+                       bool_and(pg_get_userbyid(p.proowner) = %s)
+                  FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                 WHERE n.nspname=%s AND p.proname IN (
+                    'controlador_consume_oauth_state',
+                    'controlador_resolve_mt5_relay_token',
+                    'controlador_list_oauth_refresh_owners')
+            """, (function_owner, schema))
+            assert cur.fetchone() == (1, True)
     finally:
         _cleanup(admin, schema, role, function_owner)
