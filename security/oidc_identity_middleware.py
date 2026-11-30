@@ -150,9 +150,12 @@ def load_oidc_verifier_from_environment() -> Callable[[str], Mapping[str, Any]] 
 
 
 def build_oidc_identity_middleware(app: Callable[..., Any]) -> OIDCIdentityMiddleware:
+    required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {
+        "1", "true", "yes"
+    }
     return OIDCIdentityMiddleware(
         app,
-        token_verifier=load_oidc_verifier_from_environment(),
+        token_verifier=load_oidc_verifier_from_environment() if required else None,
         issuer=os.environ.get("CONTROLADOR_OIDC_ISSUER"),
         audience=os.environ.get("CONTROLADOR_OIDC_AUDIENCE"),
     )
