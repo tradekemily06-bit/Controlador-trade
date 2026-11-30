@@ -93,21 +93,26 @@ class FakeRuntime:
             self.calls = []
             self.owners = {}
 
+        @staticmethod
+        def _owner_key(identity):
+            return identity.key if hasattr(identity, "tenant_id") and hasattr(identity, "subject_id") else identity
+
         def conversations(self, identity):
             self.calls.append(("list", identity))
-            return [{"conversation_id": item} for item in self.owners.get(identity, [])]
+            return [{"conversation_id": item} for item in self.owners.get(self._owner_key(identity), [])]
 
         def history(self, identity, conversation_id):
             self.calls.append(("history", identity, conversation_id))
-            if conversation_id not in self.owners.get(identity, []):
+            if conversation_id not in self.owners.get(self._owner_key(identity), []):
                 raise PermissionError("conversa não encontrada")
             return [{"role": "user", "content": "privado"}]
 
         def delete_conversation(self, identity, conversation_id):
             self.calls.append(("delete", identity, conversation_id))
-            if conversation_id not in self.owners.get(identity, []):
+            owner_key = self._owner_key(identity)
+            if conversation_id not in self.owners.get(owner_key, []):
                 raise PermissionError("conversa não encontrada")
-            self.owners[identity].remove(conversation_id)
+            self.owners[owner_key].remove(conversation_id)
             return True
 
         def ask(self, **kwargs):
@@ -329,8 +334,8 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(body_a["conversations"][0]["conversation_id"], "alice-conversation")
         self.assertEqual(status_b, "200 OK")
         self.assertEqual(body_b["conversations"][0]["conversation_id"], "bob-conversation")
-        self.assertEqual(runtime.assistant.calls[0][1], "tenant:tenant-a:subject:alice")
-        self.assertEqual(runtime.assistant.calls[1][1], "tenant:tenant-b:subject:bob")
+        self.assertEqual(runtime.assistant.calls[0][1].key, "tenant:tenant-a:subject:alice")
+        self.assertEqual(runtime.assistant.calls[1][1].key, "tenant:tenant-b:subject:bob")
 
     def test_assistant_history_and_delete_cannot_cross_owner_boundary(self):
         runtime = FakeRuntime()
