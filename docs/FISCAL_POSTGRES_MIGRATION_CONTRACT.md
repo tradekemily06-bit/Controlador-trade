@@ -185,7 +185,7 @@ generic `TenantAtomicListStorage` protocol.
 - PostgreSQL backup/restore drill: not run.
 - Production cutover: not authorized; SQLite remains active.
 
-The next implementation step is to implement repository adapters matching all three existing repository APIs, using transaction-local `SET LOCAL app.fiscal_owner_id` for RLS and preserving atomic reserve posting/review insertion. Then execute this migration against an actual PostgreSQL test service and add schema/RLS/constraint tests. The SQL migration has not been executed in this session; syntax, privileges, version compatibility and runtime-role behavior remain unverified. Do not wire the runtime or claim fiscal migration readiness before adapter, import, reconciliation, concurrency and restore tests pass.
+The next implementation step is to implement repository adapters matching all three existing repository APIs, using transaction-local `SET LOCAL app.fiscal_owner_id` for RLS and preserving atomic reserve posting/review insertion. Then execute this migration against an actual PostgreSQL test service and add schema/RLS/constraint tests. The SQL migration has not yet been executed in this session; syntax, privileges, version compatibility and runtime-role behavior remain unverified. A live PostgreSQL contract test and a GitHub Actions PostgreSQL 16 service workflow have now been added, but no run result exists yet. Do not wire the runtime or claim fiscal migration readiness before adapter, import, reconciliation, concurrency and restore tests pass.
 
 
 ## PostgreSQL schema increment — 30 November 2026
@@ -193,7 +193,7 @@ The next implementation step is to implement repository adapters matching all th
 Added `finance/postgres_migrations/0001_fiscal_relational_schema.sql` as the first implementation artifact. It defines normalized relational tables for settings, reserve entries, foreign pending items/reviews and domestic pending items/reviews. Monetary/rate columns use PostgreSQL NUMERIC, review rows are protected by database triggers, composite owner/pending foreign keys preserve ownership, and forced row-level security requires the transaction-local `app.fiscal_owner_id` context.
 
 Important limits:
-- The SQL has not been executed against PostgreSQL and is not yet covered by live integration tests.
+- The SQL has not yet been executed in this session. A live PostgreSQL contract test now exercises schema creation, runtime-role RLS, cross-owner composite-FK rejection and immutable review triggers; it requires `POSTGRES_TEST_DSN` and is run by the new PostgreSQL 16 GitHub Actions workflow. Until that workflow actually runs successfully, live validation remains pending.
 - The migration role/runtime role privilege split and RLS behavior under the actual deployment role still require verification.
 - No Python adapters, host injection, source importer, ownership manifest, reconciliation, backup/restore or cutover exist yet.
 - SQLite remains the active source of truth and rollback path.
