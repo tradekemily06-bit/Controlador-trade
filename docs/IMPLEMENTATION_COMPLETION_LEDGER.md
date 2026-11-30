@@ -880,3 +880,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - This is the first bounded-context composition seam only. It does **not** migrate fiscal reserve, cTrader OAuth, MT5 relay, TradingView, signal evidence/learning, notifications, timeframe monitors, decision memory, assistant conversations, calendar/news, or backup metadata. Those repositories still use their existing SQLite implementations.
 - The host has not supplied a real PostgreSQL connection factory/adapter to StandaloneRuntime; no PostgreSQL server, data export/import, row-count/checksum reconciliation, multi-connection test, backup/restore drill, or production cutover has been performed. Do not set the production backend flag until those deployment prerequisites are actually provisioned and verified.
 - The new tests are committed but have not been executed in this session. Exact-head CI is required before treating this increment as validated. SQLite single-replica topology guard remains active.
+
+## SQLite repository consumer inventory — 30 November 2026
+
+- Added `docs/SQLITE_CONSUMER_MIGRATION_INVENTORY.md`, tracing the 14 SQLite database files directly constructed by `StandaloneRuntime` to their repository consumers, ownership model, write/transaction contract and migration priority.
+- Explicitly separated the externally injected economic-calendar store, conditional news-evidence and audit/forecast stores, and per-tenant fiscal shard databases so the 14-file count is not mistaken for the entire persistence surface.
+- Identified critical migration invariants: trusted tenant/subject ownership, fiscal multi-row atomicity, OAuth one-time state consumption, KMS-bound token ciphertext, immutable evidence and strategy hashes, outbox claim/ack semantics, and monitor lease owner-token fencing.
+- Identified the fiscal database as a multi-repository transaction boundary and the signal-evidence database as a shared append-only evidence/learning boundary; neither may be split casually during migration.
+- No repository was switched to PostgreSQL in this increment. No live data was exported/imported, no PostgreSQL transaction or multi-host test was run, and no SQLite topology guard was removed. The runtime remains on SQLite.
+- The tenant-state factory composition seam from commits `b3eb97a` / `ec02baa` / `6a2aa7f` remains code-only pending host injection and real PostgreSQL validation. Exact-head CI is required for the current changes.
