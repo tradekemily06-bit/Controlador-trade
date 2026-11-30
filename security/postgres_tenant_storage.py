@@ -428,6 +428,19 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=11,
+                    name="generic_market_timeframe_processing_leases",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_market_timeframe_processing_lease (
+                            lease_key TEXT PRIMARY KEY,
+                            owner_token TEXT NOT NULL,
+                            expires_at DOUBLE PRECISION NOT NULL
+                        )
+                        """,
+                    ),
+                ),
 
             ),
         )

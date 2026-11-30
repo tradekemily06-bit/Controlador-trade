@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 import threading
+import uuid
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -113,6 +115,15 @@ class MarketTimeframeMonitor:
                     result_json TEXT NOT NULL,
                     recorded_at REAL NOT NULL,
                     PRIMARY KEY(tenant_id, subject_id, symbol, timeframe, candle_at)
+                )
+                """
+            )
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS market_timeframe_processing_lease (
+                    lease_key TEXT PRIMARY KEY,
+                    owner_token TEXT NOT NULL,
+                    expires_at REAL NOT NULL
                 )
                 """
             )
@@ -331,16 +342,66 @@ class MarketTimeframeMonitor:
             ).fetchone()
         return bool(row and row["enabled"])
 
+    @staticmethod
+    def _processing_lease_key(context: TenantContext, symbol: str, timeframe: str) -> str:
+        return json.dumps(
+            [context.tenant_id, context.subject_id, symbol, timeframe],
+            ensure_ascii=False, separators=(",", ":"),
+        )
+
+    def _acquire_processing_lease(
+        self, context: TenantContext, symbol: str, timeframe: str,
+        *, lease_seconds: float = 300.0,
+    ) -> tuple[str, str] | None:
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float)):
+            raise ValueError("lease_seconds must be a finite positive number")
+        if not math.isfinite(lease_seconds) or lease_seconds <= 0:
+            raise ValueError("lease_seconds must be a finite positive number")
+        key = self._processing_lease_key(context, symbol, timeframe)
+        token = uuid.uuid4().hex
+        now = time.time()
+        with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            claimed = db.execute(
+                """
+                INSERT INTO market_timeframe_processing_lease
+                    (lease_key, owner_token, expires_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(lease_key) DO UPDATE SET
+                    owner_token=excluded.owner_token,
+                    expires_at=excluded.expires_at
+                WHERE market_timeframe_processing_lease.expires_at <= ?
+                """,
+                (key, token, now + lease_seconds, now),
+            ).rowcount
+            db.commit()
+        return (key, token) if claimed == 1 else None
+
+    def _release_processing_lease(self, lease: tuple[str, str]) -> None:
+        key, token = lease
+        with self._lock, self._connect() as db:
+            db.execute(
+                """
+                DELETE FROM market_timeframe_processing_lease
+                WHERE lease_key=? AND owner_token=?
+                """,
+                (key, token),
+            )
+
     def _process(self, subscription: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         context = TenantContext(tenant_id=subscription["tenant_id"], subject_id=subscription["subject_id"])
         symbol = subscription["symbol"]
         timeframe = subscription["timeframe"]
+        lease = None
         try:
             expected = self.expected_last_closed_candle(
                 timeframe, now=now, context=context, symbol=symbol
             )
             previous = subscription.get("last_processed_candle")
             if previous == expected.isoformat() or not self._is_enabled(context, symbol, timeframe):
+                return None
+            lease = self._acquire_processing_lease(context, symbol, timeframe)
+            if lease is None:
                 return None
             result = self.analyzer.analyze(
                 symbol=symbol,
@@ -380,6 +441,19 @@ class MarketTimeframeMonitor:
             # being fetched; do not emit a post-consent notification.
             if not self._is_enabled(context, symbol, timeframe):
                 return None
+            # A worker whose lease expired or was replaced cannot publish a
+            # result. Stable notification IDs remain an additional dedupe layer.
+            lease_key, lease_token = lease
+            with self._lock, self._connect() as lease_db:
+                held = lease_db.execute(
+                    """
+                    SELECT 1 FROM market_timeframe_processing_lease
+                    WHERE lease_key=? AND owner_token=? AND expires_at>?
+                    """,
+                    (lease_key, lease_token, time.time()),
+                ).fetchone()
+            if held is None:
+                return None
             # Publish side effects before marking the candle processed. If
             # notification persistence fails, the next poll retries this
             # candle; stable notification IDs make that retry idempotent.
@@ -387,6 +461,17 @@ class MarketTimeframeMonitor:
                 self.on_result(enriched)
             serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str)
             with self._lock, self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                held = db.execute(
+                    """
+                    SELECT 1 FROM market_timeframe_processing_lease
+                    WHERE lease_key=? AND owner_token=? AND expires_at>?
+                    """,
+                    (lease_key, lease_token, time.time()),
+                ).fetchone()
+                if held is None:
+                    db.rollback()
+                    return None
                 db.execute(
                     """
                     INSERT OR IGNORE INTO market_timeframe_results_v2
@@ -415,6 +500,14 @@ class MarketTimeframeMonitor:
         except Exception as exc:
             self._record_error(context, symbol, timeframe, exc)
             return None
+        finally:
+            if lease is not None:
+                try:
+                    self._release_processing_lease(lease)
+                except Exception:
+                    # Expired/replaced leases are intentionally left to their
+                    # expiry; a stale owner must never delete a successor's lease.
+                    pass
 
     def run_once(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
         current = now or datetime.now(timezone.utc)

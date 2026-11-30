@@ -511,6 +511,27 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(monitor.subscriptions(other_owner), [])
 
 
+    def test_generic_market_timeframe_processing_lease_is_atomic_across_workers(self):
+        owner = TenantContext("tenant-lease", "subject-a")
+        first = MarketTimeframeMonitor(
+            None, type("Analyzer", (), {"analyze": lambda self, **kwargs: {}})(),
+            default_context=owner, storage=self.timeframe_storage,
+        )
+        second = MarketTimeframeMonitor(
+            None, type("Analyzer", (), {"analyze": lambda self, **kwargs: {}})(),
+            default_context=owner, storage=self.timeframe_storage,
+        )
+
+        def claim(monitor):
+            return monitor._acquire_processing_lease(owner, "EURUSD", "5m")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            leases = list(pool.map(claim, (first, second)))
+        claimed = [lease for lease in leases if lease is not None]
+        self.assertEqual(len(claimed), 1)
+        first._release_processing_lease(claimed[0])
+        self.assertIsNotNone(second._acquire_processing_lease(owner, "EURUSD", "5m"))
+
     def test_generic_market_timeframe_monitor_uses_shared_postgres_and_tenant_scope(self):
         class Analyzer:
             def __init__(self):
