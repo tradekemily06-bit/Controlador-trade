@@ -109,6 +109,24 @@ def test_postgres_tenant_storage_enforces_tenant_and_subject_rls(tmp_path) -> No
         assert storage.get(context_b, "preferences") == {"theme": "light"}
         assert storage.get(context_c, "preferences") == [{"watch": "EURUSD"}]
 
+        with connection_factory() as receipt_connection:
+            with receipt_connection.cursor() as cur:
+                cur.execute("SELECT set_config('app.tenant_id', %s, true)", ("tenant-a",))
+                cur.execute("SELECT set_config('app.subject_id', %s, true)", ("subject-a",))
+                cur.execute(
+                    "SELECT COUNT(*) FROM controlador_tenant_state_import_receipts "
+                    "WHERE tenant_id=%s AND subject_id=%s AND snapshot_sha256=%s",
+                    ("tenant-a", "subject-a", source_snapshot["snapshot_sha256"]),
+                )
+                assert cur.fetchone()[0] == 1
+                with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+                    cur.execute(
+                        "UPDATE controlador_tenant_state_import_receipts SET manifest_json='{}'::jsonb "
+                        "WHERE tenant_id=%s AND subject_id=%s AND snapshot_sha256=%s",
+                        ("tenant-a", "subject-a", source_snapshot["snapshot_sha256"]),
+                    )
+                receipt_connection.rollback()
+
         assert storage.append_unique_list_item(
             context_a, "events", {"event_id": "one"}, unique_field="event_id", limit=10
         )
