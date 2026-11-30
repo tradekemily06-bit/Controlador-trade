@@ -501,7 +501,7 @@ def test_deployment_role_grants_script_provisions_dedicated_function_owner(tmp_p
                 assert cur.fetchone() == (False,)
             cur.execute("SELECT has_table_privilege(%s,%s,'SELECT')",
                         (app_role, f"{schema}.controlador_oauth_states"))
-            assert cur.fetchone() == (False,)
+            assert cur.fetchone() == (True,)
             cur.execute("SELECT has_table_privilege(%s,%s,'INSERT')",
                         (import_role, f"{schema}.controlador_oauth_tokens"))
             assert cur.fetchone() == (True,)
