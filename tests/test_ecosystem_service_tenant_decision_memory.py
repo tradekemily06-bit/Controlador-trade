@@ -71,3 +71,14 @@ def test_ecosystem_service_rejects_missing_or_mixed_tenant_memory_context(tmp_pa
             tenant_decision_memory=memory,
             news_provider=UnconfiguredNewsProvider(),
         )
+
+
+def test_tenant_local_memory_is_reported_as_warning_not_critical():
+    from core.ecosystem_health import build_health_alerts
+
+    alerts = build_health_alerts({
+        "memory_persistence": "TENANT_SCOPED_LOCAL",
+        "learning_persistence": "TENANT_SCOPED_LOCAL",
+    })
+
+    assert all(alert.severity == "WARNING" for alert in alerts)
