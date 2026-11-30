@@ -101,7 +101,7 @@ class OIDCIdentityMiddleware:
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
             return self._json(start_response, "401 Unauthorized", "Bearer token required")
         token = authorization[7:].strip()
-        if not token or any(ord(char) < 32 for char in token):
+        if not token or len(token) > 16384 or any(ord(char) < 32 for char in token):
             return self._json(start_response, "401 Unauthorized", "Invalid bearer token")
 
         try:
