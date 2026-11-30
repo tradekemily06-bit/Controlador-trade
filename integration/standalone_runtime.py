@@ -5,12 +5,14 @@ import os
 import threading
 import time
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from analysis.decision_store import DecisionStore
 from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
 from analysis.tenant_signal_outcome_store import TenantSignalOutcomeStore
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
+from analysis.tenant_timeframe_cycle_store import TenantTimeframeCycleStore
 from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
 from assistant.chat_service import EcosystemAssistant
@@ -253,6 +255,7 @@ class StandaloneRuntime:
         tenant_mt5_relay_token_storage=None,
         tenant_tradingview_webhook_storage=None,
         tenant_tradingview_alert_storage=None,
+        tenant_timeframe_cycle_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -283,6 +286,7 @@ class StandaloneRuntime:
                 "mt5_relay_tokens": tenant_mt5_relay_token_storage,
                 "tradingview_webhook_secrets": tenant_tradingview_webhook_storage,
                 "tradingview_alerts": tenant_tradingview_alert_storage,
+                "timeframe_cycles": tenant_timeframe_cycle_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -327,6 +331,8 @@ class StandaloneRuntime:
                 tenant_storage, tenant_state_storage
             )
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
+            cycle_storage = tenant_timeframe_cycle_storage or tenant_storage
+            self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
             selected_provider_connection_storage = _select_provider_connection_storage(
                 tenant_storage, tenant_provider_connection_storage
             )
@@ -673,6 +679,14 @@ class StandaloneRuntime:
 
                 def publish_market_change(event: dict[str, Any]) -> None:
                     result = event["result"]
+                    self.timeframe_cycle_store.record_cycle(
+                        event["tenant_context"],
+                        source_id=f"{selected.provider_id}:{selected.source}",
+                        symbol=event["symbol"], timeframe=event["timeframe"],
+                        candle_at=event["candle_at"],
+                        observed_at=datetime.now(timezone.utc).isoformat(),
+                        result=result,
+                    )
                     signal = str(result.get("signal", "AGUARDAR"))
                     previous = event.get("previous_signal")
                     if signal == previous:
@@ -726,6 +740,14 @@ class StandaloneRuntime:
 
             def publish_account_market_change(event: dict[str, Any]) -> None:
                 result = event["result"]
+                self.timeframe_cycle_store.record_cycle(
+                    event["tenant_context"],
+                    source_id=event["connection_id"],
+                    symbol=event["symbol"], timeframe=event["timeframe"],
+                    candle_at=event["candle_at"],
+                    observed_at=datetime.now(timezone.utc).isoformat(),
+                    result=result,
+                )
                 signal = str(result.get("signal", "AGUARDAR"))
                 previous = event.get("previous_signal")
                 if signal == previous or (signal == "AGUARDAR" and previous in (None, "AGUARDAR")):
