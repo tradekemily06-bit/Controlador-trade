@@ -559,8 +559,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                *tenant_ledger_migrations(),
+                *tenant_fiscal_migrations(),
+                *tenant_membership_migrations(),
                 PostgresMigration(
-                    version=15,
+                    version=20,
                     name="assistant_message_idempotency",
                     statements=(
                         "ALTER TABLE controlador_assistant_messages "
@@ -572,9 +575,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
-                *tenant_ledger_migrations(),
-                *tenant_fiscal_migrations(),
-                *tenant_membership_migrations(),
             ),
         )
         self._schema_initialized = True
