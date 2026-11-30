@@ -23,7 +23,7 @@ ephemeral worker ownership, not durable business history.
 4. Confirm the PostgreSQL target is provisioned with the canonical schema and
    real shared-database/durability attestation.
 5. Confirm native backup and isolated restore rehearsal have passed.
-6. Keep `CONTROLADOR_TENANT_CONNECTION_TIMEFRAME_POSTGRES_ENABLED` disabled
+6. Keep `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED` disabled
    until migration and runtime cutover are approved.
 
 ## Export
