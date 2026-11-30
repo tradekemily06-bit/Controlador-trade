@@ -112,7 +112,7 @@ def _fixture():
         cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON "
                             "controlador_oauth_tokens, controlador_mt5_relay_tokens TO {}").format(
             sql.Identifier(role)))
-        cur.execute(sql.SQL("GRANT INSERT, DELETE ON controlador_oauth_states TO {}").format(
+        cur.execute(sql.SQL("GRANT SELECT, INSERT, DELETE ON controlador_oauth_states TO {}").format(
             sql.Identifier(role)))
         for signature in (
             "controlador_consume_oauth_state(text)",
@@ -188,7 +188,7 @@ def test_oauth_state_is_owner_scoped_and_exactly_once_under_concurrency():
 
 
 def test_oauth_token_envelope_and_rls_isolation():
-    admin, schema, role, factory = _fixture()
+    admin, schema, role, function_owner, factory = _fixture()
     try:
         owner_a = TenantContext("tenant-a", "subject-a")
         owner_b = TenantContext("tenant-b", "subject-b")
@@ -381,6 +381,11 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
                 assert cur.fetchone()[0] == 1
     finally:
         with admin.cursor() as cur:
+            cur.execute(sql.SQL("REVOKE ALL ON SCHEMA {} FROM {}").format(
+                sql.Identifier(schema), sql.Identifier(importer_role)))
+            cur.execute(sql.SQL("REVOKE ALL ON controlador_oauth_states, "
+                                "controlador_oauth_tokens, controlador_mt5_relay_tokens FROM {}").format(
+                sql.Identifier(importer_role)))
             cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(importer_role)))
         _cleanup(admin, schema, role, function_owner)
 
