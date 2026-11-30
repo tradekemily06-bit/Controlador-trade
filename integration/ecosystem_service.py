@@ -87,7 +87,19 @@ class EcosystemService:
         )
         self._tenant_notification_inbox_persistent = callable(tenant_inbox_reader)
         if self._tenant_notification_inbox_persistent:
-            self.notifications.restore(tenant_inbox_reader(self.tenant_notification_context))
+            tenant_notifications = tenant_inbox_reader(self.tenant_notification_context)
+            legacy_notifications = (
+                self.notification_state_store.load_notifications()
+                if self.notification_state_store is not None
+                and self.tenant_notification_context.tenant_id == "local-single-user"
+                else []
+            )
+            merged = {}
+            for item in [*legacy_notifications, *tenant_notifications]:
+                notification_id = item.get("notification_id")
+                if isinstance(notification_id, str) and notification_id:
+                    merged[notification_id] = item
+            self.notifications.restore(list(merged.values()))
         elif self.notification_state_store is not None:
             self.notifications.restore(self.notification_state_store.load_notifications())
         self.senior_context = SeniorContextOrchestrator()
@@ -165,6 +177,12 @@ class EcosystemService:
             "outbox": tenant_outbox if tenant_outbox is not None else legacy_outbox,
             "tenant_outbox": tenant_outbox,
             "legacy_outbox": legacy_outbox,
+            "legacy_history": (
+                "READ_ONLY_LOCAL_SINGLE_USER"
+                if self._tenant_notification_inbox_persistent
+                and self.tenant_notification_context.tenant_id == "local-single-user"
+                else ("NOT_IMPORTED" if self._tenant_notification_inbox_persistent else None)
+            ),
         }
 
     def _persist_learning_state(self) -> None:
