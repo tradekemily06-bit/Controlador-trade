@@ -20,7 +20,7 @@ class FakeCursor:
 
     def fetchone(self):
         if "AS schema_valid" in self.last_sql:
-            return (self.connection.schema_valid,)
+            return (self.connection.schema_valid, self.connection.runtime_role_safe)
         return None
 
     def close(self):
@@ -28,9 +28,10 @@ class FakeCursor:
 
 
 class FakeConnection:
-    def __init__(self, fail_on=None, schema_valid=True):
+    def __init__(self, fail_on=None, schema_valid=True, runtime_role_safe=True):
         self.fail_on = fail_on
         self.schema_valid = schema_valid
+        self.runtime_role_safe = runtime_role_safe
         self.statements = []
         self.commits = 0
         self.rollbacks = 0
@@ -108,6 +109,14 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertIn("rolbypassrls", verification_sql)
         self.assertIn("rolsuper", verification_sql)
         self.assertIn("relowner", verification_sql)
+
+    def test_rejects_superuser_bypassrls_or_table_owner_runtime_role(self):
+        connection = FakeConnection(runtime_role_safe=False)
+        storage = PostgresTenantStorage(AttestedFactory(connection))
+        with self.assertRaisesRegex(RuntimeError, "must not be superuser"):
+            storage.initialize_schema()
+        self.assertFalse(storage.ready_for_production)
+        self.assertEqual(connection.rollbacks, 1)
 
     def test_incompatible_existing_schema_never_becomes_ready(self):
         connection = FakeConnection(schema_valid=False)
