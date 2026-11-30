@@ -82,3 +82,41 @@ def test_tenant_local_memory_is_reported_as_warning_not_critical():
     })
 
     assert all(alert.severity == "WARNING" for alert in alerts)
+
+
+def test_ecosystem_notifications_enter_tenant_outbox_once(tmp_path):
+    from core.ecosystem_notifications import (
+        EcosystemNotification,
+        NotificationKind,
+        NotificationSeverity,
+    )
+    from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+    from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    owner = TenantContext("tenant-a", "subject-a")
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+    service = EcosystemService(
+        tenant_context=owner,
+        tenant_notification_dispatcher=dispatcher,
+        news_provider=UnconfiguredNewsProvider(),
+    )
+    notification = EcosystemNotification(
+        notification_id="event-001",
+        kind=NotificationKind.MARKET,
+        severity=NotificationSeverity.IMPORTANT,
+        title="Market event",
+        message="Read-only event",
+        requires_attention=True,
+    )
+
+    service.publish_notification(notification)
+
+    assert dispatcher.outbox.status_counts(owner)["PENDING"] == 1
+    assert dispatcher.outbox.status_counts(
+        TenantContext("tenant-b", "subject-a")
+    )["PENDING"] == 0
+    assert [
+        item["notification_id"]
+        for item in dispatcher.state.load_notifications(owner)
+    ] == ["event-001"]
