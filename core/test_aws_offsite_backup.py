@@ -7,7 +7,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from core.aws_offsite_backup import AwsKmsBackupKeyManager, AwsS3BackupObjectStore
+from core.aws_offsite_backup import (
+    AwsKmsBackupKeyManager,
+    AwsS3BackupObjectStore,
+    EncryptedSQLiteOffsiteBackupReplicator,
+)
 
 
 class FakeKms:
@@ -176,6 +180,73 @@ class AwsBackupProviderTests(unittest.TestCase):
                 store.put_file("controlador/backups/db/backup.ctbackup", source, metadata={}, if_absent=False)
             with self.assertRaises(ValueError):
                 store.put_file("other/db/backup.ctbackup", source, metadata={}, if_absent=True)
+
+    def test_offsite_replicator_uploads_only_completed_local_backups(self):
+        class BackupService:
+            def __init__(self):
+                self.calls = []
+            def backup_file(self, source, *, database_id, backup_id):
+                self.calls.append((source, database_id, backup_id))
+                return SimpleNamespace(
+                    object_key=f"controlador/backups/{database_id}/{backup_id}.ctbackup",
+                    plaintext_sha256="a" * 64,
+                    plaintext_size=123,
+                )
+            def restore_to_staging(self, *args, **kwargs):
+                raise AssertionError("restore drill is disabled for this test")
+
+        backup_service = BackupService()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "prices-20261130T150000Z.sqlite3"
+            source.write_bytes(b"sqlite-backup")
+            replicator = EncryptedSQLiteOffsiteBackupReplicator(
+                backup_service,
+                backup_directories={"runtime_databases": directory},
+                restore_drill_enabled=False,
+            )
+            result = replicator.backup({
+                "runtime_databases": {
+                    "results": [
+                        {"id": "prices", "status": "BACKUP_CREATED", "filename": source.name},
+                        {"id": "unused", "status": "NOT_INITIALIZED"},
+                    ]
+                }
+            })
+            self.assertEqual(result["status"], "SUCCESS")
+            self.assertEqual(len(backup_service.calls), 1)
+            self.assertEqual(backup_service.calls[0][1:], ("prices", "20261130T150000Z"))
+            self.assertEqual(result["restore_drill"], "NOT_VERIFIED")
+
+    def test_offsite_replicator_can_execute_staging_restore_drill(self):
+        class BackupService:
+            def backup_file(self, source, *, database_id, backup_id):
+                return SimpleNamespace(
+                    object_key="controlador/backups/prices/backup-001.ctbackup",
+                    plaintext_sha256="b" * 64,
+                    plaintext_size=10,
+                )
+            def restore_to_staging(self, object_key, *, staging_directory):
+                path = Path(staging_directory) / "staged.sqlite3"
+                path.write_bytes(b"staged")
+                return SimpleNamespace(
+                    path=path, integrity_check="ok", live_database_modified=False
+                )
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "prices-backup-001.sqlite3"
+            source.write_bytes(b"sqlite-backup")
+            replicator = EncryptedSQLiteOffsiteBackupReplicator(
+                BackupService(),
+                backup_directories={"runtime_databases": directory},
+                restore_drill_enabled=True,
+            )
+            result = replicator.backup({
+                "runtime_databases": {
+                    "results": [{"id": "prices", "status": "BACKUP_CREATED", "filename": source.name}]
+                }
+            })
+            self.assertEqual(result["status"], "SUCCESS")
+            self.assertEqual(result["restore_drill"], "PASSED")
 
     def test_environment_builder_fails_closed_without_cloud_configuration(self):
         from core.aws_offsite_backup import build_aws_offsite_backup_service_from_environment
