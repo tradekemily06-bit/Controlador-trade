@@ -81,6 +81,33 @@ class EncryptedOffsiteBackupTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT value FROM sample").fetchone()[0], "protected")
         self.assertFalse(artifact.live_database_modified)
 
+    def test_postgresql_archive_uses_format_specific_restore_validator(self):
+        archive = self.root / "database.dump"
+        archive.write_bytes(b"PGDMP-test-archive")
+        receipt = self.service.backup_file(
+            archive,
+            database_id="shared_postgres",
+            backup_id="nightly-pg-001",
+            backup_format="postgresql",
+        )
+        self.assertEqual(receipt.backup_format, "postgresql")
+        self.assertEqual(
+            self.store.metadata[receipt.object_key]["format"],
+            "controlador-encrypted-postgresql-backup",
+        )
+        artifact = self.service.restore_to_staging(
+            receipt.object_key,
+            staging_directory=self.root / "pg-staging",
+            backup_format="postgresql",
+            integrity_validator=lambda path: (
+                "ok" if path.read_bytes() == b"PGDMP-test-archive" else "invalid"
+            ),
+        )
+        self.assertEqual(artifact.integrity_check, "ok")
+        self.assertEqual(artifact.path.suffix, ".dump")
+        self.assertEqual(artifact.path.read_bytes(), b"PGDMP-test-archive")
+        self.assertFalse(artifact.live_database_modified)
+
     def test_refuses_remote_overwrite_and_removes_temporary_plaintext(self):
         self.service.backup_file(self.source, database_id="orders", backup_id="backup-1")
         with self.assertRaises(FileExistsError):
