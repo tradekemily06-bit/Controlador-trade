@@ -24,7 +24,7 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
     def test_real_pg_dump_and_isolated_pg_restore_preserve_source(self):
         schema = "backup_drill_" + uuid4().hex
         table = "proof_" + uuid4().hex[:12]
-        target_database = "controlador_restore_" + uuid4().hex[:12]
+        target_database = "controlador_restore_sandbox"
         service_file = _DSN_SERVICE_FILE
         passfile = _DSN_PASSFILE
         source_conninfo = "service=backup_source"
@@ -38,10 +38,10 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
                 with psycopg.connect(source_conninfo, autocommit=True) as connection:
                     with connection.cursor() as cursor:
                         cursor.execute(f'CREATE SCHEMA "{schema}"')
+                        source_created = True
                         cursor.execute(f'CREATE TABLE "{schema}"."{table}" (id INTEGER PRIMARY KEY, proof TEXT NOT NULL)')
                         cursor.execute(f'INSERT INTO "{schema}"."{table}" VALUES (1, %s)', ("source-survives-restore",))
                         cursor.execute(f'CREATE DATABASE "{target_database}"')
-                        source_created = True
                         target_created = True
 
                 native = PostgresNativeBackup(
