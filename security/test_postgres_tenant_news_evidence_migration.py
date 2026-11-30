@@ -17,6 +17,7 @@ except ImportError:
 from analysis.news_evidence_corroboration import NewsEvidenceRecord, SQLiteNewsEvidenceStore
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from integration.tenant_news_evidence_sqlite_postgres_migration import TenantNewsEvidenceSQLitePostgresMigrator
+from security.tenant_context import TenantContext
 
 
 @unittest.skipUnless(_DSN and psycopg is not None, "requires live PostgreSQL integration environment")
@@ -84,7 +85,7 @@ class PostgreSQLTenantNewsEvidenceMigrationTests(unittest.TestCase):
             migrator = TenantNewsEvidenceSQLitePostgresMigrator(path, self.factory)
             snapshot = os.path.join(directory, "news.snapshot.json")
             manifest = migrator.export_snapshot(
-                __import__("security.tenant_context", fromlist=["TenantContext"]).TenantContext(*owner),
+                TenantContext(*owner),
                 snapshot,
             )
             self.assertEqual(manifest["evidence_count"], 1)
