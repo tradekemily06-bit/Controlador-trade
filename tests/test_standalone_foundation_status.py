@@ -296,6 +296,37 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(result["required_stores"], "DEGRADED")
 
 
+
+    def test_injected_generic_market_timeframe_storage_overrides_local_sqlite_health(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            expected = next(
+                schema for store_id, _filename, _required, schema in _DATABASES
+                if store_id == "market_timeframe_monitor"
+            )
+            with sqlite3.connect(root / "market-timeframe-monitor.sqlite3") as connection:
+                for table, columns in expected.items():
+                    definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
+                    connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+
+            class InjectedAdapter:
+                def initialize_schema(self):
+                    return None
+
+                def connect(self):
+                    raise AssertionError("readiness must not probe the active provider")
+
+            runtime = SimpleNamespace(
+                runtime_dir=root,
+                injected_storage_adapters={"market_timeframe_monitor": InjectedAdapter()},
+            )
+            result = standalone_storage_status(runtime)
+
+        store = next(item for item in result["stores"] if item["id"] == "market_timeframe_monitor")
+        self.assertEqual(store["state"], "INJECTED_UNVERIFIED")
+        self.assertEqual(store["integrity"], "READINESS_REPORT_NOT_IMPLEMENTED")
+        self.assertEqual(result["required_stores"], "DEGRADED")
+
     def test_injected_tradingview_alert_storage_overrides_unused_local_sqlite_health(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
