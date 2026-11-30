@@ -17,11 +17,20 @@ class TenantNotificationDispatcher:
     consented subscriptions; private events must always name their recipient.
     """
 
-    def __init__(self, state: TenantScopedEcosystemState) -> None:
+    def __init__(self, state: TenantScopedEcosystemState, *, outbox: Any | None = None) -> None:
         if not isinstance(state, TenantScopedEcosystemState):
             raise TypeError("TenantScopedEcosystemState is required")
         self.state = state
-        self.outbox = TenantNotificationOutbox(state.storage)
+        if outbox is None:
+            self.outbox = TenantNotificationOutbox(state.storage)
+        else:
+            required = ("publish", "dispatch_due", "status_counts")
+            if not all(callable(getattr(outbox, name, None)) for name in required):
+                raise TypeError("injected tenant notification outbox is incomplete")
+            initialize = getattr(outbox, "initialize_schema", None)
+            if callable(initialize):
+                initialize()
+            self.outbox = outbox
 
     def publish(self, context: TenantContext, notification: EcosystemNotification) -> bool:
         if not isinstance(context, TenantContext):
