@@ -188,4 +188,7 @@ The runtime factory has not been switched. No production vault data was exported
 - No production module:callable, database DSN, role set, KMS key, HMAC signing key or SQLite source files have been supplied to this session. Therefore the deployment plugin has not been loaded, no live source export/import has run, no production reconciliation or restore/rollback has been performed, and runtime remains on SQLite.
 
 
-- The OAuth token repository now requires a distinct refresh-worker connection factory for `list_refresh_owners`. The app role does not receive EXECUTE on the cross-owner refresh enumeration function; the worker role receives only that function and RLS-scoped OAuth-token SELECT/INSERT/UPDATE. The runtime factory rejects reusing the app factory for the worker role.
+- The OAuth token repository now requires a distinct refresh-worker connection factory for `list_refresh_owners`. The app role does not receive EXECUTE on the cross-owner refresh enumeration function; the worker role receives only that function and no direct table privileges. The runtime factory rejects reusing the app factory for the worker role.
+
+
+- Least-privilege refinement: the refresh-worker role now has EXECUTE only on `controlador_list_oauth_refresh_owners`; it receives no direct table privileges. The SECURITY DEFINER function owner performs the bounded token-owner read. The application role has no EXECUTE on this enumeration function.
