@@ -196,7 +196,9 @@ def test_oauth_token_envelope_and_rls_isolation():
         connections = Connections()
         connections.add(owner_a, connection_id, "ctrader_open_api")
         connections.add(owner_b, connection_id, "ctrader_open_api")
-        vault = PostgresOAuthTokenVault(factory, connections, TestCipher())
+        vault = PostgresOAuthTokenVault(
+            factory, connections, TestCipher(), refresh_worker_connection_factory=factory
+        )
         vault.store(owner_a, connection_id=connection_id, provider_id="ctrader_open_api",
                     token_set={"access_token": "secret-access", "refresh_token": "secret-refresh"},
                     scopes=("accounts", "trading"))
