@@ -347,14 +347,9 @@ class StandaloneRuntime:
             _validate_runtime_store_location(
                 self.economic_calendar_store, self.runtime_dir, "economic-calendar.sqlite3"
             )
-            fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
-
-            # The process lock must be held before migrations or repositories
-            # touch the shared SQLite runtime.
-            self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
-            self.fiscal_reserve = FiscalReserve(str(fiscal_database))
-            self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
-            self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
+            # Fiscal repositories are initialized after the trusted tenant
+            # context is established, so primary and tenant stores share one
+            # owner-scoped contract when PostgreSQL is explicitly selected.
 
             ecosystem_state_store = EcosystemStateStore(
                 self.runtime_dir / "ecosystem-state.sqlite3"
@@ -580,6 +575,24 @@ class StandaloneRuntime:
             self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(
                 self.runtime_dir, storage=tenant_fiscal_storage
             )
+            if tenant_fiscal_storage is not None:
+                # The primary Fiscal Reserve and tenant repositories use the
+                # exact same shared adapter and opaque tenant/subject owner key.
+                primary_fiscal_repositories = self.tenant_fiscal_store_factory.get(
+                    self.local_tenant_context
+                )
+                self.fiscal_owner_id = primary_fiscal_repositories.owner_id
+                self.fiscal_reserve = primary_fiscal_repositories.reserve
+                self.foreign_pending = primary_fiscal_repositories.foreign_pending
+                self.domestic_pending = primary_fiscal_repositories.domestic_pending
+            else:
+                # Preserve the existing single-owner SQLite store until an
+                # explicit, verified legacy migration is approved.
+                fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
+                self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
+                self.fiscal_reserve = FiscalReserve(str(fiscal_database))
+                self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
+                self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
             if tenant_membership_resolver is not None:
                 if not callable(getattr(tenant_membership_resolver, "is_active", None)):
                     raise TypeError("tenant membership resolver must implement is_active")
