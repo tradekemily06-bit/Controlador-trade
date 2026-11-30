@@ -109,7 +109,7 @@ def _fixture():
 
         cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
             sql.Identifier(schema_name), sql.Identifier(role)))
-        cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON "
+        cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON "
                             "controlador_oauth_tokens, controlador_mt5_relay_tokens TO {}").format(
             sql.Identifier(role)))
         cur.execute(sql.SQL("GRANT SELECT, INSERT, DELETE ON controlador_oauth_states TO {}").format(
