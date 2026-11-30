@@ -113,6 +113,8 @@ class PostgresMarketTimeframeStorage:
         self._ready = False
 
     def initialize_schema(self):
+        if self._ready:
+            return
         self._tenant_storage.initialize_schema()
         self._ready = True
 
