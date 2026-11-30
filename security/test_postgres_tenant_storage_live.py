@@ -92,9 +92,12 @@ def test_postgres_tenant_storage_enforces_tenant_and_subject_rls(tmp_path) -> No
 
         source_database = tmp_path / "source-tenant-state.sqlite3"
         source_storage = SQLiteTenantStorage(source_database)
-        source_storage.put(context_a, "preferences", {"theme": "dark", "density": 2})
-        source_storage.put(context_b, "preferences", {"theme": "light"})
-        source_storage.put(context_c, "preferences", [{"watch": "EURUSD"}])
+        import_context_a = TenantContext("tenant-import-a", "subject-import-a")
+        import_context_b = TenantContext("tenant-import-b", "subject-import-b")
+        import_context_c = TenantContext("tenant-import-a", "subject-import-c")
+        source_storage.put(import_context_a, "preferences", {"theme": "dark", "density": 2})
+        source_storage.put(import_context_b, "preferences", {"theme": "light"})
+        source_storage.put(import_context_c, "preferences", [{"watch": "EURUSD"}])
         source_snapshot = export_tenant_state_database(source_database)
         first_import = import_tenant_state_snapshot(
             source_snapshot, connection_factory=connection_factory
@@ -105,25 +108,25 @@ def test_postgres_tenant_storage_enforces_tenant_and_subject_rls(tmp_path) -> No
         assert first_import["status"] == "ALL_TENANT_SUBJECTS_IMPORTED_AND_RECONCILED"
         assert first_import["snapshot_sha256"] == second_import["snapshot_sha256"]
         assert first_import["tenant_subject_count"] == 3
-        assert storage.get(context_a, "preferences") == {"theme": "dark", "density": 2}
-        assert storage.get(context_b, "preferences") == {"theme": "light"}
-        assert storage.get(context_c, "preferences") == [{"watch": "EURUSD"}]
+        assert storage.get(import_context_a, "preferences") == {"theme": "dark", "density": 2}
+        assert storage.get(import_context_b, "preferences") == {"theme": "light"}
+        assert storage.get(import_context_c, "preferences") == [{"watch": "EURUSD"}]
 
         with connection_factory() as receipt_connection:
             with receipt_connection.cursor() as cur:
-                cur.execute("SELECT set_config('app.tenant_id', %s, true)", ("tenant-a",))
-                cur.execute("SELECT set_config('app.subject_id', %s, true)", ("subject-a",))
+                cur.execute("SELECT set_config('app.tenant_id', %s, true)", (import_context_a.tenant_id,))
+                cur.execute("SELECT set_config('app.subject_id', %s, true)", (import_context_a.subject_id,))
                 cur.execute(
                     "SELECT COUNT(*) FROM controlador_tenant_state_import_receipts "
                     "WHERE tenant_id=%s AND subject_id=%s AND snapshot_sha256=%s",
-                    ("tenant-a", "subject-a", source_snapshot["snapshot_sha256"]),
+                    (import_context_a.tenant_id, import_context_a.subject_id, source_snapshot["snapshot_sha256"]),
                 )
                 assert cur.fetchone()[0] == 1
                 with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
                     cur.execute(
                         "UPDATE controlador_tenant_state_import_receipts SET manifest_json='{}'::jsonb "
                         "WHERE tenant_id=%s AND subject_id=%s AND snapshot_sha256=%s",
-                        ("tenant-a", "subject-a", source_snapshot["snapshot_sha256"]),
+                        (import_context_a.tenant_id, import_context_a.subject_id, source_snapshot["snapshot_sha256"]),
                     )
                 receipt_connection.rollback()
 
