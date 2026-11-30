@@ -23,6 +23,11 @@ class Memberships:
         self.calls.append((issuer, tenant_id, subject_id))
         return (issuer, tenant_id, subject_id) in self.active
 
+    def roles_for(self, *, issuer, tenant_id, subject_id):
+        if (issuer, tenant_id, subject_id) not in self.active:
+            raise PermissionError("inactive membership")
+        return ("member",)
+
 
 class FakeJWKS:
     def __init__(self, key):
@@ -85,6 +90,7 @@ def make_middleware(public_key, memberships):
         seen["subject"] = environ.get("REMOTE_USER")
         seen["tenant"] = environ.get("controlador.tenant_id")
         seen["verified"] = environ.get("controlador.identity_verified")
+        seen["roles"] = environ.get("controlador.roles")
         start_response("200 OK", [("Content-Type", "text/plain")])
         return [b"ok"]
 
@@ -113,7 +119,7 @@ def test_valid_token_injects_identity_only_after_membership_check(keypair):
 
     assert response["status"] == "200 OK"
     assert body == b"ok"
-    assert seen == {"subject": "user-1", "tenant": "tenant-a", "verified": True}
+    assert seen == {"subject": "user-1", "tenant": "tenant-a", "verified": True, "roles": ("member",)}
     assert memberships.calls == [(ISSUER, "tenant-a", "user-1")]
 
 
