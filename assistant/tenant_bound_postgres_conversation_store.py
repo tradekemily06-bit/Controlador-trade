@@ -37,18 +37,23 @@ class TenantBoundPostgresAssistantConversationStore(PostgresAssistantConversatio
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def _bound_context(self, identity: Any) -> TenantContext:
+        if isinstance(identity, TenantContext):
+            supplied = require_tenant_context(identity)
+            if supplied != self.context:
+                raise PermissionError("conversation identity does not match trusted tenant context")
+            return self.context
         if not isinstance(identity, str) or identity != self.context.subject_id:
             raise PermissionError("conversation identity does not match trusted tenant context")
         return self.context
 
-    def list(self, identity: str) -> list[dict[str, Any]]:
+    def list(self, identity: str | TenantContext) -> list[dict[str, Any]]:
         return super().list(self._bound_context(identity))
 
-    def history(self, identity: str, cid: str, limit: int = 30) -> list[dict[str, Any]]:
+    def history(self, identity: str | TenantContext, cid: str, limit: int = 30) -> list[dict[str, Any]]:
         return super().history(self._bound_context(identity), cid, limit)
 
     def append(
-        self, identity: str, cid: str | None, role: str, content: str,
+        self, identity: str | TenantContext, cid: str | None, role: str, content: str,
         *, idempotency_key: str | None = None,
     ) -> str:
         return super().append(
@@ -57,13 +62,13 @@ class TenantBoundPostgresAssistantConversationStore(PostgresAssistantConversatio
         )
 
     def get_by_idempotency_key(
-        self, identity: str, idempotency_key: str
+        self, identity: str | TenantContext, idempotency_key: str
     ) -> dict[str, Any] | None:
         return super().get_by_idempotency_key(
             self._bound_context(identity), idempotency_key
         )
 
-    def delete(self, identity: str, cid: str) -> bool:
+    def delete(self, identity: str | TenantContext, cid: str) -> bool:
         return super().delete(self._bound_context(identity), cid)
 
     def readiness(self) -> dict[str, object]:
