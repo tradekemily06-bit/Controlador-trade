@@ -44,6 +44,7 @@ from core.p122_broker_market_data import BrokerMarketDataSnapshot
 from data.models import Candle
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+from assistant.tenant_bound_postgres_conversation_store import TenantBoundPostgresAssistantConversationStore
 from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
 from analysis.economic_calendar import EconomicCalendarEvent, CalendarImpact, CalendarStatus
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
@@ -134,6 +135,47 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(
             self.storage.get(context, "events"),
             [{"event_id": "same-event"}],
+        )
+
+    def test_postgres_tenant_value_compare_and_swap_fences_concurrent_outcome_updates(self):
+        owner = TenantContext("tenant-cas", "subject")
+        key = "analysis:decision:decision-1"
+        original = {"decision_id": "decision-1", "outcome": None}
+        self.storage.put(owner, key, original)
+
+        def replace(outcome):
+            return self.storage.compare_and_swap(
+                owner,
+                key,
+                expected=original,
+                replacement={**original, "outcome": outcome},
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(replace, ("WIN", "LOSS")))
+
+        self.assertEqual(sorted(results), [False, True])
+        self.assertIn(self.storage.get(owner, key)["outcome"], {"WIN", "LOSS"})
+
+    def test_tenant_bound_postgres_assistant_conversations_isolate_and_recover(self):
+        owner_a = TenantContext("tenant-chat-a", "same-subject")
+        owner_b = TenantContext("tenant-chat-b", "same-subject")
+        first = TenantBoundPostgresAssistantConversationStore(self.factory, owner_a)
+        first.initialize_schema()
+        conversation_id = first.append("same-subject", None, "user", "Private tenant A")
+
+        second = TenantBoundPostgresAssistantConversationStore(self.factory, owner_b)
+        second.initialize_schema()
+        self.assertEqual(first.list("same-subject")[0]["conversation_id"], conversation_id)
+        self.assertEqual(second.list("same-subject"), [])
+        with self.assertRaises(PermissionError):
+            second.history("same-subject", conversation_id)
+
+        restored = TenantBoundPostgresAssistantConversationStore(self.factory, owner_a)
+        restored.initialize_schema()
+        self.assertEqual(
+            [item["content"] for item in restored.history("same-subject", conversation_id)],
+            ["Private tenant A"],
         )
 
     def test_real_migration_runner_rejects_checksum_drift(self):
