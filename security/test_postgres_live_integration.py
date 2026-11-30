@@ -8,7 +8,9 @@ or modifies the application's default schema.
 """
 
 import os
+import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -45,6 +47,7 @@ from data.models import Candle
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
 from assistant.tenant_bound_postgres_conversation_store import TenantBoundPostgresAssistantConversationStore
+from integration.standalone_runtime import StandaloneRuntime
 from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
 from analysis.economic_calendar import EconomicCalendarEvent, CalendarImpact, CalendarStatus
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
@@ -404,6 +407,28 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(recovered.reserve.summary(
             recovered.owner_id, as_of=date(2026, 11, 30)
         )["periods"]["day"]["reserve_amount_brl"], 54.0)
+
+    def test_runtime_primary_fiscal_reserve_uses_same_shared_adapter_as_tenant_repositories(self):
+        with tempfile.TemporaryDirectory(prefix="controlador-runtime-fiscal-") as runtime_dir:
+            with patch.dict(
+                os.environ,
+                {"CONTROLADOR_SINGLE_USER_IDENTITY": "runtime-fiscal-test-owner"},
+            ):
+                runtime = StandaloneRuntime(
+                    runtime_dir=runtime_dir,
+                    tenant_fiscal_storage=self.timeframe_storage,
+                )
+                try:
+                    repositories = runtime.tenant_fiscal_store_factory.get(
+                        runtime.local_tenant_context
+                    )
+                    self.assertIs(runtime.fiscal_reserve, repositories.reserve)
+                    self.assertIs(runtime.foreign_pending, repositories.foreign_pending)
+                    self.assertIs(runtime.domestic_pending, repositories.domestic_pending)
+                    self.assertIs(runtime.fiscal_reserve.storage, self.timeframe_storage)
+                    self.assertEqual(runtime.fiscal_owner_id, repositories.owner_id)
+                finally:
+                    runtime.close()
 
     def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
