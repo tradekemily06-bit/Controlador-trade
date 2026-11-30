@@ -223,7 +223,7 @@ def test_oauth_token_envelope_and_rls_isolation():
 
 
 def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
-    admin, schema, role, factory = _fixture()
+    admin, schema, role, function_owner, factory = _fixture()
     try:
         owner_a = TenantContext("tenant-a", "subject-a")
         owner_b = TenantContext("tenant-b", "subject-b")
