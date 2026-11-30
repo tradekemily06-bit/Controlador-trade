@@ -169,3 +169,186 @@ def export_tenant_state_database(database_path: str | Path) -> dict[str, Any]:
     finally:
         db.rollback()
         db.close()
+
+def import_tenant_state_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    connection_factory: Any,
+) -> dict[str, Any]:
+    """Import each tenant/subject partition atomically with durable receipts."""
+    if not callable(connection_factory):
+        raise TenantStateSnapshotError("connection_factory PostgreSQL obrigatório")
+    if getattr(connection_factory, "shared_database", False) is not True:
+        raise TenantStateSnapshotError("banco PostgreSQL compartilhado não atestado")
+    if getattr(connection_factory, "production_durable", False) is not True:
+        raise TenantStateSnapshotError("persistência PostgreSQL durável não atestada")
+    if not isinstance(snapshot, dict) or snapshot.get("format_version") != FORMAT_VERSION:
+        raise TenantStateSnapshotError("formato de snapshot tenant-state inválido")
+    rows = snapshot.get("rows")
+    if not isinstance(rows, list) or snapshot.get("row_count") != len(rows):
+        raise TenantStateSnapshotError("contagem de linhas tenant-state inválida")
+    if snapshot.get("rows_sha256") != _hash(rows):
+        raise TenantStateSnapshotError("hash global das linhas tenant-state inválido")
+
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {
+            "tenant_id", "subject_id", "key", "value", "updated_at"
+        }:
+            raise TenantStateSnapshotError("linha tenant-state incompatível")
+        tenant_id = _validate_identity(row["tenant_id"], "tenant_id")
+        subject_id = _validate_identity(row["subject_id"], "subject_id")
+        key = row["key"]
+        if not isinstance(key, str) or not key or key != key.strip() or len(key) > 200:
+            raise TenantStateSnapshotError("key tenant-state inválida")
+        _validate_json(row["value"])
+        _updated_at(row["updated_at"])
+        grouped.setdefault((tenant_id, subject_id), []).append(row)
+
+    expected_groups = [
+        {
+            "tenant_id": tenant_id,
+            "subject_id": subject_id,
+            "row_count": len(group_rows),
+            "rows_sha256": _hash(group_rows),
+        }
+        for (tenant_id, subject_id), group_rows in sorted(grouped.items())
+    ]
+    if snapshot.get("tenant_subject_count") != len(expected_groups):
+        raise TenantStateSnapshotError("quantidade de partições tenant-state inválida")
+    if snapshot.get("tenant_subjects") != expected_groups:
+        raise TenantStateSnapshotError("manifesto de partições tenant-state diverge")
+    manifest = {
+        "format_version": FORMAT_VERSION,
+        "row_count": len(rows),
+        "tenant_subject_count": len(expected_groups),
+        "tenant_subjects": expected_groups,
+        "rows_sha256": snapshot["rows_sha256"],
+    }
+    if snapshot.get("snapshot_sha256") != _hash(manifest):
+        raise TenantStateSnapshotError("hash do snapshot tenant-state inválido")
+
+    try:
+        from psycopg import sql as pg_sql
+    except ImportError as exc:
+        raise TenantStateSnapshotError(
+            "backend PostgreSQL selecionado, mas psycopg não está instalado"
+        ) from exc
+
+    receipts = []
+    for group in expected_groups:
+        tenant_id = group["tenant_id"]
+        subject_id = group["subject_id"]
+        group_rows = grouped[(tenant_id, subject_id)]
+        receipt_manifest = {
+            "format_version": FORMAT_VERSION,
+            "snapshot_sha256": snapshot["snapshot_sha256"],
+            **group,
+        }
+        connection = connection_factory()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('app.tenant_id', %s, true)", (tenant_id,)
+                )
+                cursor.execute(
+                    "SELECT set_config('app.subject_id', %s, true)", (subject_id,)
+                )
+                insert = pg_sql.SQL(
+                    """
+                    INSERT INTO controlador_tenant_state
+                        (tenant_id, subject_id, key, value_json, updated_at)
+                    VALUES (%s, %s, %s, %s::jsonb, %s)
+                    ON CONFLICT (tenant_id, subject_id, key) DO NOTHING
+                    """
+                )
+                for row in group_rows:
+                    timestamp = datetime.fromisoformat(row["updated_at"])
+                    cursor.execute(
+                        insert,
+                        (
+                            tenant_id, subject_id, row["key"],
+                            json.dumps(
+                                row["value"], ensure_ascii=False,
+                                sort_keys=True, separators=(",", ":"), allow_nan=False,
+                            ),
+                            timestamp,
+                        ),
+                    )
+
+                cursor.execute(
+                    """
+                    SELECT key, value_json, updated_at
+                    FROM controlador_tenant_state
+                    WHERE tenant_id = %s AND subject_id = %s
+                    ORDER BY key
+                    """,
+                    (tenant_id, subject_id),
+                )
+                target_rows = []
+                for key, value, updated_at in cursor.fetchall():
+                    if isinstance(value, str):
+                        value = json.loads(value)
+                    target_rows.append({
+                        "tenant_id": tenant_id,
+                        "subject_id": subject_id,
+                        "key": key,
+                        "value": value,
+                        "updated_at": _updated_at(updated_at.isoformat()),
+                    })
+                if len(target_rows) != group["row_count"]:
+                    raise TenantStateSnapshotError(
+                        "reconciliação de quantidade tenant-state falhou"
+                    )
+                if _hash(target_rows) != group["rows_sha256"]:
+                    raise TenantStateSnapshotError(
+                        "reconciliação de conteúdo tenant-state falhou"
+                    )
+
+                receipt_json = _canonical(receipt_manifest).decode("utf-8")
+                cursor.execute(
+                    """
+                    INSERT INTO controlador_tenant_state_import_receipts
+                        (tenant_id, subject_id, snapshot_sha256, manifest_json)
+                    VALUES (%s, %s, %s, %s::jsonb)
+                    ON CONFLICT (tenant_id, subject_id, snapshot_sha256) DO NOTHING
+                    """,
+                    (tenant_id, subject_id, snapshot["snapshot_sha256"], receipt_json),
+                )
+                cursor.execute(
+                    """
+                    SELECT manifest_json
+                    FROM controlador_tenant_state_import_receipts
+                    WHERE tenant_id = %s AND subject_id = %s AND snapshot_sha256 = %s
+                    """,
+                    (tenant_id, subject_id, snapshot["snapshot_sha256"]),
+                )
+                receipt = cursor.fetchone()
+                if receipt is None:
+                    raise TenantStateSnapshotError("recibo tenant-state não foi persistido")
+                persisted = receipt[0]
+                if isinstance(persisted, str):
+                    persisted = json.loads(persisted)
+                if _canonical(persisted) != _canonical(receipt_manifest):
+                    raise TenantStateSnapshotError("recibo tenant-state diverge do snapshot")
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        receipts.append({
+            "tenant_id": tenant_id,
+            "subject_id": subject_id,
+            "snapshot_sha256": snapshot["snapshot_sha256"],
+            "rows_imported_or_reconciled": group["row_count"],
+            "idempotent": True,
+        })
+
+    return {
+        "status": "ALL_TENANT_SUBJECTS_IMPORTED_AND_RECONCILED",
+        "snapshot_sha256": snapshot["snapshot_sha256"],
+        "tenant_subject_count": len(receipts),
+        "receipts": receipts,
+        "resumable": True,
+    }
