@@ -109,14 +109,10 @@ def test_fiscal_schema_enforces_tenant_rls_and_immutable_reviews() -> None:
             cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
         admin.close()
 
-def test_postgres_repository_adapters_use_real_rls_scoped_repositories() -> None:
+def test_postgres_repository_adapters_use_real_rls_scoped_repositories(tmp_path, monkeypatch) -> None:
     from datetime import date
 
-    from finance.postgres_fiscal_repositories import (
-        PostgresFiscalDomesticPendingQueue,
-        PostgresFiscalPendingQueue,
-        PostgresFiscalReserve,
-    )
+    from finance.fiscal_repository_factory import build_fiscal_repositories
 
     migration = (
         Path(__file__).parent / "postgres_migrations"
@@ -159,15 +155,20 @@ def test_postgres_repository_adapters_use_real_rls_scoped_repositories() -> None
         connection_factory.shared_database = True
         connection_factory.production_durable = True
 
-        owner_a = "tenant:" + ("a" * 64)
+        monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "postgres-adapter-integration-test")
+        sqlite_fallback_path = tmp_path / "must-not-create.sqlite3"
+        repositories = build_fiscal_repositories(
+            "postgresql", sqlite_fallback_path, connection_factory=connection_factory
+        )
+        owner_a = repositories.owner_id
         owner_b = "tenant:" + ("b" * 64)
         today = date.today().isoformat()
 
-        reserve = PostgresFiscalReserve(connection_factory)
-        foreign = PostgresFiscalPendingQueue(connection_factory)
-        domestic = PostgresFiscalDomesticPendingQueue(connection_factory)
-        for repository in (reserve, foreign, domestic):
-            repository.initialize_schema()
+        reserve = repositories.reserve
+        foreign = repositories.foreign_pending
+        domestic = repositories.domestic_pending
+        assert repositories.backend == "postgresql"
+        assert not sqlite_fallback_path.exists()
 
         reserve.update_rate(owner_a, "BR_DAY_TRADE", 20)
         entry = reserve.record_realized_result(
