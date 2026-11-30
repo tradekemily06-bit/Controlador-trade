@@ -112,6 +112,8 @@ class AppSecurityTests(unittest.TestCase):
             "CONTROLADOR_SINGLE_USER_IDENTITY",
             "CONTROLADOR_OIDC_ALLOWED_TENANT_ID",
             "CONTROLADOR_OIDC_REQUIRED_ROLE",
+            "CONTROLADOR_LOCAL_MUTATIONS_ALLOWED",
+            "CONTROLADOR_TRUSTED_IDENTITY_HEADER",
         }
         old = {name: os.environ.get(name) for name in names}
         try:
@@ -119,6 +121,8 @@ class AppSecurityTests(unittest.TestCase):
             os.environ["CONTROLADOR_SINGLE_USER_IDENTITY"] = "user-17"
             os.environ["CONTROLADOR_OIDC_ALLOWED_TENANT_ID"] = "tenant-3"
             os.environ["CONTROLADOR_OIDC_REQUIRED_ROLE"] = "OWNER"
+            os.environ.pop("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", None)
+            os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = "X-Authenticated-User"
             verified = {
                 "REMOTE_ADDR": "203.0.113.10",
                 "controlador.identity_verified": True,
@@ -130,6 +134,10 @@ class AppSecurityTests(unittest.TestCase):
             denied_missing = _authorize_remote_mutation(
                 {"REMOTE_ADDR": "203.0.113.10"}
             )[0]
+            denied_spoofed_header = _authorize_remote_mutation({
+                "REMOTE_ADDR": "203.0.113.10",
+                "HTTP_X_AUTHENTICATED_USER": "user-17",
+            })[0]
             denied_wrong_tenant = _authorize_remote_mutation({
                 **verified, "controlador.tenant_id": "tenant-other"
             })[0]
@@ -141,6 +149,7 @@ class AppSecurityTests(unittest.TestCase):
             })[0]
             self.assertTrue(allowed)
             self.assertFalse(denied_missing)
+            self.assertFalse(denied_spoofed_header)
             self.assertFalse(denied_wrong_tenant)
             self.assertFalse(denied_wrong_subject)
             self.assertFalse(denied_wrong_role)
