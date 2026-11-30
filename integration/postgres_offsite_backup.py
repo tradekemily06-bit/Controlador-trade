@@ -199,6 +199,10 @@ class PostgresOffsiteBackupService:
             restore_major = self._client_major(self.pg_restore_executable)
             if dump_major < source_major or restore_major < source_major:
                 raise RuntimeError("pg_dump/pg_restore client must be same major or newer than source server")
+            if self.restore_drill_enabled:
+                target_major = self._server_major(self.restore_target)
+                if target_major < source_major:
+                    raise RuntimeError("restore target PostgreSQL major must be same or newer than source")
             with tempfile.TemporaryDirectory(prefix="controlador-pg-backup-") as directory:
                 dump_path = Path(directory) / f"{database_id}.dump"
                 source_environment = dict(os.environ)
