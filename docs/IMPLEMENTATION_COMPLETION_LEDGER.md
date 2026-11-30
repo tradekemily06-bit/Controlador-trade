@@ -899,3 +899,11 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - This increment is contract mapping only. No PostgreSQL fiscal schema, repository adapter, runtime injection, export/import, reconciliation, real PostgreSQL test, backup/restore drill or cutover has been implemented.
 - Commits: `4ea8d361e639583190fffd6b5767565a6aecf120` (fiscal contract), `e8388f6c82d47904415cde4b061cf04ed3537e46` (inventory link).
 - Current PR #534 head: `e8388f6c82d47904415cde4b061cf04ed3537e46`; still draft, open, unmerged and reported non-mergeable. No workflow run or commit status was returned for this exact head. Do not describe it as CI-validated.
+
+## Fiscal PostgreSQL relational schema — 30 November 2026
+
+- Added `finance/postgres_migrations/0001_fiscal_relational_schema.sql` with six normalized fiscal tables: settings, reserve entries, foreign pending/reviews, and domestic pending/reviews.
+- Preserved owner-scoped uniqueness, composite owner/pending foreign keys with RESTRICT semantics, database-enforced append-only review history, NUMERIC monetary/rate columns, and forced row-level security based on transaction-local `app.fiscal_owner_id`.
+- Updated `docs/FISCAL_POSTGRES_MIGRATION_CONTRACT.md` to distinguish the initial schema artifact from a deployed/validated PostgreSQL database.
+- This is **not** a completed migration: SQL has not been executed against PostgreSQL; no repository adapters, runtime injection, importer, ownership manifest, reconciliation, concurrency tests, PostgreSQL backup/restore drill or cutover exist. SQLite remains active and unchanged.
+- Next bounded step: implement repository adapters matching the three existing fiscal repository APIs, then execute the migration and test RLS/constraints/transactions against a real PostgreSQL service. Do not mark this front complete based on the SQL file alone.
