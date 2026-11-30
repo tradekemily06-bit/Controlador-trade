@@ -19,6 +19,7 @@ from analysis.news_evidence_corroboration import NewsEvidenceRecord, SQLiteNewsE
 from analysis.news_evidence_sqlite_postgres_migration import NewsEvidenceSQLitePostgresMigrator
 from analysis.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from security.postgres_tenant_storage import PostgresTenantStorage
+from security.tenant_context import TenantContext
 
 
 @unittest.skipUnless(_DSN and psycopg is not None, "requires live PostgreSQL integration environment")
@@ -86,11 +87,11 @@ class PostgreSQLNewsEvidenceTests(unittest.TestCase):
             migrator = NewsEvidenceSQLitePostgresMigrator(source_path, self.factory)
             snapshot = os.path.join(directory, "news.snapshot.json")
             manifest = migrator.export_snapshot(
-                __import__("security.tenant_context", fromlist=["TenantContext"]).TenantContext("tenant-a", "subject-a"),
+                TenantContext("tenant-a", "subject-a"),
                 snapshot,
             )
             self.assertEqual(manifest["record_count"], 1)
-            context = __import__("security.tenant_context", fromlist=["TenantContext"]).TenantContext("tenant-a", "subject-a")
+            context = TenantContext("tenant-a", "subject-a")
             first = migrator.import_snapshot(context, snapshot, manifest)
             second = migrator.import_snapshot(context, snapshot, manifest)
             self.assertEqual(first["records_inserted"], 1)
@@ -119,9 +120,7 @@ class PostgreSQLNewsEvidenceTests(unittest.TestCase):
             source = SQLiteNewsEvidenceStore(source_path, tenant_id="tenant-conflict", subject_id="subject-c")
             source.initialize_schema()
             source.append(self._record("evidence-conflict", title="Original headline"))
-            context = __import__("security.tenant_context", fromlist=["TenantContext"]).TenantContext(
-                "tenant-conflict", "subject-c"
-            )
+            context = TenantContext("tenant-conflict", "subject-c")
             migrator = NewsEvidenceSQLitePostgresMigrator(source_path, self.factory)
             snapshot = os.path.join(directory, "news.snapshot.json")
             manifest = migrator.export_snapshot(context, snapshot)
@@ -129,6 +128,17 @@ class PostgreSQLNewsEvidenceTests(unittest.TestCase):
                 self.factory, tenant_id=context.tenant_id, subject_id=context.subject_id
             )
             postgres.initialize_schema()
-            postgres.append(self._record("evidence-conflict", title="Conflicting headline"))
+            conflicting = self._record("evidence-conflict", title="Conflicting headline")
+            with self.factory() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """INSERT INTO controlador_tenant_news_evidence
+                        (tenant_id,subject_id,evidence_id,source_id,fingerprint,published_at,ingested_at,payload_json)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb)""",
+                        (context.tenant_id, context.subject_id, conflicting.evidence_id,
+                         conflicting.source_id, "different-fingerprint", conflicting.published_at,
+                         conflicting.ingested_at, json.dumps(conflicting.to_dict())),
+                    )
+                connection.commit()
             with self.assertRaisesRegex(ValueError, "news evidence conflict"):
                 migrator.import_snapshot(context, snapshot, manifest)
