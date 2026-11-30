@@ -103,6 +103,45 @@ class AppSecurityTests(unittest.TestCase):
                 else:
                     os.environ[name] = value
 
+    def test_remote_api_reads_reject_client_supplied_identity_headers(self):
+        names = ("CONTROLADOR_REMOTE_ACCESS_REQUIRED",)
+        old = {name: os.environ.get(name) for name in names}
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            status, _, body = self.request(
+                "/api/status",
+                remote="10.0.0.25",
+                headers={"HTTP_X_AUTHENTICATED_USER": "admin@example.com"},
+            )
+            self.assertEqual(status, "401 Unauthorized")
+            self.assertIn(b"verified remote identity", body)
+        finally:
+            for name, value in old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    def test_remote_api_reads_accept_only_server_installed_verified_tenant_context(self):
+        from app import _authorize_remote_request
+        from security.tenant_context import TenantContext
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            environ = {
+                "REMOTE_ADDR": "10.0.0.25",
+                "controlador.authenticated": True,
+                "controlador.tenant_context": TenantContext("tenant-a", "user-a"),
+            }
+            self.assertEqual(_authorize_remote_request(environ), (True, "trusted"))
+            environ["controlador.authenticated"] = False
+            self.assertFalse(_authorize_remote_request(environ)[0])
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
     def test_client_supplied_identity_header_never_authenticates_remote_mutation(self):
         from app import _authorize_remote_mutation
         old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
