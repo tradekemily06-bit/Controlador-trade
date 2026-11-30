@@ -57,14 +57,17 @@ self.addEventListener("push", (event) => {
   }
   const title = typeof payload.title === "string" && payload.title.length <= 80
     ? payload.title : "Controlador Trading";
-  const body = typeof payload.body === "string" && payload.body.length <= 160
-    ? payload.body : "Há uma atualização importante no seu ecossistema.";
+  const message = typeof payload.message === "string" ? payload.message : payload.body;
+  const body = typeof message === "string" && message.length <= 160
+    ? message : "Há uma atualização importante no seu ecossistema.";
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
       icon: "./pwa/icon.svg",
       badge: "./pwa/icon.svg",
-      tag: typeof payload.event_id === "string" ? payload.event_id.slice(0, 100) : "controlador-update",
+      tag: typeof payload.notification_id === "string"
+        ? payload.notification_id.slice(0, 100)
+        : (typeof payload.event_id === "string" ? payload.event_id.slice(0, 100) : "controlador-update"),
       data: { url: "/" },
       renotify: false
     })

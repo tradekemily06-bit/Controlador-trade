@@ -9,9 +9,9 @@ def snapshot(state):
     return AutomationResultSnapshot("cycle-51", "COMPLETED", "WIN", 10.0, state)
 
 
-def test_matched_snapshot_is_verified():
+def test_matched_snapshot_is_not_independently_authenticated():
     record = LearningIngestionBoundary().ingest(snapshot(ReconciliationState.MATCHED))
-    assert record.eligibility is LearningEligibility.VERIFIED
+    assert record.eligibility is LearningEligibility.MATCHED_NOT_AUTHENTICATED
 
 
 def test_unverified_snapshot_stays_unverified():

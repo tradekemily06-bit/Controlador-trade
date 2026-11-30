@@ -1,7 +1,15 @@
 from __future__ import annotations
 
 import unittest
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
+from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
+from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
+from core.p122_broker_market_data import BrokerMarketDataSnapshot
+from data.models import Candle
+from security.tenant_context import TenantContext
 from core.unified_intelligence import ApplicationArea
 from integration.standalone_application_factory import build_standalone_application
 
@@ -73,10 +81,11 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         self.assertEqual(architecture["area_handler_status"]["command_cabin"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["analysis"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["study"], "CONNECTED")
-        self.assertEqual(architecture["area_handler_status"]["memory"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["control_center"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["tax_reserve"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["ecosystem_assistant"], "CONNECTED")
+        self.assertEqual(len(architecture["area_handler_status"]), 6)
+        self.assertTrue(architecture["all_area_handlers_connected"])
 
     def test_fiscal_and_assistant_areas_remain_routable_when_unconfigured(self):
         app = build_standalone_application(ecosystem_service=FakeService())
@@ -218,6 +227,302 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         self.assertEqual(stats["result"]["reporting_status"], "STATISTICS_AVAILABLE")
         self.assertEqual(news["result"]["news"]["live"], False)
 
+    def test_analysis_exposes_calendar_store_without_claiming_live_refresh(self):
+        class FakeCalendarStore:
+            def __init__(self):
+                self.received = None
+
+            def list_latest(self, **kwargs):
+                self.received = kwargs
+                return [{"source_id": "bls", "title": "US CPI", "actual": None}]
+
+        store = FakeCalendarStore()
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            economic_calendar_store=store,
+        )
+        result = app.handle(
+            area=ApplicationArea.ANALYSIS,
+            task="consultar calendário",
+            context={
+                "operation": "economic_calendar",
+                "start_at": "2026-11-28T00:00:00Z",
+                "end_at": "2026-11-29T00:00:00Z",
+                "limit": 100,
+            },
+        )
+
+        assert result["result"]["status"] == "STORED_OBSERVATIONS"
+        assert result["result"]["events"][0]["actual"] is None
+        assert result["result"]["live"] is False
+        assert result["result"]["source_refresh"] == "NOT_REPORTED"
+        assert store.received["limit"] == 100
+        assert result["execution_authorized"] is False
+
+    def test_analysis_reports_calendar_not_configured_without_store(self):
+        app = build_standalone_application(ecosystem_service=FakeService())
+        result = app.handle(
+            area=ApplicationArea.ANALYSIS,
+            task="consultar calendário",
+            context={"operation": "economic_calendar"},
+        )
+        assert result["result"]["status"] == "CALENDAR_STORE_NOT_CONFIGURED"
+        assert result["result"]["live"] is False
+
+    def test_analysis_calendar_rejects_invalid_query_window_and_limit(self):
+        class FakeCalendarStore:
+            def list_latest(self, **kwargs):
+                return []
+
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            economic_calendar_store=FakeCalendarStore(),
+        )
+        with self.assertRaises(ValueError):
+            app.handle(
+                area=ApplicationArea.ANALYSIS,
+                task="consultar calendário",
+                context={"operation": "calendar", "start_at": "today", "end_at": "tomorrow"},
+            )
+        with self.assertRaises(ValueError):
+            app.handle(
+                area=ApplicationArea.ANALYSIS,
+                task="consultar calendário",
+                context={
+                    "operation": "calendar",
+                    "start_at": "2026-11-28T00:00:00Z",
+                    "end_at": "2026-11-29T00:00:00Z",
+                    "limit": True,
+                },
+            )
+
+
+
+    def test_study_registered_replay_uses_only_persisted_tenant_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "tenant-signal-evidence.sqlite3"
+            owner = TenantContext("tenant-a", "subject-a")
+            snapshot_store = TenantMarketSnapshotStore(database)
+            ledger = TenantStrategyTrialLedger(database)
+            start = datetime(2026, 11, 28, 0, 0, tzinfo=timezone.utc)
+            candles = []
+            for index in range(40):
+                base = 1.1 + index * 0.0001
+                candles.append(Candle(
+                    timestamp=start + timedelta(minutes=5 * index),
+                    open=base,
+                    high=base + 0.0005,
+                    low=base - 0.0003,
+                    close=base + 0.0002,
+                    volume=100 + index,
+                ))
+            market_snapshot = BrokerMarketDataSnapshot(
+                symbol="EURUSD", timeframe="5m", candles=tuple(candles),
+                source="test-provider",
+                received_at=start + timedelta(minutes=5 * 40),
+            )
+            snapshot_store.record(
+                owner, snapshot_id="persisted-snapshot-1",
+                source_id="ctrader:connection-a", snapshot=market_snapshot,
+            )
+            app = build_standalone_application(
+                ecosystem_service=FakeService(),
+                strategy_trial_ledger=ledger,
+                strategy_trial_context=owner,
+                market_snapshot_store=snapshot_store,
+            )
+
+            result = app.handle(
+                area=ApplicationArea.STUDY,
+                task="reproduzir snapshot",
+                context={
+                    "operation": "evaluate_registered_snapshot_trial",
+                    "snapshot_id": "persisted-snapshot-1",
+                    "phase": "SELECTION",
+                    "experiment_id": "snapshot-replay-test",
+                    "trial_id": "trial-1",
+                    "strategy_version": "technical-pipeline-v1",
+                    "take_profit_distance": 0.002,
+                    "stop_loss_distance": 0.002,
+                },
+            )
+
+            self.assertEqual(result["status"], "CONNECTED")
+            replay = result["result"]
+            self.assertEqual(
+                replay["data_provenance"]["persisted_market_snapshot"]["snapshot_id"],
+                "persisted-snapshot-1",
+            )
+            self.assertEqual(
+                replay["data_provenance"]["persisted_market_snapshot"]["source_id"],
+                "ctrader:connection-a",
+            )
+            self.assertFalse(replay["execution_authorized"])
+            self.assertFalse(replay["orders_submitted"])
+            self.assertFalse(replay["promotion_allowed"])
+
+    def test_study_exposes_research_position_sizing_without_execution(self):
+        app = build_standalone_application(ecosystem_service=FakeService())
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="calcular tamanho de pesquisa",
+            context={
+                "operation": "calculate_research_position_size",
+                "instrument_specification": {
+                    "symbol": "EURUSD",
+                    "tick_size": 0.0001,
+                    "tick_value_per_lot_account_currency": 10.0,
+                    "minimum_quantity": 0.01,
+                    "maximum_quantity": 100.0,
+                    "quantity_step": 0.01,
+                    "margin_required_per_lot_account_currency": 1000.0,
+                    "account_currency": "USD",
+                    "source_id": "caller-broker-spec",
+                    "observed_at": "2026-11-28T12:00:00Z",
+                },
+                "account_equity": 10000.0,
+                "risk_percent": 1.0,
+                "entry_price": 1.1,
+                "stop_price": 1.095,
+                "available_margin": 10000.0,
+                "round_trip_cost_per_lot_account_currency": 2.0,
+                "cost_source_id": "caller-broker-costs",
+                "cost_observed_at": "2026-11-28T12:00:00Z",
+                "adverse_slippage_ticks": 2.0,
+                "gap_buffer_ticks": 3.0,
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["result"]["status"], "RESEARCH_SIZE_AVAILABLE")
+        self.assertEqual(result["result"]["quantity"], 0.18)
+        self.assertFalse(result["result"]["execution_authorized"])
+        self.assertFalse(result["result"]["order_submitted"])
+
+    def test_study_position_sizing_rejects_missing_cost_inputs(self):
+        app = build_standalone_application(ecosystem_service=FakeService())
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="calcular tamanho sem custos",
+            context={
+                "operation": "calculate_research_position_size",
+                "instrument_specification": {},
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["result"]["status"], "INSUFFICIENT_OR_INVALID_RISK_INPUTS")
+        self.assertFalse(result["execution_authorized"])
+
+    def test_study_exposes_fail_closed_cost_adjusted_robustness(self):
+        owner = TenantContext("tenant-a", "subject-a")
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            strategy_trial_context=owner,
+        )
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="avaliar robustez líquida",
+            context={
+                "operation": "evaluate_cost_adjusted_robustness",
+                "selection_periods": [],
+                "out_of_sample_periods": [],
+                "benchmark_net_returns": [],
+                "benchmark_costs_included": False,
+                "selection_trial_sharpes_net": [],
+                "selected_trial_index": 0,
+                "effective_num_trials": 1,
+                "num_trials": 1,
+                "trade_count": 0,
+                "periods_per_year": 252,
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(
+            result["result"]["cost_status"],
+            "BENCHMARK_COSTS_NOT_ATTESTED_NET",
+        )
+        self.assertFalse(result["result"]["promotion_allowed"])
+        self.assertFalse(result["execution_authorized"])
+
+
+    def test_study_exposes_descriptive_forecast_calibration_without_promotion(self):
+        app = build_standalone_application(ecosystem_service=FakeService())
+        forecasts = [{
+            "forecast_id": f"forecast-{index}",
+            "probability": 0.8,
+            "outcome": 1 if index % 5 else 0,
+            "forecast_created_at": "2026-11-28T10:00:00Z",
+            "outcome_observed_at": "2026-11-28T10:05:00Z",
+            "outcome_source_id": "caller-reconciled-source",
+            "outcome_verified_at": "2026-11-28T10:06:00Z",
+            "cost_status": "ALL_COSTS_RECONCILED",
+        } for index in range(60)]
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="avaliar calibração histórica",
+            context={
+                "operation": "evaluate_forecast_calibration",
+                "forecasts": forecasts,
+                "outcome_basis": "NET_PROFIT_AFTER_ALL_COSTS",
+            },
+        )
+        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["result"]["status"], "DESCRIPTIVE_SAMPLE_AVAILABLE")
+        self.assertFalse(result["result"]["calibrated_probability_model_established"])
+        self.assertFalse(result["result"]["promotion_allowed"])
+        self.assertFalse(result["execution_authorized"])
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_study_persists_and_lists_cost_adjusted_robustness_assessments(self):
+        owner = TenantContext("tenant-a", "subject-a")
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = TenantStrategyTrialLedger(Path(temp) / "tenant-signal-evidence.sqlite3")
+            app = build_standalone_application(
+                ecosystem_service=FakeService(),
+                strategy_trial_context=owner,
+                strategy_trial_ledger=ledger,
+            )
+            context = {
+                "operation": "evaluate_cost_adjusted_robustness",
+                "experiment_id": "robustness-exp-1",
+                "assessment_id": "robustness-assessment-1",
+                "selection_periods": [],
+                "out_of_sample_periods": [],
+                "benchmark_net_returns": [],
+                "benchmark_costs_included": False,
+                "selection_trial_sharpes_net": [],
+                "selected_trial_index": 0,
+                "effective_num_trials": 1,
+                "num_trials": 1,
+                "trade_count": 0,
+                "periods_per_year": 252,
+            }
+            evaluated = app.handle(
+                area=ApplicationArea.STUDY,
+                task="persistir avaliação de robustez",
+                context=context,
+            )
+            self.assertEqual(evaluated["status"], "CONNECTED")
+            self.assertEqual(evaluated["result"]["persistence_status"], "RECORDED")
+            self.assertFalse(evaluated["result"]["execution_authorized"])
+            self.assertFalse(evaluated["result"]["promotion_allowed"])
+
+            history = app.handle(
+                area=ApplicationArea.STUDY,
+                task="consultar avaliações de robustez",
+                context={
+                    "operation": "cost_adjusted_robustness_history",
+                    "experiment_id": "robustness-exp-1",
+                    "limit": 10,
+                },
+            )
+            self.assertEqual(history["result"]["status"], "RECORDED_ASSESSMENTS")
+            self.assertEqual(len(history["result"]["assessments"]), 1)
+            self.assertEqual(
+                history["result"]["assessments"][0]["assessment_id"],
+                "robustness-assessment-1",
+            )
+            self.assertFalse(history["execution_authorized"])

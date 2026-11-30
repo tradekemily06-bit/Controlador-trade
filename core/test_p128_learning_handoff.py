@@ -76,7 +76,7 @@ def make_reading(status=ReadingStatus.SUPPORTED):
     )
 
 
-def test_handoff_keeps_result_reading_and_context_together():
+def test_handoff_keeps_result_but_does_not_promote_unauthenticated_match():
     snapshot, note, analysis, context = make_inputs()
     handoff = OperationLearningHandoffBoundary().build(
         snapshot=snapshot, note=note, analysis=analysis, market_context=context
@@ -85,8 +85,8 @@ def test_handoff_keeps_result_reading_and_context_together():
     assert handoff.note is note
     assert handoff.analysis is analysis
     assert handoff.market_context is context
-    assert handoff.learning_eligible is True
-    assert handoff.evidence is not None
+    assert handoff.learning_eligible is False
+    assert handoff.evidence is None
     assert handoff.execution_authorized is False
 
 

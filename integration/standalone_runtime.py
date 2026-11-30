@@ -10,9 +10,12 @@ from typing import Any, Mapping
 from analysis.decision_store import DecisionStore
 from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
 from analysis.tenant_signal_outcome_store import TenantSignalOutcomeStore
+from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
+from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
+from analysis.tenant_operation_learning_store import TenantOperationLearningStore
 from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
-from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_storage_factory import build_tenant_storage
 from security.tenant_context import TenantContext
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
@@ -20,11 +23,12 @@ from integration.tenant_connection_timeframe_monitor import TenantConnectionTime
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
-from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
+from integration.tenant_mt5_relay_onboarding import TenantMT5RelayOnboardingService
+from security.provider_credential_vault_factory import (
+    build_provider_credential_vaults, load_postgres_connection_factory,
+)
 from integration.tenant_tradingview_webhook_vault import TenantTradingViewWebhookVault, TenantTradingViewWebhookOnboardingService
 from integration.tenant_tradingview_alert_inbox import TenantTradingViewAlertInbox
-from integration.tenant_oauth_state_vault import TenantOAuthStateVault
-from integration.tenant_oauth_token_vault import TenantOAuthTokenVault
 from integration.tenant_ctrader_oauth_service import TenantCTraderOAuthService
 from integration.tenant_oauth_refresh_worker_manager import TenantOAuthRefreshWorkerManager
 from integration.tenant_ctrader_account_service import TenantCTraderAccountService
@@ -32,12 +36,8 @@ from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
 from core.runtime_process_lock import RuntimeProcessLock
-from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
-from finance.fiscal_identity import configured_fiscal_owner_id
-from finance.fiscal_pending_queue import FiscalPendingQueue
-from finance.fiscal_reserve import FiscalReserve
 from finance.tenant_fiscal_store import TenantFiscalStoreFactory
-from finance.fiscal_schema import migrate_fiscal_schema
+from finance.fiscal_repository_factory import build_fiscal_repositories
 from integration.ecosystem_service import EcosystemService
 from integration.standalone_application_factory import build_standalone_application
 from integration.standalone_market_analysis import StandaloneMarketAnalysisService
@@ -55,6 +55,10 @@ from integration.market_timeframe_monitor import MarketTimeframeMonitor
 from integration.notification_outbox_worker import NotificationOutboxWorker
 from integration.tenant_notification_outbox_worker import TenantNotificationOutboxWorker
 from integration.rss_news_provider import RSSNewsProvider
+from integration.news_polling_worker import NewsPollingWorker
+from integration.news_source_configuration import build_news_evidence_from_environment
+from integration.cached_economic_calendar_context import CachedEconomicCalendarContextProvider
+from integration.p139_post_demo_learning import PostDemoLearningBoundary
 
 
 _REAL_MARKET_DATA_PROVIDER_IDS = frozenset({
@@ -71,6 +75,25 @@ def _market_data_provenance_for_provider(provider_id: str | None) -> str | None:
         if isinstance(provider_id, str) and provider_id.strip() in _REAL_MARKET_DATA_PROVIDER_IDS
         else None
     )
+
+
+def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: str) -> None:
+    """Keep SQLite evidence stores inside the directory covered by local backups."""
+    if store is None:
+        return
+    database_path = getattr(store, "database_path", None)
+    if database_path is None:
+        return  # Non-SQLite shared stores are governed by their deployment adapter.
+    expected_entry = runtime_dir / filename
+    actual_entry = Path(database_path)
+    if expected_entry.is_symlink() or actual_entry.is_symlink():
+        raise ValueError(f"{filename} must not be a symlink")
+    expected = expected_entry.resolve()
+    actual = actual_entry.resolve()
+    if actual != expected:
+        raise ValueError(
+            f"{filename} must be stored inside CONTROLADOR_RUNTIME_DIR for backup coverage"
+        )
 
 
 # Failed startup workers may be blocked in an external provider/sink. Retain
@@ -179,6 +202,7 @@ class StandaloneRuntime:
         notification_sink=None,
         tenant_notification_sink=None,
         tenant_push_subscription_registry=None,
+        tenant_push_public_key_provider=None,
         provider_secret_resolver=None,
         provider_adapter_factories: Mapping[str, Any] | None = None,
         ctrader_oauth_cipher=None,
@@ -189,14 +213,23 @@ class StandaloneRuntime:
         ctrader_oauth_redirect_uri: str | None = None,
         ctrader_refresh_lease_provider=None,
         ctrader_transport_factory=None,
+        economic_calendar_worker=None,
+        economic_calendar_store=None,
+        news_evidence_correlator=None,
+        tenant_storage_adapter=None,
+        fiscal_connection_factory=None,
+        provider_credential_backend: str | None = None,
+        provider_credential_connection_factory=None,
+        provider_credential_worker_connection_factory=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
 
-        # The current runtime uses local SQLite and process-local adapters.
-        # Fail closed when the deployment declares multiple replicas; readiness
-        # must not rely on operators remembering an undocumented topology limit.
+        # Other runtime stores still use local SQLite and process-local adapters,
+        # even when the three provider credential vaults are explicitly selected
+        # for PostgreSQL. Keep the single-replica guard until the remaining SQLite
+        # consumers are migrated and validated.
         self.deployment_topology = validate_single_replica_sqlite_topology()
 
         self.runtime_dir = Path(
@@ -207,22 +240,51 @@ class StandaloneRuntime:
         self.process_lock.acquire()
         self.closed = False
         self.tenant_push_subscription_registry = tenant_push_subscription_registry
-
+        if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
+            self.process_lock.release()
+            raise TypeError("tenant_push_public_key_provider must be callable")
+        self.tenant_push_public_key_provider = tenant_push_public_key_provider
+        self.economic_calendar_worker = economic_calendar_worker
+        self.news_polling_worker = None
+        if economic_calendar_worker is not None and not all(
+            callable(getattr(economic_calendar_worker, name, None))
+            for name in ("start", "stop", "status")
+        ):
+            self.process_lock.release()
+            raise TypeError("economic_calendar_worker must implement start, stop and status")
+        self.economic_calendar_store = (
+            economic_calendar_store
+            if economic_calendar_store is not None
+            else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
+        )
         try:
+            _validate_runtime_store_location(
+                self.economic_calendar_store, self.runtime_dir, "economic-calendar.sqlite3"
+            )
             fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
 
-            # The process lock must be held before migrations or repositories
-            # touch the shared SQLite runtime.
-            self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
-            self.fiscal_reserve = FiscalReserve(str(fiscal_database))
-            self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
-            self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
+            # The process lock must be held before repositories touch local state.
+            # PostgreSQL is opt-in and host-injected; an unavailable or unverified
+            # backend never falls back to SQLite.
+            fiscal_repositories = build_fiscal_repositories(
+                os.getenv("CONTROLADOR_FISCAL_BACKEND", "sqlite"),
+                fiscal_database,
+                connection_factory=fiscal_connection_factory,
+            )
+            self.fiscal_owner_id = fiscal_repositories.owner_id
+            self.fiscal_reserve = fiscal_repositories.reserve
+            self.foreign_pending = fiscal_repositories.foreign_pending
+            self.domestic_pending = fiscal_repositories.domestic_pending
 
             ecosystem_state_store = EcosystemStateStore(
                 self.runtime_dir / "ecosystem-state.sqlite3"
             )
-            tenant_storage = SQLiteTenantStorage(
-                self.runtime_dir / "tenant-state.sqlite3"
+            # The first bounded context can use shared PostgreSQL only
+            # through an explicitly injected, fully capable, ready adapter.
+            tenant_storage = build_tenant_storage(
+                os.getenv("CONTROLADOR_TENANT_STATE_BACKEND", "sqlite"),
+                self.runtime_dir / "tenant-state.sqlite3",
+                shared_adapter=tenant_storage_adapter,
             )
             self.tenant_state = TenantScopedEcosystemState(tenant_storage)
             self.tenant_provider_connections = TenantProviderConnectionRegistry(tenant_storage)
@@ -243,11 +305,6 @@ class StandaloneRuntime:
                 ctrader_oauth_client_id is not None,
                 ctrader_oauth_redirect_uri is not None,
             ))
-            self.tenant_ctrader_oauth_service = None
-            self.tenant_ctrader_account_service = None
-            self.tenant_ctrader_token_vault = None
-            self.tenant_oauth_refresh_worker = None
-            ctrader_token_vault = None
             if ctrader_oauth_configured:
                 if any(value is None for value in (
                     ctrader_oauth_cipher, ctrader_oauth_exchange_code,
@@ -257,16 +314,24 @@ class StandaloneRuntime:
                     raise RuntimeError(
                         "cTrader OAuth exige cipher KMS, cliente de troca, client_id e redirect_uri"
                     )
-                ctrader_state_vault = TenantOAuthStateVault(
-                    self.runtime_dir / "tenant-ctrader-oauth-state.sqlite3",
-                    self.tenant_provider_connections,
-                )
-                ctrader_token_vault = TenantOAuthTokenVault(
-                    self.runtime_dir / "tenant-ctrader-oauth-tokens.sqlite3",
-                    self.tenant_provider_connections,
-                    ctrader_oauth_cipher,
-                )
-                self.tenant_ctrader_token_vault = ctrader_token_vault
+            self.tenant_ctrader_oauth_service = None
+            self.tenant_ctrader_account_service = None
+            self.tenant_ctrader_token_vault = None
+            self.tenant_oauth_refresh_worker = None
+            credential_vaults = build_provider_credential_vaults(
+                runtime_dir=self.runtime_dir,
+                connections=self.tenant_provider_connections,
+                ctrader_enabled=ctrader_oauth_configured,
+                ctrader_cipher=ctrader_oauth_cipher,
+                postgres_connection_factory=provider_credential_connection_factory,
+                postgres_worker_connection_factory=provider_credential_worker_connection_factory,
+                backend=provider_credential_backend,
+            )
+            self.provider_credential_backend = credential_vaults.backend
+            ctrader_state_vault = credential_vaults.oauth_state
+            ctrader_token_vault = credential_vaults.oauth_tokens
+            self.tenant_ctrader_token_vault = ctrader_token_vault
+            if ctrader_oauth_configured:
                 self.tenant_ctrader_oauth_service = TenantCTraderOAuthService(
                     self.tenant_provider_connections,
                     ctrader_state_vault,
@@ -299,10 +364,7 @@ class StandaloneRuntime:
                     transport_factory=ctrader_transport_factory,
                     oauth_service=self.tenant_ctrader_oauth_service,
                 )
-            self.tenant_mt5_relay_token_vault = TenantMT5RelayTokenVault(
-                self.runtime_dir / "tenant-mt5-relay-tokens.sqlite3",
-                self.tenant_provider_connections,
-            )
+            self.tenant_mt5_relay_token_vault = credential_vaults.mt5_relay_tokens
             self.tenant_mt5_relay_token_resolver = self.tenant_mt5_relay_token_vault
             self.tenant_mt5_relay_registry = TenantMT5RelayRegistry(
                 self.tenant_provider_connections,
@@ -358,6 +420,28 @@ class StandaloneRuntime:
             self.signal_outcome_store = TenantSignalOutcomeStore(
                 self.signal_evidence_store
             )
+            # Share the already allowlisted and backed-up signal-evidence database.
+            self.strategy_trial_ledger = TenantStrategyTrialLedger(
+                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            )
+            # Post-operation notes are durably retained per tenant/subject.
+            # Caller-matched outcomes remain investigation-only and cannot train.
+            self.operation_learning_store = TenantOperationLearningStore(
+                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            )
+            self.post_demo_learning_boundary = PostDemoLearningBoundary(
+                store=self.operation_learning_store
+            )
+            self.market_snapshot_store = TenantMarketSnapshotStore(
+                self.runtime_dir / "tenant-signal-evidence.sqlite3"
+            )
+            _validate_runtime_store_location(
+                self.market_snapshot_store, self.runtime_dir, "tenant-signal-evidence.sqlite3"
+            )
+            def persist_market_snapshot(snapshot, owner, snapshot_id, source_id):
+                return self.market_snapshot_store.record(
+                    owner, snapshot_id=snapshot_id, source_id=source_id, snapshot=snapshot
+                )
             # Rebuild configured generic provider sessions only after a fresh
             # tenant-scoped vault resolution and provider handshake.
             self.provider_recovery_status = self.tenant_provider_connection_service.reconnect_available(
@@ -428,13 +512,47 @@ class StandaloneRuntime:
                     interval_seconds=backup_interval,
                 )
                 self.backup_scheduler.start()
+            if news_evidence_correlator is None:
+                news_evidence_correlator = build_news_evidence_from_environment(
+                    runtime_dir=self.runtime_dir,
+                    tenant_id=self.local_tenant_context.tenant_id,
+                    subject_id=self.local_tenant_context.subject_id,
+                )
+            if news_evidence_correlator is not None:
+                evidence_store = getattr(news_evidence_correlator, "store", None)
+                if evidence_store is not None and (
+                    getattr(evidence_store, "tenant_id", None) != self.local_tenant_context.tenant_id
+                    or getattr(evidence_store, "subject_id", None) != self.local_tenant_context.subject_id
+                ):
+                    raise PermissionError(
+                        "news evidence store must be scoped to this runtime's trusted local identity"
+                    )
+                _validate_runtime_store_location(
+                    evidence_store, self.runtime_dir, "news-evidence.sqlite3"
+                )
             self.ecosystem_service = EcosystemService(
                 decision_store=DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3")),
                 learning_state_store=LearningStateStore(ecosystem_state_store),
                 notification_state_store=ecosystem_state_store,
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
+                news_evidence_correlator=news_evidence_correlator,
             )
+            self.news_provider = self.ecosystem_service.news
+            calendar_context_provider = CachedEconomicCalendarContextProvider(
+                self.economic_calendar_store, self.economic_calendar_worker
+            )
+            def read_cached_news_context(symbol: str) -> dict[str, Any]:
+                # Never trigger ad-hoc network reads from a market-analysis
+                # cycle. The managed worker owns collection; analysis consumes
+                # only its cached, owner-scoped evidence snapshot.
+                if not self.ecosystem_service.news_polling_managed:
+                    return {
+                        "live": False,
+                        "evidence_processing": {"status": "WORKER_NOT_CONFIGURED", "records": []},
+                    }
+                return self.ecosystem_service.news_status(limit=50, symbol=symbol)
+
             self.intelligence = UnifiedIntelligence(
                 senior_context=self.ecosystem_service.senior_context
             )
@@ -488,6 +606,9 @@ class StandaloneRuntime:
                     signal_outcome_sink=self.signal_outcome_store.resolve_pending_for_candle,
                     market_data_provenance=_market_data_provenance_for_provider(selected.provider_id),
                     signal_source_id=f"{selected.provider_id}:{selected.source}",
+                    market_snapshot_sink=persist_market_snapshot,
+                    news_context_provider=read_cached_news_context,
+                    calendar_context_provider=calendar_context_provider,
                 )
 
                 def publish_market_change(event: dict[str, Any]) -> None:
@@ -538,6 +659,9 @@ class StandaloneRuntime:
                     signal_outcome_sink=self.signal_outcome_store.resolve_pending_for_candle,
                     market_data_provenance=_market_data_provenance_for_provider(session.provider_id),
                     signal_source_id=session.connection_id,
+                    market_snapshot_sink=persist_market_snapshot,
+                    news_context_provider=read_cached_news_context,
+                    calendar_context_provider=calendar_context_provider,
                 )
 
             def publish_account_market_change(event: dict[str, Any]) -> None:
@@ -595,7 +719,59 @@ class StandaloneRuntime:
                 intelligence=self.intelligence,
                 market_analyzer=self.market_analysis_service,
                 market_data_registry=self.market_data_registry,
+                market_analysis_context=self.local_tenant_context,
+                economic_calendar_store=self.economic_calendar_store,
+                strategy_trial_ledger=self.strategy_trial_ledger,
+                strategy_trial_context=self.local_tenant_context,
+                market_snapshot_store=self.market_snapshot_store,
             )
+            if self.economic_calendar_worker is not None:
+                self.economic_calendar_worker.start()
+            provider_status = self.news_provider.status()
+            if news_evidence_correlator is not None and bool(provider_status.get("configured")):
+                try:
+                    news_interval = float(
+                        os.getenv("CONTROLADOR_NEWS_POLL_INTERVAL_SECONDS", "60")
+                    )
+                except ValueError as exc:
+                    raise RuntimeError(
+                        "CONTROLADOR_NEWS_POLL_INTERVAL_SECONDS deve ser numérico"
+                    ) from exc
+                def publish_high_impact_news(item, evidence, classification) -> None:
+                    assets = ", ".join(classification.get("affected_assets", [])) or "ativos não determinados"
+                    published_at = getattr(item, "published_at", None) or "horário não informado"
+                    source = getattr(item, "source", None) or evidence.get("source_host", "fonte não identificada")
+                    article_url = getattr(item, "url", None) or ""
+                    notification = EcosystemNotification(
+                        notification_id=f"news:{evidence['evidence_id']}",
+                        kind=NotificationKind.MARKET,
+                        severity=NotificationSeverity.IMPORTANT,
+                        title=f"Notícia de alto impacto: {str(getattr(item, 'title', ''))[:120]}",
+                        message=(
+                            "Triagem automática de manchete — ainda não é fato verificado nem previsão de preço. "
+                            f"Possíveis ativos relacionados: {assets}. Fonte: {source}. "
+                            f"Publicação: {published_at}. Link: {article_url}"
+                        ),
+                        requires_attention=True,
+                    )
+                    # Persist in the existing single-user notification center
+                    # consumed by the current app/API, and in the tenant inbox/
+                    # outbox used by the owner-scoped delivery boundary.
+                    self.tenant_notification_dispatcher.publish(
+                        self.local_tenant_context, notification
+                    )
+                    self.ecosystem_service.publish_notification(notification)
+
+                self.news_polling_worker = NewsPollingWorker(
+                    self.news_provider,
+                    news_evidence_correlator,
+                    interval_seconds=news_interval,
+                    limit=50,
+                    on_evidence=publish_high_impact_news,
+                )
+                self.news_polling_worker.start()
+            self.ecosystem_service.news_polling_worker = self.news_polling_worker
+            self.ecosystem_service.news_polling_managed = True
         except Exception:
             workers = (
                 (getattr(self, "market_monitor", None), "worker_running"),
@@ -604,6 +780,8 @@ class StandaloneRuntime:
                 (getattr(self, "tenant_notification_worker", None), "running"),
                 (getattr(self, "notification_worker", None), "running"),
                 (getattr(self, "backup_scheduler", None), "worker_running"),
+                (getattr(self, "economic_calendar_worker", None), "worker_running"),
+                (getattr(self, "news_polling_worker", None), "worker_running"),
             )
             still_running = _cleanup_failed_startup(self.process_lock, workers)
             if not still_running:
@@ -612,7 +790,32 @@ class StandaloneRuntime:
 
     @classmethod
     def from_environment(cls) -> "StandaloneRuntime":
-        return cls()
+        backend = os.getenv("CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND", "sqlite").strip().lower()
+        if backend == "postgresql":
+            specification = os.getenv(
+                "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY", ""
+            ).strip()
+            if not specification:
+                raise RuntimeError(
+                    "PostgreSQL credential backend requires "
+                    "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY"
+                )
+            factory = load_postgres_connection_factory(specification)
+            worker_specification = os.getenv(
+                "CONTROLADOR_PROVIDER_CREDENTIAL_WORKER_CONNECTION_FACTORY", ""
+            ).strip()
+            worker_factory = (
+                load_postgres_connection_factory(worker_specification)
+                if worker_specification else None
+            )
+            return cls(
+                provider_credential_backend=backend,
+                provider_credential_connection_factory=factory,
+                provider_credential_worker_connection_factory=worker_factory,
+            )
+        if backend != "sqlite":
+            raise RuntimeError("CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND must be sqlite or postgresql")
+        return cls(provider_credential_backend=backend)
 
     def close(self) -> None:
         if self.closed:
@@ -628,6 +831,8 @@ class StandaloneRuntime:
             (getattr(self, "tenant_notification_worker", None), "running"),
             (self.notification_worker, "running"),
             (self.backup_scheduler, "worker_running"),
+            (getattr(self, "economic_calendar_worker", None), "worker_running"),
+            (getattr(self, "news_polling_worker", None), "worker_running"),
         )
         still_running = _stop_workers_and_report_active(workers)
 

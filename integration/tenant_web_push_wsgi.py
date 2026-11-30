@@ -30,14 +30,18 @@ class TenantPushSubscriptionWSGI:
         *,
         context_resolver: Callable[[dict[str, Any]], TenantContext | None],
         mutation_authorizer: Callable[[dict[str, Any]], bool],
+        public_key_provider: Callable[[], str] | None = None,
     ) -> None:
         if registry is None:
             raise ValueError("push subscription registry is required")
         if not callable(context_resolver) or not callable(mutation_authorizer):
             raise ValueError("trusted context and mutation authorization callbacks are required")
+        if public_key_provider is not None and not callable(public_key_provider):
+            raise ValueError("public_key_provider must be callable")
         self.registry = registry
         self.context_resolver = context_resolver
         self.mutation_authorizer = mutation_authorizer
+        self.public_key_provider = public_key_provider
 
     @staticmethod
     def _response(start_response, status: HTTPStatus, payload: dict[str, Any]):
@@ -71,7 +75,7 @@ class TenantPushSubscriptionWSGI:
     def __call__(self, environ, start_response):
         method = str(environ.get("REQUEST_METHOD", "GET")).upper()
         path = urlsplit(str(environ.get("PATH_INFO", "/"))).path
-        if path not in {"/api/push/subscriptions"} and not _DEVICE_PATH.fullmatch(path):
+        if path not in {"/api/push/subscriptions", "/api/push/public-key"} and not _DEVICE_PATH.fullmatch(path):
             return None
         if method not in {"GET", "POST", "DELETE"}:
             return self._response(start_response, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"})
@@ -91,6 +95,13 @@ class TenantPushSubscriptionWSGI:
                 return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "subscription mutation not authorized"})
 
         try:
+            if path == "/api/push/public-key" and method == "GET":
+                if self.public_key_provider is None:
+                    return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push public key is not configured"})
+                public_key = self.public_key_provider()
+                if not isinstance(public_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{80,100}", public_key):
+                    return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push public key is unavailable"})
+                return self._response(start_response, HTTPStatus.OK, {"public_key": public_key})
             if path == "/api/push/subscriptions":
                 if method == "GET":
                     return self._response(start_response, HTTPStatus.OK, {

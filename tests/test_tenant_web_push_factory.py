@@ -36,11 +36,13 @@ def test_factory_shares_encrypted_store_between_registry_and_sink():
         DurableBackend(),
         encryption_key_provider=lambda: b"k" * 32,
         vapid_private_key_provider=lambda: "A" * 48,
+        vapid_public_key_provider=lambda: "B" * 87,
         vapid_subject="mailto:ops@example.com",
     )
     assert isinstance(components.subscription_registry, TenantPushSubscriptionRegistry)
     assert isinstance(components.notification_sink, TenantWebPushNotificationSink)
     assert components.subscription_registry.store is components.notification_sink.store
+    assert components.public_key_provider() == "B" * 87
 
 
 def test_factory_fails_closed_for_local_backend_and_missing_secrets():
@@ -49,6 +51,7 @@ def test_factory_fails_closed_for_local_backend_and_missing_secrets():
             LocalBackend(),
             encryption_key_provider=lambda: b"k" * 32,
             vapid_private_key_provider=lambda: "A" * 48,
+            vapid_public_key_provider=lambda: "B" * 87,
             vapid_subject="mailto:ops@example.com",
         )
 
@@ -57,5 +60,18 @@ def test_factory_fails_closed_for_local_backend_and_missing_secrets():
             DurableBackend(),
             encryption_key_provider=lambda: b"short",
             vapid_private_key_provider=lambda: "A" * 48,
+            vapid_public_key_provider=lambda: "B" * 87,
             vapid_subject="mailto:ops@example.com",
         )
+
+
+def test_factory_rejects_missing_or_malformed_public_vapid_key():
+    for provider in (None, lambda: "not-a-vapid-key"):
+        with pytest.raises(RuntimeError, match="VAPID public key"):
+            build_tenant_web_push_components(
+                DurableBackend(),
+                encryption_key_provider=lambda: b"k" * 32,
+                vapid_private_key_provider=lambda: "A" * 48,
+                vapid_public_key_provider=provider,
+                vapid_subject="mailto:ops@example.com",
+            )

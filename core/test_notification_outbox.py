@@ -103,6 +103,17 @@ def test_invalid_inputs_are_rejected(tmp_path):
 
 
 
+def test_enqueue_rejects_non_finite_json_numbers_recursively(tmp_path):
+    outbox = PersistentNotificationOutbox(tmp_path / "outbox.sqlite3")
+    with pytest.raises(ValueError, match="finite JSON"):
+        outbox.enqueue("nan-event", {"nested": {"score": float("nan")}})
+    with pytest.raises(ValueError, match="finite JSON"):
+        outbox.enqueue("infinite-event", {"values": [1, float("inf")]})
+    assert outbox.status_counts() == {
+        "PENDING": 0, "IN_FLIGHT": 0, "DELIVERED": 0, "DEAD": 0
+    }
+
+
 def test_failure_diagnostics_redact_urls_and_credentials(tmp_path):
     outbox = PersistentNotificationOutbox(
         tmp_path / "outbox.sqlite3", max_attempts=1

@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from core.p122_broker_market_data import BrokerMarketDataSnapshot
@@ -88,3 +89,22 @@ def test_m1_and_m5_keep_independent_candle_intervals():
             now=base + timedelta(minutes=now),
         )
         assert report.health is MarketDataHealth.HEALTHY
+
+
+
+def test_runtime_integrity_rejects_naive_current_time():
+    with pytest.raises(ValueError, match="fuso"):
+        MarketDataRuntimeIntegrity().assess(
+            snapshot(),
+            now=datetime(2026, 1, 1, 0, 15),
+        )
+
+
+@pytest.mark.parametrize("interval", [0, -1, True, 1.5, "300"])
+def test_runtime_integrity_rejects_invalid_explicit_interval(interval):
+    with pytest.raises(ValueError, match="inteiro positivo"):
+        MarketDataRuntimeIntegrity().assess(
+            snapshot(),
+            now=datetime(2026, 1, 1, 0, 15, tzinfo=timezone.utc),
+            expected_interval_seconds=interval,
+        )

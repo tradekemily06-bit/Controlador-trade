@@ -8,6 +8,7 @@ from typing import Any, Callable
 from security.tenant_context import TenantContext
 
 from analysis.decision_record import DecisionRecord
+from analysis.recommendation_evidence_gate import assess_recommendation_evidence
 
 from analysis.pipeline import StrategyPipeline
 from core.decision_engine import DecisionEngine
@@ -40,6 +41,9 @@ class StandaloneMarketAnalysisService:
         signal_outcome_sink: Callable[..., list[dict[str, Any]]] | None = None,
         market_data_provenance: str | None = None,
         signal_source_id: str | None = None,
+        market_snapshot_sink: Callable[..., dict[str, Any]] | None = None,
+        news_context_provider: Callable[[str], dict[str, Any]] | None = None,
+        calendar_context_provider: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         if provider is None:
             raise ValueError("market data provider is required")
@@ -63,6 +67,15 @@ class StandaloneMarketAnalysisService:
         if signal_source_id is not None and (not isinstance(signal_source_id, str) or not signal_source_id.strip()):
             raise ValueError("signal_source_id must be non-empty text")
         self.signal_source_id = signal_source_id.strip() if signal_source_id else self.source
+        if market_snapshot_sink is not None and not callable(market_snapshot_sink):
+            raise ValueError("market_snapshot_sink must be callable")
+        self.market_snapshot_sink = market_snapshot_sink
+        if news_context_provider is not None and not callable(news_context_provider):
+            raise ValueError("news_context_provider must be callable")
+        self.news_context_provider = news_context_provider
+        if calendar_context_provider is not None and not callable(calendar_context_provider):
+            raise ValueError("calendar_context_provider must be callable")
+        self.calendar_context_provider = calendar_context_provider
         self.feed = MarketDataFeed(provider, source=self.source)
         self.orchestrator = TradingOrchestrator(
             feed=self.feed,
@@ -154,6 +167,156 @@ class StandaloneMarketAnalysisService:
             now=datetime.now().astimezone(),
             expected_interval_seconds=interval,
         )
+        news_context: dict[str, Any] = {
+            "status": "NOT_CONFIGURED",
+            "live": False,
+            "records": [],
+            "limitations": ["No trusted cached news context provider is attached."],
+        }
+        news_review_status = "NOT_CHECKED"
+        if self.news_context_provider is not None:
+            try:
+                supplied_news = self.news_context_provider(symbol)
+                if not isinstance(supplied_news, dict):
+                    raise ValueError("news context provider returned an invalid payload")
+                processing = supplied_news.get("evidence_processing", {})
+                records = processing.get("records", []) if isinstance(processing, dict) else []
+                if not isinstance(records, list):
+                    records = []
+                # Existing news evidence is headline/feed evidence only. A
+                # record can block publication as an unverified report, but
+                # this pipeline never upgrades it to a verified fact.
+                news_review_status = "UNVERIFIED" if records else "NOT_CHECKED"
+                news_context = {
+                    "status": str(processing.get("status", "UNKNOWN")) if isinstance(processing, dict) else "UNKNOWN",
+                    "live": supplied_news.get("live") is True,
+                    "collection": supplied_news.get("collection"),
+                    "records": [
+                        {
+                            key: record.get(key)
+                            for key in (
+                                "evidence_id", "source_id", "source_tier", "title",
+                                "url", "published_at", "event_categories",
+                                "affected_assets", "fact_status",
+                                "corroboration_status", "limitations",
+                            )
+                        }
+                        for record in records if isinstance(record, dict)
+                    ],
+                    "classified_items": supplied_news.get("classified_items", []),
+                    "fact_confirmation": "NEVER_AUTOMATIC",
+                    "limitations": [
+                        "headline_and_feed_summary_evidence_only",
+                        "cross_source_match_is_not_independent_fact_confirmation",
+                        "no_sentiment_or_direction_inferred",
+                        "absence_of_matching_headlines_is_not_proof_of_no_market_event",
+                    ],
+                }
+            except Exception as exc:
+                news_context = {
+                    "status": "READ_ERROR",
+                    "live": False,
+                    "records": [],
+                    "error_class": type(exc).__name__,
+                    "limitations": ["News context read failed; no directional conclusion is allowed."],
+                }
+                news_review_status = "NOT_CHECKED"
+
+        calendar_context: dict[str, Any] = {
+            "status": "NOT_CONFIGURED",
+            "live": False,
+            "coverage_complete": False,
+            "events": [],
+            "limitations": ["No trusted cached economic-calendar provider is attached."],
+        }
+        calendar_review_status = "NOT_CHECKED"
+        if self.calendar_context_provider is not None:
+            try:
+                supplied_calendar = self.calendar_context_provider(symbol)
+                if not isinstance(supplied_calendar, dict):
+                    raise ValueError("calendar context provider returned an invalid payload")
+                events = supplied_calendar.get("events", [])
+                if not isinstance(events, list):
+                    events = []
+                calendar_live = supplied_calendar.get("live") is True
+                coverage_complete = supplied_calendar.get("coverage_complete") is True
+                calendar_review_status = (
+                    "UNVERIFIED" if events
+                    else "NO_RELEVANT_EVENT" if calendar_live and coverage_complete
+                    else "NOT_CHECKED"
+                )
+                calendar_context = {
+                    "status": str(supplied_calendar.get("status", "UNKNOWN")),
+                    "live": calendar_live,
+                    "coverage_complete": coverage_complete,
+                    "coverage_scope": supplied_calendar.get("coverage_scope"),
+                    "events": events,
+                    "worker": supplied_calendar.get("worker"),
+                    "limitations": [
+                        "only configured source adapters are covered",
+                        "events require impact/risk review before directional publication",
+                        "no market direction or probability inferred from calendar events",
+                    ],
+                }
+            except Exception as exc:
+                calendar_context = {
+                    "status": "READ_ERROR",
+                    "live": False,
+                    "coverage_complete": False,
+                    "events": [],
+                    "error_class": type(exc).__name__,
+                    "limitations": ["Calendar context read failed; no directional conclusion is allowed."],
+                }
+                calendar_review_status = "NOT_CHECKED"
+
+        snapshot = BrokerMarketDataSnapshot(
+            symbol=symbol,
+            timeframe=timeframe,
+            candles=tuple(result.market_data.candles),
+            source=result.market_data.source,
+            received_at=result.market_data.received_at,
+        )
+        snapshot_audit = {"status": "NOT_RECORDED", "reason": "TRUSTED_PROVIDER_CONTEXT_REQUIRED"}
+        if (
+            self.market_snapshot_sink is not None
+            and self.market_data_provenance == "REAL_MARKET_DATA"
+            and isinstance(decision_context, TenantContext)
+        ):
+            snapshot_material = "|".join((
+                self.signal_source_id,
+                symbol.strip().upper(),
+                timeframe,
+                snapshot.received_at.astimezone(timezone.utc).isoformat(),
+                snapshot.candles[-1].timestamp.astimezone(timezone.utc).isoformat(),
+                repr(tuple((
+                    candle.timestamp.astimezone(timezone.utc).isoformat(),
+                    float(candle.open), float(candle.high), float(candle.low),
+                    float(candle.close), float(candle.volume),
+                ) for candle in snapshot.candles)),
+            ))
+            snapshot_id = "market-snapshot-" + sha256(snapshot_material.encode("utf-8")).hexdigest()
+            try:
+                snapshot_audit = self.market_snapshot_sink(
+                    snapshot, decision_context, snapshot_id, self.signal_source_id
+                )
+            except Exception as exc:
+                snapshot_audit = {
+                    "status": "PERSISTENCE_ERROR",
+                    "error_class": type(exc).__name__,
+                    "snapshot_id": snapshot_id,
+                }
+
+        # Real-market lineage is mandatory regardless of whether the caller
+        # supplied an owner. Without authenticated tenant context the sink
+        # cannot persist a correctly scoped snapshot, so publication must wait.
+        snapshot_required = self.market_data_provenance == "REAL_MARKET_DATA"
+        snapshot_lineage_ready = (
+            not snapshot_required
+            or (
+                isinstance(snapshot_audit, dict)
+                and snapshot_audit.get("status") in {"RECORDED", "ALREADY_RECORDED"}
+            )
+        )
 
         candidate_signal = result.analysis.signal.value
         senior = result.senior_context
@@ -173,6 +336,7 @@ class StandaloneMarketAnalysisService:
         safe = (
             session_calendar_available
             and integrity.safe_for_analysis
+            and snapshot_lineage_ready
             and senior_complete
             and not senior_reassessment
             and gated is not None
@@ -184,10 +348,134 @@ class StandaloneMarketAnalysisService:
             reason = "Análise suspensa: calendário de sessão D1/W1 específico do provedor não foi validado neste serviço."
         elif not integrity.safe_for_analysis:
             reason = f"Análise suspensa: {integrity.message}."
+        elif not snapshot_lineage_ready:
+            reason = "Análise suspensa: snapshot imutável do provedor não foi confirmado; nenhuma recomendação direcional será publicada."
         elif not senior_complete or senior_reassessment:
             reason = "Análise suspensa: o raciocínio sênior identificou contexto incompleto ou uma condição que exige reavaliação."
         elif gated is not None and gated.signal.value == "AGUARDAR":
             reason = gated.reason
+
+        # Preserve the six numeric components produced by the real strategy
+        # pipeline. They are transparent model inputs, not independent proof,
+        # price forecasts, or calibrated probabilities.
+        component_scores = result.analysis.evidence_components or {}
+        component_labels = {
+            "trend": "tendência",
+            "pressure": "pressão",
+            "structure": "estrutura",
+            "rejection": "rejeição",
+            "volume": "volume",
+            "confirmation": "confirmação",
+        }
+        evidence_for = []
+        evidence_against = []
+        if signal in {"COMPRA", "VENDA"}:
+            for component, raw_value in sorted(component_scores.items()):
+                value = float(raw_value)
+                supports = value > 50 if signal == "COMPRA" else value < 50
+                opposes = value < 50 if signal == "COMPRA" else value > 50
+                statement = (
+                    f"{component_labels.get(component, component)}: "
+                    f"{value:.1f}/100 ({'viés comprador' if value > 50 else 'viés vendedor' if value < 50 else 'neutro'}); "
+                    "componente do modelo técnico, não confirmação independente"
+                )
+                if supports:
+                    evidence_for.append(statement)
+                elif opposes:
+                    evidence_against.append(statement)
+        evidence_against.extend(
+            f"Filtro técnico bloqueador: {item}"
+            for item in result.analysis.filter_blockers
+        )
+        candidate_direction = candidate_signal if candidate_signal in {"COMPRA", "VENDA"} else None
+        invalidation_lookback = min(10, len(result.market_data.candles))
+        invalidation_candles = result.market_data.candles[-invalidation_lookback:]
+        candidate_invalidation = None
+        if candidate_direction == "COMPRA":
+            extreme = min(invalidation_candles, key=lambda candle: candle.low)
+            candidate_invalidation = {
+                "direction": candidate_direction,
+                "price_level": float(extreme.low),
+                "reference_candle_at": extreme.timestamp.isoformat(),
+                "method": f"LOWEST_LOW_OF_LAST_{invalidation_lookback}_CANDLES",
+                "status": "UNVALIDATED_CANDIDATE_NOT_RISK_APPROVED",
+            }
+        elif candidate_direction == "VENDA":
+            extreme = max(invalidation_candles, key=lambda candle: candle.high)
+            candidate_invalidation = {
+                "direction": candidate_direction,
+                "price_level": float(extreme.high),
+                "reference_candle_at": extreme.timestamp.isoformat(),
+                "method": f"HIGHEST_HIGH_OF_LAST_{invalidation_lookback}_CANDLES",
+                "status": "UNVALIDATED_CANDIDATE_NOT_RISK_APPROVED",
+            }
+
+        technical_component_evidence = {
+            "strategy_version": "technical-pipeline-v1",
+            "candidate_signal": candidate_signal,
+            "final_signal": signal,
+            "component_scores": {
+                key: float(value) for key, value in component_scores.items()
+            },
+            "filter_blockers": list(result.analysis.filter_blockers),
+            "evidence_for": evidence_for,
+            "evidence_against": evidence_against,
+            "interpretation": "MODEL_COMPONENTS_ONLY_NOT_INDEPENDENT_CONFIRMATION",
+            "probability_of_profit": None,
+            "candidate_invalidation": candidate_invalidation,
+            "candidate_invalidation_lookback": invalidation_lookback,
+        }
+
+        # Advisory review only. Provider trust, candle-close attestation,
+        # risk invalidation, verified net costs and same-cycle news correlation
+        # are not yet supplied by trusted runtime dependencies, so this review
+        # cannot upgrade a signal or authorize execution.
+        recommendation_evidence_review = assess_recommendation_evidence(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "signal": signal,
+                "candle_closed": False,
+                "provider_id": self.signal_source_id or self.source,
+                "provider_verified": False,
+                "market_data_integrity_safe": bool(integrity.safe_for_analysis and session_calendar_available),
+                "market_received_at": result.market_data.received_at.isoformat(),
+                "strategy_version": "technical-pipeline-v1",
+                "evidence_for": evidence_for,
+                "evidence_against": evidence_against,
+                "risk_invalidation": None,
+                "cost_status": "GROSS_ONLY",
+                "news_status": news_review_status,
+                "calendar_status": calendar_review_status,
+            },
+            max_market_age_seconds=max_age,
+        )
+        recommendation_evidence_review["technical_signal_preserved"] = signal
+        recommendation_evidence_review["review_scope"] = "HARD_GATE_FOR_DIRECTIONAL_PUBLICATION"
+        recommendation_evidence_review["evidence_independence"] = "MODEL_COMPONENTS_ONLY_NOT_INDEPENDENT"
+
+        # A technical candidate is not a publishable recommendation. The
+        # evidence gate is fail-closed: until provider trust, closed-candle
+        # attestation, independently verified net costs, risk validation and
+        # news/calendar review are connected, the public signal remains WAIT.
+        technical_candidate_signal = signal
+        if not recommendation_evidence_review["publishable_directional_recommendation"]:
+            signal = "AGUARDAR"
+            gate_reason = (
+                "Recomendação retida pelo filtro de evidências: "
+                + "; ".join(recommendation_evidence_review["blockers"])
+            )
+            # Do not overwrite an earlier hard-stop explanation (for example,
+            # missing immutable snapshot lineage or stale market data). Keep
+            # the first safety blocker visible and append the independent gate.
+            if reason.startswith("Análise suspensa:"):
+                reason = f"{reason} {gate_reason}"
+            else:
+                reason = gate_reason
+        recommendation_evidence_review["technical_signal_preserved"] = technical_candidate_signal
+        recommendation_evidence_review["published_signal"] = signal
+        technical_component_evidence["final_signal"] = signal
+        technical_component_evidence["technical_candidate_signal"] = technical_candidate_signal
 
         score = result.quality.score
         score_semantics = "força da evidência, não probabilidade de acerto"
@@ -226,6 +514,10 @@ class StandaloneMarketAnalysisService:
             "score_semantics": score_semantics,
             "display": f"{symbol} · {signal} · {score}/100",
             "state": "READY_FOR_MANUAL_REVIEW" if safe else "WAIT",
+            "recommendation_evidence_review": recommendation_evidence_review,
+            "technical_component_evidence": technical_component_evidence,
+            "news_context": news_context,
+            "calendar_context": calendar_context,
             "probability_of_profit": None,
             "profit_estimate": {
                 "status": "NOT_AVAILABLE",
@@ -274,6 +566,10 @@ class StandaloneMarketAnalysisService:
             "score": score,
             "score_semantics": score_semantics,
             "signal_card": signal_card,
+            "recommendation_evidence_review": recommendation_evidence_review,
+            "technical_component_evidence": technical_component_evidence,
+            "news_context": news_context,
+            "calendar_context": calendar_context,
             "reason": reason,
             "confirmed": result.analysis.confirmed,
             "quality": {
@@ -321,6 +617,7 @@ class StandaloneMarketAnalysisService:
             "execution_authorized": False,
             "order_submitted": False,
         }
+        response["market_snapshot_audit"] = snapshot_audit
         response["signal_outcome_audit"] = {"status": "NOT_CONFIGURED", "resolved_count": 0}
         if (
             self.signal_outcome_sink is not None
@@ -328,6 +625,7 @@ class StandaloneMarketAnalysisService:
             and isinstance(decision_context, TenantContext)
             and integrity.safe_for_analysis
             and session_calendar_available
+            and snapshot_lineage_ready
         ):
             last_candle = result.market_data.candles[-1]
             outcome_candle = {
@@ -364,6 +662,7 @@ class StandaloneMarketAnalysisService:
             and isinstance(decision_context, TenantContext)
             and integrity.safe_for_analysis
             and session_calendar_available
+            and snapshot_lineage_ready
         ):
             last_candle = result.market_data.candles[-1]
             candle_at = last_candle.timestamp

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 import uuid
@@ -48,6 +49,18 @@ class NotificationSink(Protocol):
         ...
 
 
+def _finite_number(value: object, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a finite number")
+    try:
+        normalized = float(value)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{field} must be a finite number") from None
+    if not math.isfinite(normalized):
+        raise ValueError(f"{field} must be a finite number")
+    return normalized
+
+
 class PersistentNotificationOutbox:
     """SQLite outbox for at-least-once external notification delivery.
 
@@ -62,6 +75,8 @@ class PersistentNotificationOutbox:
                  max_backoff_seconds: float = 900.0) -> None:
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
             raise ValueError("max_attempts must be a positive integer")
+        base_backoff_seconds = _finite_number(base_backoff_seconds, "base_backoff_seconds")
+        max_backoff_seconds = _finite_number(max_backoff_seconds, "max_backoff_seconds")
         if base_backoff_seconds <= 0 or max_backoff_seconds < base_backoff_seconds:
             raise ValueError("invalid notification retry backoff")
         self.path = Path(path)
@@ -110,8 +125,13 @@ class PersistentNotificationOutbox:
             raise ValueError("idempotency_key is required")
         if not isinstance(payload, Mapping):
             raise ValueError("payload must be a mapping")
-        encoded = json.dumps(dict(payload), ensure_ascii=False, separators=(",", ":"))
-        current = time() if now is None else float(now)
+        try:
+            encoded = json.dumps(
+                dict(payload), ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("notification payload must contain finite JSON values only") from exc
+        current = time() if now is None else _finite_number(now, "now")
         with self._lock, self._connect() as db:
             cursor = db.execute(
                 """
@@ -128,9 +148,10 @@ class PersistentNotificationOutbox:
                   lease_seconds: float = 60.0) -> tuple[NotificationOutboxItem, ...]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("limit must be a positive integer")
+        lease_seconds = _finite_number(lease_seconds, "lease_seconds")
         if lease_seconds <= 0:
             raise ValueError("lease_seconds must be positive")
-        current = time() if now is None else float(now)
+        current = time() if now is None else _finite_number(now, "now")
         claimed: list[NotificationOutboxItem] = []
         with self._lock, self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -180,7 +201,7 @@ class PersistentNotificationOutbox:
         return tuple(claimed)
 
     def mark_delivered(self, idempotency_key: str, lease_token: str, *, now: float | None = None) -> bool:
-        current = time() if now is None else float(now)
+        current = time() if now is None else _finite_number(now, "now")
         with self._lock, self._connect() as db:
             cursor = db.execute(
                 """
@@ -195,7 +216,7 @@ class PersistentNotificationOutbox:
 
     def mark_failed(self, idempotency_key: str, lease_token: str, error: str, *,
                     now: float | None = None) -> str:
-        current = time() if now is None else float(now)
+        current = time() if now is None else _finite_number(now, "now")
         with self._lock, self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(

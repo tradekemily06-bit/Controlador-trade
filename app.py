@@ -20,6 +20,9 @@ from integration.ecosystem_configuration_runtime import ConfiguredEcosystemServi
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
 from security_audit import AUDIT
+from security.oidc_identity_middleware import build_oidc_identity_middleware
+from security.tenant_context import TenantContext
+from security.tenant_storage import require_tenant_context
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
@@ -128,10 +131,37 @@ def _blocked_cycle_payload(orchestration, reason: str) -> dict:
     }
 
 
+def _has_verified_tenant_identity(environ) -> bool:
+    # HTTP headers are client-controlled. These WSGI keys are installed only
+    # by trusted server middleware after cryptographic identity verification.
+    if environ.get("controlador.authenticated") is not True:
+        return False
+    context = environ.get("controlador.tenant_context")
+    try:
+        if type(context) is not TenantContext:
+            return False
+        require_tenant_context(context)
+    except (PermissionError, ValueError):
+        return False
+    return True
+
+
+def _authorize_remote_request(environ) -> tuple[bool, str]:
+    """Protect remote API reads as well as writes when SaaS access is enabled."""
+    required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+    if not required:
+        return True, "not-required"
+    client = str(environ.get("REMOTE_ADDR") or "").strip()
+    if client in {"127.0.0.1", "::1"}:
+        return True, "local"
+    if not _has_verified_tenant_identity(environ):
+        return False, "verified remote identity is required"
+    return True, "trusted"
+
+
 def _authorize_remote_mutation(environ) -> tuple[bool, str]:
-    """Authorize remote mutations through the deployment's trusted identity boundary."""
+    """Authorize remote mutations only from a server-installed verified identity boundary."""
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
-    identity_header = os.environ.get("CONTROLADOR_TRUSTED_IDENTITY_HEADER", "").strip()
     client = str(environ.get("REMOTE_ADDR") or "").strip()
 
     if not remote_access_required and (not client or client in {"127.0.0.1", "::1"}):
@@ -154,12 +184,8 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     if not remote_access_required:
         return False, "trusted remote identity provider is not configured"
 
-    if not identity_header:
-        return False, "trusted identity header is not configured"
-
-    identity = str(environ.get("HTTP_" + identity_header.upper().replace("-", "_")) or "").strip()
-    if not identity:
-        return False, "trusted identity is required"
+    if not _has_verified_tenant_identity(environ):
+        return False, "verified remote identity and tenant context are required"
 
     return True, "trusted"
 
@@ -214,6 +240,17 @@ def application(environ, start_response):
     )
     if not is_local_health_probe and not SECURITY.allow(environ):
         return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Limite de requisições excedido", "request_id": request_id}, request_id, environ)
+
+    if not is_local_health_probe and path.startswith("/api/"):
+        authorized, reason = _authorize_remote_request(environ)
+        if not authorized:
+            return _json_response(
+                start_response,
+                HTTPStatus.UNAUTHORIZED,
+                {"error": reason, "request_id": request_id},
+                request_id,
+                environ,
+            )
 
     if method == "POST" and path != "/api/updates":
         raw_length = environ.get("CONTENT_LENGTH")
@@ -662,10 +699,11 @@ def run(host: str | None = None, port: int | None = None) -> None:
     selected_port = port or int(os.environ.get("PORT", "8000"))
     lock = RuntimeProcessLock(RUNTIME_DIR / "controlador-runtime.lock")
     with lock:
+        wsgi_application = build_oidc_identity_middleware(application)
         with make_server(
             selected_host,
             selected_port,
-            application,
+            wsgi_application,
             server_class=ThreadingWSGIServer,
         ) as server:
             print(f"Controlador Trading em http://{selected_host}:{selected_port}")

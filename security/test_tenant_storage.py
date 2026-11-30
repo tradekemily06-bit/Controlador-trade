@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 from security.tenant_context import TenantContext
-from security.tenant_storage import TenantStorageBoundary, require_tenant_context
+from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary, require_tenant_context
 
 
 class MemoryProbeStorage(TenantStorageBoundary):
@@ -55,6 +55,9 @@ class TenantStorageBoundaryTests(unittest.TestCase):
         self.assertEqual(storage.get(tenant_a_user_a, "setting"), "A")
         self.assertEqual(storage.get(tenant_a_user_b, "setting"), "B")
         self.assertEqual(storage.get(tenant_b_user_a, "setting"), "C")
+
+    def test_basic_storage_does_not_claim_atomic_list_capabilities(self):
+        self.assertFalse(isinstance(MemoryProbeStorage(), TenantAtomicListStorage))
 
     def test_local_probe_never_claims_production_durability(self):
         self.assertFalse(MemoryProbeStorage().ready_for_production)

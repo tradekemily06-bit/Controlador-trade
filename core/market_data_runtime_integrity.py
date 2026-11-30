@@ -56,10 +56,20 @@ class MarketDataRuntimeIntegrity:
     ) -> MarketDataRuntimeReport:
         if not isinstance(snapshot, BrokerMarketDataSnapshot):
             raise TypeError("snapshot deve ser BrokerMarketDataSnapshot")
-        if not isinstance(now, datetime):
-            raise ValueError("now inválido")
+        if (
+            not isinstance(now, datetime)
+            or now.tzinfo is None
+            or now.utcoffset() is None
+        ):
+            raise ValueError("now deve conter fuso horário")
 
         interval = expected_interval_seconds
+        if interval is not None and (
+            isinstance(interval, bool)
+            or not isinstance(interval, int)
+            or interval <= 0
+        ):
+            raise ValueError("expected_interval_seconds deve ser inteiro positivo")
         if interval is None:
             try:
                 interval = int(get_timeframe_interval(normalize_timeframe(snapshot.timeframe)).total_seconds())

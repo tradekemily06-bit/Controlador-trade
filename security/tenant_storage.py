@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from security.tenant_context import TenantContext
 
@@ -52,3 +52,46 @@ def require_tenant_context(context: TenantContext | None) -> TenantContext:
         ):
             raise PermissionError("canonical tenant context is required")
     return context
+
+
+@runtime_checkable
+class TenantAtomicListStorage(Protocol):
+    """Atomic list/index capabilities required by tenant-state consumers.
+
+    This is intentionally separate from TenantStorageBoundary: simple
+    get/put/delete implementations must not be mistaken for stores that can
+    safely perform read-modify-write operations under concurrent workers.
+    A production adapter must implement every operation transactionally.
+    """
+
+    def append_unique_list_item(
+        self, context: TenantContext, key: str, item: dict[str, Any],
+        *, unique_field: str, limit: int,
+    ) -> bool:
+        ...
+
+    def put_if_absent_with_index(
+        self, context: TenantContext, record_key: str, record_value: Any,
+        index_key: str, index_item: dict[str, Any],
+        *, unique_field: str, limit: int,
+    ) -> bool:
+        ...
+
+    def upsert_unique_list_item(
+        self, context: TenantContext, key: str, item: dict[str, Any],
+        *, unique_fields: tuple[str, ...], limit: int,
+    ) -> dict[str, Any]:
+        ...
+
+    def update_list_item(
+        self, context: TenantContext, key: str, *, match_field: str,
+        match_value: str, updates: dict[str, Any],
+    ) -> bool:
+        ...
+
+    def update_list_item_unique(
+        self, context: TenantContext, key: str, *, match_field: str,
+        match_value: str, updates: dict[str, Any],
+        unique_fields: tuple[str, ...],
+    ) -> bool:
+        ...

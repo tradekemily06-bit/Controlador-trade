@@ -48,3 +48,11 @@ def test_pwa_icon_is_a_valid_vector_asset():
     icon = (WEB / "pwa" / "icon.svg").read_text(encoding="utf-8")
     assert '<svg xmlns="http://www.w3.org/2000/svg"' in icon
     assert 'viewBox="0 0 512 512"' in icon
+
+
+def test_service_worker_displays_outbox_message_and_deduplicates_by_notification_id():
+    worker = (WEB / "service-worker.js").read_text(encoding="utf-8")
+    assert "payload.message" in worker
+    assert "payload.notification_id" in worker
+    assert "payload.event_id" in worker
+    assert "message.length <= 160" in worker

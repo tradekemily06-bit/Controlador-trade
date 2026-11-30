@@ -12,15 +12,23 @@ def record(state):
     )
 
 
-def test_verified_record_becomes_factual_evidence():
-    evidence = LearningEvidenceBoundary().build(record(ReconciliationState.MATCHED))
+def test_only_explicitly_verified_record_becomes_factual_evidence():
+    from core.p51_learning_ingestion import LearningIngestionRecord
+
+    trusted_adapter_record = LearningIngestionRecord(
+        cycle_id="cycle-52",
+        outcome="WIN",
+        financial_result=8.0,
+        eligibility=LearningEligibility.VERIFIED,
+    )
+    evidence = LearningEvidenceBoundary().build(trusted_adapter_record)
     assert evidence.factual is True
     assert evidence.cycle_id == "cycle-52"
     assert evidence.outcome == "WIN"
 
 
-@pytest.mark.parametrize("state", [ReconciliationState.UNVERIFIED, ReconciliationState.MISMATCHED])
-def test_untrusted_records_are_rejected(state):
+@pytest.mark.parametrize("state", [ReconciliationState.MATCHED, ReconciliationState.UNVERIFIED, ReconciliationState.MISMATCHED])
+def test_unverified_or_only_matched_records_are_rejected(state):
     with pytest.raises(ValueError):
         LearningEvidenceBoundary().build(record(state))
 
@@ -31,6 +39,14 @@ def test_invalid_record_fails_closed():
 
 
 def test_evidence_is_immutable():
-    evidence = LearningEvidenceBoundary().build(record(ReconciliationState.MATCHED))
+    from core.p51_learning_ingestion import LearningIngestionRecord
+
+    trusted_adapter_record = LearningIngestionRecord(
+        cycle_id="cycle-52",
+        outcome="WIN",
+        financial_result=8.0,
+        eligibility=LearningEligibility.VERIFIED,
+    )
+    evidence = LearningEvidenceBoundary().build(trusted_adapter_record)
     with pytest.raises(Exception):
         evidence.outcome = "LOSS"

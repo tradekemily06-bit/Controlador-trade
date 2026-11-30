@@ -8,7 +8,8 @@ from core.p50_automation_result_snapshot import AutomationResultSnapshot
 
 
 class LearningEligibility(str, Enum):
-    VERIFIED = "VERIFIED"
+    VERIFIED = "VERIFIED"  # Reserved for an independently authenticated provider adapter.
+    MATCHED_NOT_AUTHENTICATED = "MATCHED_NOT_AUTHENTICATED"
     UNVERIFIED = "UNVERIFIED"
     MISMATCHED = "MISMATCHED"
 
@@ -30,7 +31,8 @@ class LearningIngestionBoundary:
         if not isinstance(snapshot.cycle_id, str) or not snapshot.cycle_id.strip():
             raise ValueError("cycle_id is required")
         eligibility = {
-            ReconciliationState.MATCHED: LearningEligibility.VERIFIED,
+            # P49 MATCHED only means caller-supplied fields agree; it does not authenticate a broker source.
+            ReconciliationState.MATCHED: LearningEligibility.MATCHED_NOT_AUTHENTICATED,
             ReconciliationState.UNVERIFIED: LearningEligibility.UNVERIFIED,
             ReconciliationState.MISMATCHED: LearningEligibility.MISMATCHED,
         }[snapshot.reconciliation_state]

@@ -37,6 +37,7 @@ def test_analyzer_persists_real_market_signal_with_trusted_tenant_context(tmp_pa
         intelligence=UnifiedIntelligence(),
         signal_evidence_sink=store.record_signal,
         market_data_provenance="REAL_MARKET_DATA",
+        market_snapshot_sink=lambda *_args: {"status": "RECORDED"},
     )
     result = service.analyze(
         symbol="EURUSD", timeframe="M1", limit=12, decision_context=owner

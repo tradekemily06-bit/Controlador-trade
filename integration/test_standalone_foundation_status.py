@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+
+from integration.standalone_foundation_status import standalone_storage_status
+
+
+def _create_table(path, ddl):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as db:
+        db.execute(ddl)
+
+
+def test_missing_tenant_market_data_database_degrades_storage_readiness(tmp_path):
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+
+    tenant_store = next(item for item in status["stores"] if item["id"] == "tenant_market_data")
+    assert tenant_store["required"] is True
+    assert tenant_store["state"] == "MISSING"
+    assert status["required_stores"] == "DEGRADED"
+
+
+def test_notification_outbox_readiness_requires_lease_fencing_column(tmp_path):
+    path = tmp_path / "notification-outbox.sqlite3"
+    _create_table(
+        path,
+        """
+        CREATE TABLE notification_outbox (
+            idempotency_key TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            attempts INTEGER NOT NULL,
+            available_at REAL NOT NULL,
+            lease_until REAL,
+            created_at REAL NOT NULL,
+            delivered_at REAL,
+            last_error TEXT
+        )
+        """,
+    )
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    outbox = next(item for item in status["stores"] if item["id"] == "notification_outbox")
+
+    assert outbox["state"] == "SCHEMA_INCOMPLETE"
+    assert outbox["missing_schema"]["notification_outbox"] == ["lease_token"]
+    assert status["required_stores"] == "DEGRADED"
+
+
+
+def test_news_and_calendar_stores_are_visible_but_optional_in_readiness(tmp_path):
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+
+    news = next(item for item in status["stores"] if item["id"] == "news_evidence")
+    calendar = next(item for item in status["stores"] if item["id"] == "economic_calendar")
+
+    assert news["required"] is False
+    assert news["state"] == "MISSING"
+    assert calendar["required"] is False
+    assert calendar["state"] == "MISSING"
+
+
+
+def test_signal_evidence_store_is_visible_but_optional_in_readiness(tmp_path):
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+
+    evidence = next(
+        item for item in status["stores"] if item["id"] == "tenant_signal_evidence"
+    )
+
+    assert evidence["required"] is False
+    assert evidence["state"] == "MISSING"
+
+
+
+def test_forecast_and_security_audit_stores_are_optional_readiness_entries(tmp_path):
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+
+    forecast = next(item for item in status["stores"] if item["id"] == "tenant_forecast_audit")
+    security = next(item for item in status["stores"] if item["id"] == "security_audit")
+
+    assert forecast["required"] is False
+    assert forecast["state"] == "MISSING"
+    assert security["required"] is False
+    assert security["state"] == "MISSING"
+
+
+
+def test_forecast_and_security_audit_schema_are_checked_when_present(tmp_path):
+    from analysis.tenant_forecast_audit_store import TenantForecastAuditStore
+    from security_audit import SecurityAudit
+
+    TenantForecastAuditStore(tmp_path / "tenant-forecast-audit.sqlite3")
+    SecurityAudit(database_path=str(tmp_path / "security-audit.sqlite3"))
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    forecast = next(item for item in status["stores"] if item["id"] == "tenant_forecast_audit")
+    security = next(item for item in status["stores"] if item["id"] == "security_audit")
+
+    assert forecast["state"] == "HEALTHY"
+    assert security["state"] == "HEALTHY"
+
+
+def test_operation_learning_journal_schema_is_checked_in_shared_evidence_database(tmp_path):
+    from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
+    from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+    from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
+    from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
+
+    database = tmp_path / "tenant-signal-evidence.sqlite3"
+    TenantSignalEvidenceStore(database)
+    TenantOperationLearningStore(database)
+    TenantStrategyTrialLedger(database)
+    # Match production runtime composition: this store creates the
+    # append-only snapshot table and its required SQLite guards.
+    TenantMarketSnapshotStore(database)
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    evidence = next(item for item in status["stores"] if item["id"] == "tenant_signal_evidence")
+
+    assert evidence["state"] == "HEALTHY"
+    assert evidence["missing_schema"] == {}
+
+
+def test_news_evidence_readiness_requires_append_only_triggers(tmp_path):
+    path = tmp_path / "news-evidence.sqlite3"
+    _create_table(
+        path,
+        """
+        CREATE TABLE tenant_news_evidence (
+            tenant_id TEXT NOT NULL,
+            subject_id TEXT NOT NULL,
+            evidence_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            published_at TEXT,
+            ingested_at TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, subject_id, evidence_id),
+            UNIQUE (tenant_id, subject_id, source_id, fingerprint)
+        )
+        """,
+    )
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    news = next(item for item in status["stores"] if item["id"] == "news_evidence")
+
+    assert news["state"] == "SCHEMA_INCOMPLETE"
+    assert news["missing_schema"]["tenant_news_evidence::<triggers>"] == [
+        "trg_tenant_news_evidence_no_delete",
+        "trg_tenant_news_evidence_no_update",
+    ]
+
+
+def test_calendar_readiness_requires_append_only_triggers(tmp_path):
+    path = tmp_path / "economic-calendar.sqlite3"
+    _create_table(
+        path,
+        """
+        CREATE TABLE economic_calendar_observations (
+            source_id TEXT NOT NULL,
+            source_event_id TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            scheduled_at TEXT,
+            scheduled_date TEXT,
+            status TEXT NOT NULL,
+            impact TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY (source_id, source_event_id, observed_at)
+        )
+        """,
+    )
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    calendar = next(item for item in status["stores"] if item["id"] == "economic_calendar")
+
+    assert calendar["state"] == "SCHEMA_INCOMPLETE"
+    assert calendar["missing_schema"]["economic_calendar_observations::<triggers>"] == [
+        "trg_economic_calendar_no_delete",
+        "trg_economic_calendar_no_update",
+    ]
+
+
+def test_signal_evidence_readiness_requires_append_only_triggers(tmp_path):
+    path = tmp_path / "tenant-signal-evidence.sqlite3"
+    _create_table(
+        path,
+        """
+        CREATE TABLE tenant_signal_evidence (
+            tenant_id TEXT NOT NULL,
+            subject_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            signal_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            evidence_score REAL NOT NULL,
+            score_semantics TEXT NOT NULL,
+            candle_close_at TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            valid_until TEXT NOT NULL,
+            provenance TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, subject_id, signal_id)
+        )
+        """,
+    )
+
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=tmp_path))
+    evidence = next(item for item in status["stores"] if item["id"] == "tenant_signal_evidence")
+
+    assert evidence["state"] == "SCHEMA_INCOMPLETE"
+    assert evidence["missing_schema"]["tenant_signal_evidence::<triggers>"] == [
+        "trg_tenant_signal_evidence_no_delete",
+        "trg_tenant_signal_evidence_no_update",
+    ]
