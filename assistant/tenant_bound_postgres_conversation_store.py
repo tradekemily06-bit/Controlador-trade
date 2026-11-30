@@ -12,9 +12,10 @@ from security.tenant_storage import require_tenant_context
 class TenantBoundPostgresAssistantConversationStore(PostgresAssistantConversationStore):
     """Bind the existing PostgreSQL conversation API to one trusted tenant pair.
 
-    The legacy SQLite history is not imported. The persisted owner digest is
-    derived from both tenant_id and subject_id, so identical subject strings
-    in different tenants do not share conversations.
+    The persisted owner digest is derived from both tenant_id and subject_id,
+    so identical subject strings in different tenants do not share
+    conversations. Legacy history can be imported with the explicit
+    LegacyAssistantConversationMigrator runbook.
     """
 
     def __init__(
