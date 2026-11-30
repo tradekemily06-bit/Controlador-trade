@@ -66,7 +66,7 @@ def test_ecosystem_service_rejects_missing_or_mixed_tenant_memory_context(tmp_pa
     storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
     memory = TenantScopedDecisionMemory(storage)
 
-    with pytest.raises(PermissionError, match="provided together"):
+    with pytest.raises(PermissionError, match="requires trusted tenant context"):
         EcosystemService(
             tenant_decision_memory=memory,
             news_provider=UnconfiguredNewsProvider(),
