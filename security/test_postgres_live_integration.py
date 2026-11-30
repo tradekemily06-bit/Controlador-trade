@@ -416,9 +416,13 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                 os.environ,
                 {"CONTROLADOR_SINGLE_USER_IDENTITY": "runtime-fiscal-test-owner"},
             ):
+                shared_state_storage = PostgresTenantStorage(self.factory)
+                shared_notification_outbox = PostgresTenantNotificationOutbox(self.factory)
                 runtime = StandaloneRuntime(
                     runtime_dir=runtime_dir,
                     tenant_fiscal_storage=self.timeframe_storage,
+                    tenant_state_storage=shared_state_storage,
+                    tenant_notification_outbox=shared_notification_outbox,
                 )
                 try:
                     repositories = runtime.tenant_fiscal_store_factory.get(
@@ -429,6 +433,11 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                     self.assertIs(runtime.domestic_pending, repositories.domestic_pending)
                     self.assertIs(runtime.fiscal_reserve.storage, self.timeframe_storage)
                     self.assertEqual(runtime.fiscal_owner_id, repositories.owner_id)
+                    self.assertIsNone(runtime.notification_outbox)
+                    self.assertIs(
+                        runtime.ecosystem_service.tenant_notification_dispatcher.outbox,
+                        shared_notification_outbox,
+                    )
                 finally:
                     runtime.close()
 
