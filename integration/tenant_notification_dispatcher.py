@@ -27,6 +27,14 @@ class TenantNotificationDispatcher:
             required = ("publish", "dispatch_due", "status_counts")
             if not all(callable(getattr(outbox, name, None)) for name in required):
                 raise TypeError("injected tenant notification outbox is incomplete")
+            state_factory = getattr(state.storage, "_connection_factory", None)
+            outbox_factory = getattr(outbox, "connection_factory", None)
+            if outbox_factory is not None and (
+                state_factory is None or state_factory is not outbox_factory
+            ):
+                raise ValueError(
+                    "tenant state and PostgreSQL notification outbox must share one connection factory"
+                )
             initialize = getattr(outbox, "initialize_schema", None)
             if callable(initialize):
                 initialize()
