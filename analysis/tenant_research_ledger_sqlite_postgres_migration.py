@@ -57,6 +57,29 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+_TIMESTAMP_COLUMNS = {
+    "candle_close_at", "observed_at", "valid_until", "candle_open_at",
+    "received_at", "first_candle_at", "last_candle_at", "recorded_at",
+    "window_start", "window_end", "evaluated_at",
+}
+
+
+def _comparison_value(table: str, column: str, value: Any) -> Any:
+    if column in _TIMESTAMP_COLUMNS and value is not None:
+        from datetime import datetime, timezone
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if (table, column) == ("tenant_signal_outcomes", "outcome"):
+        return None if value is None else bool(value)
+    if (table, column) == ("tenant_operation_learning", "learning_eligible"):
+        return bool(value)
+    return value
+
+
 class TenantResearchLedgerSQLitePostgresMigrator:
     """Snapshot and import all append-only evidence/research rows for one owner."""
 
@@ -212,7 +235,15 @@ class TenantResearchLedgerSQLitePostgresMigrator:
                     expected[key] = values
                     current = existing.get(key)
                     if current is not None:
-                        if current != values:
+                        normalized_current = tuple(
+                            _comparison_value(source_table, column, value)
+                            for column, value in zip(columns, current)
+                        )
+                        normalized_expected = tuple(
+                            _comparison_value(source_table, column, value)
+                            for column, value in zip(columns, values)
+                        )
+                        if normalized_current != normalized_expected:
                             raise ValueError(f"immutable research conflict in {source_table}")
                         unchanged += 1
                         continue
