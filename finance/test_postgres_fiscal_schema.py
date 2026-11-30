@@ -208,7 +208,7 @@ def test_fiscal_snapshot_import_is_atomic_idempotent_and_reconciled(tmp_path) ->
     from datetime import date
 
     from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
-    from finance.fiscal_migration import export_fiscal_database, import_fiscal_snapshot
+    from finance.fiscal_migration import export_fiscal_sources, import_fiscal_sources
     from finance.fiscal_pending_queue import FiscalPendingQueue
     from finance.fiscal_reserve import FiscalReserve
     from finance.fiscal_schema import migrate_fiscal_schema
@@ -283,16 +283,22 @@ def test_fiscal_snapshot_import_is_atomic_idempotent_and_reconciled(tmp_path) ->
             {"reference": "import-domestic-1", "instrument": "WIN",
              "occurred_on": today},
         )
-        snapshot = export_fiscal_database(
-            source_database, expected_owner_id=owner_id, source_kind="tenant_shard"
+        source_manifest = export_fiscal_sources(
+            source_database, tmp_path / "empty-tenant-fiscal"
         )
+        snapshot = source_manifest["snapshots"][0]
 
-        first = import_fiscal_snapshot(snapshot, connection_factory=connection_factory)
-        second = import_fiscal_snapshot(snapshot, connection_factory=connection_factory)
-        assert first["status"] == "IMPORTED_AND_RECONCILED"
-        assert first["snapshot_sha256"] == second["snapshot_sha256"]
-        assert first["idempotent"] is True
-        assert first["tables"]["fiscal_reserve_entries"]["row_count"] == 1
+        first = import_fiscal_sources(
+            source_manifest, connection_factory=connection_factory
+        )
+        second = import_fiscal_sources(
+            source_manifest, connection_factory=connection_factory
+        )
+        assert first["status"] == "ALL_OWNERS_IMPORTED_AND_RECONCILED"
+        assert first["manifest_sha256"] == second["manifest_sha256"]
+        assert first["owner_count"] == 1
+        assert first["receipts"][0]["idempotent"] is True
+        assert first["receipts"][0]["tables"]["fiscal_reserve_entries"]["row_count"] == 1
 
         with connection_factory() as receipt_connection:
             with receipt_connection.cursor() as cursor:
