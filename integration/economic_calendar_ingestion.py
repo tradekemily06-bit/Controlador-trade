@@ -21,18 +21,34 @@ from analysis.economic_calendar import EconomicCalendarEvent, normalize_calendar
 class SQLiteEconomicCalendarStore:
     """Single-host append-only observation store; not a shared multi-replica DB."""
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(self, database_path: str | Path | None = None, *, storage: Any | None = None) -> None:
+        if storage is not None:
+            if not all(callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")):
+                raise TypeError("economic calendar storage adapter is incomplete")
+            if database_path is not None:
+                raise ValueError("provide either database_path or shared storage, not both")
+            self.storage = storage
+            self.database_path = None
+            return
+        if database_path is None:
+            raise ValueError("database_path is required when no shared storage is injected")
+        self.storage = None
         self.database_path = str(database_path)
         if self.database_path != ":memory:" and Path(self.database_path).is_symlink():
             raise ValueError("economic calendar database path must not be a symlink")
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self):
+        if self.storage is not None:
+            return self.storage.connect()
         connection = sqlite3.connect(self.database_path, timeout=10.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
     def initialize_schema(self) -> None:
+        if self.storage is not None:
+            self.storage.initialize_schema()
+            return
         with closing(self._connect()) as connection, connection:
             connection.execute(
                 """
