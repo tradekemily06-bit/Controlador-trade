@@ -177,7 +177,9 @@ class OIDCJWTVerifier:
         if not isinstance(subject, str) or not isinstance(tenant_id, str):
             raise ValueError("OIDC subject or tenant claim is missing")
         # Apply the same canonical constraints as the application's tenant boundary.
-        TenantContext(tenant_id=tenant_id, subject_id=subject)
+        context = TenantContext(tenant_id=tenant_id, subject_id=subject)
+        if context.tenant_id != tenant_id or context.subject_id != subject:
+            raise ValueError("OIDC tenant and subject claims must be canonical")
         return claims
 
 
