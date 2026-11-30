@@ -13,6 +13,7 @@ from security.oidc_identity import (
     OIDCConfiguration,
     OIDCJWTVerifier,
     OIDCWSGIMiddleware,
+    OIDCIdentityScopeMiddleware,
 )
 
 
@@ -91,6 +92,35 @@ class OIDCIdentityTests(unittest.TestCase):
             OIDCConfiguration("http://issuer.test", "api", "https://issuer.test/jwks")
         with self.assertRaises(ValueError):
             OIDCConfiguration("https://issuer.test", "api", "http://issuer.test/jwks")
+
+
+    def test_single_tenant_scope_guard_rejects_other_subject_tenant_and_role(self):
+        called = []
+        def app(environ, start_response):
+            called.append(True)
+            start_response("200 OK", [])
+            return [b"ok"]
+
+        guard = OIDCIdentityScopeMiddleware(
+            app, tenant_id="tenant-3", subject_id="user-17", required_role="OWNER"
+        )
+        def invoke(environ):
+            statuses = []
+            result = guard(environ, lambda status, headers: statuses.append(status))
+            return statuses[0], result
+
+        base = {
+            "controlador.identity_verified": True,
+            "controlador.tenant_id": "tenant-3",
+            "controlador.role": "OWNER",
+            "REMOTE_USER": "user-17",
+        }
+        self.assertEqual(invoke(base)[0], "200 OK")
+        self.assertEqual(invoke({**base, "REMOTE_USER": "other-user"})[0], "403 Forbidden")
+        self.assertEqual(invoke({**base, "controlador.tenant_id": "other-tenant"})[0], "403 Forbidden")
+        self.assertEqual(invoke({**base, "controlador.role": "MEMBER"})[0], "403 Forbidden")
+        self.assertEqual(invoke({"REMOTE_USER": "user-17"})[0], "401 Unauthorized")
+        self.assertEqual(called, [True])
 
     def test_wsgi_middleware_overwrites_untrusted_identity_and_requires_bearer(self):
         captured = {}
