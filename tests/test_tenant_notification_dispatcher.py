@@ -78,6 +78,27 @@ class TenantNotificationDispatcherTests(unittest.TestCase):
                 "shared-outbox-event",
             )
 
+
+    def test_dispatcher_rejects_split_state_and_postgres_outbox_connections(self):
+        class SharedOutbox:
+            connection_factory = lambda self: None
+
+            def publish(self, *args, **kwargs):
+                return True
+
+            def dispatch_due(self, *args, **kwargs):
+                return None
+
+            def status_counts(self, *args, **kwargs):
+                return {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = TenantScopedEcosystemState(
+                SQLiteTenantStorage(Path(directory) / "tenant.sqlite3")
+            )
+            with self.assertRaisesRegex(ValueError, "share one connection factory"):
+                TenantNotificationDispatcher(state, outbox=SharedOutbox())
+
     def test_dispatch_rejects_malformed_dataclass_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             state = TenantScopedEcosystemState(SQLiteTenantStorage(Path(directory) / "tenant.sqlite3"))
