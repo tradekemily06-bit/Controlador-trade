@@ -36,13 +36,22 @@ class MarketTimeframeMonitor:
         default_context: TenantContext | None = None,
         provider_clock: Callable[[TenantContext, str], datetime] | None = None,
         session_boundary_provider: Callable[[TenantContext, str, str], datetime] | None = None,
+        storage: Any | None = None,
     ) -> None:
         if analyzer is None or not callable(getattr(analyzer, "analyze", None)):
             raise ValueError("analyzer must implement analyze")
         if poll_interval_seconds <= 0 or close_grace_seconds < 0:
             raise ValueError("invalid monitor timing")
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if storage is None and path is None:
+            raise ValueError("SQLite path is required when no shared timeframe storage is injected")
+        if storage is not None and not all(
+            callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")
+        ):
+            raise TypeError("timeframe storage must implement initialize_schema and connect")
+        self.storage = storage
+        self.path = None if path is None else Path(path)
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.analyzer = analyzer
         self.on_result = on_result
         if default_context is not None and not isinstance(default_context, TenantContext):
@@ -60,9 +69,16 @@ class MarketTimeframeMonitor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._worker_error: str | None = None
-        self._initialize()
+        if self.storage is not None:
+            self.storage.initialize_schema()
+        else:
+            self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self):
+        if self.storage is not None:
+            return self.storage.connect()
+        if self.path is None:
+            raise RuntimeError("SQLite timeframe storage path is unavailable")
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
