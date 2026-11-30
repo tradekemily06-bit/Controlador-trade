@@ -56,7 +56,7 @@ from core.notification_outbox import PersistentNotificationOutbox
 from core.sqlite_backup_service import SQLiteBackupService
 from core.tenant_fiscal_backup import TenantFiscalBackupService
 from core.sqlite_backup_scheduler import SQLiteBackupScheduler
-from core.aws_offsite_backup import (
+from integration.aws_offsite_backup import (
     EncryptedSQLiteOffsiteBackupReplicator,
     build_aws_offsite_backup_service_from_environment,
 )
