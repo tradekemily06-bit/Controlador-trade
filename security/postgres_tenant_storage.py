@@ -411,7 +411,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                             symbol TEXT NOT NULL,
                             timeframe TEXT NOT NULL,
                             candle_at TEXT NOT NULL,
-                            result_json JSONB NOT NULL,
+                            result_json TEXT NOT NULL,
                             recorded_at DOUBLE PRECISION NOT NULL,
                             PRIMARY KEY (tenant_id, subject_id, symbol, timeframe, candle_at)
                         )
