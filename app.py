@@ -217,7 +217,7 @@ def _file_response(start_response, path: Path, content_type: str, request_id: st
     return [body]
 
 
-def application(environ, start_response):
+def _application(environ, start_response):
     request_id = SECURITY.request_id()
     path = environ.get("PATH_INFO", "/")
     method = environ.get("REQUEST_METHOD", "GET").upper()
@@ -673,7 +673,7 @@ def build_wsgi_application():
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
     ).strip().lower() in {"1", "true", "yes"}
     if not remote_access_required:
-        return application
+        return _application
 
     required = {
         "CONTROLADOR_OIDC_ISSUER": os.environ.get("CONTROLADOR_OIDC_ISSUER", "").strip(),
@@ -701,7 +701,7 @@ def build_wsgi_application():
     )
     required_role = os.environ.get("CONTROLADOR_OIDC_REQUIRED_ROLE", "OWNER").strip().upper()
     scoped_application = OIDCIdentityScopeMiddleware(
-        application,
+        _application,
         tenant_id=required["CONTROLADOR_OIDC_ALLOWED_TENANT_ID"],
         subject_id=required["CONTROLADOR_SINGLE_USER_IDENTITY"],
         required_role=required_role,
@@ -712,7 +712,8 @@ def build_wsgi_application():
 
 # Evaluated at process startup so a remote deployment with incomplete OIDC
 # configuration fails before opening a network listener.
-wsgi_application = build_wsgi_application()
+application = build_wsgi_application()
+wsgi_application = application
 
 
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
