@@ -27,6 +27,8 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
         target_database = "controlador_restore_sandbox"
         service_file = _DSN_SERVICE_FILE
         passfile = _DSN_PASSFILE
+        os.environ["PGSERVICEFILE"] = service_file
+        os.environ["PGPASSFILE"] = passfile
         source_conninfo = "service=backup_source"
         target_service = "restore_target"
 
