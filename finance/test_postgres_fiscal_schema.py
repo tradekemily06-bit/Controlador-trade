@@ -97,7 +97,7 @@ def test_fiscal_schema_enforces_tenant_rls_and_immutable_reviews() -> None:
                 cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema_name)))
                 cur.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(runtime_role)))
                 cur.execute("SELECT set_config('app.fiscal_owner_id', 'tenant-a', true)")
-                with pytest.raises(psycopg.errors.RaiseException):
+                with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
                     cur.execute(
                         "UPDATE fiscal_domestic_pending_reviews SET review_notes='tampered' WHERE review_id='review-a'"
                     )
