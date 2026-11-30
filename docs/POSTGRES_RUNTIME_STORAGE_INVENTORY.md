@@ -130,3 +130,21 @@ is an explicit operator-invoked migration primitive, not runtime startup behavio
 - No production research data has been migrated. Runtime flags remain disabled
   until real provider attestation, OIDC, AWS backup publication, isolated
   restore, and cutover evidence are complete.
+
+
+## OIDC role permissions
+
+- `PostgresTenantMembershipStore.roles_for` now returns the current role set
+  only for an active tenant+subject membership.
+- `OIDCIdentityMiddleware` requires both active membership and role resolution,
+  fails closed when roles are missing/invalid, and injects verified roles only
+  after JWT and membership checks.
+- The standalone analyst API now applies least-privilege route policy for
+  viewer, member, operator, and admin. Viewer is read-only except analysis and
+  assistant-query actions; provider-connection and market-monitor subscription
+  mutations require operator/admin.
+- Tests cover role injection, route-level role decisions, and live PostgreSQL
+  membership role reads/revocation. The deployed IdP, tenant provisioning,
+  issuer/JWKS configuration, and production permission rehearsal remain
+  deployment gates.
+- Operator procedure: `docs/operations/oidc-tenant-role-permissions.md`.
