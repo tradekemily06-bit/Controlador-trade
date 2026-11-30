@@ -190,3 +190,17 @@ tenant with the same subject string.
 - No production credentials have been migrated. The target key IDs must remain
   decryptable by the target vault, and runtime flags remain disabled until
   provider attestation, OIDC, AWS backup/restore and runtime cutover gates pass.
+
+
+Runtime wiring for the credential adapters is now explicit and fail-closed:
+- `CONTROLADOR_TENANT_OAUTH_STATE_POSTGRES_ENABLED` and
+  `CONTROLADOR_TENANT_OAUTH_TOKENS_POSTGRES_ENABLED` must be enabled together.
+- `CONTROLADOR_TENANT_MT5_RELAY_TOKENS_POSTGRES_ENABLED` selects MT5 relay
+  token persistence.
+- `CONTROLADOR_TENANT_TRADINGVIEW_WEBHOOK_POSTGRES_ENABLED` and
+  `CONTROLADOR_TENANT_TRADINGVIEW_ALERTS_POSTGRES_ENABLED` must be enabled
+  together.
+- `StandaloneRuntime.from_environment` wires the matching PostgreSQL
+  adapters only after obtaining the attested shared connection factory.
+  Constructor/wiring tests assert the pair constraints and adapter selection.
+  Flags remain off by default.
