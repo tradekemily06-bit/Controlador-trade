@@ -288,6 +288,31 @@ class _PostgresFiscalRepositoryMixin:
                     raise RuntimeError("RLS e FORCE RLS são obrigatórios em todas as tabelas fiscais")
                 cursor.execute(
                     """
+                    SELECT
+                        EXISTS (
+                            SELECT 1 FROM pg_roles
+                            WHERE rolname = current_user
+                              AND rolsuper IS FALSE
+                              AND rolbypassrls IS FALSE
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM pg_class c
+                            JOIN pg_namespace n ON n.oid = c.relnamespace
+                            WHERE n.nspname = current_schema()
+                              AND c.relname = ANY(%s)
+                              AND c.relowner = (
+                                  SELECT oid FROM pg_roles WHERE rolname = current_user
+                              )
+                        ) AS runtime_role_safe
+                    """,
+                    (list(_REQUIRED_TABLES),),
+                )
+                role_row = cursor.fetchone()
+                if not role_row or role_row["runtime_role_safe"] is not True:
+                    raise RuntimeError("runtime PostgreSQL não pode ser superuser, BYPASSRLS ou proprietário das tabelas fiscais")
+                cursor.execute(
+                    """
                     SELECT tablename, policyname
                     FROM pg_policies
                     WHERE schemaname = current_schema()
