@@ -314,7 +314,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             """, (tenant_id, subject_id, record, encoded_record))
             self._save_list(cursor, tenant_id, subject_id, index, current[-limit:])
             return True
-        return self._atomic(op)
+        return self._atomic(op, tenant_id, subject_id)
 
     def upsert_unique_list_item(self, context: TenantContext, key: str,
                                 item: dict[str, Any], *, unique_fields: tuple[str, ...],
@@ -345,7 +345,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 result = dict(current[-1])
             self._save_list(cursor, tenant_id, subject_id, normalized, current)
             return result
-        return self._atomic(op)
+        return self._atomic(op, tenant_id, subject_id)
 
     def update_list_item(self, context: TenantContext, key: str, *,
                          match_field: str, match_value: str,
@@ -364,7 +364,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             target.update(json.loads(encoded))
             self._save_list(cursor, tenant_id, subject_id, normalized, current)
             return True
-        return self._atomic(op)
+        return self._atomic(op, tenant_id, subject_id)
 
     def update_list_item_unique(self, context: TenantContext, key: str, *,
                                 match_field: str, match_value: str,
@@ -391,4 +391,4 @@ class PostgresTenantStorage(TenantStorageBoundary):
             target.update(json.loads(encoded))
             self._save_list(cursor, tenant_id, subject_id, normalized, current)
             return True
-        return self._atomic(op)
+        return self._atomic(op, tenant_id, subject_id)
