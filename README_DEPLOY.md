@@ -78,6 +78,14 @@ A autenticação AWS usa a cadeia de credenciais padrão do SDK (por exemplo, IA
 
 **Limite conhecido:** o teste de restauração cobre artefatos SQLite. O backup nativo do PostgreSQL compartilhado ainda não foi implementado. Se o runtime usar fiscal PostgreSQL, o scheduler falha fechado em vez de declarar esse banco protegido. Os testes automatizados usam clientes simulados; não comprovam que exista bucket, chave KMS, IAM role ou restauração real configurados.
 
+## Provedores de dados de mercado (somente leitura)
+
+- `CONTROLADOR_MARKET_DATA_PROVIDERS`: lista explícita separada por vírgulas, por exemplo `biquote,mt5_relay`. Nenhum provedor é inferido automaticamente.
+- `CONTROLADOR_SELECTED_MARKET_DATA_PROVIDER`: escolhe a fonte ativa entre as fontes registradas. O registro de várias fontes não significa fusão automática.
+- Para `mt5_relay`, configure `CONTROLADOR_MT5_RELAY_SOURCE_ID` no servidor e o agente Python local com URL, token e connection ID provisionados. O agente envia candles ao relay; não é necessário embutir um EA no painel.
+- `ctrader_demo` exige uma factory de transporte OAuth/Open API provisionada pelo host. Não use client secret ou access token de usuário em variáveis públicas ou no navegador.
+- O status CONNECTED só é aceito com heartbeat recente; sem fonte ativa, timestamp confiável ou integridade do candle, a análise deve permanecer em AGUARDAR.
+
 ## Construção e execução local de validação
 
 ```bash
