@@ -850,3 +850,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 
 
 - Follow-up hardening: the readiness check now verifies the index definition and ordered columns, not merely the presence of an index with the expected name. Regression test asserts that the definition check remains part of schema verification. Code commit `60197170987640c4fcd198871f9e8bb7c850eb63`; test commit `95e41fbde6e4bc2b6e492ad1eab751b96b2012b9`. Exact-head CI and a live PostgreSQL verification remain pending.
+
+
+## Remote identity boundary hardening — 30 November 2026
+- Removed the unsafe behavior that treated the mere presence of a configurable HTTP identity header as authentication. Client-controlled headers can be forged and are no longer accepted as proof of identity.
+- Remote mutations now require server-installed WSGI identity state: `controlador.authenticated is True` plus a canonical `TenantContext`. A shared bearer token or user-name header is not treated as a tenant identity.
+- When `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`, remote `/api/*` reads are now also denied unless the same verified server-side tenant context is present. Loopback health checks remain available for the local supervisor.
+- Added tests for spoofed-header rejection, valid server-installed context, missing tenant context, and remote API read protection.
+- Commits: app mutation-boundary change `27fb9ec75492874056d7cf89a9bb1c6dac2317d3`; test change `124f18ec78496bedbf28535c2a1f80ac1123a920`; remote-read guard `fecd71a33d8b696277c61e403fd24e5fd2d1b109`; remote-read tests `c516263923de5ad8ebdc6defe5eecd0a8d429267`.
+- Important remaining gap: this hardening consumes a trusted middleware context but does not itself implement OIDC discovery, JWKS signature verification, issuer/audience validation, key rotation, or deployment wiring that installs the context. Remote production access must remain disabled until that verifier is integrated and acceptance-tested. No identity header may be trusted directly from the public request.
