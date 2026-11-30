@@ -71,3 +71,29 @@ Consulte também:
 - `docs/SAAS_PRODUCTION_SECURITY_BASELINE.md`
 - `docs/MULTI_REPLICA_MARKET_DATA_DEPLOYMENT.md`
 - `docs/IMPLEMENTATION_COMPLETION_LEDGER.md`
+
+
+## Acesso remoto autenticado por OIDC
+
+O modo remoto exige Bearer token OIDC verificado por JWKS HTTPS, assinatura RS256,
+issuer e audience exatos. Configure antes de iniciar o processo:
+
+- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
+- `CONTROLADOR_OIDC_ISSUER=https://...`
+- `CONTROLADOR_OIDC_AUDIENCE=...`
+- `CONTROLADOR_OIDC_JWKS_URL=https://.../.well-known/jwks.json`
+- `CONTROLADOR_OIDC_ALLOWED_TENANT_ID=...`
+- `CONTROLADOR_SINGLE_USER_IDENTITY=...` (claim `sub` autorizado)
+- `CONTROLADOR_OIDC_REQUIRED_ROLE=OWNER` (padrão: `OWNER`)
+
+Opcionalmente, ajuste `CONTROLADOR_OIDC_TENANT_CLAIM` e
+`CONTROLADOR_OIDC_ROLE_CLAIM` se o emissor usar nomes diferentes. O servidor
+falha ao iniciar se o modo remoto estiver habilitado sem a configuração mínima.
+O entrypoint WSGI de PythonAnywhere usa `wsgi_application`, que aplica o
+middleware antes de expor as rotas.
+
+**Limite arquitetural:** este WSGI ainda usa serviços e repositórios globais de
+um único usuário. Por isso, o guard aceita apenas o tenant, subject e role
+explicitamente configurados; não é uma API multi-tenant. Não amplie a lista de
+identidades nem libere múltiplos tenants até que cada rota e repositório use
+contexto autenticado e isolamento tenant/subject de ponta a ponta.

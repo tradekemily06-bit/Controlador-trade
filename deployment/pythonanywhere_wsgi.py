@@ -7,4 +7,4 @@ PROJECT_ROOT = Path.home() / "Controlador-trade"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app import application
+from app import wsgi_application as application

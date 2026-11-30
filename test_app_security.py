@@ -105,26 +105,110 @@ class AppSecurityTests(unittest.TestCase):
                 else:
                     os.environ[name] = value
 
-    def test_remote_access_requires_trusted_identity_when_enabled(self):
+    def test_remote_access_requires_verified_single_tenant_oidc_identity(self):
         from app import _authorize_remote_mutation
-        old_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
-        old_header = os.environ.get("CONTROLADOR_TRUSTED_IDENTITY_HEADER")
+        names = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED",
+            "CONTROLADOR_SINGLE_USER_IDENTITY",
+            "CONTROLADOR_OIDC_ALLOWED_TENANT_ID",
+            "CONTROLADOR_OIDC_REQUIRED_ROLE",
+            "CONTROLADOR_LOCAL_MUTATIONS_ALLOWED",
+            "CONTROLADOR_TRUSTED_IDENTITY_HEADER",
+        }
+        old = {name: os.environ.get(name) for name in names}
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            os.environ["CONTROLADOR_SINGLE_USER_IDENTITY"] = "user-17"
+            os.environ["CONTROLADOR_OIDC_ALLOWED_TENANT_ID"] = "tenant-3"
+            os.environ["CONTROLADOR_OIDC_REQUIRED_ROLE"] = "OWNER"
+            os.environ.pop("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", None)
             os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = "X-Authenticated-User"
-            allowed, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1", "HTTP_X_AUTHENTICATED_USER": "user@example.com"})
-            denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1"})
+            verified = {
+                "REMOTE_ADDR": "203.0.113.10",
+                "controlador.identity_verified": True,
+                "controlador.tenant_id": "tenant-3",
+                "controlador.role": "OWNER",
+                "REMOTE_USER": "user-17",
+            }
+            allowed, _ = _authorize_remote_mutation(verified)
+            denied_missing = _authorize_remote_mutation(
+                {"REMOTE_ADDR": "203.0.113.10"}
+            )[0]
+            denied_spoofed_header = _authorize_remote_mutation({
+                "REMOTE_ADDR": "203.0.113.10",
+                "HTTP_X_AUTHENTICATED_USER": "user-17",
+            })[0]
+            denied_wrong_tenant = _authorize_remote_mutation({
+                **verified, "controlador.tenant_id": "tenant-other"
+            })[0]
+            denied_wrong_subject = _authorize_remote_mutation({
+                **verified, "REMOTE_USER": "user-other"
+            })[0]
+            denied_wrong_role = _authorize_remote_mutation({
+                **verified, "controlador.role": "MEMBER"
+            })[0]
             self.assertTrue(allowed)
-            self.assertFalse(denied)
+            self.assertFalse(denied_missing)
+            self.assertFalse(denied_spoofed_header)
+            self.assertFalse(denied_wrong_tenant)
+            self.assertFalse(denied_wrong_subject)
+            self.assertFalse(denied_wrong_role)
         finally:
-            if old_required is None:
-                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
-            else:
-                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old_required
-            if old_header is None:
-                os.environ.pop("CONTROLADOR_TRUSTED_IDENTITY_HEADER", None)
-            else:
-                os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = old_header
+            for name, value in old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    def test_wsgi_builder_requires_oidc_configuration_for_remote_access(self):
+        from app import build_wsgi_application
+        from security.oidc_identity import OIDCIdentityScopeMiddleware, OIDCWSGIMiddleware
+        names = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true",
+            "CONTROLADOR_OIDC_ISSUER": "https://identity.example.test/",
+            "CONTROLADOR_OIDC_AUDIENCE": "controlador-api",
+            "CONTROLADOR_OIDC_JWKS_URL": "https://identity.example.test/.well-known/jwks.json",
+            "CONTROLADOR_OIDC_ALLOWED_TENANT_ID": "tenant-3",
+            "CONTROLADOR_SINGLE_USER_IDENTITY": "user-17",
+            "CONTROLADOR_OIDC_REQUIRED_ROLE": "OWNER",
+        }
+        old = {name: os.environ.get(name) for name in names}
+        try:
+            os.environ.update(names)
+            built = build_wsgi_application()
+            self.assertIsInstance(built, OIDCWSGIMiddleware)
+            self.assertIsInstance(built.app, OIDCIdentityScopeMiddleware)
+        finally:
+            for name, value in old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    def test_wsgi_builder_fails_closed_when_remote_oidc_configuration_is_missing(self):
+        from app import build_wsgi_application
+        names = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED",
+            "CONTROLADOR_OIDC_ISSUER",
+            "CONTROLADOR_OIDC_AUDIENCE",
+            "CONTROLADOR_OIDC_JWKS_URL",
+            "CONTROLADOR_OIDC_ALLOWED_TENANT_ID",
+            "CONTROLADOR_SINGLE_USER_IDENTITY",
+        }
+        old = {name: os.environ.get(name) for name in names}
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            for name in names - {"CONTROLADOR_REMOTE_ACCESS_REQUIRED"}:
+                os.environ.pop(name, None)
+            with self.assertRaisesRegex(RuntimeError, "Remote access requires OIDC"):
+                build_wsgi_application()
+        finally:
+            for name, value in old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
 
 
 if __name__ == "__main__":
