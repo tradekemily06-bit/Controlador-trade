@@ -104,6 +104,8 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertIn("relrowsecurity", verification_sql)
         self.assertIn("relforcerowsecurity", verification_sql)
         self.assertIn("controlador_tenant_subject_isolation", verification_sql)
+        self.assertIn("PRIMARY KEY (tenant_id, subject_id, snapshot_sha256)", verification_sql)
+        self.assertIn("controlador_tenant_state_receipts_immutable", verification_sql)
         self.assertIn("app.tenant_id", verification_sql)
         self.assertIn("app.subject_id", verification_sql)
         self.assertIn("rolbypassrls", verification_sql)
