@@ -20,6 +20,12 @@ from integration.ecosystem_configuration_runtime import ConfiguredEcosystemServi
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
 from security_audit import AUDIT
+from security.oidc_identity import (
+    OIDCConfiguration,
+    OIDCIdentityScopeMiddleware,
+    OIDCJWTVerifier,
+    OIDCWSGIMiddleware,
+)
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
@@ -129,15 +135,18 @@ def _blocked_cycle_payload(orchestration, reason: str) -> dict:
 
 
 def _authorize_remote_mutation(environ) -> tuple[bool, str]:
-    """Authorize remote mutations through the deployment's trusted identity boundary."""
-    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
-    identity_header = os.environ.get("CONTROLADOR_TRUSTED_IDENTITY_HEADER", "").strip()
+    """Authorize writes only for the one verified OIDC principal bound to this legacy app."""
+    remote_access_required = os.environ.get(
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
+    ).strip().lower() in {"1", "true", "yes"}
     client = str(environ.get("REMOTE_ADDR") or "").strip()
 
     if not remote_access_required and (not client or client in {"127.0.0.1", "::1"}):
         return True, "local"
 
-    local_mutations_allowed = os.environ.get("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", "").strip().lower() in {"1", "true", "yes"}
+    local_mutations_allowed = os.environ.get(
+        "CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", ""
+    ).strip().lower() in {"1", "true", "yes"}
     local_hosts = {
         item.strip().lower()
         for item in os.environ.get(
@@ -154,14 +163,22 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     if not remote_access_required:
         return False, "trusted remote identity provider is not configured"
 
-    if not identity_header:
-        return False, "trusted identity header is not configured"
+    if environ.get(OIDCWSGIMiddleware.IDENTITY_VERIFIED) is not True:
+        return False, "verified OIDC identity is required"
 
-    identity = str(environ.get("HTTP_" + identity_header.upper().replace("-", "_")) or "").strip()
-    if not identity:
-        return False, "trusted identity is required"
+    allowed_tenant = os.environ.get("CONTROLADOR_OIDC_ALLOWED_TENANT_ID", "").strip()
+    allowed_subject = os.environ.get("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
+    required_role = os.environ.get("CONTROLADOR_OIDC_REQUIRED_ROLE", "OWNER").strip().upper()
+    if not allowed_tenant or not allowed_subject:
+        return False, "single-tenant OIDC binding is not configured"
+    if (
+        environ.get(OIDCWSGIMiddleware.TENANT_ID) != allowed_tenant
+        or environ.get("REMOTE_USER") != allowed_subject
+        or environ.get(OIDCWSGIMiddleware.ROLE) != required_role
+    ):
+        return False, "verified identity is not authorized for this single-user runtime"
 
-    return True, "trusted"
+    return True, "oidc"
 
 
 def _authorize_internal_update(environ) -> tuple[bool, str]:
@@ -650,6 +667,54 @@ def application(environ, start_response):
     return [b"Not Found"]
 
 
+def build_wsgi_application():
+    """Build the WSGI app, requiring OIDC for every remote-access request."""
+    remote_access_required = os.environ.get(
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
+    ).strip().lower() in {"1", "true", "yes"}
+    if not remote_access_required:
+        return application
+
+    required = {
+        "CONTROLADOR_OIDC_ISSUER": os.environ.get("CONTROLADOR_OIDC_ISSUER", "").strip(),
+        "CONTROLADOR_OIDC_AUDIENCE": os.environ.get("CONTROLADOR_OIDC_AUDIENCE", "").strip(),
+        "CONTROLADOR_OIDC_JWKS_URL": os.environ.get("CONTROLADOR_OIDC_JWKS_URL", "").strip(),
+        "CONTROLADOR_OIDC_ALLOWED_TENANT_ID": os.environ.get(
+            "CONTROLADOR_OIDC_ALLOWED_TENANT_ID", ""
+        ).strip(),
+        "CONTROLADOR_SINGLE_USER_IDENTITY": os.environ.get(
+            "CONTROLADOR_SINGLE_USER_IDENTITY", ""
+        ).strip(),
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise RuntimeError(
+            "Remote access requires OIDC issuer, audience, JWKS URL, allowed tenant and single-user subject"
+        )
+
+    configuration = OIDCConfiguration(
+        issuer=required["CONTROLADOR_OIDC_ISSUER"],
+        audience=required["CONTROLADOR_OIDC_AUDIENCE"],
+        jwks_url=required["CONTROLADOR_OIDC_JWKS_URL"],
+        tenant_claim=os.environ.get("CONTROLADOR_OIDC_TENANT_CLAIM", "tenant_id"),
+        role_claim=os.environ.get("CONTROLADOR_OIDC_ROLE_CLAIM", "role"),
+    )
+    required_role = os.environ.get("CONTROLADOR_OIDC_REQUIRED_ROLE", "OWNER").strip().upper()
+    scoped_application = OIDCIdentityScopeMiddleware(
+        application,
+        tenant_id=required["CONTROLADOR_OIDC_ALLOWED_TENANT_ID"],
+        subject_id=required["CONTROLADOR_SINGLE_USER_IDENTITY"],
+        required_role=required_role,
+    )
+    verifier = OIDCJWTVerifier(configuration)
+    return OIDCWSGIMiddleware(scoped_application, verifier)
+
+
+# Evaluated at process startup so a remote deployment with incomplete OIDC
+# configuration fails before opening a network listener.
+wsgi_application = build_wsgi_application()
+
+
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     """Serve each request independently so a slow route cannot block local health probes."""
 
@@ -665,7 +730,7 @@ def run(host: str | None = None, port: int | None = None) -> None:
         with make_server(
             selected_host,
             selected_port,
-            application,
+            wsgi_application,
             server_class=ThreadingWSGIServer,
         ) as server:
             print(f"Controlador Trading em http://{selected_host}:{selected_port}")
