@@ -11,8 +11,6 @@ import re
 from contextlib import contextmanager
 from typing import Any, Iterator, Mapping, Sequence
 
-from psycopg.rows import dict_row
-
 from finance.fiscal_reserve import FiscalReserve
 from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
@@ -20,6 +18,17 @@ from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
 
 _OWNER_RE = re.compile(r"^(?:tenant|single):[0-9a-f]{64}$")
 _NAMED_PARAMETER_RE = re.compile(r":([A-Za-z_][A-Za-z0-9_]*)")
+def _psycopg_dict_row():
+    """Load the optional PostgreSQL driver only when PostgreSQL is selected."""
+    try:
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise RuntimeError(
+            "backend PostgreSQL selecionado, mas psycopg não está instalado"
+        ) from exc
+    return dict_row
+
+
 _REQUIRED_TABLES = (
     "fiscal_reserve_settings",
     "fiscal_reserve_entries",
@@ -78,7 +87,7 @@ class _PostgresCompatConnection:
 
     def __init__(self, connection: Any):
         self.raw = connection
-        self.raw.row_factory = dict_row
+        self.raw.row_factory = _psycopg_dict_row()
         self.row_factory = None
         self._owner_id: str | None = None
 
@@ -190,7 +199,7 @@ class _PostgresFiscalRepositoryMixin:
         self._schema_initialized = False
         connection = self._connection_factory()
         try:
-            connection.row_factory = dict_row
+            connection.row_factory = _psycopg_dict_row()
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
