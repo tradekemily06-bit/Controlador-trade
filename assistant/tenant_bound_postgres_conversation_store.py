@@ -47,9 +47,20 @@ class TenantBoundPostgresAssistantConversationStore(PostgresAssistantConversatio
         return super().history(self._bound_context(identity), cid, limit)
 
     def append(
-        self, identity: str, cid: str | None, role: str, content: str
+        self, identity: str, cid: str | None, role: str, content: str,
+        *, idempotency_key: str | None = None,
     ) -> str:
-        return super().append(self._bound_context(identity), cid, role, content)
+        return super().append(
+            self._bound_context(identity), cid, role, content,
+            idempotency_key=idempotency_key,
+        )
+
+    def get_by_idempotency_key(
+        self, identity: str, idempotency_key: str
+    ) -> dict[str, Any] | None:
+        return super().get_by_idempotency_key(
+            self._bound_context(identity), idempotency_key
+        )
 
     def delete(self, identity: str, cid: str) -> bool:
         return super().delete(self._bound_context(identity), cid)
