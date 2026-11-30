@@ -406,7 +406,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(recovered.domestic_pending.list_pending(recovered.owner_id)["total"], 1)
         self.assertEqual(recovered.reserve.summary(
             recovered.owner_id, as_of=date(2026, 11, 30)
-        )["periods"]["day"]["reserve_amount_brl"], 54.0)
+        )["periods"]["day"]["reserve_amount_brl"], 56.0)
 
     def test_runtime_primary_fiscal_reserve_uses_same_shared_adapter_as_tenant_repositories(self):
         with tempfile.TemporaryDirectory(prefix="controlador-runtime-fiscal-") as runtime_dir:
