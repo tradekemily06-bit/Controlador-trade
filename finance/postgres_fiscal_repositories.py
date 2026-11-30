@@ -18,7 +18,7 @@ from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
 
 
-_OWNER_RE = re.compile(r"^tenant:[0-9a-f]{64}$")
+_OWNER_RE = re.compile(r"^(?:tenant|single):[0-9a-f]{64}$")
 _NAMED_PARAMETER_RE = re.compile(r":([A-Za-z_][A-Za-z0-9_]*)")
 _REQUIRED_TABLES = (
     "fiscal_reserve_settings",
