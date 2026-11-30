@@ -184,6 +184,12 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertFalse(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-1"
         ))
+        self.assertTrue(store.activate_tenant(
+            issuer, tenant, actor_subject=admin
+        ))
+        self.assertTrue(store.is_active(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ))
 
         connection = self.factory()
         try:
