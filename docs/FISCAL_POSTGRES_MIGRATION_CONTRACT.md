@@ -177,15 +177,15 @@ generic `TenantAtomicListStorage` protocol.
 - Repository/schema contract mapping: completed for the three fiscal repository
   families and both shared-file and tenant-shard topologies.
 - PostgreSQL relational schema: initial SQL migration added at `finance/postgres_migrations/0001_fiscal_relational_schema.sql` (six normalized tables, owner-scoped keys, composite review FKs, immutable review triggers, and forced RLS policies). This is an unexecuted migration artifact, not a deployed or verified schema.
-- PostgreSQL repository adapters: not implemented; no repository can use this schema yet.
+- PostgreSQL repository adapters: initial implementations added in `finance/postgres_fiscal_repositories.py` for `FiscalReserve`, `FiscalPendingQueue`, and `FiscalDomesticPendingQueue`. They reuse the existing validation/response methods, set transaction-local owner context for RLS, serialize reserve idempotency checks with a transaction advisory lock, and fail closed until schema verification succeeds. Not yet runtime-wired or live-tested.
 - Host/runtime injection: not implemented.
 - Legacy + shard export/import: not implemented.
 - Ownership manifest and reconciliation: not implemented.
-- Real PostgreSQL integration/concurrency tests: not run.
+- Real PostgreSQL integration tests: harness now includes adapter-level operations for all three repositories, tenant isolation, composite-FK rejection, and append-only history; awaiting CI execution. Concurrency stress testing is still outstanding.
 - PostgreSQL backup/restore drill: not run.
 - Production cutover: not authorized; SQLite remains active.
 
-The next implementation step is to implement repository adapters matching all three existing repository APIs, using transaction-local `SET LOCAL app.fiscal_owner_id` for RLS and preserving atomic reserve posting/review insertion. Then execute this migration against an actual PostgreSQL test service and add schema/RLS/constraint tests. The SQL migration has not yet been executed in this session; syntax, privileges, version compatibility and runtime-role behavior remain unverified. A live PostgreSQL contract test and a GitHub Actions PostgreSQL 16 service workflow have now been added, but no run result exists yet. Do not wire the runtime or claim fiscal migration readiness before adapter, import, reconciliation, concurrency and restore tests pass.
+The next implementation step is to execute the new adapter-level integration suite against PostgreSQL 16, resolve any failures, and add concurrent idempotency/review tests. Then build the source export/import and ownership reconciliation protocol. Runtime injection remains blocked until those gates pass. The SQL migration has not yet been executed in this session; syntax, privileges, version compatibility and runtime-role behavior remain unverified. A GitHub Actions PostgreSQL 16 service workflow and tests for the schema plus repository adapters have been added, but no run result exists yet. Do not wire the runtime or claim fiscal migration readiness before adapter, import, reconciliation, concurrency and restore tests pass.
 
 
 ## PostgreSQL schema increment — 30 November 2026
@@ -197,3 +197,12 @@ Important limits:
 - The migration role/runtime role privilege split and RLS behavior under the actual deployment role still require verification.
 - No Python adapters, host injection, source importer, ownership manifest, reconciliation, backup/restore or cutover exist yet.
 - SQLite remains the active source of truth and rollback path.
+
+
+## PostgreSQL repository adapter increment — 30 November 2026
+
+Added `finance/postgres_fiscal_repositories.py` with PostgreSQL-backed subclasses for the three existing fiscal repositories. The adapters reuse the domain validation and response contracts rather than duplicating fiscal business rules. A narrow DB-API compatibility layer translates the SQL placeholder/row behavior used by those repositories, ignores SQLite-only PRAGMA statements, and serializes reserve idempotency checks with a transaction-scoped advisory lock. Each repository operation establishes one opaque `tenant:<sha256>` owner context using transaction-local `app.fiscal_owner_id`; mixed-owner transactions are rejected. Adapters require an attested shared/durable connection factory and explicit schema verification before any repository operation.
+
+The fiscal migration stores ISO timestamp strings in TEXT columns to match the existing repository contract. The PostgreSQL driver is declared in `requirements.txt`.
+
+The live PostgreSQL test now also instantiates all three adapters using a non-owner login role and verifies reserve posting/summary plus foreign and domestic pending-queue isolation. This test is committed but has not run in the available session. Adapter compatibility, transaction behavior, schema SQL, and RLS privileges remain unverified until CI succeeds. These adapters are not wired into `StandaloneRuntime`; SQLite remains active.
