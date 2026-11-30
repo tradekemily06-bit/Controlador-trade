@@ -445,40 +445,54 @@ def test_owner_scoped_fast_path_rejects_orphaned_foreign_reviews(tmp_path, monke
             "SELECT COUNT(*) FROM fiscal_pending_reviews WHERE review_id='orphan-review'"
         ).fetchone()[0] == 1
 
-def test_standalone_application_migrates_owner_schema_after_lock_and_before_repositories():
+def test_standalone_application_selects_fiscal_backend_after_lock():
     import ast
     from pathlib import Path
 
-    runtime_path = Path(__file__).resolve().parents[1] / "integration" / "standalone_runtime.py"
-    tree = ast.parse(runtime_path.read_text(encoding="utf-8"))
-    migration_lines = []
+    root = Path(__file__).resolve().parents[1]
+    runtime_path = root / "integration" / "standalone_runtime.py"
+    factory_path = root / "finance" / "fiscal_repository_factory.py"
+    runtime_tree = ast.parse(runtime_path.read_text(encoding="utf-8"))
+    factory_tree = ast.parse(factory_path.read_text(encoding="utf-8"))
+    factory_lines = []
     process_lock_acquire_lines = []
+    migration_lines = []
     repository_lines = []
-    for node in ast.walk(tree):
+    for node in ast.walk(runtime_tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id == "build_fiscal_repositories":
+            factory_lines.append(node.lineno)
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "acquire":
+            if isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "process_lock":
+                process_lock_acquire_lines.append(node.lineno)
+
+    for node in ast.walk(factory_tree):
         if not isinstance(node, ast.Call):
             continue
         if isinstance(node.func, ast.Name):
             if node.func.id == "migrate_fiscal_schema":
                 migration_lines.append(node.lineno)
-            elif node.func.id in {"FiscalReserve", "FiscalPendingQueue", "FiscalDomesticPendingQueue"}:
+            elif node.func.id in {
+                "FiscalReserve", "FiscalPendingQueue", "FiscalDomesticPendingQueue",
+                "PostgresFiscalReserve", "PostgresFiscalPendingQueue",
+                "PostgresFiscalDomesticPendingQueue",
+            }:
                 repository_lines.append(node.lineno)
-        elif isinstance(node.func, ast.Attribute) and node.func.attr == "acquire":
-            if isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "process_lock":
-                process_lock_acquire_lines.append(node.lineno)
 
     assert process_lock_acquire_lines, "standalone runtime must acquire its process lock"
-    assert migration_lines, "standalone runtime must apply the owner-scoped fiscal migration"
-    assert repository_lines, "standalone runtime must initialize fiscal repositories"
-    assert min(process_lock_acquire_lines) < min(migration_lines), (
-        "process exclusivity must be acquired before fiscal migration"
+    assert factory_lines, "standalone runtime must select fiscal repositories through the backend factory"
+    assert migration_lines, "SQLite backend factory must apply the owner-scoped fiscal migration"
+    assert repository_lines, "fiscal backend factory must initialize fiscal repositories"
+    assert min(process_lock_acquire_lines) < min(factory_lines), (
+        "process exclusivity must be acquired before fiscal backend selection"
     )
     assert min(migration_lines) < min(repository_lines), (
-        "owner-scoped migration must run before fiscal repository initialization"
+        "SQLite owner-scoped migration must precede SQLite repository initialization"
     )
     source = runtime_path.read_text(encoding="utf-8")
     assert "build_demo_execution_port" not in source
     assert "OperationalRuntime" not in source
-
 def test_schema_validator_rejects_partial_unique_index_as_full_owner_constraint():
     from finance.fiscal_schema import _has_unique_index
 
