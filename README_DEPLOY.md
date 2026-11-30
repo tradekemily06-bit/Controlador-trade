@@ -30,6 +30,14 @@ Variáveis operacionais relevantes:
 - `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`: confirmação explícita do operador de que o banco é compartilhado entre instâncias.
 - `CONTROLADOR_POSTGRES_CONNECT_TIMEOUT`: timeout de conexão entre 1 e 30 segundos (padrão 5).
 - `CONTROLADOR_POSTGRES_APPLICATION_NAME`: nome seguro para rastreamento de conexões.
+- `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED=1`: usa o armazenamento compartilhado PostgreSQL nas filas e reserva fiscal por tenant.
+- `CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED=1`: persiste snapshots de mercado no PostgreSQL.
+- `CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED=1`: persiste ensaios e holdouts de estratégia no PostgreSQL.
+- `CONTROLADOR_OPERATION_LEARNING_POSTGRES_ENABLED=1`: persiste o diário de aprendizado operacional no PostgreSQL.
+- `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED=1`: usa PostgreSQL no monitor de timeframes por conexão.
+- `CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED=1`: usa PostgreSQL no monitor genérico de timeframes.
+- `CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED=1`: persiste observações do calendário econômico no PostgreSQL.
+- Cada flag exige DSN TLS e `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`; o runtime mantém os adaptadores não habilitados no SQLite.
 - A fábrica não armazena credenciais em logs, não declara durabilidade de produção e não atesta backup/restore. O PostgreSQL ainda precisa de política de backup, recuperação e isolamento validados.
 - `CONTROLADOR_OIDC_ISSUER`: issuer HTTPS exato do provedor OIDC.
 - `CONTROLADOR_OIDC_AUDIENCE`: audience destinada à API standalone.
