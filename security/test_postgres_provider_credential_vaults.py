@@ -524,7 +524,13 @@ def test_deployment_role_grants_script_provisions_dedicated_function_owner(tmp_p
             assert cur.fetchone() == (True,)
             cur.execute("SELECT has_table_privilege(%s,%s,'SELECT')",
                         (worker_role, f"{schema}.controlador_oauth_tokens"))
-            assert cur.fetchone() == (True,)
+            assert cur.fetchone() == (False,)
+            cur.execute("SELECT has_table_privilege(%s,%s,'INSERT')",
+                        (worker_role, f"{schema}.controlador_oauth_tokens"))
+            assert cur.fetchone() == (False,)
+            cur.execute("SELECT has_table_privilege(%s,%s,'UPDATE')",
+                        (worker_role, f"{schema}.controlador_oauth_tokens"))
+            assert cur.fetchone() == (False,)
             cur.execute("SELECT has_table_privilege(%s,%s,'DELETE')",
                         (app_role, f"{schema}.controlador_oauth_tokens"))
             assert cur.fetchone() == (False,)
