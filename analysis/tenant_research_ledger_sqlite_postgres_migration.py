@@ -79,7 +79,7 @@ class TenantResearchLedgerSQLitePostgresMigrator:
         for source_table, _, keys, columns in _TABLES:
             if source_table not in tables:
                 raise ValueError(f"required research source table is missing: {source_table}")
-            order = "journal_sequence" if source_table == "tenant_operation_learning" else (",".join(keys) if keys else "tenant_id,subject_id")
+            order = "recorded_at,cycle_id" if source_table == "tenant_operation_learning" else (",".join(keys) if keys else "tenant_id,subject_id")
             rows = source.execute(
                 f"SELECT {','.join(columns)} FROM {source_table} "
                 "WHERE tenant_id=? AND subject_id=? ORDER BY " + order,
