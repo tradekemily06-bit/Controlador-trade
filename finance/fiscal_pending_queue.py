@@ -30,7 +30,19 @@ FIELD_OPTIONS = {
 
 
 class FiscalPendingQueue:
-    def __init__(self, database_path: str = ":memory:") -> None:
+    def __init__(self, database_path: str = ":memory:", *, storage: Any | None = None) -> None:
+        if storage is not None:
+            if not all(callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")):
+                raise TypeError("foreign fiscal pending storage adapter is incomplete")
+            if database_path != ":memory:":
+                raise ValueError("provide either database_path or shared storage, not both")
+            self.storage = storage
+            self.database_path = None
+            self._uri = None
+            self._anchor = None
+            self.storage.initialize_schema()
+            return
+        self.storage = None
         self.database_path = str(database_path)
         self._uri = None
         self._anchor = None
@@ -120,6 +132,17 @@ class FiscalPendingQueue:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        if self.storage is not None:
+            db = self.storage.connect()
+            try:
+                yield db
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()
+            return
         db = sqlite3.connect(self._uri if self._uri else self.database_path,
                              uri=bool(self._uri), timeout=10)
         db.row_factory = sqlite3.Row
