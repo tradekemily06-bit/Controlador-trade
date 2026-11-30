@@ -155,3 +155,12 @@ The runtime factory has not been switched. No production vault data was exported
 
 
 - Role-provisioning read-back also rejects superuser roles, inherited superuser/BYPASSRLS memberships, any membership on the four dedicated credential roles, and runtime ownership of the vault schema. The refresh worker has only the OAuth token access required by its repository methods, still constrained by tenant/subject RLS; it has no state or relay table access.
+
+
+### Final least-privilege refinements before live validation
+
+- Provisioning now rejects superuser roles, any inherited superuser/BYPASSRLS membership, any role membership on the four dedicated credential roles, and app/worker/import/function-owner ownership of either the vault schema or its tables.
+- It resets existing direct grants before applying the allowlist. The application can issue/consume OAuth state and read/write/revoke tokens/relay records, but cannot directly SELECT state rows or DELETE token/relay rows. The refresh worker has owner-RLS-scoped SELECT/INSERT/UPDATE on OAuth token rows and the refresh-owner function only; it has no OAuth-state or relay-table access and no token DELETE. The importer has owner-RLS-scoped SELECT/INSERT only.
+- Added explicit rollback-on-conflict coverage: an import that inserts earlier state/token rows and later encounters a relay metadata conflict must roll back all writes in that transaction.
+- Added a real `pg_dump` / `pg_restore` integration drill that verifies all three vault datasets, forced RLS flags, and SECURITY DEFINER function ownership after restore.
+- These tests and the deployment script are present in the branch; they remain pending execution in a fresh CI run and against the actual deployment roles/database.
