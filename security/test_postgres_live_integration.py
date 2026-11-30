@@ -44,6 +44,12 @@ from core.p122_broker_market_data import BrokerMarketDataSnapshot
 from data.models import Candle
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+from core.operation_learning_journal import OperationLearningNote, OperationOutcome
+from core.p48_automation_outcome import AutomationOutcome
+from core.p49_outcome_reconciliation import OutcomeReconciliation, ReconciliationState
+from core.p47_automation_closure import AutomationLifecycleState
+from types import SimpleNamespace
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -139,6 +145,52 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             self.storage.initialize_schema()
 
 
+
+    def test_postgres_operation_learning_journal_is_owner_scoped_and_hash_chained(self):
+        storage = PostgresTenantConnectionTimeframeStorage(self.factory)
+        store = TenantOperationLearningStore(storage=storage)
+        owner = TenantContext("tenant-learning", "subject-a")
+        other = TenantContext("tenant-learning", "subject-b")
+        note = OperationLearningNote(
+            note_id="note-001",
+            outcome=OperationOutcome.NOT_EXECUTED,
+            what_happened="No order was submitted.",
+            why_assessment="Research-only observation.",
+            market_context="DEMO context",
+            evidence=(),
+            questions=(),
+            lessons=(),
+        )
+        outcome = AutomationOutcome(
+            cycle_id="cycle-001",
+            terminal_state=list(AutomationLifecycleState)[0],
+            observed_at=datetime(2026, 11, 30, 14, 0, tzinfo=timezone.utc),
+            outcome="UNKNOWN",
+            financial_result=None,
+        )
+        reconciliation = OutcomeReconciliation(
+            cycle_id="cycle-001",
+            state=ReconciliationState.UNVERIFIED,
+            reason="No independently verified broker observation.",
+        )
+        handoff = SimpleNamespace(
+            cycle_id="cycle-001", note=note, learning_eligible=False,
+            evidence=None, execution_authorized=False,
+        )
+        result = SimpleNamespace(
+            execution_authorized=False, handoff=handoff,
+            outcome=outcome, reconciliation=reconciliation,
+        )
+        first = store.record_post_demo_result(owner, result)
+        self.assertEqual(first["status"], "RECORDED")
+        replay = store.record_post_demo_result(owner, result)
+        self.assertEqual(replay["status"], "IDEMPOTENT_REPLAY")
+        rows = store.list_for_owner(owner)
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["previous_hash"])
+        self.assertFalse(rows[0]["learning_eligible"])
+        self.assertFalse(rows[0]["execution_authorized"])
+        self.assertEqual(store.list_for_owner(other), [])
 
     def test_postgres_strategy_trial_ledger_enforces_holdout_and_owner_isolation(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
