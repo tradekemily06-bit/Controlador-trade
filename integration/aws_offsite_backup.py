@@ -450,3 +450,35 @@ def build_aws_offsite_backup_service_from_environment() -> EncryptedOffsiteBacku
         region_name=region,
     )
     return EncryptedOffsiteBackupService(object_store, kms)
+
+
+
+def build_aws_postgres_offsite_backup_service_from_environment():
+    """Build PostgreSQL-specific AES-GCM + KMS + immutable S3 transport."""
+    from core.encrypted_postgres_offsite_backup import EncryptedPostgresOffsiteBackupService
+
+    bucket = os.getenv("CONTROLADOR_BACKUP_S3_BUCKET", "").strip()
+    kms_key_id = os.getenv("CONTROLADOR_BACKUP_KMS_KEY_ID", "").strip()
+    region = os.getenv("CONTROLADOR_AWS_REGION", "").strip() or None
+    retention_raw = os.getenv("CONTROLADOR_BACKUP_OBJECT_LOCK_RETENTION_DAYS", "").strip()
+    if not bucket or not kms_key_id or not retention_raw:
+        raise RuntimeError(
+            "PostgreSQL offsite backup requires S3 bucket, KMS key ID and Object Lock retention"
+        )
+    try:
+        retention_days = int(retention_raw)
+    except ValueError as exc:
+        raise RuntimeError("Object Lock retention days must be an integer") from exc
+    kms = AwsKmsBackupKeyManager(
+        kms_key_id,
+        region_name=region,
+        encryption_context={
+            "application": "Controlador-trade",
+            "purpose": "offsite-backup-data-key",
+            "format": "controlador-encrypted-postgresql-backup-v1",
+        },
+    )
+    object_store = AwsS3BackupObjectStore(
+        bucket, kms_key_id=kms_key_id, retention_days=retention_days, region_name=region
+    )
+    return EncryptedPostgresOffsiteBackupService(object_store, kms)
