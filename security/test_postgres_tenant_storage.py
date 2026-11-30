@@ -63,6 +63,10 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.context = TenantContext("tenant-a", "user-a")
         self.connection = FakeConnection()
         self.storage = PostgresTenantStorage(AttestedFactory(self.connection))
+        self.storage.initialize_schema()
+        # Keep each test's transaction assertions independent of schema setup.
+        self.connection.statements.clear()
+        self.connection.commits = 0
 
     def test_requires_explicit_shared_and_durable_provider_attestation(self):
         def untrusted_factory():
@@ -82,11 +86,26 @@ class PostgresTenantStorageTests(unittest.TestCase):
             PostgresTenantStorage(SharedOnly())
 
     def test_schema_initialization_is_required_before_readiness(self):
-        self.assertFalse(self.storage.ready_for_production)
-        self.storage.initialize_schema()
-        self.assertTrue(self.storage.ready_for_production)
-        self.assertEqual(self.connection.commits, 1)
-        self.assertTrue(any("JSONB" in sql for sql, _ in self.connection.statements))
+        connection = FakeConnection()
+        storage = PostgresTenantStorage(AttestedFactory(connection))
+        self.assertFalse(storage.ready_for_production)
+        storage.initialize_schema()
+        self.assertTrue(storage.ready_for_production)
+        self.assertEqual(connection.commits, 1)
+        self.assertTrue(any("JSONB" in sql for sql, _ in connection.statements))
+
+    def test_all_repository_operations_fail_closed_before_schema_initialization(self):
+        connection = FakeConnection()
+        storage = PostgresTenantStorage(AttestedFactory(connection))
+        with self.assertRaisesRegex(RuntimeError, "schema is not initialized"):
+            storage.get(self.context, "prefs")
+        with self.assertRaisesRegex(RuntimeError, "schema is not initialized"):
+            storage.put(self.context, "prefs", {"theme": "dark"})
+        with self.assertRaisesRegex(RuntimeError, "schema is not initialized"):
+            storage.append_unique_list_item(
+                self.context, "events", {"id": "one"}, unique_field="id", limit=20
+            )
+        self.assertEqual(connection.statements, [])
 
     def test_implements_full_atomic_list_contract(self):
         self.assertIsInstance(self.storage, TenantAtomicListStorage)
