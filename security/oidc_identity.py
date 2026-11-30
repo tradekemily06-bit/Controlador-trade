@@ -9,6 +9,7 @@ audience, time claims, subject, tenant and role are validated.
 """
 
 from dataclasses import dataclass
+import json
 from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
 
