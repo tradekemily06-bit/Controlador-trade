@@ -49,14 +49,14 @@ class EnvironmentPostgresConnectionFactoryTests(unittest.TestCase):
 
     def test_pg_cli_environment_writes_private_pgpass_without_exposing_password_in_env(self):
         factory = EnvironmentPostgresConnectionFactory(
-            "host=db.example port=5432 dbname=controlador user=backup password=secret\\:with\\:colons sslmode=verify-full",
+            "host=db.example port=5432 dbname=controlador user=backup password=secret:with:colons sslmode=verify-full",
             shared_database=True,
         )
         with tempfile.TemporaryDirectory() as directory:
             environment = factory.pg_cli_environment(directory)
             passfile = Path(environment["PGPASSFILE"])
             self.assertEqual(stat.S_IMODE(passfile.stat().st_mode), 0o600)
-            self.assertIn(r"secret\\:with\\:colons", passfile.read_text())
+            self.assertIn(r"secret\:with\:colons", passfile.read_text())
             self.assertNotIn("secret", " ".join(environment.values()))
 
     def test_rejects_invalid_application_name_and_timeout(self):
