@@ -95,10 +95,15 @@ class PostgresTenantStorageTests(unittest.TestCase):
         storage.initialize_schema()
         self.assertTrue(storage.ready_for_production)
         self.assertEqual(connection.commits, 1)
-        self.assertTrue(any("JSONB" in sql for sql, _ in connection.statements))
+        self.assertTrue(any("jsonb" in sql.lower() for sql, _ in connection.statements))
         verification_sql = next(sql for sql, _ in connection.statements if "AS schema_valid" in sql)
         self.assertIn("indexdef LIKE", verification_sql)
         self.assertIn("(tenant_id, subject_id, updated_at)", verification_sql)
+        self.assertIn("relrowsecurity", verification_sql)
+        self.assertIn("relforcerowsecurity", verification_sql)
+        self.assertIn("controlador_tenant_subject_isolation", verification_sql)
+        self.assertIn("app.tenant_id", verification_sql)
+        self.assertIn("app.subject_id", verification_sql)
 
     def test_incompatible_existing_schema_never_becomes_ready(self):
         connection = FakeConnection(schema_valid=False)
@@ -141,6 +146,18 @@ class PostgresTenantStorageTests(unittest.TestCase):
         sql, params = self.connection.statements[-1]
         self.assertIn("tenant_id=%s AND subject_id=%s AND key=%s", sql)
         self.assertEqual(params, ("tenant-a", "user-a", "preferences"))
+        context_statements = [
+            (statement, bound)
+            for statement, bound in self.connection.statements
+            if "set_config" in statement
+        ]
+        self.assertEqual(
+            context_statements,
+            [
+                ("SELECT set_config('app.tenant_id', %s, true)", ("tenant-a",)),
+                ("SELECT set_config('app.subject_id', %s, true)", ("user-a",)),
+            ],
+        )
 
     def test_write_operations_bind_owner_and_use_transactions(self):
         self.storage.put(self.context, "prefs", {"theme": "dark"})
