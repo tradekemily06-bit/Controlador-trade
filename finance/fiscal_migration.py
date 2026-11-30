@@ -302,9 +302,12 @@ def import_fiscal_snapshot(
             "rows_sha256": item["rows_sha256"],
         }
 
+    source_kind = snapshot.get("source_kind")
+    if source_kind not in {"shared", "tenant_shard"}:
+        raise FiscalSnapshotError("source_kind do snapshot inválido")
     manifest = {
         "format_version": FORMAT_VERSION,
-        "source_kind": snapshot.get("source_kind"),
+        "source_kind": source_kind,
         "owner_id": owner_id,
         "tables": manifest_tables,
     }
@@ -363,6 +366,33 @@ def import_fiscal_snapshot(
                     raise FiscalSnapshotError(
                         f"reconciliação de conteúdo falhou em {table}"
                     )
+
+            manifest_json = _canonical_json(manifest).decode("utf-8")
+            cursor.execute(
+                """
+                INSERT INTO fiscal_migration_import_receipts
+                    (owner_id, source_snapshot_sha256, source_kind, manifest_json)
+                VALUES (%s, %s, %s, %s::jsonb)
+                ON CONFLICT (owner_id, source_snapshot_sha256) DO NOTHING
+                """,
+                (owner_id, snapshot["snapshot_sha256"], source_kind, manifest_json),
+            )
+            cursor.execute(
+                """
+                SELECT source_kind, manifest_json
+                FROM fiscal_migration_import_receipts
+                WHERE owner_id = %s AND source_snapshot_sha256 = %s
+                """,
+                (owner_id, snapshot["snapshot_sha256"]),
+            )
+            receipt = cursor.fetchone()
+            if receipt is None or receipt[0] != source_kind:
+                raise FiscalSnapshotError("recibo persistido de importação fiscal incompatível")
+            persisted_manifest = receipt[1]
+            if isinstance(persisted_manifest, str):
+                persisted_manifest = json.loads(persisted_manifest)
+            if _canonical_json(persisted_manifest) != _canonical_json(manifest):
+                raise FiscalSnapshotError("manifesto do recibo fiscal diverge do snapshot")
         connection.commit()
     except Exception:
         connection.rollback()
