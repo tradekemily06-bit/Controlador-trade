@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -38,10 +39,23 @@ class FiscalSnapshotError(RuntimeError):
     """Raised when a fiscal SQLite source cannot be exported safely."""
 
 
+def _normalize_for_hash(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return "0" if value == 0 else format(value.normalize(), "f")
+    if isinstance(value, float):
+        decimal_value = Decimal(str(value))
+        return "0" if decimal_value == 0 else format(decimal_value.normalize(), "f")
+    if isinstance(value, dict):
+        return {key: _normalize_for_hash(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_for_hash(item) for item in value]
+    return value
+
+
 def _canonical_json(value: Any) -> bytes:
     try:
         encoded = json.dumps(
-            value, ensure_ascii=False, sort_keys=True,
+            _normalize_for_hash(value), ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
         )
     except (TypeError, ValueError) as exc:
@@ -194,3 +208,176 @@ def export_tenant_fiscal_shards(tenant_root: str | Path) -> list[dict[str, Any]]
             seen_owners.add(owner_id)
             snapshots.append(snapshot)
     return snapshots
+
+
+_EXPECTED_COLUMNS = {
+    "fiscal_reserve_settings": {
+        "owner_id", "category", "rate", "rate_source",
+    },
+    "fiscal_reserve_entries": {
+        "entry_id", "owner_id", "category", "entry_type", "realized_result_brl",
+        "reserve_rate", "reserve_amount_brl", "reference", "occurred_on",
+        "created_at", "notes",
+    },
+    "fiscal_reserve_pending_foreign": {
+        "pending_id", "owner_id", "reference", "original_amount", "original_currency",
+        "instrument", "jurisdiction", "occurred_on", "fx_rate", "fx_date", "fx_source",
+        "notes", "status", "original_result", "record_kind", "tax_residency_at_event",
+        "income_nature", "event_type", "fx_conversion_method", "institution",
+        "custody_location", "contract_type", "acquisition_cost", "transaction_fees",
+        "foreign_tax_paid", "created_at",
+    },
+    "fiscal_pending_reviews": {
+        "review_id", "owner_id", "pending_id", "candidate_classification",
+        "confirmed_jurisdiction", "reviewer_name", "reviewer_role",
+        "professional_registration", "evidence_reference", "reviewed_on",
+        "review_notes", "created_at",
+    },
+    "fiscal_reserve_pending_domestic": {
+        "pending_id", "owner_id", "reference", "category_candidate", "instrument",
+        "market_scope", "occurred_on", "realized_result_brl", "notes", "status",
+        "created_at",
+    },
+    "fiscal_domestic_pending_reviews": {
+        "review_id", "owner_id", "pending_id", "candidate_classification",
+        "confirmed_jurisdiction", "reviewer_name", "reviewer_role",
+        "professional_registration", "evidence_reference", "reviewed_on",
+        "review_notes", "created_at",
+    },
+}
+
+
+def import_fiscal_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    connection_factory: Any,
+) -> dict[str, Any]:
+    """Import one verified owner snapshot atomically and idempotently into PostgreSQL.
+
+    The destination connection must use a non-owner runtime role with forced RLS.
+    Existing rows are accepted only when the complete owner snapshot reconciles.
+    Any mismatch rolls the entire import back.
+    """
+    if not callable(connection_factory):
+        raise FiscalSnapshotError("connection_factory PostgreSQL obrigatório")
+    if getattr(connection_factory, "shared_database", False) is not True:
+        raise FiscalSnapshotError("banco PostgreSQL compartilhado não atestado")
+    if getattr(connection_factory, "production_durable", False) is not True:
+        raise FiscalSnapshotError("persistência PostgreSQL durável não atestada")
+    if not isinstance(snapshot, dict) or snapshot.get("format_version") != FORMAT_VERSION:
+        raise FiscalSnapshotError("formato de snapshot fiscal inválido")
+    owner_id = snapshot.get("owner_id")
+    if not isinstance(owner_id, str) or not _OWNER_PATTERN.fullmatch(owner_id):
+        raise FiscalSnapshotError("proprietário do snapshot inválido")
+    tables = snapshot.get("tables")
+    if not isinstance(tables, dict) or set(tables) != set(FISCAL_TABLES):
+        raise FiscalSnapshotError("snapshot fiscal incompleto")
+
+    manifest_tables: dict[str, Any] = {}
+    for table in FISCAL_TABLES:
+        item = tables[table]
+        if not isinstance(item, dict):
+            raise FiscalSnapshotError(f"conteúdo inválido em {table}")
+        columns = item.get("columns")
+        rows = item.get("rows")
+        if (
+            not isinstance(columns, list)
+            or len(columns) != len(set(columns))
+            or set(columns) != _EXPECTED_COLUMNS[table]
+            or not isinstance(rows, list)
+        ):
+            raise FiscalSnapshotError(f"colunas ou linhas incompatíveis em {table}")
+        if item.get("row_count") != len(rows):
+            raise FiscalSnapshotError(f"contagem declarada inválida em {table}")
+        if item.get("rows_sha256") != _sha256(rows):
+            raise FiscalSnapshotError(f"hash de conteúdo inválido em {table}")
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != set(columns):
+                raise FiscalSnapshotError(f"linha incompatível em {table}")
+            if row.get("owner_id") != owner_id:
+                raise FiscalSnapshotError(f"linha de outro proprietário em {table}")
+        manifest_tables[table] = {
+            "columns": columns,
+            "row_count": len(rows),
+            "rows_sha256": item["rows_sha256"],
+        }
+
+    manifest = {
+        "format_version": FORMAT_VERSION,
+        "source_kind": snapshot.get("source_kind"),
+        "owner_id": owner_id,
+        "tables": manifest_tables,
+    }
+    if snapshot.get("snapshot_sha256") != _sha256(manifest):
+        raise FiscalSnapshotError("hash global do snapshot fiscal inválido")
+
+    try:
+        from psycopg import sql as pg_sql
+    except ImportError as exc:
+        raise FiscalSnapshotError(
+            "backend PostgreSQL selecionado, mas psycopg não está instalado"
+        ) from exc
+
+    connection = connection_factory()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config('app.fiscal_owner_id', %s, true)",
+                (owner_id,),
+            )
+            for table in FISCAL_TABLES:
+                item = tables[table]
+                columns = item["columns"]
+                insert = pg_sql.SQL(
+                    "INSERT INTO {} ({}) VALUES ({}) ON CONFLICT DO NOTHING"
+                ).format(
+                    pg_sql.Identifier(table),
+                    pg_sql.SQL(", ").join(pg_sql.Identifier(column) for column in columns),
+                    pg_sql.SQL(", ").join(pg_sql.Placeholder() for _ in columns),
+                )
+                for row in item["rows"]:
+                    cursor.execute(insert, tuple(row[column] for column in columns))
+
+            # Compare the complete owner partition, not just inserted counts.
+            for table in FISCAL_TABLES:
+                item = tables[table]
+                columns = item["columns"]
+                order_columns = _PRIMARY_KEYS[table]
+                query = pg_sql.SQL(
+                    "SELECT {} FROM {} WHERE owner_id = %s ORDER BY {}"
+                ).format(
+                    pg_sql.SQL(", ").join(pg_sql.Identifier(column) for column in columns),
+                    pg_sql.Identifier(table),
+                    pg_sql.SQL(", ").join(pg_sql.Identifier(column) for column in order_columns),
+                )
+                cursor.execute(query, (owner_id,))
+                target_rows = [
+                    dict(zip(columns, row, strict=True))
+                    for row in cursor.fetchall()
+                ]
+                if len(target_rows) != item["row_count"]:
+                    raise FiscalSnapshotError(
+                        f"reconciliação de quantidade falhou em {table}"
+                    )
+                if _sha256(target_rows) != item["rows_sha256"]:
+                    raise FiscalSnapshotError(
+                        f"reconciliação de conteúdo falhou em {table}"
+                    )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    return {
+        "status": "IMPORTED_AND_RECONCILED",
+        "owner_id": owner_id,
+        "snapshot_sha256": snapshot["snapshot_sha256"],
+        "tables": {
+            table: {"row_count": tables[table]["row_count"],
+                    "rows_sha256": tables[table]["rows_sha256"]}
+            for table in FISCAL_TABLES
+        },
+        "idempotent": True,
+    }
