@@ -113,6 +113,17 @@ def test_postgres_ctrader_backend_requires_separate_refresh_worker_factory(tmp_p
     assert not list(Path(tmp_path).glob("*.sqlite3"))
 
 
+def test_postgres_backend_rejects_reusing_application_factory_for_worker(tmp_path):
+    shared_factory = _postgres_factory()
+    with pytest.raises(RuntimeError, match="must be distinct"):
+        build_provider_credential_vaults(
+            runtime_dir=tmp_path, connections=Connections(), ctrader_enabled=True,
+            ctrader_cipher=Cipher(), postgres_connection_factory=shared_factory,
+            postgres_worker_connection_factory=shared_factory, backend="postgresql",
+        )
+    assert not list(Path(tmp_path).glob("*.sqlite3"))
+
+
 def test_postgres_backend_requires_kms_when_ctrader_is_enabled(tmp_path):
     with pytest.raises(RuntimeError, match="production KMS cipher"):
         build_provider_credential_vaults(
@@ -167,6 +178,7 @@ def test_standalone_runtime_bootstrap_requires_and_passes_postgres_factory(monke
         standalone_runtime_module.StandaloneRuntime.from_environment()
 
     factory = _postgres_factory()
+    worker_factory = _postgres_factory()
     monkeypatch.setenv(
         "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY",
         "deployment_provider_db:open_connection",
@@ -177,7 +189,9 @@ def test_standalone_runtime_bootstrap_requires_and_passes_postgres_factory(monke
     )
     monkeypatch.setattr(
         standalone_runtime_module, "load_postgres_connection_factory",
-        lambda specification: factory,
+        lambda specification: (
+            worker_factory if "WORKER_" in specification.upper() else factory
+        ),
     )
 
     def fake_init(self, **kwargs):
@@ -191,4 +205,4 @@ def test_standalone_runtime_bootstrap_requires_and_passes_postgres_factory(monke
     runtime = standalone_runtime_module.StandaloneRuntime.from_environment()
     assert runtime.provider_credential_backend == "postgresql"
     assert runtime.provider_credential_connection_factory is factory
-    assert runtime.provider_credential_worker_connection_factory is factory
+    assert runtime.provider_credential_worker_connection_factory is worker_factory
