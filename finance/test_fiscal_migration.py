@@ -17,7 +17,10 @@ from finance.fiscal_schema import migrate_fiscal_schema
 
 
 def _create_fiscal_database(path, owner_id: str) -> tuple[FiscalReserve, FiscalPendingQueue, FiscalDomesticPendingQueue]:
-    migrate_fiscal_schema(str(path), trusted_owner_id=owner_id)
+    if owner_id.startswith("tenant:"):
+        migrate_fiscal_schema(str(path), trusted_owner_id=owner_id)
+    else:
+        migrate_fiscal_schema(str(path))
     return (
         FiscalReserve(str(path)),
         FiscalPendingQueue(str(path)),
