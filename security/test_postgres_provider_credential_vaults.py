@@ -117,8 +117,9 @@ def _fixture():
             sql.Identifier(role)))
         cur.execute(sql.SQL("GRANT SELECT, INSERT, DELETE ON controlador_oauth_states TO {}").format(
             sql.Identifier(role)))
-        cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION controlador_consume_oauth_state(text), "
-                            "FUNCTION controlador_resolve_mt5_relay_token(text) TO {}").format(
+        cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION controlador_consume_oauth_state(text) TO {}").format(
+            sql.Identifier(role)))
+        cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION controlador_resolve_mt5_relay_token(text) TO {}").format(
             sql.Identifier(role)))
         cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON controlador_oauth_tokens TO {}").format(
             sql.Identifier(worker_role)))
