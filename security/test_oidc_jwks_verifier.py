@@ -102,9 +102,9 @@ def test_rejects_non_allowlisted_algorithm_before_key_lookup(verifier):
 
 def test_rejects_wrong_issuer_and_expired_tokens(verifier):
     instance, private_key, _ = verifier
-    with pytest.raises(jwt.InvalidIssuerError):
+    with pytest.raises(jwt.exceptions.InvalidIssuerError):
         instance(_token(private_key, iss="https://attacker.example/"))
-    with pytest.raises(jwt.ExpiredSignatureError):
+    with pytest.raises(jwt.exceptions.ExpiredSignatureError):
         instance(_token(private_key, exp=1_700_000_000))
 
 
