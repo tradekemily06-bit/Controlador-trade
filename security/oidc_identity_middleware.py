@@ -65,8 +65,8 @@ class OIDCIdentityMiddleware:
         expires_at = claims.get("exp")
         not_before = claims.get("nbf")
         if (
-            not isinstance(subject, str) or not subject.strip()
-            or not isinstance(tenant_id, str) or not tenant_id.strip()
+            not isinstance(subject, str) or not subject.strip() or subject != subject.strip()
+            or not isinstance(tenant_id, str) or not tenant_id.strip() or tenant_id != tenant_id.strip()
             or isinstance(expires_at, bool) or not isinstance(expires_at, (int, float))
             or not math.isfinite(float(expires_at)) or float(expires_at) <= self.clock()
         ):
@@ -82,7 +82,7 @@ class OIDCIdentityMiddleware:
             context = TenantContext(tenant_id=tenant_id, subject_id=subject)
         except ValueError:
             return None
-        return context, subject
+        return context, context.subject_id
 
     def __call__(self, environ: dict[str, Any], start_response: Callable[..., Any]) -> Any:
         required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {
