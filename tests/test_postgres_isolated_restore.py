@@ -41,11 +41,33 @@ class PostgresIsolatedRestoreTests(unittest.TestCase):
                 )
             run.assert_not_called()
 
+    def test_rejects_invalid_archive_before_contacting_target(self):
+        def fake_run(args, **kwargs):
+            class Result:
+                returncode = 1
+                stdout = ""
+                stderr = "not a valid archive"
+            return Result()
+        with patch("core.postgres_isolated_restore.subprocess.run", side_effect=fake_run) as run:
+            with self.assertRaisesRegex(PostgresIsolatedRestoreError, "status 1"):
+                restore_dump_to_isolated_database(
+                    self.dump, source_database_name="production",
+                    target_service_name="restore", expected_target_database_name="restore_sandbox",
+                    service_file=self.service, passfile=self.passfile,
+                )
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0][0], "pg_restore")
+            self.assertIn("--list", run.call_args.args[0])
+
     def test_rejects_nonempty_target_before_pg_restore(self):
         def fake_run(args, **kwargs):
             class Result:
                 returncode = 0
-                stdout = "restore_sandbox|2"
+                stdout = ""
+            if args[0] == "pg_restore":
+                Result.stdout = "Archive contents listed"
+            else:
+                Result.stdout = "restore_sandbox|2"
             return Result()
         with patch("core.postgres_isolated_restore.subprocess.run", side_effect=fake_run) as run:
             with self.assertRaisesRegex(PostgresIsolatedRestoreError, "not empty"):
