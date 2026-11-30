@@ -1068,3 +1068,14 @@ The full test-suite step completed successfully for commit `34e65eb02dfad80187f8
 - Added integration assertions for the exact role grants, plus transactional rollback after a late archive conflict (earlier inserts must not survive), and pg_dump/pg_restore recovery of all vault data, forced RLS and function ownership.
 - The new tests have not yet been observed running in GitHub Actions for the latest branch head. Do not report them as passed. The actual deployment database and roles are not available in this workflow, so production provisioning is still unexecuted.
 - No production SQLite export/import, KMS key validation, data reconciliation, backup/restore drill or rollback has occurred. SQLite remains active; runtime cutover remains blocked.
+
+ 
+## CI failure analysis and corrective changes — 30 November 2026
+
+- Inspected failed PostgreSQL credential workflow run [46500570617](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46500570617) and general CI [46500570641](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46500570641).
+- The three general-suite failures shared one export bug: the exporter queried generic table names, while the legacy SQLite databases use `tenant_oauth_states`, `tenant_oauth_tokens`, and `tenant_mt5_relay_tokens`. The exporter now maps logical archive names to the actual source tables.
+- The PostgreSQL test fixture returned five values but two tests unpacked four; those tests now unpack the dedicated function-owner role as well. The fixture's OAuth state cleanup now has SELECT/INSERT/DELETE privileges, with SELECT constrained by forced tenant/subject RLS. The deployment role script grants the same scoped state-hash access; it does not expose plaintext OAuth state.
+- The archive import integration test now revokes importer grants before dropping its temporary role, avoiding a teardown failure.
+- The backup/restore test used a newer PostgreSQL client against PostgreSQL 16; the workflow now explicitly installs PostgreSQL 16 client utilities so `pg_restore` does not issue unsupported server settings.
+- Added the missing standard-library `hmac` import to the archive signer/verifier.
+- These corrections have been committed, but no subsequent CI result has yet been observed. They must not be described as passing until GitHub Actions executes the updated head.
