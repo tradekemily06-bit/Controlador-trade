@@ -128,13 +128,19 @@ class PostgresOAuthStateVault:
 
 
 class PostgresOAuthTokenVault:
-    def __init__(self, connection_factory: Any, connections: Any, cipher: Any) -> None:
+    def __init__(
+        self, connection_factory: Any, connections: Any, cipher: Any,
+        *, refresh_worker_connection_factory: Any | None = None,
+    ) -> None:
         _factory_ready(connection_factory)
+        if refresh_worker_connection_factory is not None:
+            _factory_ready(refresh_worker_connection_factory)
         if connections is None or not callable(getattr(connections, "list_connections", None)):
             raise ValueError("tenant provider connection registry is required")
         if cipher is None or not callable(getattr(cipher, "encrypt", None)) or not callable(getattr(cipher, "decrypt", None)):
             raise ValueError("production KMS cipher with encrypt/decrypt is required")
         self.connection_factory = connection_factory
+        self.refresh_worker_connection_factory = refresh_worker_connection_factory
         self.connections = connections
         self.cipher = cipher
 
@@ -261,7 +267,12 @@ class PostgresOAuthTokenVault:
             raise ValueError("limit must be between 1 and 1000")
         # This internal worker enumeration needs a dedicated narrowly scoped
         # database grant; it never returns credential material.
-        with self.connection_factory() as db:
+        worker_factory = self.refresh_worker_connection_factory
+        if not callable(worker_factory):
+            raise RuntimeError(
+                "OAuth refresh-owner enumeration requires a dedicated worker connection factory"
+            )
+        with worker_factory() as db:
             rows = db.execute(
                 """SELECT tenant_id,subject_id FROM controlador_list_oauth_refresh_owners(%s)""", (limit,)
             ).fetchall()
