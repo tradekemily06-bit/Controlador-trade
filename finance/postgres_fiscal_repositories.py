@@ -202,6 +202,58 @@ class _PostgresFiscalRepositoryMixin:
                 found = {row["table_name"] for row in cursor.fetchall()}
                 if found != set(_REQUIRED_TABLES):
                     raise RuntimeError("schema PostgreSQL fiscal incompleto")
+                expected_columns = {
+                    "fiscal_reserve_settings": {
+                        "owner_id", "category", "rate", "rate_source",
+                    },
+                    "fiscal_reserve_entries": {
+                        "entry_id", "owner_id", "category", "entry_type",
+                        "realized_result_brl", "reserve_rate", "reserve_amount_brl",
+                        "reference", "occurred_on", "created_at", "notes",
+                    },
+                    "fiscal_reserve_pending_foreign": {
+                        "pending_id", "owner_id", "reference", "original_amount",
+                        "original_currency", "instrument", "jurisdiction", "occurred_on",
+                        "fx_rate", "fx_date", "fx_source", "notes", "status",
+                        "original_result", "record_kind", "tax_residency_at_event",
+                        "income_nature", "event_type", "fx_conversion_method",
+                        "institution", "custody_location", "contract_type",
+                        "acquisition_cost", "transaction_fees", "foreign_tax_paid",
+                        "created_at",
+                    },
+                    "fiscal_pending_reviews": {
+                        "review_id", "owner_id", "pending_id", "candidate_classification",
+                        "confirmed_jurisdiction", "reviewer_name", "reviewer_role",
+                        "professional_registration", "evidence_reference", "reviewed_on",
+                        "review_notes", "created_at",
+                    },
+                    "fiscal_reserve_pending_domestic": {
+                        "pending_id", "owner_id", "reference", "category_candidate",
+                        "instrument", "market_scope", "occurred_on", "realized_result_brl",
+                        "notes", "status", "created_at",
+                    },
+                    "fiscal_domestic_pending_reviews": {
+                        "review_id", "owner_id", "pending_id", "candidate_classification",
+                        "confirmed_jurisdiction", "reviewer_name", "reviewer_role",
+                        "professional_registration", "evidence_reference", "reviewed_on",
+                        "review_notes", "created_at",
+                    },
+                }
+                cursor.execute(
+                    """
+                    SELECT table_name, column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = ANY(%s)
+                    """,
+                    (list(_REQUIRED_TABLES),),
+                )
+                actual_columns: dict[str, set[str]] = {}
+                for row in cursor.fetchall():
+                    actual_columns.setdefault(row["table_name"], set()).add(row["column_name"])
+                if any(actual_columns.get(table, set()) != columns
+                       for table, columns in expected_columns.items()):
+                    raise RuntimeError("colunas do schema PostgreSQL fiscal incompatíveis")
                 cursor.execute(
                     """
                     SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
