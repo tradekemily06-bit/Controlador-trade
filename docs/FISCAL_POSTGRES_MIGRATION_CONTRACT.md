@@ -1,0 +1,191 @@
+# Fiscal domain PostgreSQL migration contract
+
+Date: 30 November 2026
+Branch: `fix/six-visible-areas-memory-capability`
+
+## Scope
+
+This contract covers the complete fiscal persistence boundary discovered in the
+current branch:
+
+- The shared legacy database `fiscal-reserve.sqlite3`, constructed by
+  `StandaloneRuntime`, containing the reserve ledger, foreign pending queue,
+  foreign review history, Brazilian pending queue and Brazilian review history.
+- Per-tenant/per-subject SQLite shards created by `TenantFiscalStoreFactory`,
+  each containing the same three repository families.
+- Existing export/backup and isolated restore-validation behavior.
+
+This is a migration specification, not a PostgreSQL implementation or cutover.
+No production data has been copied and SQLite remains active.
+
+## Verified repository contracts
+
+### 1. Reserve ledger
+
+Source: `finance/fiscal_reserve.py`; schema upgrade:
+`finance/fiscal_schema.py`.
+
+Tables:
+
+- `fiscal_reserve_settings`: owner-scoped category and rate, with
+  `rate_source` in DEFAULT / USER_CONFIGURED / LEGACY_UNKNOWN.
+- `fiscal_reserve_entries`: immutable-by-convention realized-result ledger,
+  owner-scoped unique (category, reference), with stored rate and calculated
+  amount captured at posting time.
+
+Required guarantees:
+
+- A posting checks the owner's configured rate and inserts the entry in one
+  transaction. Preserve duplicate rejection for (owner, category, reference).
+- Settings updates are owner-scoped and must not overwrite another owner's rate.
+- Negative results remain recorded; no loss-offset calculation is inferred.
+- Foreign assets/results remain pending until explicit classification and
+  documented FX conversion; no generic foreign tax rate may be applied.
+- Planning estimates must remain clearly distinct from tax assessment or money
+  movement.
+
+### 2. Foreign queue and review history
+
+Source: `finance/fiscal_pending_queue.py`; schema upgrade:
+`finance/fiscal_schema.py`.
+
+Tables:
+
+- `fiscal_reserve_pending_foreign`: owner-scoped pending item, source currency,
+  amount/result kind, instrument, jurisdiction, event date, optional FX evidence,
+  classification fields and supporting evidence.
+- `fiscal_pending_reviews`: append-only review records linked to the pending
+  item by the composite owner/item identity.
+
+Required guarantees:
+
+- A review must verify that the pending item belongs to the same owner before
+  insertion; the database must enforce the composite foreign key.
+- Review history must reject UPDATE and DELETE at the database boundary.
+- Pending records remain excluded from reserve totals and do not calculate tax.
+- Preserve all classification/evidence fields, including fields added by later
+  SQLite migrations, rather than importing only the original columns.
+
+### 3. Brazilian queue and review history
+
+Source: `finance/fiscal_domestic_pending.py`; schema upgrade:
+`finance/fiscal_schema.py`.
+
+Tables:
+
+- `fiscal_reserve_pending_domestic`: owner-scoped domestic pending item,
+  reference, category candidate, instrument, market scope, event/result details
+  and classification status.
+- `fiscal_domestic_pending_reviews`: append-only review history linked by
+  (owner_id, pending_id).
+
+Required guarantees:
+
+- Unique (owner_id, reference) and (owner_id, pending_id).
+- Composite foreign key from review history to the matching owner's pending
+  item, with RESTRICT behavior.
+- Review history rejects UPDATE and DELETE at the database boundary.
+- Domestic pending items remain pending and excluded from reserve totals until
+  the existing classification process authorizes a transition.
+
+## Critical ownership and migration distinction
+
+There are two different existing data populations:
+
+1. The shared legacy file is migrated by `migrate_fiscal_schema()` using one
+   configured owner. That migration explicitly rejects tables containing more
+   than that one owner.
+2. Tenant shards are created from a verified `TenantContext`, with opaque
+   owner IDs derived from tenant AND subject. The factory is a local SQLite
+   isolation primitive and is not connected to remote request handling.
+
+Therefore, the legacy single-owner SQLite migration function must NOT be reused
+as a bulk multi-tenant PostgreSQL migration. It would reject multi-owner data or
+risk an incorrect ownership mapping if its safeguards were bypassed.
+
+A separate import process must build an explicit source-to-target ownership
+manifest. The manifest must map each legacy configured owner and each tenant
+shard to one verified target tenant/subject principal. It must never derive
+ownership from row payloads, filenames alone, or request-supplied IDs. Ambiguous
+or orphaned records must stop the import for review; they must not be assigned
+to a default tenant.
+
+## PostgreSQL target requirements
+
+The PostgreSQL adapter must use normalized relational tables, not a JSONB
+read-modify-write blob. At minimum it must preserve:
+
+- owner-scoped primary/unique constraints for settings, entries and pending
+  references;
+- composite foreign keys for both review tables;
+- database-enforced append-only triggers for both review-history tables;
+- atomic posting of reserve entries and atomic insertion of reviews;
+- owner predicates on every read and write, with ownership derived only from
+  verified server-side identity;
+- deterministic ordering and pagination used by the existing repositories;
+- explicit transaction rollback on any failed multi-row operation;
+- decimal-safe monetary/rate representations and lossless import of existing
+  numeric values and timestamps;
+- migration/version metadata and auditable import batch identifiers.
+
+The adapter must expose repository-level operations matching the three existing
+repository classes. It must not claim compatibility merely by implementing the
+generic `TenantAtomicListStorage` protocol.
+
+## Import and reconciliation protocol
+
+1. Freeze a consistent source snapshot (or use SQLite online backup) for the
+   shared legacy file and every managed tenant shard. Record source file identity,
+   byte size, SHA-256, schema version and backup timestamp.
+2. Inventory every table, row count, distinct owner, primary/unique key,
+   foreign-key violation and review-history count before import.
+3. Build and approve the explicit ownership manifest. Reject ambiguous owner
+   mappings and orphan reviews.
+4. Import parent rows before child review rows, inside bounded transactions with
+   a durable import-batch ID. Preserve original IDs and business keys.
+5. Reconcile per owner and table: row counts, canonical content hashes, duplicate
+   keys, null/invalid ownership, monetary totals, date ranges, and foreign-key
+   checks. Compare the source and target using deterministic canonicalization;
+   do not compare only aggregate row counts.
+6. Run repository contract tests and concurrent transaction tests against a real
+   PostgreSQL instance, including two tenants racing on the same reference.
+7. Run backup and isolated restore tests against PostgreSQL and verify tenant
+   isolation after restore.
+8. Keep SQLite read-only as the rollback source until an explicitly approved
+   cutover is complete. Do not enable multi-replica runtime or remove topology
+   guards before all consumers and workers have moved.
+
+## Required PostgreSQL contract tests
+
+- Two owners can use the same reference without collision; one owner cannot
+  duplicate its own category/reference.
+- Two concurrent postings for the same owner/reference result in exactly one
+  committed entry and one deterministic duplicate response.
+- A failed reserve insert rolls back all associated writes.
+- A review for another owner's pending item is rejected by both repository and
+  composite foreign key.
+- UPDATE and DELETE against either review table fail at the database layer.
+- Parent deletion is restricted while review rows exist.
+- Settings, summaries, queues and paginated histories never expose another
+  owner's rows.
+- Import preserves every row and review, including legacy fields and timestamps;
+  content-hash reconciliation must pass per owner and table.
+- Process restart and concurrent independent connections preserve correctness.
+
+## Current status — not complete
+
+- Repository/schema contract mapping: completed for the three fiscal repository
+  families and both shared-file and tenant-shard topologies.
+- PostgreSQL relational schema: not implemented.
+- PostgreSQL repository adapters: not implemented.
+- Host/runtime injection: not implemented.
+- Legacy + shard export/import: not implemented.
+- Ownership manifest and reconciliation: not implemented.
+- Real PostgreSQL integration/concurrency tests: not run.
+- PostgreSQL backup/restore drill: not run.
+- Production cutover: not authorized; SQLite remains active.
+
+The next implementation step is to build the normalized PostgreSQL schema and
+repository adapters, then run them against an actual PostgreSQL test service.
+Do not wire the runtime or claim fiscal migration readiness before those tests
+and the import protocol pass.
