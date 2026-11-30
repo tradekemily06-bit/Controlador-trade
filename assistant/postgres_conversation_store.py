@@ -85,7 +85,7 @@ class PostgresAssistantConversationStore:
             f"{owner}\x1f{value.strip()}".encode("utf-8")
         ).hexdigest()
 
-    def list(self, identity: str) -> list[dict[str, Any]]:
+    def list(self, identity: str | TenantContext) -> list[dict[str, Any]]:
         owner = self._owner(identity)
         connection = self._connect()
         cursor = None
@@ -109,7 +109,7 @@ class PostgresAssistantConversationStore:
                 cursor.close()
             connection.close()
 
-    def history(self, identity: str, cid: str, limit: int = 30) -> list[dict[str, Any]]:
+    def history(self, identity: str | TenantContext, cid: str, limit: int = 30) -> list[dict[str, Any]]:
         owner = self._owner(identity)
         conversation_id = self._conversation_id(cid)
         history_limit = self._history_limit(limit)
@@ -291,7 +291,7 @@ class PostgresAssistantConversationStore:
                 cursor.close()
             connection.close()
 
-    def delete(self, identity: str, cid: str) -> bool:
+    def delete(self, identity: str | TenantContext, cid: str) -> bool:
         owner = self._owner(identity)
         conversation_id = self._conversation_id(cid)
         connection = self._connect()
