@@ -53,6 +53,7 @@ from core.p49_outcome_reconciliation import OutcomeReconciliation, Reconciliatio
 from core.p47_automation_closure import AutomationLifecycleState
 from types import SimpleNamespace
 from finance.tenant_fiscal_store import TenantFiscalStoreFactory
+from security.postgres_tenant_membership import PostgresTenantMembershipStore
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -148,6 +149,60 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             self.storage.initialize_schema()
 
 
+
+    def test_postgres_oidc_membership_requires_provisioned_active_tenant_and_subject(self):
+        store = PostgresTenantMembershipStore(self.factory)
+        store.initialize_schema()
+        issuer = "https://identity.example"
+        tenant = "tenant-oidc"
+        admin = "bootstrap-admin"
+        self.assertTrue(store.provision_tenant(issuer, tenant, actor_subject=admin))
+        self.assertFalse(store.is_active(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ))
+        store.add_member(
+            issuer, tenant, "user-1", roles=["member"], actor_subject=admin
+        )
+        self.assertTrue(store.is_active(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ))
+        self.assertFalse(store.is_active(
+            issuer=issuer, tenant_id=tenant, subject_id="user-2"
+        ))
+        self.assertTrue(store.revoke_member(
+            issuer, tenant, "user-1", actor_subject=admin
+        ))
+        self.assertFalse(store.is_active(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ))
+        store.add_member(
+            issuer, tenant, "user-1", roles=["viewer"], actor_subject=admin
+        )
+        self.assertTrue(store.suspend_tenant(
+            issuer, tenant, actor_subject=admin
+        ))
+        self.assertFalse(store.is_active(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ))
+        self.assertTrue(store.activate_tenant(
+            issuer, tenant, actor_subject=admin
+        ))
+        self.assertTrue(store.is_active(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ))
+
+        connection = self.factory()
+        try:
+            with connection.cursor() as cursor:
+                with self.assertRaises(Exception):
+                    cursor.execute(
+                        "DELETE FROM controlador_tenant_membership_audit "
+                        "WHERE issuer=%s AND tenant_id=%s",
+                        (issuer, tenant),
+                    )
+            connection.rollback()
+        finally:
+            connection.close()
 
     def test_postgres_tenant_fiscal_repositories_isolate_reserve_and_pending_queues(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)

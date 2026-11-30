@@ -26,11 +26,27 @@ Variáveis operacionais relevantes:
 - `CONTROLADOR_RUNTIME_DIR`: diretório persistente dos bancos SQLite.
 - `CONTROLADOR_BIND_HOST` e `CONTROLADOR_BIND_PORT`: endereço/porta do serviço (padrão standalone: `0.0.0.0:8765`).
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`: exige autenticação OIDC para toda requisição remota (incluindo tráfego recebido por proxy).
+- `CONTROLADOR_POSTGRES_DSN`: DSN fornecido pelo secret manager, com `sslmode=verify-full`, host, database e user.
+- `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`: confirmação explícita do operador de que o banco é compartilhado entre instâncias.
+- `CONTROLADOR_POSTGRES_CONNECT_TIMEOUT`: timeout de conexão entre 1 e 30 segundos (padrão 5).
+- `CONTROLADOR_POSTGRES_APPLICATION_NAME`: nome seguro para rastreamento de conexões.
+- `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED=1`: usa o armazenamento compartilhado PostgreSQL nas filas e reserva fiscal por tenant.
+- `CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED=1`: persiste snapshots de mercado no PostgreSQL.
+- `CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED=1`: persiste ensaios e holdouts de estratégia no PostgreSQL.
+- `CONTROLADOR_OPERATION_LEARNING_POSTGRES_ENABLED=1`: persiste o diário de aprendizado operacional no PostgreSQL.
+- `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED=1`: usa PostgreSQL no monitor de timeframes por conexão.
+- `CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED=1`: usa PostgreSQL no monitor genérico de timeframes.
+- `CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED=1`: persiste observações do calendário econômico no PostgreSQL.
+- Cada flag exige DSN TLS e `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`; o runtime mantém os adaptadores não habilitados no SQLite.
+- A fábrica não armazena credenciais em logs, não declara durabilidade de produção e não atesta backup/restore. O PostgreSQL ainda precisa de política de backup, recuperação e isolamento validados.
 - `CONTROLADOR_OIDC_ISSUER`: issuer HTTPS exato do provedor OIDC.
 - `CONTROLADOR_OIDC_AUDIENCE`: audience destinada à API standalone.
 - `CONTROLADOR_OIDC_JWKS_URL`: endpoint HTTPS de chaves públicas JWKS do provedor.
 - `CONTROLADOR_OIDC_TENANT_CLAIM`: claim que contém o tenant verificado (padrão: `tenant_id`).
-- O middleware valida assinatura RS256/ES256, issuer, audience, expiração, emissão e subject antes de criar o TenantContext. Claims em headers HTTP do cliente são ignoradas.
+- O middleware valida assinatura RS256/ES256, issuer, audience, expiração, emissão e subject antes de consultar a associação provisionada e criar o TenantContext. Claims em headers HTTP do cliente são ignoradas.
+- Antes do primeiro login remoto, um operador deve provisionar o par issuer/tenant e o subject; não existe endpoint público de auto-provisionamento.
+- O CLI administrativo `python scripts/manage_tenant_membership.py` oferece `provision-tenant`, `add-member`, `revoke-member`, `suspend-tenant` e `activate-tenant`. Execute somente em ambiente administrativo com DSN e TLS configurados; não exponha o CLI no servidor HTTP.
+- A associação ativa é consultada a cada requisição; revogar um membro ou suspender o tenant bloqueia o próximo acesso. Os papéis ficam registrados, mas autorização granular por papel nas rotas ainda precisa ser concluída.
 - Não configure um bearer token compartilhado como identidade de usuário. O middleware OIDC é executado dentro do processo da API.
 - `CONTROLADOR_ALLOWED_ORIGINS`: lista explícita de origens HTTPS autorizadas para CORS.
 
@@ -61,7 +77,15 @@ O runtime pode replicar snapshots SQLite para S3 com envelope AES-256-GCM, data 
 
 A autenticação AWS usa a cadeia de credenciais padrão do SDK (por exemplo, IAM role de workload). Não grave access keys no repositório ou em arquivos versionados. As permissões IAM devem cobrir multipart upload/download/abort, leitura de versionamento/Object Lock/criptografia, retenção de objetos e KMS Encrypt/Decrypt/DescribeKey/GetKeyRotationStatus.
 
-**Limite conhecido:** o teste de restauração cobre artefatos SQLite. O backup nativo do PostgreSQL compartilhado ainda não foi implementado. Se o runtime usar fiscal PostgreSQL, o scheduler falha fechado em vez de declarar esse banco protegido. Os testes automatizados usam clientes simulados; não comprovam que exista bucket, chave KMS, IAM role ou restauração real configurados.
+**Limite conhecido:** o teste de restauração cobre artefatos SQLite. O backup nativo do PostgreSQL compartilhado ainda não foi implementado. Se o runtime detectar qualquer conexão PostgreSQL compartilhada (incluindo diretório OIDC ou fiscal), o scheduler falha fechado em vez de declarar esse banco protegido. Os testes automatizados usam clientes simulados; não comprovam que exista bucket, chave KMS, IAM role ou restauração real configurados.
+
+## Provedores de dados de mercado (somente leitura)
+
+- `CONTROLADOR_MARKET_DATA_PROVIDERS`: lista explícita separada por vírgulas, por exemplo `biquote,mt5_relay`. Nenhum provedor é inferido automaticamente.
+- `CONTROLADOR_SELECTED_MARKET_DATA_PROVIDER`: escolhe a fonte ativa entre as fontes registradas. O registro de várias fontes não significa fusão automática.
+- Para `mt5_relay`, configure `CONTROLADOR_MT5_RELAY_SOURCE_ID` no servidor e o agente Python local com URL, token e connection ID provisionados. O agente envia candles ao relay; não é necessário embutir um EA no painel.
+- `ctrader_demo` exige uma factory de transporte OAuth/Open API provisionada pelo host. Não use client secret ou access token de usuário em variáveis públicas ou no navegador.
+- O status CONNECTED só é aceito com heartbeat recente; sem fonte ativa, timestamp confiável ou integridade do candle, a análise deve permanecer em AGUARDAR.
 
 ## Construção e execução local de validação
 

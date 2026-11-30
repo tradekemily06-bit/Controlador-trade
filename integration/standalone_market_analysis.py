@@ -27,6 +27,79 @@ from data.models import Candle
 from data.timeframes import get_timeframe_interval, normalize_timeframe
 
 
+def _closed_candle_attestation(
+    candles: Any,
+    timeframe: str,
+    received_at: datetime,
+) -> dict[str, Any]:
+    """Attest an intraday candle only after its normalized open-time interval elapsed."""
+    if not isinstance(candles, (list, tuple)) or not candles:
+        return {"closed": False, "reason": "NO_CANDLES"}
+    if not isinstance(received_at, datetime) or received_at.tzinfo is None or received_at.utcoffset() is None:
+        return {"closed": False, "reason": "RECEIPT_TIMESTAMP_UNVERIFIED"}
+    try:
+        interval = get_timeframe_interval(timeframe)
+        latest = candles[-1]
+        opened_at = latest.timestamp
+        if not isinstance(opened_at, datetime) or opened_at.tzinfo is None or opened_at.utcoffset() is None:
+            return {"closed": False, "reason": "CANDLE_TIMESTAMP_UNVERIFIED"}
+        # Daily and weekly bars require a provider/session calendar attestation.
+        if interval.total_seconds() >= 86400:
+            return {"closed": False, "reason": "SESSION_CALENDAR_ATTESTATION_REQUIRED"}
+        closed_at = opened_at + interval
+        closed = closed_at <= received_at.astimezone(timezone.utc)
+        return {
+            "closed": closed,
+            "reason": "CLOSED_INTERVAL_ELAPSED" if closed else "CURRENT_CANDLE_STILL_OPEN",
+            "candle_open_at": opened_at.astimezone(timezone.utc).isoformat(),
+            "candle_close_at": closed_at.astimezone(timezone.utc).isoformat(),
+            "received_at": received_at.astimezone(timezone.utc).isoformat(),
+            "method": "OPEN_TIMESTAMP_PLUS_FIXED_INTRADAY_INTERVAL",
+        }
+    except Exception:
+        return {"closed": False, "reason": "CANDLE_CLOSE_ATTESTATION_ERROR"}
+
+
+def _verified_provider_health(
+    provider_status_provider: Callable[[], dict[str, Any]] | None,
+    provider_id: str | None,
+) -> tuple[bool, dict[str, Any]]:
+    health: dict[str, Any] = {
+        "status": "NOT_CONFIGURED",
+        "provider_id": provider_id,
+    }
+    if provider_status_provider is None or provider_id is None:
+        return False, health
+    try:
+        registry_status = provider_status_provider()
+        providers = registry_status.get("providers", []) if isinstance(registry_status, dict) else []
+        matched = next(
+            (
+                item for item in providers
+                if isinstance(item, dict)
+                and item.get("provider_id") == provider_id
+                and item.get("selected") is True
+            ),
+            None,
+        )
+        if matched is None:
+            return False, health
+        health = {
+            "status": matched.get("status"),
+            "provider_id": provider_id,
+            "read_only": matched.get("read_only") is True,
+            "heartbeat_verified": matched.get("status") == "CONNECTED",
+        }
+        verified = (
+            matched.get("status") == "CONNECTED"
+            and matched.get("read_only") is True
+            and matched.get("execution_authorized") is False
+        )
+        return verified, health
+    except Exception:
+        return False, {"status": "STATUS_ERROR", "provider_id": provider_id}
+
+
 class StandaloneMarketAnalysisService:
     """Uses the existing analysis pipeline but never creates an execution path."""
 
@@ -44,6 +117,8 @@ class StandaloneMarketAnalysisService:
         market_snapshot_sink: Callable[..., dict[str, Any]] | None = None,
         news_context_provider: Callable[[str], dict[str, Any]] | None = None,
         calendar_context_provider: Callable[[str], dict[str, Any]] | None = None,
+        provider_status_provider: Callable[[], dict[str, Any]] | None = None,
+        provider_id: str | None = None,
     ) -> None:
         if provider is None:
             raise ValueError("market data provider is required")
@@ -76,6 +151,10 @@ class StandaloneMarketAnalysisService:
         if calendar_context_provider is not None and not callable(calendar_context_provider):
             raise ValueError("calendar_context_provider must be callable")
         self.calendar_context_provider = calendar_context_provider
+        if provider_status_provider is not None and not callable(provider_status_provider):
+            raise ValueError("provider_status_provider must be callable")
+        self.provider_status_provider = provider_status_provider
+        self.provider_id = provider_id.strip() if isinstance(provider_id, str) and provider_id.strip() else None
         self.feed = MarketDataFeed(provider, source=self.source)
         self.orchestrator = TradingOrchestrator(
             feed=self.feed,
@@ -426,18 +505,29 @@ class StandaloneMarketAnalysisService:
             "candidate_invalidation_lookback": invalidation_lookback,
         }
 
-        # Advisory review only. Provider trust, candle-close attestation,
-        # risk invalidation, verified net costs and same-cycle news correlation
-        # are not yet supplied by trusted runtime dependencies, so this review
-        # cannot upgrade a signal or authorize execution.
+        # Advisory review only. A recent read-only provider heartbeat can be
+        # verified here, but it does not prove candle closure, risk invalidation,
+        # verified net costs or same-cycle news correlation. This review cannot
+        # upgrade a signal or authorize execution.
+        provider_verified, provider_health = _verified_provider_health(
+            self.provider_status_provider, self.provider_id
+        )
+
+        candle_close_attestation = _closed_candle_attestation(
+            result.market_data.candles,
+            timeframe,
+            result.market_data.received_at,
+        )
         recommendation_evidence_review = assess_recommendation_evidence(
             {
                 "symbol": symbol,
                 "timeframe": timeframe,
                 "signal": signal,
-                "candle_closed": False,
+                "candle_closed": candle_close_attestation["closed"],
+                "candle_close_attestation": candle_close_attestation,
                 "provider_id": self.signal_source_id or self.source,
-                "provider_verified": False,
+                "provider_verified": provider_verified,
+                "provider_health": provider_health,
                 "market_data_integrity_safe": bool(integrity.safe_for_analysis and session_calendar_available),
                 "market_received_at": result.market_data.received_at.isoformat(),
                 "strategy_version": "technical-pipeline-v1",

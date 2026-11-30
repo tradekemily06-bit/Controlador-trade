@@ -270,6 +270,7 @@ class StandaloneRuntime:
         market_timeframe_storage=None,
         tenant_timeframe_cycle_storage=None,
         tenant_fiscal_storage=None,
+        tenant_membership_resolver=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -311,6 +312,7 @@ class StandaloneRuntime:
                 "market_timeframe": market_timeframe_storage,
                 "timeframe_cycles": tenant_timeframe_cycle_storage,
                 "tenant_fiscal": tenant_fiscal_storage,
+                "tenant_membership": tenant_membership_resolver,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -568,6 +570,28 @@ class StandaloneRuntime:
             self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(
                 self.runtime_dir, storage=tenant_fiscal_storage
             )
+            if tenant_membership_resolver is not None:
+                if not callable(getattr(tenant_membership_resolver, "is_active", None)):
+                    raise TypeError("tenant membership resolver must implement is_active")
+                initialize_memberships = getattr(tenant_membership_resolver, "initialize_schema", None)
+                if callable(initialize_memberships):
+                    initialize_memberships()
+            self.tenant_membership_resolver = tenant_membership_resolver
+            membership_connection_factory = getattr(
+                tenant_membership_resolver, "connection_factory", None
+            )
+            if membership_connection_factory is None:
+                membership_connection_factory = next(
+                    (
+                        getattr(adapter, "connection_factory", None)
+                        for adapter in self.injected_storage_adapters.values()
+                        if getattr(adapter, "connection_factory", None) is not None
+                    ),
+                    None,
+                )
+            self.postgres_connection_factory = membership_connection_factory
+            if membership_connection_factory is not None:
+                self.injected_storage_adapters["postgres_connection"] = membership_connection_factory
             # Available to trusted, explicitly addressed event producers.
             # No global broadcast or automatic legacy-event migration occurs.
             self.tenant_notification_dispatcher = TenantNotificationDispatcher(
@@ -619,7 +643,9 @@ class StandaloneRuntime:
                     self.runtime_dir, backup_dir_value
                 )
                 tenant_fiscal_backup_service = TenantFiscalBackupService(
-                    self.tenant_fiscal_store_factory, backup_dir_value
+                    self.tenant_fiscal_store_factory,
+                    backup_dir_value,
+                    shared_postgres_connection_factory=self.postgres_connection_factory,
                 )
                 offsite_backup_service = None
                 if offsite_backup_enabled:
@@ -741,6 +767,10 @@ class StandaloneRuntime:
                     market_snapshot_sink=persist_market_snapshot,
                     news_context_provider=read_cached_news_context,
                     calendar_context_provider=calendar_context_provider,
+                    provider_status_provider=lambda: self.market_data_registry.status(
+                        probe_account_mode=False
+                    ),
+                    provider_id=selected.provider_id,
                 )
 
                 def publish_market_change(event: dict[str, Any]) -> None:
@@ -949,7 +979,64 @@ class StandaloneRuntime:
 
     @classmethod
     def from_environment(cls) -> "StandaloneRuntime":
-        return cls()
+        enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
+        remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        storage_flags = {
+            "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
+            "tenant_market_snapshot_storage": "CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED",
+            "tenant_strategy_trial_storage": "CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED",
+            "tenant_operation_learning_storage": "CONTROLADOR_OPERATION_LEARNING_POSTGRES_ENABLED",
+            "tenant_connection_timeframe_storage": "CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED",
+            "market_timeframe_storage": "CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED",
+            "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
+        }
+        selected = {key: enabled(flag) for key, flag in storage_flags.items()}
+        provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
+        if not remote_required and not any(selected.values()) and not provider_ids:
+            return cls()
+
+        kwargs: dict[str, Any] = {}
+        if provider_ids:
+            from integration.standalone_market_data_providers import (
+                build_configured_market_data_providers,
+            )
+            kwargs["market_data_providers"] = build_configured_market_data_providers(
+                provider_ids
+            )
+            selected_provider = os.getenv(
+                "CONTROLADOR_SELECTED_MARKET_DATA_PROVIDER", ""
+            ).strip()
+            if selected_provider:
+                kwargs["selected_market_data_provider"] = selected_provider
+
+        connection_factory = None
+        if remote_required or any(selected.values()):
+            from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+            connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
+        if remote_required:
+            from security.postgres_tenant_membership import PostgresTenantMembershipStore
+            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
+        if any(selected.values()):
+            from integration.postgres_tenant_connection_timeframe_storage import (
+                PostgresTenantConnectionTimeframeStorage,
+            )
+            shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
+            for key in (
+                "tenant_fiscal_storage",
+                "tenant_market_snapshot_storage",
+                "tenant_strategy_trial_storage",
+                "tenant_operation_learning_storage",
+                "tenant_connection_timeframe_storage",
+                "market_timeframe_storage",
+            ):
+                if selected[key]:
+                    kwargs[key] = shared_storage
+            if selected["economic_calendar_store"]:
+                from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
+                kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(
+                    storage=shared_storage
+                )
+        return cls(**kwargs)
 
     def close(self) -> None:
         if self.closed:

@@ -18,19 +18,31 @@ class _FakeJWKClient:
         return SimpleNamespace(key=self.key)
 
 
+class _FakeMembership:
+    def __init__(self, active=True):
+        self.active = active
+        self.calls = []
+
+    def is_active(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.active
+
+
 class OIDCIdentityMiddlewareTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         cls.public_key = cls.private_key.public_key()
 
-    def _middleware(self, app=None):
+    def _middleware(self, app=None, membership_active=True):
+        self.membership = _FakeMembership(membership_active)
         return OIDCIdentityMiddleware(
             app or (lambda environ, start_response: [b"ok"]),
             issuer="https://issuer.example",
             audience="controlador-api",
             jwks_url="https://issuer.example/.well-known/jwks.json",
             jwks_client=_FakeJWKClient(self.public_key),
+            membership_resolver=self.membership,
         )
 
     def _token(self, **overrides):
@@ -100,6 +112,25 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
                 })
                 self.assertEqual(responses[0][0], "401 Unauthorized")
                 self.assertEqual(called, [])
+
+    def test_valid_jwt_without_active_provisioned_membership_is_rejected(self):
+        called = []
+        middleware = self._middleware(
+            lambda environ, start_response: called.append(True) or [b"should-not-run"],
+            membership_active=False,
+        )
+        responses = []
+        body = b"".join(middleware(
+            {"REQUEST_METHOD": "GET", "HTTP_AUTHORIZATION": "Bearer " + self._token()},
+            lambda status, headers: responses.append((status, headers)),
+        ))
+        self.assertEqual(responses[0][0], "401 Unauthorized")
+        self.assertEqual(called, [])
+        self.assertEqual(self.membership.calls[0], {
+            "issuer": "https://issuer.example",
+            "tenant_id": "tenant-verified",
+            "subject_id": "subject-verified",
+        })
 
     def test_unsigned_or_missing_bearer_is_rejected(self):
         middleware = self._middleware()
