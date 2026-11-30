@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import uuid
+import contextlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,20 +25,58 @@ def _required(name: str) -> str:
     return value
 
 
+def _acquire_exclusive_lock(lock_path: Path):
+    """Hold an OS advisory lock; a killed worker cannot leave a stale lock."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    stream = lock_path.open("a+", encoding="utf-8")
+    try:
+        os.chmod(lock_path, 0o600)
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            if lock_path.stat().st_size == 0:
+                stream.write(" ")
+                stream.flush()
+            stream.seek(0)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError("another PostgreSQL backup worker holds the lock") from exc
+        else:
+            import fcntl
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("another PostgreSQL backup worker holds the lock") from exc
+        stream.seek(0)
+        stream.truncate()
+        stream.write(json.dumps({"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()}))
+        stream.flush()
+        os.fsync(stream.fileno())
+        return stream
+    except Exception:
+        stream.close()
+        raise
+
+
+def _release_exclusive_lock(stream) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    finally:
+        stream.close()
+
+
 def run_backup_once() -> dict[str, object]:
     runtime_dir = Path(_required("CONTROLADOR_BACKUP_WORKER_STATE_DIR")).expanduser().resolve()
-    runtime_dir.mkdir(parents=True, exist_ok=True)
     lock_path = runtime_dir / "postgres-backup-worker.lock"
+    lock = _acquire_exclusive_lock(lock_path)
     try:
-        descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as exc:
-        raise RuntimeError("another PostgreSQL backup worker holds the lock") from exc
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as lock:
-            lock.write(json.dumps({"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()}))
-            lock.flush()
-            os.fsync(lock.fileno())
-
         service = _required("CONTROLADOR_POSTGRES_BACKUP_SERVICE")
         service_file = _required("CONTROLADOR_POSTGRES_SERVICE_FILE")
         passfile = _required("CONTROLADOR_POSTGRES_PASSFILE")
@@ -80,7 +119,7 @@ def run_backup_once() -> dict[str, object]:
                 artifact.path.unlink(missing_ok=True)
                 artifact.manifest_path.unlink(missing_ok=True)
     finally:
-        lock_path.unlink(missing_ok=True)
+        _release_exclusive_lock(lock)
 
 
 def main() -> int:
