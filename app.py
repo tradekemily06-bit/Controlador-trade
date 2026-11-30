@@ -130,6 +130,34 @@ def _blocked_cycle_payload(orchestration, reason: str) -> dict:
     }
 
 
+def _has_verified_tenant_identity(environ) -> bool:
+    # HTTP headers are client-controlled. These WSGI keys are installed only
+    # by trusted server middleware after cryptographic identity verification.
+    if environ.get("controlador.authenticated") is not True:
+        return False
+    context = environ.get("controlador.tenant_context")
+    try:
+        if type(context) is not TenantContext:
+            return False
+        require_tenant_context(context)
+    except (PermissionError, ValueError):
+        return False
+    return True
+
+
+def _authorize_remote_request(environ) -> tuple[bool, str]:
+    """Protect remote API reads as well as writes when SaaS access is enabled."""
+    required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+    if not required:
+        return True, "not-required"
+    client = str(environ.get("REMOTE_ADDR") or "").strip()
+    if client in {"127.0.0.1", "::1"}:
+        return True, "local"
+    if not _has_verified_tenant_identity(environ):
+        return False, "verified remote identity is required"
+    return True, "trusted"
+
+
 def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     """Authorize remote mutations only from a server-installed verified identity boundary."""
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
@@ -155,17 +183,8 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     if not remote_access_required:
         return False, "trusted remote identity provider is not configured"
 
-    # HTTP headers are client-controlled and must never be treated as proof of
-    # authentication. Only trusted server middleware may set these WSGI keys.
-    if environ.get("controlador.authenticated") is not True:
-        return False, "verified remote identity is required"
-    context = environ.get("controlador.tenant_context")
-    try:
-        if type(context) is not TenantContext:
-            return False, "trusted tenant context is required"
-        require_tenant_context(context)
-    except (PermissionError, ValueError):
-        return False, "trusted tenant context is invalid"
+    if not _has_verified_tenant_identity(environ):
+        return False, "verified remote identity and tenant context are required"
 
     return True, "trusted"
 
@@ -220,6 +239,17 @@ def application(environ, start_response):
     )
     if not is_local_health_probe and not SECURITY.allow(environ):
         return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Limite de requisições excedido", "request_id": request_id}, request_id, environ)
+
+    if not is_local_health_probe and path.startswith("/api/"):
+        authorized, reason = _authorize_remote_request(environ)
+        if not authorized:
+            return _json_response(
+                start_response,
+                HTTPStatus.UNAUTHORIZED,
+                {"error": reason, "request_id": request_id},
+                request_id,
+                environ,
+            )
 
     if method == "POST" and path != "/api/updates":
         raw_length = environ.get("CONTENT_LENGTH")
