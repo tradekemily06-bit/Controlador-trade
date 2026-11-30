@@ -77,3 +77,49 @@ def test_conversation_store_rejects_invalid_message_types(tmp_path, role, conten
     with pytest.raises(ValueError, match="mensagem inválida"):
         store.append("owner-a", None, role, content)
     assert store.list("owner-a") == []
+
+
+def test_conversation_append_is_idempotent_and_returns_original_conversation(tmp_path):
+    store = AssistantConversationStore(tmp_path / "assistant.sqlite3")
+    first = store.append(
+        "owner-a", None, "user", "Mensagem repetida",
+        idempotency_key="request-001:user",
+    )
+    replay = store.append(
+        "owner-a", None, "user", "Mensagem repetida",
+        idempotency_key="request-001:user",
+    )
+
+    assert replay == first
+    assert len(store.history("owner-a", first)) == 1
+    assert store.get_by_idempotency_key("owner-a", "request-001:user")["conversation_id"] == first
+
+
+def test_conversation_idempotency_key_cannot_be_reused_with_different_content(tmp_path):
+    store = AssistantConversationStore(tmp_path / "assistant.sqlite3")
+    store.append(
+        "owner-a", None, "user", "Mensagem original",
+        idempotency_key="request-002:user",
+    )
+
+    with pytest.raises(ValueError, match="conteúdo diferente"):
+        store.append(
+            "owner-a", None, "user", "Mensagem alterada",
+            idempotency_key="request-002:user",
+        )
+
+
+def test_conversation_idempotency_is_scoped_to_owner(tmp_path):
+    store = AssistantConversationStore(tmp_path / "assistant.sqlite3")
+    first = store.append(
+        "owner-a", None, "user", "Private",
+        idempotency_key="same-client-key",
+    )
+    second = store.append(
+        "owner-b", None, "user", "Private",
+        idempotency_key="same-client-key",
+    )
+
+    assert first != second
+    assert store.get_by_idempotency_key("owner-a", "same-client-key")["conversation_id"] == first
+    assert store.get_by_idempotency_key("owner-b", "same-client-key")["conversation_id"] == second
