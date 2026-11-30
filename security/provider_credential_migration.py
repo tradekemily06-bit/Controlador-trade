@@ -200,13 +200,13 @@ def export_provider_credential_vaults(
     table_counts = {table: 0 for table in _TABLES}
     for record in records:
         table_counts[record["table"]] += 1
-        owner_key = f"{record.get('tenant_id')}:{record.get('subject_id')}"
+        owner_key = json.dumps([record.get("tenant_id"), record.get("subject_id")], separators=(",", ":"))
         owner_summary.setdefault(owner_key, {table: 0 for table in _TABLES})
         owner_summary[owner_key][record["table"]] += 1
     owner_checksums = {}
     for owner, _counts in sorted(owner_summary.items()):
         owner_records = [r for r in records
-                         if f"{r.get('tenant_id')}:{r.get('subject_id')}" == owner]
+                         if json.dumps([r.get("tenant_id"), r.get("subject_id")], separators=(",", ":")) == owner]
         owner_checksums[owner] = _sha256(_canonical(owner_records))
     payload = _canonical(records)
     manifest = {
