@@ -154,3 +154,33 @@ def test_ecosystem_service_restores_notifications_from_tenant_inbox(tmp_path):
     )
 
     assert [item.notification_id for item in restored.notifications.all()] == ["restart-event"]
+
+
+def test_local_single_user_legacy_notifications_remain_read_only_visible(tmp_path):
+    from core.ecosystem_state_store import EcosystemStateStore
+    from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+    from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    legacy = EcosystemStateStore(tmp_path / "legacy-ecosystem.sqlite3")
+    legacy.save_notifications([{
+        "notification_id": "legacy-notification",
+        "kind": "MARKET",
+        "severity": "INFO",
+        "title": "Legacy notification",
+        "message": "Kept as read-only history",
+    }])
+    owner = TenantContext("local-single-user", "subject-a")
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+
+    service = EcosystemService(
+        notification_state_store=legacy,
+        tenant_context=owner,
+        tenant_notification_dispatcher=dispatcher,
+        news_provider=UnconfiguredNewsProvider(),
+    )
+
+    assert [item.notification_id for item in service.notifications.all()] == [
+        "legacy-notification"
+    ]
+    assert legacy.load_notifications()[0]["notification_id"] == "legacy-notification"
