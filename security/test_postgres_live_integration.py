@@ -9,7 +9,7 @@ or modifies the application's default schema.
 
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -52,6 +52,7 @@ from core.p48_automation_outcome import AutomationOutcome
 from core.p49_outcome_reconciliation import OutcomeReconciliation, ReconciliationState
 from core.p47_automation_closure import AutomationLifecycleState
 from types import SimpleNamespace
+from finance.tenant_fiscal_store import TenantFiscalStoreFactory
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -147,6 +148,60 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             self.storage.initialize_schema()
 
 
+
+    def test_postgres_tenant_fiscal_repositories_isolate_reserve_and_pending_queues(self):
+        storage = PostgresTenantConnectionTimeframeStorage(self.factory)
+        factory = TenantFiscalStoreFactory("/tmp/controlador-fiscal-test", storage=storage)
+        owner_a = TenantContext("tenant-fiscal", "subject-a")
+        owner_b = TenantContext("tenant-fiscal", "subject-b")
+        repos_a = factory.get(owner_a)
+        repos_b = factory.get(owner_b)
+
+        self.assertEqual(repos_a.reserve.settings(repos_a.owner_id), {"BR_DAY_TRADE": 20.0})
+        self.assertEqual(repos_b.reserve.settings(repos_b.owner_id), {"BR_DAY_TRADE": 20.0})
+
+        recorded = repos_a.reserve.record_realized_result(
+            repos_a.owner_id,
+            {
+                "category": "BR_DAY_TRADE",
+                "realized_result_brl": 100.0,
+                "reference": "trade-2026-001",
+                "occurred_on": "2026-11-29",
+                "notes": "DEMO result record",
+            },
+        )
+        self.assertEqual(recorded["reserve_amount_brl"], 20.0)
+        summary_a = repos_a.reserve.summary(repos_a.owner_id, as_of=date(2026, 11, 29))
+        summary_b = repos_b.reserve.summary(repos_b.owner_id, as_of=date(2026, 11, 29))
+        self.assertEqual(summary_a["total_reserved_brl"], 20.0)
+        self.assertEqual(summary_b["total_reserved_brl"], 0.0)
+
+        foreign = repos_a.foreign_pending.add(
+            repos_a.owner_id,
+            {
+                "reference": "foreign-001",
+                "instrument": "ETF",
+                "jurisdiction": "US",
+                "original_currency": "USD",
+                "original_amount": 250.0,
+                "occurred_on": "2026-11-29",
+            },
+        )
+        domestic = repos_a.domestic_pending.add(
+            repos_a.owner_id,
+            {
+                "reference": "domestic-001",
+                "instrument": "WIN",
+                "occurred_on": "2026-11-29",
+            },
+        )
+        self.assertEqual(repos_a.foreign_pending.list_pending(repos_a.owner_id)["total"], 1)
+        self.assertEqual(repos_b.foreign_pending.list_pending(repos_b.owner_id)["total"], 0)
+        self.assertEqual(repos_a.domestic_pending.list_pending(repos_a.owner_id)["total"], 1)
+        self.assertEqual(repos_b.domestic_pending.list_pending(repos_b.owner_id)["total"], 0)
+        self.assertEqual(foreign["status"], "PENDING_CLASSIFICATION")
+        self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
+        self.assertEqual(factory.readiness()["remote_request_wiring"], "NOT_ENABLED")
 
     def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
