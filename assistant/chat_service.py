@@ -277,8 +277,8 @@ class EcosystemAssistant:
     def ask_tenant(self, tenant_context, fiscal_store_factory, message, cid=None):
         """Answer using only the fiscal repositories owned by a trusted tenant.
 
-        This method is deliberately not wired to the remote HTTP route yet.
-        The caller must obtain tenant_context from the trusted server boundary.
+        The remote HTTP route supplies tenant_context from the trusted server
+        identity boundary; callers cannot supply an independent owner identity.
         Conversation ownership is derived from that immutable context; callers
         cannot provide a separate owner/fiscal identity or shared context.
         """
