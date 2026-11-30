@@ -36,6 +36,9 @@ from analysis.tenant_timeframe_cycle_store import TenantTimeframeCycleStore
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+from core.ecosystem_notifications import EcosystemNotification, NotificationKind, NotificationSeverity
+from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -475,6 +478,50 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                 connection.commit()
 
 
+
+
+    def test_postgres_tenant_outbox_is_adopted_by_dispatcher_and_worker_contract(self):
+        owner = TenantContext("tenant-notify-pg", "subject-a")
+        dispatcher = TenantNotificationDispatcher(
+            TenantScopedEcosystemState(self.storage),
+            outbox=PostgresTenantNotificationOutbox(self.factory),
+        )
+        event = EcosystemNotification(
+            notification_id="pg-notification-001",
+            kind=NotificationKind.MARKET,
+            severity=NotificationSeverity.IMPORTANT,
+            title="EURUSD",
+            message="Novo ciclo concluído",
+        )
+        self.assertTrue(dispatcher.publish(owner, event))
+        self.assertFalse(dispatcher.publish(owner, event))
+        self.assertEqual(
+            dispatcher.state.load_notifications(owner)[0]["notification_id"],
+            "pg-notification-001",
+        )
+
+        class Sink:
+            def __init__(self):
+                self.delivered = []
+
+            def deliver(self, idempotency_key, recipient, payload):
+                self.delivered.append((idempotency_key, dict(recipient), dict(payload)))
+
+        sink = Sink()
+        result = dispatcher.outbox.dispatch_due(sink)
+        self.assertEqual((result.claimed, result.delivered), (1, 1))
+        self.assertEqual(
+            sink.delivered[0][1],
+            {"tenant_id": owner.tenant_id, "subject_id": owner.subject_id},
+        )
+        self.assertEqual(
+            dispatcher.outbox.status_counts(owner)["DELIVERED"],
+            1,
+        )
+        self.assertEqual(
+            dispatcher.outbox.status_counts(TenantContext("tenant-notify-pg", "other-user"))["DELIVERED"],
+            0,
+        )
 
     def test_generic_market_timeframe_monitor_uses_shared_postgres_storage(self):
         owner = TenantContext("tenant-generic-market", "subject-a")
