@@ -134,6 +134,17 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertGreaterEqual(len(advisory), 4)
         self.assertGreaterEqual(self.connection.commits, 5)
 
+    def test_compare_and_swap_uses_tenant_scoped_transaction_and_lock(self):
+        self.assertFalse(self.storage.compare_and_swap(
+            self.context, "decision/one",
+            expected={"outcome": None},
+            replacement={"outcome": "WIN"},
+        ))
+        sql_text = "\n".join(sql for sql, _ in self.connection.statements)
+        self.assertIn("pg_advisory_xact_lock", sql_text)
+        self.assertIn("FOR UPDATE", sql_text)
+        self.assertEqual(self.connection.commits, 1)
+
     def test_invalid_json_and_tenant_context_fail_before_database_access(self):
         with self.assertRaises(ValueError):
             self.storage.put(self.context, "bad", float("nan"))
