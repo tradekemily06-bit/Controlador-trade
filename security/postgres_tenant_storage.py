@@ -109,6 +109,20 @@ class PostgresTenantStorage(TenantStorageBoundary):
                           AND qual LIKE '%app.subject_id%'
                           AND with_check LIKE '%app.tenant_id%'
                           AND with_check LIKE '%app.subject_id%'
+                    )
+                    AND EXISTS (
+                        SELECT 1 FROM pg_roles
+                        WHERE rolname = current_user
+                          AND rolsuper IS FALSE
+                          AND rolbypassrls IS FALSE
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = current_schema()
+                          AND c.relname = 'controlador_tenant_state'
+                          AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
                     ) AS schema_valid
             """)
             schema_row = cursor.fetchone()
