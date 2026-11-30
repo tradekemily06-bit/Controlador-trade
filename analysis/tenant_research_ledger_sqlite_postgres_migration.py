@@ -89,9 +89,30 @@ class TenantResearchLedgerSQLitePostgresMigrator:
                 "WHERE tenant_id=? AND subject_id=? ORDER BY " + order,
                 (context.tenant_id, context.subject_id),
             ).fetchall()
-            result[source_table] = [
+            owner_rows = [
                 {column: row[column] for column in columns} for row in rows
             ]
+            if source_table == "tenant_operation_learning" and owner_rows:
+                by_previous = {}
+                roots = []
+                for item in owner_rows:
+                    previous = item["previous_hash"]
+                    if previous is None:
+                        roots.append(item)
+                    elif previous in by_previous:
+                        raise ValueError("operation learning journal has duplicate previous-hash links")
+                    by_previous[previous] = item
+                if len(roots) != 1:
+                    raise ValueError("operation learning journal must have exactly one chain root")
+                ordered = []
+                current = roots[0]
+                while current is not None:
+                    ordered.append(current)
+                    current = by_previous.get(current["record_hash"])
+                if len(ordered) != len(owner_rows):
+                    raise ValueError("operation learning journal hash chain is disconnected")
+                owner_rows = ordered
+            result[source_table] = owner_rows
         return result
 
     def export_snapshot(self, context: TenantContext, destination: str | Path) -> dict[str, Any]:
