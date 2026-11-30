@@ -228,6 +228,164 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=8,
+                    name="tenant_signal_evidence_and_outcomes",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_signal_evidence (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            source_id TEXT NOT NULL,
+                            signal_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            direction TEXT NOT NULL CHECK (direction IN ('COMPRA','VENDA','AGUARDAR')),
+                            model_version TEXT NOT NULL,
+                            evidence_score DOUBLE PRECISION NOT NULL CHECK (
+                                evidence_score >= 0 AND evidence_score <= 100
+                                AND evidence_score < 'Infinity'::float8
+                            ),
+                            score_semantics TEXT NOT NULL CHECK (
+                                score_semantics = 'EVIDENCE_STRENGTH_NOT_WIN_PROBABILITY'
+                            ),
+                            candle_close_at TIMESTAMPTZ NOT NULL,
+                            observed_at TIMESTAMPTZ NOT NULL,
+                            valid_until TIMESTAMPTZ NOT NULL,
+                            provenance TEXT NOT NULL CHECK (provenance = 'REAL_MARKET_DATA'),
+                            PRIMARY KEY (tenant_id, subject_id, signal_id),
+                            CHECK (candle_close_at <= observed_at),
+                            CHECK (valid_until > observed_at)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_signal_context
+                        ON controlador_tenant_signal_evidence
+                            (tenant_id, subject_id, source_id, symbol, timeframe, observed_at)
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_signal_outcomes (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            signal_id TEXT NOT NULL,
+                            outcome BOOLEAN,
+                            outcome_status TEXT NOT NULL,
+                            outcome_definition TEXT NOT NULL,
+                            candle_open_at TIMESTAMPTZ,
+                            candle_close_at TIMESTAMPTZ,
+                            provenance TEXT NOT NULL CHECK (provenance = 'REAL_MARKET_DATA'),
+                            net_profit_status TEXT NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, signal_id),
+                            FOREIGN KEY (tenant_id, subject_id, signal_id)
+                                REFERENCES controlador_tenant_signal_evidence
+                                (tenant_id, subject_id, signal_id),
+                            CHECK (candle_open_at IS NULL OR candle_close_at > candle_open_at)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_signal_outcomes
+                        ON controlador_tenant_signal_outcomes
+                            (tenant_id, subject_id, candle_close_at)
+                        """,
+                        """
+                        CREATE OR REPLACE FUNCTION controlador_reject_signal_audit_mutation()
+                        RETURNS trigger LANGUAGE plpgsql
+                        AS 'BEGIN RAISE EXCEPTION ''signal audit records are append-only''; END;'
+                        """,
+                        """
+                        DROP TRIGGER IF EXISTS trg_controlador_signal_evidence_immutable
+                        ON controlador_tenant_signal_evidence
+                        """,
+                        """
+                        CREATE TRIGGER trg_controlador_signal_evidence_immutable
+                        BEFORE UPDATE OR DELETE ON controlador_tenant_signal_evidence
+                        FOR EACH ROW EXECUTE FUNCTION controlador_reject_signal_audit_mutation()
+                        """,
+                        """
+                        DROP TRIGGER IF EXISTS trg_controlador_signal_outcomes_immutable
+                        ON controlador_tenant_signal_outcomes
+                        """,
+                        """
+                        CREATE TRIGGER trg_controlador_signal_outcomes_immutable
+                        BEFORE UPDATE OR DELETE ON controlador_tenant_signal_outcomes
+                        FOR EACH ROW EXECUTE FUNCTION controlador_reject_signal_audit_mutation()
+                        """,
+                    ),
+                ),
+                PostgresMigration(
+                    version=9,
+                    name="tenant_connection_timeframe_monitor",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_timeframe_watch (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+                            created_at DOUBLE PRECISION NOT NULL,
+                            last_processed_candle TEXT,
+                            last_signal TEXT,
+                            last_status TEXT NOT NULL DEFAULT 'WAITING',
+                            last_error TEXT,
+                            PRIMARY KEY (tenant_id, subject_id, connection_id, symbol, timeframe)
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_timeframe_results (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            candle_at TEXT NOT NULL,
+                            result_json TEXT NOT NULL,
+                            recorded_at DOUBLE PRECISION NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, connection_id, symbol, timeframe, candle_at)
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_timeframe_processing_lease (
+                            lease_key TEXT PRIMARY KEY,
+                            owner_token TEXT NOT NULL,
+                            expires_at DOUBLE PRECISION NOT NULL
+                        )
+                        """,
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_connection_notification_outbox (
+                            event_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            connection_id TEXT NOT NULL,
+                            symbol TEXT NOT NULL,
+                            timeframe TEXT NOT NULL,
+                            candle_at TEXT NOT NULL,
+                            result_json TEXT NOT NULL,
+                            created_at DOUBLE PRECISION NOT NULL,
+                            attempts INTEGER NOT NULL DEFAULT 0,
+                            lease_until DOUBLE PRECISION,
+                            lease_token TEXT,
+                            delivered_at DOUBLE PRECISION,
+                            dead_at DOUBLE PRECISION,
+                            last_error TEXT,
+                            UNIQUE (tenant_id, subject_id, connection_id, symbol, timeframe, candle_at)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_timeframe_active
+                        ON controlador_tenant_connection_timeframe_watch
+                            (tenant_id, subject_id, connection_id, enabled, symbol, timeframe)
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_timeframe_outbox_due
+                        ON controlador_tenant_connection_notification_outbox
+                            (created_at, event_id)
+                        WHERE delivered_at IS NULL AND dead_at IS NULL
+                        """,
+                    ),
+                ),
+
             ),
         )
         self._schema_initialized = True
