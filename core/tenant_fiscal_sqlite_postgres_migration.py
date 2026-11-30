@@ -192,6 +192,9 @@ class TenantFiscalSQLitePostgresMigrator:
                 "execution_authorized": False,
             }
             manifest_path = target.with_suffix(target.suffix + ".manifest.json")
+            if manifest_path.exists() or manifest_path.is_symlink():
+                target.unlink(missing_ok=True)
+                raise FileExistsError("fiscal export manifest already exists")
             with manifest_path.open("x", encoding="utf-8") as handle:
                 json.dump(manifest, handle, ensure_ascii=False, sort_keys=True, indent=2)
                 handle.write("\n")
@@ -227,6 +230,10 @@ class TenantFiscalSQLitePostgresMigrator:
 
         self.postgres_storage.initialize_schema()
         connection = self.postgres_storage.connection_factory()
+        # The entire import must be one transaction, even if the provider's
+        # connection factory normally opts into autocommit.
+        if getattr(connection, "autocommit", False):
+            connection.autocommit = False
         inserted = {table: 0 for table in FISCAL_TABLES}
         unchanged = {table: 0 for table in FISCAL_TABLES}
         try:
