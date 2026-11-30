@@ -129,9 +129,10 @@ def load_oidc_verifier_from_environment() -> Callable[[str], Mapping[str, Any]] 
     (for example: package.module:verify_access_token). The referenced callable
     is deployment code, never a request parameter.
     """
-    target = os.environ.get("CONTROLADOR_OIDC_VERIFIER", "").strip()
-    if not target:
-        return None
+    target = os.environ.get(
+        "CONTROLADOR_OIDC_VERIFIER",
+        "security.oidc_jwks_verifier:verify_access_token",
+    ).strip()
     if ":" in target:
         module_name, attribute = target.split(":", 1)
     else:
