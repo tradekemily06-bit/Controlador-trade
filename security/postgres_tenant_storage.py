@@ -110,7 +110,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
                           AND with_check LIKE '%app.tenant_id%'
                           AND with_check LIKE '%app.subject_id%'
                     )
-                    AND EXISTS (
+                    ) AS schema_valid,
+                    EXISTS (
                         SELECT 1 FROM pg_roles
                         WHERE rolname = current_user
                           AND rolsuper IS FALSE
@@ -123,13 +124,17 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         WHERE n.nspname = current_schema()
                           AND c.relname = 'controlador_tenant_state'
                           AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
-                    ) AS schema_valid
+                    ) AS runtime_role_safe
             """)
             schema_row = cursor.fetchone()
-            if not schema_row or schema_row[0] is not True:
+            if not schema_row:
+                raise RuntimeError("PostgreSQL tenant storage schema verification failed")
+            if len(schema_row) > 1 and schema_row[1] is not True:
                 raise RuntimeError(
-                    "PostgreSQL tenant storage schema verification failed"
+                    "PostgreSQL tenant runtime role must not be superuser, BYPASSRLS, or table owner"
                 )
+            if schema_row[0] is not True:
+                raise RuntimeError("PostgreSQL tenant storage schema verification failed")
             connection.commit()
             self._schema_initialized = True
         except Exception:
