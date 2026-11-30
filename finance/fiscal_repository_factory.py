@@ -41,6 +41,8 @@ def build_fiscal_repositories(
         raise TypeError("fiscal backend deve ser texto")
     selected = backend.strip().lower()
     if selected == "sqlite":
+        if connection_factory is not None:
+            raise RuntimeError("connection_factory não pode ser fornecida com backend SQLite")
         database = str(sqlite_path)
         owner_id = migrate_fiscal_schema(database)
         return FiscalRepositories(
