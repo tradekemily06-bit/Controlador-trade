@@ -233,6 +233,28 @@ def test_monitor_requires_trusted_context_without_local_default(tmp_path):
 
 
 
+def test_processing_lease_allows_only_one_worker_and_is_tenant_scoped(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monitor = MarketTimeframeMonitor(
+        tmp_path / "leases.sqlite3", FakeAnalyzer(), default_context=OWNER
+    )
+    same_owner = TenantContext("tenant-a", "subject-a")
+    other_subject = TenantContext("tenant-a", "subject-b")
+
+    def claim(_):
+        return monitor._acquire_processing_lease(same_owner, "EURUSD", "5m")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leases = list(pool.map(claim, range(2)))
+
+    claimed = [lease for lease in leases if lease is not None]
+    assert len(claimed) == 1
+    assert monitor._acquire_processing_lease(other_subject, "EURUSD", "5m") is not None
+    monitor._release_processing_lease(claimed[0])
+    assert monitor._acquire_processing_lease(same_owner, "EURUSD", "5m") is not None
+
+
 def test_monitor_stop_timeout_keeps_worker_visible_until_it_exits(tmp_path):
     import threading
     import time
