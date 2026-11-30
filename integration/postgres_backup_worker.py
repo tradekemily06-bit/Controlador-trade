@@ -54,17 +54,17 @@ def run_backup_once() -> dict[str, object]:
             output_directory=workdir, pg_dump=pg_dump, pg_restore=pg_restore,
             psql=psql, timeout_seconds=timeout,
         )
-        artifact = native.create_dump(database_id=database_id, backup_id=backup_id)
-        offsite = build_aws_postgres_offsite_backup_service_from_environment()
+        artifact = None
         try:
+            artifact = native.create_dump(database_id=database_id, backup_id=backup_id)
+            # Constructing the AWS provider can fail (missing IAM/config); keep
+            # plaintext cleanup in this finally so that failure cannot strand a dump.
+            offsite = build_aws_postgres_offsite_backup_service_from_environment()
             receipt = offsite.backup_file(
                 artifact.path, database_id=artifact.database_id, backup_id=artifact.backup_id,
                 manifest_path=artifact.manifest_path
             )
-        finally:
-            artifact.path.unlink(missing_ok=True)
-            artifact.manifest_path.unlink(missing_ok=True)
-        return {
+            return {
             "status": "OFFSITE_BACKUP_CREATED",
             "database_id": receipt.database_id,
             "backup_id": receipt.backup_id,
@@ -73,8 +73,12 @@ def run_backup_once() -> dict[str, object]:
             "plaintext_sha256": receipt.plaintext_sha256,
             "encryption": receipt.encryption,
             "created_at": receipt.created_at,
-            "restore_drill": "NOT_RUN",
-        }
+                "restore_drill": "NOT_RUN",
+            }
+        finally:
+            if artifact is not None:
+                artifact.path.unlink(missing_ok=True)
+                artifact.manifest_path.unlink(missing_ok=True)
     finally:
         lock_path.unlink(missing_ok=True)
 
