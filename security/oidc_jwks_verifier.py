@@ -90,12 +90,17 @@ class _AllowlistedPyJWKClient:
 
         class Client(PyJWKClient):
             def fetch_data(self):
-                document = _fetch_json(self.uri, allowed_hosts)
-                if not isinstance(document.get("keys"), list) or not document["keys"]:
-                    raise RuntimeError("OIDC JWKS document contains no signing keys")
-                if len(document["keys"]) > 100:
-                    raise RuntimeError("OIDC JWKS document contains too many keys")
-                return document
+                document = None
+                try:
+                    document = _fetch_json(self.uri, allowed_hosts)
+                    if not isinstance(document.get("keys"), list) or not document["keys"]:
+                        raise RuntimeError("OIDC JWKS document contains no signing keys")
+                    if len(document["keys"]) > 100:
+                        raise RuntimeError("OIDC JWKS document contains too many keys")
+                    return document
+                finally:
+                    if self.jwk_set_cache is not None:
+                        self.jwk_set_cache.put(document)
 
         return Client(
             jwks_uri,
@@ -108,14 +113,21 @@ class _AllowlistedPyJWKClient:
 
 
 class OIDCJWTVerifier:
-    def __init__(self, issuer: str, audience: str) -> None:
+    def __init__(
+        self,
+        issuer: str,
+        audience: str,
+        *,
+        discovery_fetcher=_fetch_json,
+        jwks_client_factory=_AllowlistedPyJWKClient,
+    ) -> None:
         self.issuer = issuer.strip() if isinstance(issuer, str) else ""
         self.audience = audience.strip() if isinstance(audience, str) else ""
         if not self.issuer or not self.audience:
             raise RuntimeError("CONTROLADOR_OIDC_ISSUER and AUDIENCE are required")
         self.allowed_hosts = _allowed_hosts(self.issuer)
         discovery_url = self.issuer.rstrip("/") + "/.well-known/openid-configuration"
-        discovery = _fetch_json(discovery_url, self.allowed_hosts)
+        discovery = discovery_fetcher(discovery_url, self.allowed_hosts)
         if discovery.get("issuer") != self.issuer:
             raise RuntimeError("OIDC discovery issuer does not exactly match configured issuer")
         jwks_uri = discovery.get("jwks_uri")
@@ -124,7 +136,7 @@ class OIDCJWTVerifier:
             raise RuntimeError(
                 "OIDC JWKS host differs from issuer; explicitly allowlist it if trusted"
             )
-        self._jwks = _AllowlistedPyJWKClient(jwks_uri, self.allowed_hosts)
+        self._jwks = jwks_client_factory(jwks_uri, self.allowed_hosts)
 
     def __call__(self, token: str) -> dict[str, Any]:
         try:
