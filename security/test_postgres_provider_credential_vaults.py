@@ -153,11 +153,13 @@ def test_oauth_token_envelope_and_rls_isolation():
                     scopes=("accounts", "trading"))
         assert vault.resolve(owner_a, connection_id)["access_token"] == "secret-access"
         assert vault.resolve(owner_b, connection_id) is None
+        aad_a = PostgresOAuthTokenVault._aad(owner_a, connection_id, "ctrader_open_api")
+        aad_b = PostgresOAuthTokenVault._aad(owner_b, connection_id, "ctrader_open_api")
+        envelope = TestCipher().encrypt(b"payload", associated_data=aad_a)
         with pytest.raises(ValueError):
             TestCipher().decrypt(
-                b"TEST:" + hashlib_sha(b"wrong-owner-aad") + b":payload",
-                key_id="test-kms-key-v1",
-                associated_data=b"wrong-owner-aad",
+                envelope["ciphertext"], key_id=envelope["key_id"],
+                associated_data=aad_b,
             )
         assert vault.list_refresh_owners() == [owner_a]
         assert vault.revoke(owner_a, connection_id) is True
