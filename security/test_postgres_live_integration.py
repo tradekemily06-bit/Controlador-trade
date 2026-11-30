@@ -304,6 +304,9 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-1"
         ))
+        self.assertEqual(store.roles_for(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ), ("member",))
         self.assertFalse(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-2"
         ))
@@ -313,6 +316,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertFalse(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-1"
         ))
+        with self.assertRaises(PermissionError):
+            store.roles_for(issuer=issuer, tenant_id=tenant, subject_id="user-1")
         store.add_member(
             issuer, tenant, "user-1", roles=["viewer"], actor_subject=admin
         )
@@ -328,6 +333,9 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-1"
         ))
+        self.assertEqual(store.roles_for(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ), ("viewer",))
 
         connection = self.factory()
         try:
