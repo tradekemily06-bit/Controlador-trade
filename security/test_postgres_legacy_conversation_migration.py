@@ -61,17 +61,19 @@ class PostgreSQLLegacyConversationMigrationTests(unittest.TestCase):
             source.append("legacy-subject-a", cid, "assistant", "historical answer",
                           idempotency_key="legacy-request:assistant")
             source.append("different-subject", None, "user", "must not migrate")
+            tenant_cid = source.append(owner, None, "user", "tenant-scoped SQLite history")
+            source.append(other, None, "user", "other tenant must not migrate")
             migrator = LegacyAssistantConversationMigrator(sqlite_path, self.factory)
             snapshot = os.path.join(directory, "conversations.snapshot.json")
             manifest = migrator.export_snapshot(owner, snapshot)
-            self.assertEqual(manifest["conversation_count"], 1)
-            self.assertEqual(manifest["message_count"], 2)
+            self.assertEqual(manifest["conversation_count"], 2)
+            self.assertEqual(manifest["message_count"], 3)
 
             first = migrator.import_snapshot(owner, snapshot, manifest)
             second = migrator.import_snapshot(owner, snapshot, manifest)
-            self.assertEqual(first["messages_inserted"], 2)
+            self.assertEqual(first["messages_inserted"], 3)
             self.assertEqual(second["messages_inserted"], 0)
-            self.assertEqual(second["messages_unchanged"], 2)
+            self.assertEqual(second["messages_unchanged"], 3)
             self.assertTrue(second["reconciliation_passed"])
 
             from assistant.tenant_bound_postgres_conversation_store import TenantBoundPostgresAssistantConversationStore
@@ -91,6 +93,8 @@ class PostgreSQLLegacyConversationMigrationTests(unittest.TestCase):
                 [item["content"] for item in runtime_store.history(owner, cid)],
                 ["historical question", "historical answer"],
             )
+            self.assertEqual(len(runtime_store.list(owner)), 2)
+            self.assertEqual(runtime_store.history(owner, tenant_cid)[0]["content"], "tenant-scoped SQLite history")
             self.assertEqual(runtime_store.list(other), [])
             self.assertEqual(tenant_b.list(other.subject_id), [])
             self.assertTrue(os.path.isfile(sqlite_path))
