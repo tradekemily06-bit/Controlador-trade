@@ -102,6 +102,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         WHERE schemaname = current_schema()
                           AND tablename = 'controlador_tenant_state'
                           AND indexname = 'idx_controlador_tenant_state_updated'
+                          AND indexdef LIKE '%(tenant_id, subject_id, updated_at)%'
                     ) AS schema_valid
             """)
             schema_row = cursor.fetchone()
