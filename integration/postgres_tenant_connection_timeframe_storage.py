@@ -1,0 +1,94 @@
+"""PostgreSQL-backed DB-API compatibility boundary for the timeframe monitor.
+
+The monitor's existing SQL contract is retained; SQLite-only syntax is translated
+at this boundary. PostgreSQL transactions provide cross-process leases and
+idempotent result/outbox writes.
+"""
+from __future__ import annotations
+import re
+from typing import Any, Callable
+from security.postgres_tenant_storage import PostgresTenantStorage
+
+class _Row(dict):
+    def __init__(self, names, values):
+        super().__init__(zip(names, values))
+        self._values=tuple(values)
+    def __getitem__(self,key):
+        if isinstance(key,int): return self._values[key]
+        return super().__getitem__(key)
+
+class _Cursor:
+    def __init__(self,cursor):
+        self._cursor=cursor
+        self.rowcount=cursor.rowcount
+        self._names=[getattr(col,"name",col[0]) for col in (cursor.description or ())]
+    def _row(self,row):
+        return None if row is None else _Row(self._names,row)
+    def fetchone(self): return self._row(self._cursor.fetchone())
+    def fetchall(self): return [self._row(row) for row in self._cursor.fetchall()]
+    def close(self): self._cursor.close()
+
+class _EmptyCursor:
+    rowcount=0
+    def fetchone(self): return None
+    def fetchall(self): return []
+    def close(self): return None
+
+class _Connection:
+    def __init__(self,connection): self._connection=connection
+    @property
+    def row_factory(self): return None
+    @row_factory.setter
+    def row_factory(self,value): pass
+    def execute(self,statement,params=()):
+        sql=statement.strip()
+        if sql.upper()=="BEGIN IMMEDIATE":
+            # SQLite explicitly begins a write transaction. Preserve that boundary
+            # for autocommit PostgreSQL connections, but avoid nested BEGIN calls.
+            info=getattr(self._connection,"info",None)
+            status=getattr(info,"transaction_status",None)
+            if status is not None and int(status)==0:
+                cursor=self._connection.cursor()
+                cursor.execute("BEGIN")
+                return _Cursor(cursor)
+            return _EmptyCursor()
+        if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\b",sql,re.IGNORECASE):
+            sql=re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\b","INSERT INTO",sql,count=1,flags=re.IGNORECASE)
+            sql=sql.rstrip().rstrip(";")+" ON CONFLICT DO NOTHING"
+        table_names = (
+            "tenant_connection_timeframe_watch",
+            "tenant_connection_timeframe_results",
+            "tenant_connection_timeframe_processing_lease",
+            "tenant_connection_notification_outbox",
+        )
+        for table_name in table_names:
+            sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
+        sql=sql.replace("?","%s")
+        cursor=self._connection.cursor()
+        cursor.execute(sql,params)
+        return _Cursor(cursor)
+    def commit(self): self._connection.commit()
+    def rollback(self): self._connection.rollback()
+    def close(self): self._connection.close()
+    def __enter__(self): return self
+    def __exit__(self,exc_type,exc,tb):
+        try:
+            if exc_type is None: self.commit()
+            else: self.rollback()
+        finally: self.close()
+        return False
+
+class PostgresTenantConnectionTimeframeStorage:
+    """Shared PostgreSQL adapter for the existing tenant timeframe monitor."""
+    def __init__(self,connection_factory:Callable[[],Any]):
+        if not callable(connection_factory): raise ValueError("connection_factory must be callable")
+        if getattr(connection_factory,"shared_database",False) is not True: raise RuntimeError("shared PostgreSQL provider attestation is required")
+        if getattr(connection_factory,"production_durable",False) is not True: raise RuntimeError("production durability attestation is required")
+        self._factory=connection_factory
+        self._ready=False
+    def initialize_schema(self):
+        PostgresTenantStorage(self._factory).initialize_schema()
+        self._ready=True
+    def connect(self):
+        if not self._ready: raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")
+        return _Connection(self._factory())

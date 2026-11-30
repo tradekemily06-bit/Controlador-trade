@@ -119,3 +119,62 @@ def test_signal_evidence_rejects_non_finite_and_unrepresentable_scores(tmp_path)
         with pytest.raises(ValueError):
             _record(store, owner, f"invalid-score-{index}", evidence_score=score)
 
+
+
+def test_shared_storage_injection_routes_signal_and_outcome_operations():
+    from analysis.tenant_signal_outcome_store import TenantSignalOutcomeStore
+
+    class SharedStorage:
+        def __init__(self):
+            self.calls = []
+
+        def initialize_schema(self):
+            self.calls.append(("initialize_schema",))
+
+        def record_signal(self, owner, expected):
+            self.calls.append(("record_signal", owner.tenant_id, expected[1]))
+            return True
+
+        def list_signals(self, owner, *, symbol=None, timeframe=None):
+            self.calls.append(("list_signals", owner.tenant_id, symbol, timeframe))
+            return [{"signal_id": "shared-signal"}]
+
+        def resolve(self, owner, signal_id, candle, *, provenance):
+            self.calls.append(("resolve", owner.tenant_id, signal_id))
+            return {"signal_id": signal_id, "outcome_status": "DIRECTIONAL_HIT"}
+
+        def resolve_pending_for_candle(self, owner, *, source_id, candle, provenance):
+            self.calls.append(("resolve_pending", owner.tenant_id, source_id))
+            return []
+
+        def list_outcomes(self, owner):
+            self.calls.append(("list_outcomes", owner.tenant_id))
+            return [{"signal_id": "shared-signal"}]
+
+    storage = SharedStorage()
+    store = TenantSignalEvidenceStore(storage=storage)
+    owner = TenantContext("tenant-shared", "subject")
+    result = _record(store, owner, signal_id="shared-signal")
+    assert result["audit_status"] == "RECORDED"
+    assert store.list_signals(owner, symbol="EURUSD", timeframe="M1") == [
+        {"signal_id": "shared-signal"}
+    ]
+
+    outcomes = TenantSignalOutcomeStore(store)
+    candle = {
+        "symbol": "EURUSD", "timeframe": "M1",
+        "open_time": "2026-11-27T10:01:00Z",
+        "open": 1.15, "high": 1.16, "low": 1.14, "close": 1.151,
+    }
+    assert outcomes.resolve(
+        owner, "shared-signal", candle, provenance="REAL_MARKET_DATA"
+    )["outcome_status"] == "DIRECTIONAL_HIT"
+    assert outcomes.resolve_pending_for_candle(
+        owner, source_id="connection-1", candle=candle,
+        provenance="REAL_MARKET_DATA",
+    ) == []
+    assert outcomes.list_outcomes(owner) == [{"signal_id": "shared-signal"}]
+    assert [call[0] for call in storage.calls] == [
+        "initialize_schema", "record_signal", "list_signals", "resolve",
+        "resolve_pending", "list_outcomes"
+    ]
