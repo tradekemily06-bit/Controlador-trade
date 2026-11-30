@@ -137,6 +137,13 @@ class TenantFiscalBackupService:
         each copied database's owner_id against its digest, and fails closed
         on unexpected files or symlinks.
         """
+        if getattr(self.store_factory, "storage", None) is not None:
+            return {
+                "status": "BACKUP_PROVIDER_REQUIRED",
+                "results": [],
+                "reason": "SHARED_POSTGRESQL_REQUIRES_NATIVE_DATABASE_BACKUP",
+                "execution_authorized": False,
+            }
         root = self.store_factory.tenant_root
         if not root.exists():
             return {

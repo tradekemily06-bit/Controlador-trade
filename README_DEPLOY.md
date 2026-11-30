@@ -46,6 +46,23 @@ A função deve retornar um `StandaloneRuntime` ativo e injetar somente dependê
 
 Sem essa factory, o runtime padrão é intencionalmente limitado. Não inventa credenciais, conexões ou dados ao vivo. Não configure um provider como conectado apenas para fazer o health check passar.
 
+## Backup off-host opcional (AWS)
+
+O runtime pode replicar snapshots SQLite para S3 com envelope AES-256-GCM, data key protegida por AWS KMS, SSE-KMS, criação condicional e Object Lock em modo COMPLIANCE. A configuração é opt-in:
+
+- `CONTROLADOR_AUTOMATIC_BACKUP_ENABLED=1`: habilita o scheduler local de backup.
+- `CONTROLADOR_BACKUP_DIR`: diretório fora de `CONTROLADOR_RUNTIME_DIR` para snapshots locais.
+- `CONTROLADOR_OFFSITE_BACKUP_ENABLED=1`: habilita a replicação AWS e exige backups automáticos habilitados.
+- `CONTROLADOR_BACKUP_S3_BUCKET`: bucket S3 dedicado com versionamento e Object Lock habilitados.
+- `CONTROLADOR_BACKUP_KMS_KEY_ID`: ARN de chave simétrica KMS usado para envelope wrapping e SSE-KMS.
+- `CONTROLADOR_AWS_REGION`: região AWS; se omitida, o SDK usa a região padrão do ambiente.
+- `CONTROLADOR_BACKUP_OBJECT_LOCK_RETENTION_DAYS`: retenção COMPLIANCE entre 1 e 3650 dias.
+- `CONTROLADOR_BACKUP_RESTORE_DRILL_ENABLED=1`: baixa cada artefato recém-enviado, descriptografa em staging temporário e executa `PRAGMA integrity_check`; não substitui bancos ativos.
+
+A autenticação AWS usa a cadeia de credenciais padrão do SDK (por exemplo, IAM role de workload). Não grave access keys no repositório ou em arquivos versionados. As permissões IAM devem cobrir multipart upload/download/abort, leitura de versionamento/Object Lock/criptografia, retenção de objetos e KMS Encrypt/Decrypt/DescribeKey/GetKeyRotationStatus.
+
+**Limite conhecido:** o teste de restauração cobre artefatos SQLite. O backup nativo do PostgreSQL compartilhado ainda não foi implementado. Se o runtime usar fiscal PostgreSQL, o scheduler falha fechado em vez de declarar esse banco protegido. Os testes automatizados usam clientes simulados; não comprovam que exista bucket, chave KMS, IAM role ou restauração real configurados.
+
 ## Construção e execução local de validação
 
 ```bash

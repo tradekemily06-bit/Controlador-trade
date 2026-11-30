@@ -56,6 +56,10 @@ from core.notification_outbox import PersistentNotificationOutbox
 from core.sqlite_backup_service import SQLiteBackupService
 from core.tenant_fiscal_backup import TenantFiscalBackupService
 from core.sqlite_backup_scheduler import SQLiteBackupScheduler
+from integration.aws_offsite_backup import (
+    EncryptedSQLiteOffsiteBackupReplicator,
+    build_aws_offsite_backup_service_from_environment,
+)
 from core.ecosystem_notifications import EcosystemNotification, NotificationKind, NotificationSeverity
 from integration.market_timeframe_monitor import MarketTimeframeMonitor
 from integration.notification_outbox_worker import NotificationOutboxWorker
@@ -589,6 +593,13 @@ class StandaloneRuntime:
             backup_enabled = os.getenv(
                 "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
             ).strip().lower() in {"1", "true", "yes"}
+            offsite_backup_enabled = os.getenv(
+                "CONTROLADOR_OFFSITE_BACKUP_ENABLED", ""
+            ).strip().lower() in {"1", "true", "yes"}
+            if offsite_backup_enabled and not backup_enabled:
+                raise RuntimeError(
+                    "offsite backup requires CONTROLADOR_AUTOMATIC_BACKUP_ENABLED=1"
+                )
             if backup_enabled:
                 backup_dir_value = os.getenv("CONTROLADOR_BACKUP_DIR", "").strip()
                 if not backup_dir_value:
@@ -610,9 +621,25 @@ class StandaloneRuntime:
                 tenant_fiscal_backup_service = TenantFiscalBackupService(
                     self.tenant_fiscal_store_factory, backup_dir_value
                 )
+                offsite_backup_service = None
+                if offsite_backup_enabled:
+                    aws_backup_service = build_aws_offsite_backup_service_from_environment()
+                    restore_drill_enabled = os.getenv(
+                        "CONTROLADOR_BACKUP_RESTORE_DRILL_ENABLED", ""
+                    ).strip().lower() in {"1", "true", "yes"}
+                    offsite_backup_service = EncryptedSQLiteOffsiteBackupReplicator(
+                        aws_backup_service,
+                        backup_directories={
+                            "runtime_databases": Path(backup_dir_value),
+                            "additional_1": Path(backup_dir_value),
+                        },
+                        restore_drill_enabled=restore_drill_enabled,
+                    )
+                    self.injected_storage_adapters["offsite_backup"] = offsite_backup_service
                 self.backup_scheduler = SQLiteBackupScheduler(
                     backup_service,
                     additional_backup_services=(tenant_fiscal_backup_service,),
+                    offsite_backup_service=offsite_backup_service,
                     interval_seconds=backup_interval,
                 )
                 self.backup_scheduler.start()
