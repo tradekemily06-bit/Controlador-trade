@@ -196,7 +196,8 @@ class TenantOperationLearningStore:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     owner.tenant_id, owner.subject_id, cycle_id, note_id,
-                    reconciliation_state, int(eligible), encoded, previous_hash,
+                    reconciliation_state, (eligible if self.storage is not None else int(eligible)),
+                    encoded, previous_hash,
                     record_hash, recorded_at,
                 ),
             )
