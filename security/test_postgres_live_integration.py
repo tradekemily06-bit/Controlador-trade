@@ -308,6 +308,103 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
         self.assertEqual(factory.readiness()["remote_request_wiring"], "NOT_ENABLED")
 
+    def test_primary_and_tenant_fiscal_repositories_share_postgres_contract_and_recover(self):
+        owner = TenantContext("tenant-fiscal-shared", "subject-a")
+        other = TenantContext("tenant-fiscal-shared", "subject-b")
+        factory = TenantFiscalStoreFactory("/tmp/controlador-fiscal-shared-test", storage=self.timeframe_storage)
+        primary = factory.get(owner)
+        self.assertIs(primary, factory.get(owner))
+        primary.reserve.update_rates(
+            primary.owner_id, {"BR_DAY_TRADE": 20.0}
+        )
+        recorded = primary.reserve.record_realized_result(
+            primary.owner_id,
+            {
+                "category": "BR_DAY_TRADE",
+                "realized_result_brl": 250.0,
+                "reference": "primary-shared-001",
+                "occurred_on": "2026-11-30",
+                "notes": "shared primary reserve test",
+            },
+        )
+        self.assertEqual(recorded["reserve_amount_brl"], 50.0)
+
+        foreign = primary.foreign_pending.add(
+            primary.owner_id,
+            {
+                "reference": "foreign-shared-001",
+                "instrument": "ETF",
+                "jurisdiction": "US",
+                "original_currency": "USD",
+                "original_amount": 100.0,
+                "occurred_on": "2026-11-30",
+            },
+        )
+        domestic = primary.domestic_pending.add(
+            primary.owner_id,
+            {
+                "reference": "domestic-shared-001",
+                "instrument": "WIN",
+                "occurred_on": "2026-11-30",
+            },
+        )
+        self.assertEqual(foreign["status"], "PENDING_CLASSIFICATION")
+        self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
+
+        def record_duplicate(_):
+            try:
+                primary.reserve.record_realized_result(
+                    primary.owner_id,
+                    {
+                        "category": "BR_DAY_TRADE",
+                        "realized_result_brl": 10.0,
+                        "reference": "primary-race-001",
+                        "occurred_on": "2026-11-30",
+                    },
+                )
+                return True
+            except Exception:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(record_duplicate, range(2)))
+        self.assertEqual(sorted(outcomes), [False, True])
+        # A failed duplicate transaction must not poison the connection or next write.
+        self.assertEqual(
+            primary.reserve.record_realized_result(
+                primary.owner_id,
+                {
+                    "category": "BR_DAY_TRADE",
+                    "realized_result_brl": 20.0,
+                    "reference": "primary-after-rollback-001",
+                    "occurred_on": "2026-11-30",
+                },
+            )["reserve_amount_brl"],
+            4.0,
+        )
+
+        other_repositories = factory.get(other)
+        self.assertEqual(other_repositories.reserve.summary(
+            other_repositories.owner_id, as_of=date(2026, 11, 30)
+        )["periods"]["day"]["reserve_amount_brl"], 0.0)
+        self.assertEqual(other_repositories.foreign_pending.list_pending(
+            other_repositories.owner_id
+        )["total"], 0)
+        self.assertEqual(other_repositories.domestic_pending.list_pending(
+            other_repositories.owner_id
+        )["total"], 0)
+
+        recovered = TenantFiscalStoreFactory(
+            "/tmp/controlador-fiscal-shared-recovery-test",
+            storage=self.timeframe_storage,
+        ).get(owner)
+        self.assertEqual(recovered.reserve.settings(recovered.owner_id)["BR_DAY_TRADE"], 20.0)
+        self.assertEqual(recovered.foreign_pending.list_pending(recovered.owner_id)["total"], 1)
+        self.assertEqual(recovered.domestic_pending.list_pending(recovered.owner_id)["total"], 1)
+        self.assertEqual(recovered.reserve.summary(
+            recovered.owner_id, as_of=date(2026, 11, 30)
+        )["periods"]["day"]["reserve_amount_brl"], 54.0)
+
     def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
         store = SQLiteEconomicCalendarStore(storage=storage)
