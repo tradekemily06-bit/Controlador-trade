@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Provider-neutral encrypted off-site backup envelope for SQLite snapshots.
+"""Provider-neutral encrypted off-site backup envelope for database snapshots.
 
 Cloud object storage and KMS implementations are injected. This module never
 stores plaintext data keys and never overwrites a remote backup object.
@@ -68,11 +68,12 @@ class RestoreStagingArtifact:
 
 
 class EncryptedOffsiteBackupService:
-    """Stream AES-256-GCM encrypted SQLite backups to immutable object storage.
+    """Stream AES-256-GCM encrypted SQLite snapshots or PostgreSQL archives.
 
     A random data-encryption key is wrapped by the injected KMS provider.
     Restore writes only to a new staging file, verifies the GCM tag, checksum,
-    size and SQLite integrity, and never replaces a live database.
+    size and a format-specific integrity validator, and never replaces a live
+    database.
     """
 
     def __init__(self, object_store: BackupObjectStore, key_manager: BackupKeyManager,
