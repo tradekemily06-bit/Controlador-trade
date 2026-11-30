@@ -35,6 +35,13 @@ _DATABASES = (
     ("tenant_state", "tenant-state.sqlite3", True, {
         "tenant_state": {"tenant_id", "subject_id", "key", "value_json", "updated_at"},
     }),
+    ("tenant_notification_outbox", "tenant-state.sqlite3", True, {
+        "tenant_notification_outbox": {
+            "tenant_id", "subject_id", "notification_id", "payload_json", "status",
+            "attempts", "available_at", "lease_until", "lease_token", "created_at",
+            "delivered_at", "last_error",
+        },
+    }),
     ("tenant_market_data", "tenant-connection-timeframe-monitor.sqlite3", True, {
         "tenant_connection_timeframe_watch": {
             "tenant_id", "subject_id", "connection_id", "symbol", "timeframe",
@@ -334,6 +341,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
     injected_by_id = {item["id"]: item for item in injected}
     local_store_adapter = {
         "tenant_state": "tenant_state",
+        "tenant_notification_outbox": "tenant_notification_outbox",
         "tenant_market_data": "tenant_market_data",
         "mt5_relay_tokens": "mt5_relay_tokens",
         "tradingview_webhook_secrets": "tradingview_webhook_secrets",
