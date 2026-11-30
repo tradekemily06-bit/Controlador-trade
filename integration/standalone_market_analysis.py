@@ -44,6 +44,8 @@ class StandaloneMarketAnalysisService:
         market_snapshot_sink: Callable[..., dict[str, Any]] | None = None,
         news_context_provider: Callable[[str], dict[str, Any]] | None = None,
         calendar_context_provider: Callable[[str], dict[str, Any]] | None = None,
+        provider_status_provider: Callable[[], dict[str, Any]] | None = None,
+        provider_id: str | None = None,
     ) -> None:
         if provider is None:
             raise ValueError("market data provider is required")
@@ -76,6 +78,10 @@ class StandaloneMarketAnalysisService:
         if calendar_context_provider is not None and not callable(calendar_context_provider):
             raise ValueError("calendar_context_provider must be callable")
         self.calendar_context_provider = calendar_context_provider
+        if provider_status_provider is not None and not callable(provider_status_provider):
+            raise ValueError("provider_status_provider must be callable")
+        self.provider_status_provider = provider_status_provider
+        self.provider_id = provider_id.strip() if isinstance(provider_id, str) and provider_id.strip() else None
         self.feed = MarketDataFeed(provider, source=self.source)
         self.orchestrator = TradingOrchestrator(
             feed=self.feed,
@@ -426,10 +432,46 @@ class StandaloneMarketAnalysisService:
             "candidate_invalidation_lookback": invalidation_lookback,
         }
 
-        # Advisory review only. Provider trust, candle-close attestation,
-        # risk invalidation, verified net costs and same-cycle news correlation
-        # are not yet supplied by trusted runtime dependencies, so this review
-        # cannot upgrade a signal or authorize execution.
+        # Advisory review only. A recent read-only provider heartbeat can be
+        # verified here, but it does not prove candle closure, risk invalidation,
+        # verified net costs or same-cycle news correlation. This review cannot
+        # upgrade a signal or authorize execution.
+        provider_verified = False
+        provider_health: dict[str, Any] = {
+            "status": "NOT_CONFIGURED",
+            "provider_id": self.provider_id,
+        }
+        if self.provider_status_provider is not None and self.provider_id is not None:
+            try:
+                registry_status = self.provider_status_provider()
+                providers = registry_status.get("providers", []) if isinstance(registry_status, dict) else []
+                matched = next(
+                    (
+                        item for item in providers
+                        if isinstance(item, dict)
+                        and item.get("provider_id") == self.provider_id
+                        and item.get("selected") is True
+                    ),
+                    None,
+                )
+                if matched is not None:
+                    provider_health = {
+                        "status": matched.get("status"),
+                        "provider_id": self.provider_id,
+                        "read_only": matched.get("read_only") is True,
+                        "heartbeat_verified": matched.get("status") == "CONNECTED",
+                    }
+                    provider_verified = (
+                        matched.get("status") == "CONNECTED"
+                        and matched.get("read_only") is True
+                        and matched.get("execution_authorized") is False
+                    )
+            except Exception:
+                provider_health = {
+                    "status": "STATUS_ERROR",
+                    "provider_id": self.provider_id,
+                }
+
         recommendation_evidence_review = assess_recommendation_evidence(
             {
                 "symbol": symbol,
@@ -437,7 +479,8 @@ class StandaloneMarketAnalysisService:
                 "signal": signal,
                 "candle_closed": False,
                 "provider_id": self.signal_source_id or self.source,
-                "provider_verified": False,
+                "provider_verified": provider_verified,
+                "provider_health": provider_health,
                 "market_data_integrity_safe": bool(integrity.safe_for_analysis and session_calendar_available),
                 "market_received_at": result.market_data.received_at.isoformat(),
                 "strategy_version": "technical-pipeline-v1",
