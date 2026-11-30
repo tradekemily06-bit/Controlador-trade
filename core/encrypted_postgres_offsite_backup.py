@@ -8,6 +8,7 @@ never opens a PostgreSQL connection and never executes pg_restore.
 import base64
 import hashlib
 import json
+import json
 import os
 import re
 import struct
@@ -99,7 +100,7 @@ class EncryptedPostgresOffsiteBackupService:
         return h.hexdigest(), size
 
     def backup_file(self, source_path: str | Path, *, database_id: str,
-                    backup_id: str) -> PostgresOffsiteReceipt:
+                    backup_id: str, manifest_path: str | Path | None = None) -> PostgresOffsiteReceipt:
         database = self._id(database_id, "database_id")
         backup = self._id(backup_id, "backup_id")
         source = Path(source_path)
@@ -109,6 +110,19 @@ class EncryptedPostgresOffsiteBackupService:
         digest, size = self._digest(source)
         if not size:
             raise ValueError("PostgreSQL dump is empty")
+        source_manifest = None
+        if manifest_path is not None:
+            manifest_file = Path(manifest_path)
+            if manifest_file.is_symlink() or not manifest_file.is_file():
+                raise ValueError("PostgreSQL dump manifest must be a regular file")
+            source_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            if (not isinstance(source_manifest, dict)
+                or source_manifest.get("format") != "postgresql-custom-dump"
+                or source_manifest.get("database_id") != database
+                or source_manifest.get("backup_id") != backup
+                or source_manifest.get("sha256") != digest
+                or source_manifest.get("size_bytes") != size):
+                raise ValueError("PostgreSQL dump manifest does not match the dump artifact")
         data_key, nonce = os.urandom(32), os.urandom(12)
         key_id, wrapped = self.key_manager.wrap_data_key(data_key)
         if not isinstance(key_id, str) or not key_id.strip() or not isinstance(wrapped, bytes) or not wrapped:
@@ -120,6 +134,7 @@ class EncryptedPostgresOffsiteBackupService:
             "plaintext_size": size, "plaintext_sha256": digest, "algorithm": "AES-256-GCM",
             "nonce": base64.b64encode(nonce).decode("ascii"),
             "key_id": key_id, "wrapped_key": base64.b64encode(wrapped).decode("ascii"),
+            "source_manifest": source_manifest,
         }
         header_bytes = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
         if len(header_bytes) > _MAX_HEADER:
