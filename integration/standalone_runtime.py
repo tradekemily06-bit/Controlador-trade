@@ -291,7 +291,7 @@ class StandaloneRuntime:
                 "tradingview_alerts": tenant_tradingview_alert_storage,
                 "signal_evidence": tenant_signal_evidence_storage,
                 "tenant_market_data": tenant_connection_timeframe_storage,
-                "timeframe_cycles": tenant_timeframe_cycle_storage,
+                "timeframe_cycles": (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else market_timeframe_storage),
                 "market_timeframe_monitor": market_timeframe_storage,
             }.items() if adapter is not None
         }
@@ -337,7 +337,7 @@ class StandaloneRuntime:
                 tenant_storage, tenant_state_storage
             )
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
-            cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
+            cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else (market_timeframe_storage if market_timeframe_storage is not None else tenant_storage))
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
             selected_provider_connection_storage = _select_provider_connection_storage(
                 tenant_storage, tenant_provider_connection_storage
