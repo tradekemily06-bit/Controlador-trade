@@ -1,8 +1,7 @@
-"""Per-tenant fiscal repository factory.
+"""Per-tenant fiscal repositories with local SQLite or injected shared storage.
 
-This is a local SQLite isolation primitive. It is deliberately not wired into
-remote request handling until identity, durable storage, backup/restore and
-deployment controls are independently validated.
+Remote request access remains fail-closed until backup/restore and deployment
+controls are independently validated.
 """
 from __future__ import annotations
 
@@ -26,7 +25,7 @@ class TenantFiscalRepositories:
     """Repositories and opaque owner key belonging to one verified subject."""
 
     owner_id: str
-    database_path: str
+    database_path: str | None
     reserve: FiscalReserve
     foreign_pending: FiscalPendingQueue
     domestic_pending: FiscalDomesticPendingQueue
@@ -35,9 +34,16 @@ class TenantFiscalRepositories:
 class TenantFiscalStoreFactory:
     """Resolve one separate local fiscal database from a trusted TenantContext."""
 
-    def __init__(self, runtime_dir: str | Path) -> None:
+    def __init__(self, runtime_dir: str | Path, *, storage: object | None = None) -> None:
         self.runtime_dir = Path(runtime_dir).expanduser().resolve()
         self.tenant_root = self.runtime_dir / "tenant-fiscal"
+        if storage is not None and not all(
+            callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")
+        ):
+            raise TypeError("tenant fiscal shared storage adapter is incomplete")
+        self.storage = storage
+        if self.storage is not None:
+            self.storage.initialize_schema()
         self._lock = threading.RLock()
         self._stores: dict[str, TenantFiscalRepositories] = {}
 
@@ -60,6 +66,19 @@ class TenantFiscalStoreFactory:
             cached = self._stores.get(digest)
             if cached is not None:
                 return cached
+
+            if self.storage is not None:
+                reserve = FiscalReserve(storage=self.storage)
+                reserve.initialize_owner_defaults(owner_id)
+                repositories = TenantFiscalRepositories(
+                    owner_id=owner_id,
+                    database_path=None,
+                    reserve=reserve,
+                    foreign_pending=FiscalPendingQueue(storage=self.storage),
+                    domestic_pending=FiscalDomesticPendingQueue(storage=self.storage),
+                )
+                self._stores[digest] = repositories
+                return repositories
 
             self.tenant_root.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self.tenant_root.is_symlink():
@@ -89,11 +108,17 @@ class TenantFiscalStoreFactory:
 
 
     def readiness(self) -> dict[str, object]:
-        """Describe the local isolation primitive without implying production readiness."""
+        """Describe the selected tenant fiscal store without overstating readiness."""
         return {
-            "status": "LOCAL_TENANT_FISCAL_SHARDED_SQLITE_PRIMITIVE",
+            "status": (
+                "SHARED_POSTGRESQL_TENANT_FISCAL_STORAGE_INJECTED"
+                if self.storage is not None
+                else "LOCAL_TENANT_FISCAL_SHARDED_SQLITE_PRIMITIVE"
+            ),
+            "storage_provider": "POSTGRESQL" if self.storage is not None else "SQLITE",
             "tenant_context_required": True,
-            "separate_database_per_tenant_and_subject": True,
+            "separate_database_per_tenant_and_subject": self.storage is None,
+            "shared_database_owner_scope": "OPAQUE_TENANT_AND_SUBJECT_DIGEST" if self.storage is not None else None,
             "remote_request_wiring": "NOT_ENABLED",
             "production_durable": False,
             "backup_restore": "NOT_VERIFIED",
