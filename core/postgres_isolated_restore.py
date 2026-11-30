@@ -87,7 +87,9 @@ def restore_dump_to_isolated_database(
         "SELECT current_database(), (SELECT count(*) FROM pg_class c "
         "JOIN pg_namespace n ON n.oid=c.relnamespace "
         "WHERE n.nspname NOT IN ('pg_catalog','information_schema') "
-        "AND n.nspname NOT LIKE 'pg_toast%');",
+        "AND n.nspname NOT LIKE 'pg_toast%') + "
+        "(SELECT count(*) FROM pg_namespace WHERE nspname NOT IN "
+        "('pg_catalog','information_schema','public') AND nspname NOT LIKE 'pg_toast%');",
     ])
     fields = identity.split("|")
     if len(fields) != 2 or fields[0] != expected_target_database_name:
