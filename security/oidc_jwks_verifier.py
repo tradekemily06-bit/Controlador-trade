@@ -33,6 +33,7 @@ def _https_host(url: str) -> str:
         or parsed.password is not None
         or parsed.query
         or parsed.fragment
+        or parsed.port not in (None, 443)
     ):
         raise RuntimeError("OIDC discovery/JWKS endpoints must be HTTPS URLs without credentials")
     return parsed.hostname.lower()
