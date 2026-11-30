@@ -4,3 +4,4 @@ openai>=1.30,<2
 pywebpush>=2.0,<3.0
 cryptography>=44,<51
 PyJWT[crypto]>=2.10,<3
+boto3>=1.40,<2
