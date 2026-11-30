@@ -19,6 +19,8 @@ class FakeCursor:
             raise RuntimeError("simulated database failure")
 
     def fetchone(self):
+        if "AS schema_valid" in self.last_sql:
+            return (self.connection.schema_valid,)
         return None
 
     def close(self):
@@ -26,8 +28,9 @@ class FakeCursor:
 
 
 class FakeConnection:
-    def __init__(self, fail_on=None):
+    def __init__(self, fail_on=None, schema_valid=True):
         self.fail_on = fail_on
+        self.schema_valid = schema_valid
         self.statements = []
         self.commits = 0
         self.rollbacks = 0
@@ -93,6 +96,26 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertTrue(storage.ready_for_production)
         self.assertEqual(connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in connection.statements))
+
+    def test_incompatible_existing_schema_never_becomes_ready(self):
+        connection = FakeConnection(schema_valid=False)
+        storage = PostgresTenantStorage(AttestedFactory(connection))
+        with self.assertRaisesRegex(RuntimeError, "schema verification failed"):
+            storage.initialize_schema()
+        self.assertFalse(storage.ready_for_production)
+        self.assertEqual(connection.commits, 0)
+        self.assertEqual(connection.rollbacks, 1)
+        self.assertTrue(connection.closed)
+
+    def test_failed_schema_recheck_revokes_previous_readiness(self):
+        connection = FakeConnection()
+        storage = PostgresTenantStorage(AttestedFactory(connection))
+        storage.initialize_schema()
+        self.assertTrue(storage.ready_for_production)
+        connection.schema_valid = False
+        with self.assertRaisesRegex(RuntimeError, "schema verification failed"):
+            storage.initialize_schema()
+        self.assertFalse(storage.ready_for_production)
 
     def test_all_repository_operations_fail_closed_before_schema_initialization(self):
         connection = FakeConnection()
