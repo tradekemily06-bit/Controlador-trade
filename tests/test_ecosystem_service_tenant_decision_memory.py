@@ -210,5 +210,5 @@ def test_legacy_notifications_are_not_imported_into_other_tenant(tmp_path):
         news_provider=UnconfiguredNewsProvider(),
     )
 
-    assert service.notifications.all() == []
+    assert service.notifications.all() == ()
     assert legacy.load_notifications()[0]["notification_id"] == "legacy-private"
