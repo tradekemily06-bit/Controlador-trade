@@ -16,6 +16,7 @@ from analysis.tenant_operation_learning_store import TenantOperationLearningStor
 from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_storage import TenantAtomicListStorage
 from security.tenant_context import TenantContext
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
@@ -219,6 +220,7 @@ class StandaloneRuntime:
         economic_calendar_worker=None,
         economic_calendar_store=None,
         news_evidence_correlator=None,
+        tenant_storage_adapter=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -270,9 +272,40 @@ class StandaloneRuntime:
             ecosystem_state_store = EcosystemStateStore(
                 self.runtime_dir / "ecosystem-state.sqlite3"
             )
-            tenant_storage = SQLiteTenantStorage(
-                self.runtime_dir / "tenant-state.sqlite3"
-            )
+            # Tenant key/value persistence is the first bounded context with
+            # a shared PostgreSQL adapter. Backend selection is explicit: a
+            # PostgreSQL request must provide an initialized adapter and must
+            # never fall back to a local SQLite file.
+            tenant_storage_backend = os.getenv(
+                "CONTROLADOR_TENANT_STATE_BACKEND", "sqlite"
+            ).strip().lower()
+            if tenant_storage_backend == "postgresql":
+                if tenant_storage_adapter is None:
+                    raise RuntimeError(
+                        "CONTROLADOR_TENANT_STATE_BACKEND=postgresql exige "
+                        "tenant_storage_adapter compartilhado configurado pelo host"
+                    )
+                if not isinstance(tenant_storage_adapter, TenantAtomicListStorage):
+                    raise RuntimeError(
+                        "PostgreSQL tenant storage não implementa todas as operações atômicas"
+                    )
+                if not bool(getattr(tenant_storage_adapter, "ready_for_production", False)):
+                    raise RuntimeError(
+                        "PostgreSQL tenant storage não está READY; SQLite fallback é proibido"
+                    )
+                tenant_storage = tenant_storage_adapter
+            elif tenant_storage_backend == "sqlite":
+                if tenant_storage_adapter is not None:
+                    raise RuntimeError(
+                        "tenant_storage_adapter só pode ser fornecido com backend postgresql"
+                    )
+                tenant_storage = SQLiteTenantStorage(
+                    self.runtime_dir / "tenant-state.sqlite3"
+                )
+            else:
+                raise RuntimeError(
+                    "CONTROLADOR_TENANT_STATE_BACKEND deve ser sqlite ou postgresql"
+                )
             self.tenant_state = TenantScopedEcosystemState(tenant_storage)
             self.tenant_provider_connections = TenantProviderConnectionRegistry(tenant_storage)
             if ctrader_oauth_http_client is not None:
