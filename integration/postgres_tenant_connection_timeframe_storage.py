@@ -70,6 +70,12 @@ class _Connection:
             "tenant_operation_learning",
             "tenant_operation_learning_locks",
             "economic_calendar_observations",
+            "fiscal_reserve_settings",
+            "fiscal_reserve_entries",
+            "fiscal_reserve_pending_foreign",
+            "fiscal_pending_reviews",
+            "fiscal_reserve_pending_domestic",
+            "fiscal_domestic_pending_reviews",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
@@ -97,6 +103,12 @@ class _Connection:
             "tenant_operation_learning",
             "tenant_operation_learning_locks",
             "economic_calendar_observations",
+            "fiscal_reserve_settings",
+            "fiscal_reserve_entries",
+            "fiscal_reserve_pending_foreign",
+            "fiscal_pending_reviews",
+            "fiscal_reserve_pending_domestic",
+            "fiscal_domestic_pending_reviews",
         )
         for table_name in table_names:
             sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
