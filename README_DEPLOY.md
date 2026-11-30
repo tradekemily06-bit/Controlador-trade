@@ -26,6 +26,11 @@ Variáveis operacionais relevantes:
 - `CONTROLADOR_RUNTIME_DIR`: diretório persistente dos bancos SQLite.
 - `CONTROLADOR_BIND_HOST` e `CONTROLADOR_BIND_PORT`: endereço/porta do serviço (padrão standalone: `0.0.0.0:8765`).
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`: exige autenticação OIDC para toda requisição remota (incluindo tráfego recebido por proxy).
+- `CONTROLADOR_POSTGRES_DSN`: DSN fornecido pelo secret manager, com `sslmode=verify-full`, host, database e user.
+- `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`: confirmação explícita do operador de que o banco é compartilhado entre instâncias.
+- `CONTROLADOR_POSTGRES_CONNECT_TIMEOUT`: timeout de conexão entre 1 e 30 segundos (padrão 5).
+- `CONTROLADOR_POSTGRES_APPLICATION_NAME`: nome seguro para rastreamento de conexões.
+- A fábrica não armazena credenciais em logs, não declara durabilidade de produção e não atesta backup/restore. O PostgreSQL ainda precisa de política de backup, recuperação e isolamento validados.
 - `CONTROLADOR_OIDC_ISSUER`: issuer HTTPS exato do provedor OIDC.
 - `CONTROLADOR_OIDC_AUDIENCE`: audience destinada à API standalone.
 - `CONTROLADOR_OIDC_JWKS_URL`: endpoint HTTPS de chaves públicas JWKS do provedor.
