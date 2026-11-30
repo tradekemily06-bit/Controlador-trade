@@ -132,6 +132,7 @@ def tenant_ledger_migrations() -> tuple[PostgresMigration, ...]:
                 FOR EACH ROW EXECUTE FUNCTION controlador_reject_operation_learning_mutation()
                 """,
             ),
+        ),
         PostgresMigration(
             version=17,
             name="economic_calendar_observations_append_only",
@@ -169,6 +170,5 @@ def tenant_ledger_migrations() -> tuple[PostgresMigration, ...]:
                 FOR EACH ROW EXECUTE FUNCTION controlador_reject_economic_calendar_mutation()
                 """,
             ),
-        ),
         ),
     )
