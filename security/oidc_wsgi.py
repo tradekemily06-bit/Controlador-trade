@@ -32,6 +32,7 @@ class OIDCIdentityMiddleware:
         jwks_url: str,
         tenant_claim: str = "tenant_id",
         jwks_client: Any | None = None,
+        membership_resolver: Any | None = None,
     ) -> None:
         for value, field in (
             (issuer, "issuer"), (audience, "audience"),
@@ -43,6 +44,11 @@ class OIDCIdentityMiddleware:
             raise OIDCConfigurationError("OIDC JWKS URL must use HTTPS")
         if not issuer.startswith("https://"):
             raise OIDCConfigurationError("OIDC issuer must use HTTPS")
+        if membership_resolver is None or not callable(
+            getattr(membership_resolver, "is_active", None)
+        ):
+            raise OIDCConfigurationError("provisioned tenant membership resolver is required")
+        self.membership_resolver = membership_resolver
         self.app = app
         self.issuer = issuer
         self.audience = audience
@@ -56,13 +62,14 @@ class OIDCIdentityMiddleware:
         self.jwks_client = jwks_client
 
     @classmethod
-    def from_environment(cls, app: Callable) -> "OIDCIdentityMiddleware":
+    def from_environment(cls, app: Callable, *, membership_resolver: Any) -> "OIDCIdentityMiddleware":
         return cls(
             app,
             issuer=os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip(),
             audience=os.getenv("CONTROLADOR_OIDC_AUDIENCE", "").strip(),
             jwks_url=os.getenv("CONTROLADOR_OIDC_JWKS_URL", "").strip(),
             tenant_claim=os.getenv("CONTROLADOR_OIDC_TENANT_CLAIM", "tenant_id").strip(),
+            membership_resolver=membership_resolver,
         )
 
     def _verified_context(self, authorization: Any) -> TenantContext | None:
@@ -90,8 +97,15 @@ class OIDCIdentityMiddleware:
         if not isinstance(subject, str) or not isinstance(tenant, str):
             return None
         try:
-            return TenantContext(tenant_id=tenant, subject_id=subject)
-        except ValueError:
+            context = TenantContext(tenant_id=tenant, subject_id=subject)
+            if self.membership_resolver.is_active(
+                issuer=self.issuer,
+                tenant_id=context.tenant_id,
+                subject_id=context.subject_id,
+            ) is not True:
+                return None
+            return context
+        except Exception:
             return None
 
     def __call__(self, environ: dict[str, Any], start_response: Callable) -> Iterable[bytes]:
