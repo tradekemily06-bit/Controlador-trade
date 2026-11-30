@@ -75,7 +75,13 @@ def _rows(snapshot: Path, table: str) -> list[dict[str, Any]]:
     db = sqlite3.connect(f"{snapshot.resolve().as_uri()}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     try:
-        columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+        source_tables = {
+            "oauth_states": "tenant_oauth_states",
+            "oauth_tokens": "tenant_oauth_tokens",
+            "mt5_relay_tokens": "tenant_mt5_relay_tokens",
+        }
+        source_table = source_tables[table]
+        columns = {row[1] for row in db.execute(f"PRAGMA table_info({source_table})")}
         expected = {
             "oauth_states": {"state_hash", "tenant_id", "subject_id", "connection_id",
                              "provider_id", "expires_at", "consumed_at"},
@@ -86,8 +92,8 @@ def _rows(snapshot: Path, table: str) -> list[dict[str, Any]]:
                                  "source_id", "created_at", "revoked"},
         }[table]
         if not expected.issubset(columns):
-            raise RuntimeError(f"schema SQLite incompleto: {table}")
-        return [dict(row) for row in db.execute(f"SELECT * FROM {table}")]
+            raise RuntimeError(f"schema SQLite incompleto: {source_table}")
+        return [dict(row) for row in db.execute(f"SELECT * FROM {source_table}")]
     finally:
         db.close()
 
