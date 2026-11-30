@@ -701,6 +701,7 @@ class StandaloneRuntime:
             self.ecosystem_service = EcosystemService(
                 tenant_decision_memory=self.tenant_decision_memory,
                 tenant_context=self.local_tenant_context,
+                tenant_notification_dispatcher=self.tenant_notification_dispatcher,
                 learning_state_store=LearningStateStore(
                     TenantEcosystemLearningStateStore(
                         selected_tenant_state_storage, self.local_tenant_context
@@ -967,9 +968,6 @@ class StandaloneRuntime:
                     # Persist in the existing single-user notification center
                     # consumed by the current app/API, and in the tenant inbox/
                     # outbox used by the owner-scoped delivery boundary.
-                    self.tenant_notification_dispatcher.publish(
-                        self.local_tenant_context, notification
-                    )
                     self.ecosystem_service.publish_notification(notification)
 
                 self.news_polling_worker = NewsPollingWorker(
