@@ -635,6 +635,7 @@ class StandaloneRuntime:
                         },
                         restore_drill_enabled=restore_drill_enabled,
                     )
+                    self.injected_storage_adapters["offsite_backup"] = offsite_backup_service
                 self.backup_scheduler = SQLiteBackupScheduler(
                     backup_service,
                     additional_backup_services=(tenant_fiscal_backup_service,),
