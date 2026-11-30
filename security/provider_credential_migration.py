@@ -266,8 +266,12 @@ def import_provider_credential_archive(
         records_bytes = archive.read("records.json")
     manifest = json.loads(manifest_bytes)
     records = json.loads(records_bytes)
+    if not isinstance(manifest, dict) or not isinstance(records, list):
+        raise ValueError("manifest ou lista de registros inválidos")
     signature = manifest.get("signature_hmac_sha256")
     signature_key_id = manifest.get("signature_key_id")
+    if not isinstance(signature_key_id, str) or not signature_key_id:
+        raise ValueError("identificador da chave de assinatura inválido")
     verification_key = verification_keys.get(signature_key_id) if isinstance(verification_keys, Mapping) else None
     if not isinstance(verification_key, bytes) or len(verification_key) < 32:
         raise ValueError("chave de verificação da assinatura do arquivo não fornecida")
