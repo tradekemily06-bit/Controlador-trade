@@ -299,6 +299,32 @@ class EncryptedSQLiteOffsiteBackupReplicator:
         if not isinstance(restore_drill_enabled, bool):
             raise ValueError("restore_drill_enabled must be boolean")
         self.restore_drill_enabled = restore_drill_enabled
+        self._last_restore_drill_passed = False
+        self._last_restore_drill_at: str | None = None
+
+    def readiness_report(self) -> dict[str, Any]:
+        object_report_fn = getattr(self.backup_service.object_store, "readiness_report", None)
+        key_report_fn = getattr(self.backup_service.key_manager, "readiness_report", None)
+        object_report = object_report_fn() if callable(object_report_fn) else {}
+        key_report = key_report_fn() if callable(key_report_fn) else {}
+        object_healthy = object_report.get("health_check_passed") is True
+        key_healthy = key_report.get("health_check_passed") is True
+        bucket = object_report.get("bucket")
+        key_id = key_report.get("key_id")
+        return {
+            "provider": "AWS_KMS_S3_ENCRYPTED_BACKUP",
+            "health_check_passed": object_healthy and key_healthy,
+            "tenant_isolation_verified": False,
+            "atomicity_verified": object_report.get("atomicity_verified") is True,
+            "backup_restore_verified": self._last_restore_drill_passed,
+            "restore_drill_enabled": self.restore_drill_enabled,
+            "restore_drill_checked_at": self._last_restore_drill_at,
+            "s3_bucket": bucket,
+            "kms_key_id": key_id,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "evidence_ref": f"s3://{bucket}/controlador/backups/;kms:{key_id}",
+            "production_durable_claim_trusted": False,
+        }
 
     @staticmethod
     def _identity(component: str, item: dict[str, Any], filename: str) -> tuple[str, str]:
@@ -376,6 +402,13 @@ class EncryptedSQLiteOffsiteBackupReplicator:
             overall = "NO_BACKUPS_TO_REPLICATE"
         else:
             overall = "SUCCESS" if created and not failed else "PARTIAL_OR_FAILED"
+        drill_passed = bool(created) and not failed and all(
+            item.get("restore_drill") == "PASSED" for item in created
+        )
+        self._last_restore_drill_passed = drill_passed
+        self._last_restore_drill_at = (
+            datetime.now(timezone.utc).isoformat() if drill_passed else None
+        )
         return {
             "provider": "AWS_S3_KMS_ENCRYPTED_OFFSITE",
             "status": overall,
