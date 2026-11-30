@@ -247,6 +247,7 @@ class StandaloneRuntime:
         economic_calendar_worker=None,
         economic_calendar_store=None,
         news_evidence_correlator=None,
+        news_evidence_storage=None,
         tenant_state_storage=None,
         tenant_notification_outbox=None,
         tenant_provider_connection_storage=None,
@@ -284,6 +285,7 @@ class StandaloneRuntime:
             name: adapter for name, adapter in {
                 "tenant_state": tenant_state_storage,
                 "tenant_notification_outbox": tenant_notification_outbox,
+                "news_evidence": news_evidence_storage,
                 "provider_connections": tenant_provider_connection_storage,
                 "decision_memory": tenant_decision_memory_storage,
                 "oauth_state": tenant_oauth_state_storage,
@@ -594,6 +596,7 @@ class StandaloneRuntime:
                     runtime_dir=self.runtime_dir,
                     tenant_id=self.local_tenant_context.tenant_id,
                     subject_id=self.local_tenant_context.subject_id,
+                    store_adapter=news_evidence_storage,
                 )
             if news_evidence_correlator is not None:
                 evidence_store = getattr(news_evidence_correlator, "store", None)
