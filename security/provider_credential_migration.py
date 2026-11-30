@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 _FORMAT = "controlador-provider-credential-vault-export-v1"
 _MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
@@ -95,9 +95,14 @@ def _rows(snapshot: Path, table: str) -> list[dict[str, Any]]:
 def export_provider_credential_vaults(
     *, oauth_state_db: str | Path, oauth_token_db: str | Path,
     mt5_relay_db: str | Path, output_archive: str | Path,
+    signing_key: bytes, signing_key_id: str,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Create a new exclusive ZIP archive with immutable SQLite snapshot hashes."""
+    if not isinstance(signing_key, bytes) or len(signing_key) < 32:
+        raise ValueError("chave HMAC de assinatura deve ter pelo menos 32 bytes")
+    if not isinstance(signing_key_id, str) or not signing_key_id or len(signing_key_id) > 128:
+        raise ValueError("identificador da chave de assinatura inválido")
     output = Path(output_archive)
     if output.exists() or output.is_symlink():
         raise FileExistsError("o arquivo de exportação já existe ou é link simbólico")
@@ -213,6 +218,11 @@ def export_provider_credential_vaults(
             "plaintext_credentials_exported": False,
         },
     }
+    manifest["signature_key_id"] = signing_key_id
+    signature_payload = _canonical(manifest) + b"\\0" + payload
+    manifest["signature_hmac_sha256"] = hmac.new(
+        signing_key, signature_payload, hashlib.sha256
+    ).hexdigest()
     manifest_bytes = _canonical(manifest)
     with zipfile.ZipFile(output, mode="x", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", manifest_bytes)
@@ -232,6 +242,7 @@ def export_provider_credential_vaults(
 def import_provider_credential_archive(
     *, archive_path: str | Path, connection_factory: Callable[[], Any],
     dry_run: bool = True, key_id_validator: Callable[[str], bool] | None = None,
+    verification_keys: Mapping[str, bytes] | None = None,
 ) -> dict[str, Any]:
     """Import encrypted/digest-only rows under owner RLS; dry-run is the default."""
     archive_path = Path(archive_path)
@@ -251,6 +262,19 @@ def import_provider_credential_archive(
         records_bytes = archive.read("records.json")
     manifest = json.loads(manifest_bytes)
     records = json.loads(records_bytes)
+    signature = manifest.get("signature_hmac_sha256")
+    signature_key_id = manifest.get("signature_key_id")
+    verification_key = verification_keys.get(signature_key_id) if isinstance(verification_keys, Mapping) else None
+    if not isinstance(verification_key, bytes) or len(verification_key) < 32:
+        raise ValueError("chave de verificação da assinatura do arquivo não fornecida")
+    unsigned_manifest = dict(manifest)
+    unsigned_manifest.pop("signature_hmac_sha256", None)
+    expected_signature = hmac.new(
+        verification_key, _canonical(unsigned_manifest) + b"\\0" + records_bytes,
+        hashlib.sha256,
+    ).hexdigest()
+    if not isinstance(signature, str) or not hmac.compare_digest(signature, expected_signature):
+        raise ValueError("assinatura do arquivo de migração inválida")
     if manifest.get("format") != _FORMAT or not isinstance(records, list):
         raise ValueError("formato de migração não suportado")
     if _sha256(records_bytes) != manifest.get("records_sha256"):
