@@ -23,7 +23,8 @@ from integration.tenant_connection_timeframe_monitor import TenantConnectionTime
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
-from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
+from integration.tenant_mt5_relay_onboarding import TenantMT5RelayOnboardingService
+from security.provider_credential_vault_factory import build_provider_credential_vaults
 from integration.tenant_tradingview_webhook_vault import TenantTradingViewWebhookVault, TenantTradingViewWebhookOnboardingService
 from integration.tenant_tradingview_alert_inbox import TenantTradingViewAlertInbox
 from integration.tenant_oauth_state_vault import TenantOAuthStateVault
@@ -217,6 +218,8 @@ class StandaloneRuntime:
         news_evidence_correlator=None,
         tenant_storage_adapter=None,
         fiscal_connection_factory=None,
+        provider_credential_backend: str | None = None,
+        provider_credential_connection_factory=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -304,7 +307,18 @@ class StandaloneRuntime:
             self.tenant_ctrader_account_service = None
             self.tenant_ctrader_token_vault = None
             self.tenant_oauth_refresh_worker = None
-            ctrader_token_vault = None
+            credential_vaults = build_provider_credential_vaults(
+                runtime_dir=self.runtime_dir,
+                connections=self.tenant_provider_connections,
+                ctrader_enabled=ctrader_oauth_configured,
+                ctrader_cipher=ctrader_oauth_cipher,
+                postgres_connection_factory=provider_credential_connection_factory,
+                backend=provider_credential_backend,
+            )
+            self.provider_credential_backend = credential_vaults.backend
+            ctrader_state_vault = credential_vaults.oauth_state
+            ctrader_token_vault = credential_vaults.oauth_tokens
+            self.tenant_ctrader_token_vault = ctrader_token_vault
             if ctrader_oauth_configured:
                 if any(value is None for value in (
                     ctrader_oauth_cipher, ctrader_oauth_exchange_code,
@@ -314,16 +328,6 @@ class StandaloneRuntime:
                     raise RuntimeError(
                         "cTrader OAuth exige cipher KMS, cliente de troca, client_id e redirect_uri"
                     )
-                ctrader_state_vault = TenantOAuthStateVault(
-                    self.runtime_dir / "tenant-ctrader-oauth-state.sqlite3",
-                    self.tenant_provider_connections,
-                )
-                ctrader_token_vault = TenantOAuthTokenVault(
-                    self.runtime_dir / "tenant-ctrader-oauth-tokens.sqlite3",
-                    self.tenant_provider_connections,
-                    ctrader_oauth_cipher,
-                )
-                self.tenant_ctrader_token_vault = ctrader_token_vault
                 self.tenant_ctrader_oauth_service = TenantCTraderOAuthService(
                     self.tenant_provider_connections,
                     ctrader_state_vault,
@@ -356,10 +360,7 @@ class StandaloneRuntime:
                     transport_factory=ctrader_transport_factory,
                     oauth_service=self.tenant_ctrader_oauth_service,
                 )
-            self.tenant_mt5_relay_token_vault = TenantMT5RelayTokenVault(
-                self.runtime_dir / "tenant-mt5-relay-tokens.sqlite3",
-                self.tenant_provider_connections,
-            )
+            self.tenant_mt5_relay_token_vault = credential_vaults.mt5_relay_tokens
             self.tenant_mt5_relay_token_resolver = self.tenant_mt5_relay_token_vault
             self.tenant_mt5_relay_registry = TenantMT5RelayRegistry(
                 self.tenant_provider_connections,
