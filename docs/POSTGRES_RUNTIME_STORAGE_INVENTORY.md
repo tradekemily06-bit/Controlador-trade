@@ -169,3 +169,24 @@ subject-only rows plus only the selected tenant-context slice. The live
 conversation migration test asserts the migrated history is visible through
 the exact PostgreSQL store used by runtime and remains invisible to another
 tenant with the same subject string.
+
+
+## OAuth, relay, webhook credentials and TradingView alerts
+
+- Added `integration/tenant_credentials_sqlite_postgres_migration.py` for the
+  five separate cTrader OAuth state/token, MT5 relay token, TradingView webhook
+  secret, and TradingView alert SQLite stores.
+- The migrator preserves tenant+subject scope, copies encrypted OAuth
+  `ciphertext_b64` and `key_id` without decrypting, copies only hashed relay
+  and webhook secrets, omits consumed/expired OAuth state, and migrates alert
+  payloads as JSON. All five owner slices share one PostgreSQL transaction,
+  SHA-256 snapshot manifest, idempotent re-import, conflict detection, and
+  rollback.
+- Live PostgreSQL tests are registered in
+  `security.test_postgres_tenant_credentials_migration`; confirm the latest
+  CI result before calling this path validated.
+- Operator procedure:
+  `docs/operations/tenant-credentials-sqlite-postgres-migration.md`.
+- No production credentials have been migrated. The target key IDs must remain
+  decryptable by the target vault, and runtime flags remain disabled until
+  provider attestation, OIDC, AWS backup/restore and runtime cutover gates pass.
