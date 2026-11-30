@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import os
+import uuid
+from pathlib import Path
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+from psycopg import sql
+
+from security.postgres_tenant_storage import PostgresTenantStorage
+from security.tenant_context import TenantContext
+
+
+DSN = os.environ.get("POSTGRES_TEST_DSN")
+pytestmark = pytest.mark.skipif(not DSN, reason="POSTGRES_TEST_DSN is not configured")
+
+
+def test_postgres_tenant_storage_enforces_tenant_and_subject_rls() -> None:
+    migration = (
+        Path(__file__).parent / "postgres_migrations"
+        / "0001_tenant_state.sql"
+    ).read_text(encoding="utf-8")
+    suffix = uuid.uuid4().hex[:12]
+    schema_name = f"tenant_state_test_{suffix}"
+    runtime_role = f"tenant_state_runtime_{suffix}"
+    password = uuid.uuid4().hex
+    admin = psycopg.connect(DSN, autocommit=True)
+    try:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
+            cur.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(runtime_role), sql.Literal(password)
+                )
+            )
+            cur.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema_name)))
+            cur.execute(migration)
+            cur.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(schema_name), sql.Identifier(runtime_role)
+                )
+            )
+            cur.execute(
+                sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(
+                    sql.Identifier(schema_name), sql.Identifier(runtime_role)
+                )
+            )
+
+        def connection_factory():
+            return psycopg.connect(
+                DSN,
+                user=runtime_role,
+                password=password,
+                options=f"-c search_path={schema_name}",
+            )
+
+        connection_factory.shared_database = True
+        connection_factory.production_durable = True
+
+        storage = PostgresTenantStorage(connection_factory)
+        storage.initialize_schema()
+        context_a = TenantContext("tenant-a", "subject-a")
+        context_b = TenantContext("tenant-b", "subject-a")
+        context_c = TenantContext("tenant-a", "subject-c")
+
+        storage.put(context_a, "preferences", {"theme": "dark"})
+        storage.put(context_b, "preferences", {"theme": "light"})
+        storage.put(context_c, "preferences", {"theme": "contrast"})
+
+        assert storage.get(context_a, "preferences") == {"theme": "dark"}
+        assert storage.get(context_b, "preferences") == {"theme": "light"}
+        assert storage.get(context_c, "preferences") == {"theme": "contrast"}
+        assert storage.get(TenantContext("tenant-b", "subject-b"), "preferences") is None
+
+        assert storage.append_unique_list_item(
+            context_a, "events", {"event_id": "one"}, unique_field="event_id", limit=10
+        )
+        assert not storage.append_unique_list_item(
+            context_a, "events", {"event_id": "one"}, unique_field="event_id", limit=10
+        )
+        assert storage.append_unique_list_item(
+            context_b, "events", {"event_id": "one"}, unique_field="event_id", limit=10
+        )
+        assert storage.get(context_a, "events") == [{"event_id": "one"}]
+        assert storage.get(context_b, "events") == [{"event_id": "one"}]
+
+        # Even a direct SQL statement cannot write another tenant/subject when
+        # the server-side transaction context belongs to context A.
+        with connection_factory() as runtime:
+            with runtime.cursor() as cur:
+                cur.execute("SELECT set_config('app.tenant_id', %s, true)", ("tenant-a",))
+                cur.execute("SELECT set_config('app.subject_id', %s, true)", ("subject-a",))
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cur.execute(
+                        """
+                        INSERT INTO controlador_tenant_state
+                            (tenant_id, subject_id, key, value_json)
+                        VALUES ('tenant-b', 'subject-a', 'forbidden', '{}'::jsonb)
+                        """
+                    )
+                runtime.rollback()
+    finally:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema_name)))
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(runtime_role)))
+        admin.close()
