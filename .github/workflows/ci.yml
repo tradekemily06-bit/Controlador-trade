@@ -114,7 +114,7 @@ jobs:
             -v "$CONTROLADOR_TEST_PG_PASSFILE:/pgpass:ro" \
             -v "$CONTROLADOR_TEST_PG_TLS_DIR:/tls:ro" \
             -e PGSERVICEFILE=/pgservice.conf -e PGPASSFILE=/pgpass \
-            postgres:16 "$tool" "${args[@]}"
+            --entrypoint "$tool" postgres:16 "${args[@]}"
           WRAPPER
             chmod 700 "$wrapper_dir/$tool"
           done
