@@ -79,8 +79,8 @@ class _Connection:
         return _Cursor(cursor)
     def executemany(self,statement,seq_of_params):
         sql=statement.strip()
-        if re.match(r"^INSERT\\s+OR\\s+IGNORE\\s+INTO\\b",sql,re.IGNORECASE):
-            sql=re.sub(r"^INSERT\\s+OR\\s+IGNORE\\s+INTO\\b","INSERT INTO",sql,count=1,flags=re.IGNORECASE)
+        if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\b",sql,re.IGNORECASE):
+            sql=re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\b","INSERT INTO",sql,count=1,flags=re.IGNORECASE)
             sql=sql.rstrip().rstrip(";")+" ON CONFLICT DO NOTHING"
         table_names = (
             "tenant_connection_timeframe_watch",
@@ -99,7 +99,7 @@ class _Connection:
             "economic_calendar_observations",
         )
         for table_name in table_names:
-            sql=re.sub(r"\\b"+table_name+r"\\b","controlador_"+table_name,sql)
+            sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
         sql=sql.replace("?","%s")
         cursor=self._connection.cursor()
         cursor.executemany(sql,seq_of_params)
