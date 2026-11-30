@@ -780,6 +780,30 @@ class PostgresTenantStorage(TenantStorageBoundary):
             return True
         return self._atomic(op)
 
+    def update_list_item_if_matches(self, context: TenantContext, key: str, *,
+                                    match_field: str, match_value: str,
+                                    expected: dict[str, Any],
+                                    updates: dict[str, Any]) -> bool:
+        tenant_id, subject_id, normalized = self._scope(context, key)
+        if not isinstance(match_field, str) or not match_field or not isinstance(match_value, str):
+            raise ValueError("match field and value are required")
+        if not isinstance(expected, dict) or not expected or not isinstance(updates, dict) or not updates:
+            raise ValueError("expected fields and updates are required")
+        encoded_expected = self._encode(expected)
+        encoded_updates = self._encode(updates)
+        def op(connection: Any, cursor: Any) -> bool:
+            current = self._locked_list(connection, cursor, tenant_id, subject_id, normalized)
+            target = next((entry for entry in current if entry.get(match_field) == match_value), None)
+            if target is None or any(
+                target.get(field) != value
+                for field, value in json.loads(encoded_expected).items()
+            ):
+                return False
+            target.update(json.loads(encoded_updates))
+            self._save_list(cursor, tenant_id, subject_id, normalized, current)
+            return True
+        return self._atomic(op)
+
     def update_list_item_unique(self, context: TenantContext, key: str, *,
                                 match_field: str, match_value: str,
                                 updates: dict[str, Any],
