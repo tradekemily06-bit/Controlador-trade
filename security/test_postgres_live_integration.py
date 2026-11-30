@@ -32,6 +32,9 @@ from integration.postgres_tenant_connection_timeframe_storage import PostgresTen
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+from core.ecosystem_notifications import EcosystemNotification, NotificationKind, NotificationSeverity
+from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -507,6 +510,27 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
 
         other_owner = TenantContext("tenant-timeframe-other", "subject-a")
         self.assertEqual(monitor.subscriptions(other_owner), [])
+
+
+    def test_shared_postgres_notification_outbox_is_adopted_by_dispatcher_and_inbox(self):
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        state = TenantScopedEcosystemState(self.storage)
+        dispatcher = TenantNotificationDispatcher(state, outbox=outbox)
+        owner = TenantContext("tenant-dispatcher", "subject-a")
+        event = EcosystemNotification(
+            notification_id="postgres-notification-1",
+            kind=NotificationKind.MARKET,
+            severity=NotificationSeverity.IMPORTANT,
+            title="EURUSD M1 atualizado",
+            message="Revisão manual necessária.",
+        )
+        self.assertTrue(dispatcher.publish(owner, event))
+        self.assertFalse(dispatcher.publish(owner, event))
+        self.assertEqual(outbox.status_counts(owner)["PENDING"], 1)
+        self.assertEqual(
+            state.load_notifications(owner)[0]["notification_id"],
+            "postgres-notification-1",
+        )
 
 
 if __name__ == "__main__":
