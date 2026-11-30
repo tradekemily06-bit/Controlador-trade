@@ -239,3 +239,22 @@ Runtime wiring for the credential adapters is now explicit and fail-closed:
 - Runtime selection uses the existing `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED`
   flag and shared compatibility adapter. Dedicated repository composition and
   post-restart cycle validation remain cutover gates.
+
+
+## Generic market timeframe migration
+
+`MarketTimeframeSQLitePostgresMigrator` in
+`integration/market_timeframe_sqlite_postgres_migration.py` now exports and
+imports the tenant+subject slices of `market_timeframe_watch_v2` and
+`market_timeframe_results_v2`. Processing leases are intentionally omitted.
+The importer verifies the SHA-256/size manifest, owner binding, duplicate keys,
+conflicts and target-only rows, then reconciles both tables in one transaction.
+The source SQLite database is preserved.
+
+The operator procedure is
+`docs/operations/market-timeframe-sqlite-postgres-migration.md`; live
+PostgreSQL integration coverage is
+`security/test_postgres_market_timeframe_migration.py` and is now part of the
+CI live PostgreSQL test command. The current CI run must pass before this new
+path is called validated. Runtime remains SQLite-first until the complete
+provider, identity, backup/restore and cutover gates are satisfied.
