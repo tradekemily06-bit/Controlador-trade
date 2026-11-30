@@ -73,7 +73,7 @@ class PostgresAssistantConversationStore:
             raise ValueError("chave de idempotência inválida")
         owner = cls._owner(identity)
         return hashlib.sha256(
-            f"{owner}\\x1f{value.strip()}".encode("utf-8")
+            f"{owner}\x1f{value.strip()}".encode("utf-8")
         ).hexdigest()
 
     def list(self, identity: str) -> list[dict[str, Any]]:
