@@ -262,3 +262,89 @@ def test_create_application_rejects_missing_token_before_api(monkeypatch, keypai
 
     assert response["status"] == "401 Unauthorized"
     assert memberships.calls == []
+
+
+class RotatingFakeJWKS:
+    """Deterministic JWKS resolver double; not a network/cache integration test."""
+
+    def __init__(self, keys):
+        self.keys = dict(keys)
+        self.lookups = []
+
+    def get_signing_key_from_jwt(self, token):
+        header = jwt.get_unverified_header(token)
+        kid = header.get("kid")
+        self.lookups.append(kid)
+        if kid not in self.keys:
+            raise jwt.exceptions.PyJWKClientError("unknown kid")
+        return SimpleNamespace(key=self.keys[kid])
+
+
+def test_oidc_key_rotation_accepts_new_kid_and_rejects_retired_key(keypair):
+    old_private, old_public = keypair
+    new_private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    new_public = new_private.public_key()
+    memberships = Memberships({(ISSUER, "tenant-a", "user-1")})
+    jwks = RotatingFakeJWKS({"key-old": old_public})
+    downstream = lambda environ, start_response: (
+        start_response("204 No Content", []), [b""]
+    )[1]
+    middleware = OIDCIdentityMiddleware(
+        downstream,
+        issuer=ISSUER,
+        audience=AUDIENCE,
+        jwks_url="https://identity.example.test/.well-known/jwks.json",
+        jwks_client=jwks,
+        membership_resolver=memberships,
+    )
+    old_token = jwt.encode(
+        {
+            "iss": ISSUER, "aud": AUDIENCE, "sub": "user-1",
+            "tenant_id": "tenant-a",
+            "iat": datetime.now(timezone.utc),
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        old_private,
+        algorithm="RS256",
+        headers={"kid": "key-old"},
+    )
+    new_token = jwt.encode(
+        {
+            "iss": ISSUER, "aud": AUDIENCE, "sub": "user-1",
+            "tenant_id": "tenant-a",
+            "iat": datetime.now(timezone.utc),
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        new_private,
+        algorithm="RS256",
+        headers={"kid": "key-new"},
+    )
+
+    old_before_rotation, _, _ = invoke(middleware, old_token)
+    jwks.keys = {"key-new": new_public}
+    new_after_rotation, _, _ = invoke(middleware, new_token)
+    old_after_retirement, _, _ = invoke(middleware, old_token)
+
+    assert old_before_rotation["status"] == "204 No Content"
+    assert new_after_rotation["status"] == "204 No Content"
+    assert old_after_retirement["status"] == "401 Unauthorized"
+    assert jwks.lookups == ["key-old", "key-new", "key-old"]
+
+
+def test_oidc_runtime_rechecks_membership_after_tenant_suspension(keypair):
+    private, public = keypair
+    memberships = Memberships({(ISSUER, "tenant-a", "user-1")})
+    middleware, _ = make_middleware(public, memberships)
+    token = make_token(private)
+
+    before_suspension, _, _ = invoke(middleware, token)
+    memberships.active.clear()
+    after_suspension, _, environ = invoke(middleware, token)
+
+    assert before_suspension["status"] == "200 OK"
+    assert after_suspension["status"] == "401 Unauthorized"
+    assert "controlador.identity_verified" not in environ
+    assert memberships.calls == [
+        (ISSUER, "tenant-a", "user-1"),
+        (ISSUER, "tenant-a", "user-1"),
+    ]
