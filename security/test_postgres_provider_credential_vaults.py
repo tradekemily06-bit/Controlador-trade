@@ -75,21 +75,24 @@ def _fixture():
     suffix = uuid.uuid4().hex[:12]
     schema_name = f"credential_test_{suffix}"
     role = f"credential_runtime_{suffix}"
+    worker_role = f"credential_worker_{suffix}"
     function_owner = f"credential_fn_owner_{suffix}"
     password = uuid.uuid4().hex
+    worker_password = uuid.uuid4().hex
     admin = psycopg.connect(DSN, autocommit=True)
     with admin.cursor() as cur:
         cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
         cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
             sql.Identifier(role), sql.Literal(password)))
+        cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+            sql.Identifier(worker_role), sql.Literal(worker_password)))
         cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN BYPASSRLS").format(
             sql.Identifier(function_owner)))
         cur.execute(sql.SQL("SET search_path TO {}, pg_catalog").format(
             sql.Identifier(schema_name)))
         cur.execute(migration)
 
-        # The SECURITY DEFINER owner is a dedicated NOLOGIN role. It is not
-        # the table owner and receives only the reads/update used by its functions.
+        # SECURITY DEFINER functions belong to a dedicated NOLOGIN role.
         cur.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA {} TO {}").format(
             sql.Identifier(schema_name), sql.Identifier(function_owner)))
         cur.execute(sql.SQL("GRANT SELECT, UPDATE ON controlador_oauth_states TO {}").format(
@@ -107,27 +110,29 @@ def _fixture():
         cur.execute(sql.SQL("REVOKE CREATE ON SCHEMA {} FROM {}").format(
             sql.Identifier(schema_name), sql.Identifier(function_owner)))
 
-        cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
-            sql.Identifier(schema_name), sql.Identifier(role)))
+        cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}, {}").format(
+            sql.Identifier(schema_name), sql.Identifier(role), sql.Identifier(worker_role)))
         cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON "
                             "controlador_oauth_tokens, controlador_mt5_relay_tokens TO {}").format(
             sql.Identifier(role)))
         cur.execute(sql.SQL("GRANT SELECT, INSERT, DELETE ON controlador_oauth_states TO {}").format(
             sql.Identifier(role)))
-        for signature in (
-            "controlador_consume_oauth_state(text)",
-            "controlador_resolve_mt5_relay_token(text)",
-            "controlador_list_oauth_refresh_owners(integer)",
-        ):
-            cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}").format(
-                sql.SQL(signature), sql.Identifier(role)))
+        cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION controlador_consume_oauth_state(text), "
+                            "FUNCTION controlador_resolve_mt5_relay_token(text) TO {}").format(
+            sql.Identifier(role)))
+        cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON controlador_oauth_tokens TO {}").format(
+            sql.Identifier(worker_role)))
+        cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION "
+                            "controlador_list_oauth_refresh_owners(integer) TO {}").format(
+            sql.Identifier(worker_role)))
 
         cur.execute("SELECT rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = %s",
                     (function_owner,))
         assert cur.fetchone() == (True, False)
-        cur.execute("SELECT rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = %s",
-                    (role,))
-        assert cur.fetchone() == (False, True)
+        for runtime_role in (role, worker_role):
+            cur.execute("SELECT rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = %s",
+                        (runtime_role,))
+            assert cur.fetchone() == (False, True)
         cur.execute("""
             SELECT pg_get_userbyid(p.proowner)
               FROM pg_proc p
@@ -146,17 +151,28 @@ def _fixture():
                                options=f"-c search_path={schema_name},pg_catalog")
     factory.shared_database = True
     factory.production_durable = True
-    return admin, schema_name, role, function_owner, factory
-def _cleanup(admin, schema, role, function_owner):
+
+    def worker_factory():
+        return psycopg.connect(DSN, user=worker_role, password=worker_password,
+                               options=f"-c search_path={schema_name},pg_catalog")
+    worker_factory.shared_database = True
+    worker_factory.production_durable = True
+    return admin, schema_name, role, function_owner, worker_role, factory, worker_factory
+
+
+def _cleanup(admin, schema, role, function_owner, worker_role):
     with admin.cursor() as cur:
+        cur.execute(sql.SQL("REVOKE ALL ON SCHEMA {} FROM {}, {}").format(
+            sql.Identifier(schema), sql.Identifier(role), sql.Identifier(worker_role)))
         cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
         cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+        cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(worker_role)))
         cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(function_owner)))
     admin.close()
 
 
 def test_oauth_state_is_owner_scoped_and_exactly_once_under_concurrency():
-    admin, schema, role, function_owner, factory = _fixture()
+    admin, schema, role, function_owner, worker_role, factory, worker_factory = _fixture()
     try:
         owner = TenantContext("tenant-a", "subject-a")
         connections = Connections()
@@ -184,11 +200,11 @@ def test_oauth_state_is_owner_scoped_and_exactly_once_under_concurrency():
             stored = cur.fetchone()[0]
         assert stored != issued["state"]
     finally:
-        _cleanup(admin, schema, role, function_owner)
+        _cleanup(admin, schema, role, function_owner, worker_role)
 
 
 def test_oauth_token_envelope_and_rls_isolation():
-    admin, schema, role, function_owner, factory = _fixture()
+    admin, schema, role, function_owner, worker_role, factory, worker_factory = _fixture()
     try:
         owner_a = TenantContext("tenant-a", "subject-a")
         owner_b = TenantContext("tenant-b", "subject-b")
@@ -197,7 +213,7 @@ def test_oauth_token_envelope_and_rls_isolation():
         connections.add(owner_a, connection_id, "ctrader_open_api")
         connections.add(owner_b, connection_id, "ctrader_open_api")
         vault = PostgresOAuthTokenVault(
-            factory, connections, TestCipher(), refresh_worker_connection_factory=factory
+            factory, connections, TestCipher(), refresh_worker_connection_factory=worker_factory
         )
         vault.store(owner_a, connection_id=connection_id, provider_id="ctrader_open_api",
                     token_set={"access_token": "secret-access", "refresh_token": "secret-refresh"},
@@ -221,11 +237,11 @@ def test_oauth_token_envelope_and_rls_isolation():
             ciphertext = bytes(cur.fetchone()[0])
         assert b"secret-access" not in ciphertext
     finally:
-        _cleanup(admin, schema, role, function_owner)
+        _cleanup(admin, schema, role, function_owner, worker_role)
 
 
 def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
-    admin, schema, role, function_owner, factory = _fixture()
+    admin, schema, role, function_owner, worker_role, factory, worker_factory = _fixture()
     try:
         owner_a = TenantContext("tenant-a", "subject-a")
         owner_b = TenantContext("tenant-b", "subject-b")
@@ -257,11 +273,11 @@ def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
             hashes = {r[0] for r in cur.fetchall()}
         assert hashlib_sha(second["relay_token"].encode()).hex() in hashes
     finally:
-        _cleanup(admin, schema, role, function_owner)
+        _cleanup(admin, schema, role, function_owner, worker_role)
 
 
 def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(tmp_path):
-    admin, schema, role, function_owner, factory = _fixture()
+    admin, schema, role, function_owner, worker_role, factory, worker_factory = _fixture()
     importer_role = f"credential_import_{uuid.uuid4().hex[:12]}"
     importer_password = uuid.uuid4().hex
     with admin.cursor() as cur:
@@ -389,13 +405,13 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
                                 "controlador_oauth_tokens, controlador_mt5_relay_tokens FROM {}").format(
                 sql.Identifier(importer_role)))
             cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(importer_role)))
-        _cleanup(admin, schema, role, function_owner)
+        _cleanup(admin, schema, role, function_owner, worker_role)
 
 
 def test_postgres_backup_restore_preserves_vault_data_rls_and_function_owner(tmp_path):
     if not shutil.which("pg_dump") or not shutil.which("pg_restore"):
         pytest.skip("PostgreSQL client utilities are not installed")
-    admin, schema, role, function_owner, factory = _fixture()
+    admin, schema, role, function_owner, worker_role, factory, worker_factory = _fixture()
     dump_path = tmp_path / "credential-vaults.dump"
     try:
         with admin.cursor() as cur:
@@ -451,7 +467,7 @@ def test_postgres_backup_restore_preserves_vault_data_rls_and_function_owner(tmp
             """, (function_owner, schema))
             assert cur.fetchone() == (1, True)
     finally:
-        _cleanup(admin, schema, role, function_owner)
+        _cleanup(admin, schema, role, function_owner, worker_role)
 
 
 def test_deployment_role_grants_script_provisions_dedicated_function_owner(tmp_path):
