@@ -458,6 +458,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                     tenant_fiscal_storage=self.timeframe_storage,
                     tenant_state_storage=shared_state_storage,
                     tenant_notification_outbox=shared_notification_outbox,
+                    assistant_conversation_storage=PostgresAssistantConversationStore(self.factory),
                 )
                 try:
                     repositories = runtime.tenant_fiscal_store_factory.get(
@@ -472,6 +473,27 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                     self.assertIs(
                         runtime.ecosystem_service.tenant_notification_dispatcher.outbox,
                         shared_notification_outbox,
+                    )
+                    conversation_id = runtime.conversation_store.append(
+                        runtime.local_tenant_context.subject_id,
+                        None,
+                        "user",
+                        "runtime assistant persistence",
+                        idempotency_key="runtime-request-001:user",
+                    )
+                    replay_id = runtime.conversation_store.append(
+                        runtime.local_tenant_context.subject_id,
+                        None,
+                        "user",
+                        "runtime assistant persistence",
+                        idempotency_key="runtime-request-001:user",
+                    )
+                    self.assertEqual(replay_id, conversation_id)
+                    self.assertEqual(
+                        len(runtime.conversation_store.history(
+                            runtime.local_tenant_context.subject_id, conversation_id
+                        )),
+                        1,
                     )
                 finally:
                     runtime.close()
