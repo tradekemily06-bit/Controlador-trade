@@ -10,14 +10,19 @@ psycopg = pytest.importorskip("psycopg")
 from psycopg import sql
 
 from security.postgres_tenant_storage import PostgresTenantStorage
+from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
+from security.tenant_state_migration import (
+    export_tenant_state_database,
+    import_tenant_state_snapshot,
+)
 
 
 DSN = os.environ.get("POSTGRES_TEST_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="POSTGRES_TEST_DSN is not configured")
 
 
-def test_postgres_tenant_storage_enforces_tenant_and_subject_rls() -> None:
+def test_postgres_tenant_storage_enforces_tenant_and_subject_rls(tmp_path) -> None:
     migration = (
         Path(__file__).parent / "postgres_migrations"
         / "0001_tenant_state.sql"
@@ -84,6 +89,25 @@ def test_postgres_tenant_storage_enforces_tenant_and_subject_rls() -> None:
         assert storage.get(context_b, "preferences") == {"theme": "light"}
         assert storage.get(context_c, "preferences") == {"theme": "contrast"}
         assert storage.get(TenantContext("tenant-b", "subject-b"), "preferences") is None
+
+        source_database = tmp_path / "source-tenant-state.sqlite3"
+        source_storage = SQLiteTenantStorage(source_database)
+        source_storage.put(context_a, "preferences", {"theme": "dark", "density": 2})
+        source_storage.put(context_b, "preferences", {"theme": "light"})
+        source_storage.put(context_c, "preferences", [{"watch": "EURUSD"}])
+        source_snapshot = export_tenant_state_database(source_database)
+        first_import = import_tenant_state_snapshot(
+            source_snapshot, connection_factory=connection_factory
+        )
+        second_import = import_tenant_state_snapshot(
+            source_snapshot, connection_factory=connection_factory
+        )
+        assert first_import["status"] == "ALL_TENANT_SUBJECTS_IMPORTED_AND_RECONCILED"
+        assert first_import["snapshot_sha256"] == second_import["snapshot_sha256"]
+        assert first_import["tenant_subject_count"] == 3
+        assert storage.get(context_a, "preferences") == {"theme": "dark", "density": 2}
+        assert storage.get(context_b, "preferences") == {"theme": "light"}
+        assert storage.get(context_c, "preferences") == [{"watch": "EURUSD"}]
 
         assert storage.append_unique_list_item(
             context_a, "events", {"event_id": "one"}, unique_field="event_id", limit=10
