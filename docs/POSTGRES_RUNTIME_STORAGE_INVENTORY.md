@@ -23,7 +23,7 @@ This inventory is based on the current `integration/standalone_runtime.py` compo
 | Legacy general notification outbox | `PersistentNotificationOutbox` | `notification-outbox.sqlite3` in local compatibility mode | Disabled when tenant-aware outbox is injected | Not migrated: global queue has no tenant/subject columns. Preserve it until recipient ownership and a separate system-level destination are established; do not assign rows to a tenant by inference |
 | Decision memory | `TenantScopedDecisionMemory` via `EcosystemService` | `tenant-state.sqlite3` by default; tenant/subject-scoped indexed records | `tenant_decision_memory_storage`; `CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED` | Atomic indexed insert plus atomic compare-and-swap for manual outcomes; PostgreSQL live integration tests passed in CI run 46533939465, including duplicate concurrency, recovery, and execution-authority denial; tenant-state migration runbook covers the indexed state slice; legacy global SQLite history remains separate and is not migrated |
 | Learning area state | `LearningStateStore(TenantEcosystemLearningStateStore)` | `tenant-state.sqlite3` through `SQLiteTenantStorage` by default; tenant/subject-scoped JSON key | Uses `tenant_state_storage` when injected | Tenant-scoped backend wired; domain schema validation remains in `LearningStateStore`; legacy global learning records are intentionally not auto-imported |
-| News evidence | News evidence correlator/store | `news-evidence.sqlite3` by default | `news_evidence_storage` | Still SQLite-backed; no dedicated PostgreSQL migration/runtime adapter is proven yet |
+| News evidence | `NewsEvidenceCorroborator` + `SQLiteNewsEvidenceStore` / `PostgresNewsEvidenceStore` | `news-evidence.sqlite3` by default | `news_evidence_storage`; `CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED` | Owner-scoped append-only migrator, payload identity validation, conflict/rollback tests and runtime flag wiring added; live PostgreSQL validation pending on current CI |
 | Economic calendar | `SQLiteEconomicCalendarStore` in environment factory | `economic-calendar.sqlite3` | `economic_calendar_store`; `CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED` | Global append-only SQLite-to-PostgreSQL migrator and runbook added; live migration tests are registered in CI; runtime still uses generic timeframe compatibility storage |
 | Generic market timeframe monitor | `MarketTimeframeMonitor` | `market-timeframe-monitor.sqlite3` | `market_timeframe_storage` | Injectable but still SQLite-backed by default; no explicit historical migration or dedicated runtime composition test yet |
 | Per-connection timeframe monitor | `TenantConnectionTimeframeMonitor` | `tenant-connection-timeframe-monitor.sqlite3` | `tenant_connection_timeframe_storage` | Injectable through generic DB-API wrapper; owner-scoped historical migration and restart/concurrency proof remain pending |
@@ -258,3 +258,21 @@ PostgreSQL integration coverage is
 CI live PostgreSQL test command. The current CI run must pass before this new
 path is called validated. Runtime remains SQLite-first until the complete
 provider, identity, backup/restore and cutover gates are satisfied.
+
+
+## News evidence
+
+- Added `TenantNewsEvidenceSQLitePostgresMigrator` for append-only evidence
+  records, preserving publisher/source identity, fingerprints, timestamps,
+  classification, corroboration state and limitations.
+- Snapshot and import are tenant+subject scoped, SHA-256 validated,
+  idempotent, conflict detecting and transactional. Payload identity must match
+  evidence_id/source_id/fingerprint.
+- Runtime adapter is wired through
+  `CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED` and uses the configured local
+  service identity. It remains disabled by default.
+- Live PostgreSQL tests are registered in
+  `security.test_postgres_tenant_news_evidence_migration`; current CI must pass
+  before this migration is considered validated.
+- Runbook:
+  `docs/operations/tenant-news-evidence-sqlite-postgres-migration.md`.
