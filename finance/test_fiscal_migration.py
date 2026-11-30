@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
+from finance.fiscal_identity import configured_fiscal_owner_id
+from finance.fiscal_migration import (
+    FiscalSnapshotError,
+    export_fiscal_database,
+    export_tenant_fiscal_shards,
+)
+from finance.fiscal_pending_queue import FiscalPendingQueue
+from finance.fiscal_reserve import FiscalReserve
+from finance.fiscal_schema import migrate_fiscal_schema
+
+
+def _create_fiscal_database(path, owner_id: str) -> tuple[FiscalReserve, FiscalPendingQueue, FiscalDomesticPendingQueue]:
+    migrate_fiscal_schema(str(path), trusted_owner_id=owner_id)
+    return (
+        FiscalReserve(str(path)),
+        FiscalPendingQueue(str(path)),
+        FiscalDomesticPendingQueue(str(path)),
+    )
+
+
+def test_export_fiscal_database_creates_deterministic_owner_scoped_snapshot(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "fiscal-export-test")
+    owner_id = configured_fiscal_owner_id()
+    database = tmp_path / "fiscal.sqlite3"
+    reserve, foreign, domestic = _create_fiscal_database(database, owner_id)
+
+    reserve.update_rate(owner_id, "BR_DAY_TRADE", 20)
+    reserve.record_realized_result(
+        owner_id,
+        {"category": "BR_DAY_TRADE", "realized_result_brl": 500,
+         "reference": "export-reserve-1", "occurred_on": "2026-11-30"},
+    )
+    foreign.add(
+        owner_id,
+        {"reference": "export-foreign-1", "original_amount": 100,
+         "original_currency": "USD", "instrument": "ETF", "jurisdiction": "US",
+         "occurred_on": "2026-11-30"},
+    )
+    domestic.add(
+        owner_id,
+        {"reference": "export-domestic-1", "instrument": "WIN",
+         "occurred_on": "2026-11-30"},
+    )
+
+    first = export_fiscal_database(database, expected_owner_id=owner_id)
+    second = export_fiscal_database(database, expected_owner_id=owner_id)
+
+    assert first["snapshot_sha256"] == second["snapshot_sha256"]
+    assert first["owner_id"] == owner_id
+    assert first["tables"]["fiscal_reserve_entries"]["row_count"] == 1
+    assert first["tables"]["fiscal_reserve_pending_foreign"]["row_count"] == 1
+    assert first["tables"]["fiscal_reserve_pending_domestic"]["row_count"] == 1
+    assert first["tables"]["fiscal_pending_reviews"]["row_count"] == 0
+    assert first["tables"]["fiscal_domestic_pending_reviews"]["row_count"] == 0
+
+    with pytest.raises(FiscalSnapshotError, match="diverge"):
+        export_fiscal_database(database, expected_owner_id="single:" + ("0" * 64))
+
+
+def test_export_refuses_database_with_multiple_owners(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "fiscal-export-multi-owner")
+    owner_id = configured_fiscal_owner_id()
+    database = tmp_path / "fiscal.sqlite3"
+    reserve, _, _ = _create_fiscal_database(database, owner_id)
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "INSERT INTO fiscal_reserve_settings(owner_id, category, rate, rate_source) "
+            "VALUES (?, 'BR_DAY_TRADE', 15, 'USER_CONFIGURED')",
+            ("tenant:" + ("c" * 64),),
+        )
+    with pytest.raises(FiscalSnapshotError, match="múltiplos proprietários"):
+        export_fiscal_database(database)
+
+
+def test_export_tenant_shards_uses_database_owner_not_filename(tmp_path) -> None:
+    digest = "a" * 64
+    owner_id = "tenant:" + ("b" * 64)
+    shard = tmp_path / "tenant-fiscal" / digest[:2]
+    shard.mkdir(parents=True)
+    database = shard / f"{digest}.sqlite3"
+    _create_fiscal_database(database, owner_id)
+
+    snapshots = export_tenant_fiscal_shards(tmp_path / "tenant-fiscal")
+
+    assert len(snapshots) == 1
+    assert snapshots[0]["owner_id"] == owner_id
+    assert snapshots[0]["source_kind"] == "tenant_shard"
+
+
+def test_export_refuses_symlink_source(tmp_path) -> None:
+    actual = tmp_path / "actual.sqlite3"
+    actual.touch()
+    link = tmp_path / "linked.sqlite3"
+    link.symlink_to(actual)
+    with pytest.raises(FiscalSnapshotError, match="link simbólico"):
+        export_fiscal_database(link)
