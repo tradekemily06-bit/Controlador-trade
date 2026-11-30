@@ -113,3 +113,21 @@ Use normalized relational tables; do not place the entire vault in a JSONB blob.
 The source vaults are currently SQLite implementations in `integration/tenant_oauth_state_vault.py`, `integration/tenant_oauth_token_vault.py` and `integration/tenant_mt5_relay_onboarding.py`. The runtime inventory identifies these stores as P0. The repository has a provider-neutral secret-management boundary and PostgreSQL tenant-state/push primitives, but this does not constitute PostgreSQL adapters for these credential vaults.
 
 No PostgreSQL migration, adapter, KMS-backed production key provider, production credential export, live provider handshake, or cutover is claimed here. The next code increment must implement and test the relational migration and repository adapters against PostgreSQL 16 before changing runtime selection.
+
+
+## First PostgreSQL adapter implementation — 30 November 2026
+
+Added `security/postgres_migrations/0002_provider_credential_vaults.sql` and `security/postgres_provider_credential_vaults.py`.
+
+Implemented repository classes:
+- `PostgresOAuthStateVault`: owner-scoped state issue; raw state is returned once and only its SHA-256 digest is stored; callback consumption calls a single atomic UPDATE-returning SECURITY DEFINER function, so concurrent callback attempts have one winner.
+- `PostgresOAuthTokenVault`: injected KMS envelope encryption, byte-preserving ciphertext storage, exact existing AAD contract, owner-scoped RLS operations, expiry/scopes, bounded refresh-owner enumeration via a privileged function, refresh candidate listing, revocation and ciphertext tombstoning.
+- `PostgresMT5RelayTokenVault`: hash-only token persistence, one-time raw token reveal, atomic rotation/revocation, owner-scoped source lookup and SECURITY DEFINER hash resolver for unauthenticated relay bootstrap. Rotation uses a transaction-scoped PostgreSQL advisory lock to serialize across workers.
+
+Live PostgreSQL 16 tests are in `security/test_postgres_provider_credential_vaults.py`; CI is in `.github/workflows/postgres-provider-credentials.yml`.
+
+### Mandatory deployment grants and remaining safety boundary
+
+The migration intentionally revokes PUBLIC execution on the three SECURITY DEFINER functions. Deployment must grant EXECUTE only to the appropriate runtime/worker roles. These functions must be owned by a dedicated NOLOGIN function-owner role with BYPASSRLS, not by the application role; that role must have only the table privileges required by the functions. Runtime roles must not receive BYPASSRLS. The migration/test setup uses a privileged migration connection; production role ownership/grants are deployment-specific and still need an explicit reviewed provisioning script.
+
+The runtime factory has not been switched. No production vault data was exported, no production KMS was configured, and no credential cutover occurred. SQLite remains active until live tests, role/grant verification, migration/reconciliation, backup/restore and rollback drills all pass.
