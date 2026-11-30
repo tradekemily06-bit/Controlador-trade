@@ -14,6 +14,7 @@ except ImportError:
     sql = None
 
 from assistant.conversation_store import AssistantConversationStore
+from assistant.postgres_conversation_store import PostgresAssistantConversationStore
 from assistant.legacy_conversation_postgres_migration import LegacyAssistantConversationMigrator
 from security.postgres_tenant_storage import PostgresTenantStorage
 from security.tenant_context import TenantContext
@@ -82,6 +83,15 @@ class PostgreSQLLegacyConversationMigrationTests(unittest.TestCase):
                 [item["content"] for item in tenant_a.history(owner.subject_id, cid)],
                 ["historical question", "historical answer"],
             )
+            # The runtime's shared PostgreSQL store must derive the same
+            # owner digest when passed the trusted TenantContext object.
+            runtime_store = PostgresAssistantConversationStore(self.factory)
+            runtime_store.initialize_schema()
+            self.assertEqual(
+                [item["content"] for item in runtime_store.history(owner, cid)],
+                ["historical question", "historical answer"],
+            )
+            self.assertEqual(runtime_store.list(other), [])
             self.assertEqual(tenant_b.list(other.subject_id), [])
             self.assertTrue(os.path.isfile(sqlite_path))
             self.assertTrue(os.path.isfile(snapshot))
