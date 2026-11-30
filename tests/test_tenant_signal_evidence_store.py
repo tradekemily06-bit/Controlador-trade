@@ -128,6 +128,9 @@ def test_shared_storage_injection_routes_signal_and_outcome_operations():
         def __init__(self):
             self.calls = []
 
+        def initialize_schema(self):
+            self.calls.append(("initialize_schema",))
+
         def record_signal(self, owner, expected):
             self.calls.append(("record_signal", owner.tenant_id, expected[1]))
             return True
@@ -172,5 +175,6 @@ def test_shared_storage_injection_routes_signal_and_outcome_operations():
     ) == []
     assert outcomes.list_outcomes(owner) == [{"signal_id": "shared-signal"}]
     assert [call[0] for call in storage.calls] == [
-        "record_signal", "list_signals", "resolve", "resolve_pending", "list_outcomes"
+        "initialize_schema", "record_signal", "list_signals", "resolve",
+        "resolve_pending", "list_outcomes"
     ]
