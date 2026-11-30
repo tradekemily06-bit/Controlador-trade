@@ -53,6 +53,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
         return value
 
     def initialize_schema(self) -> None:
+        # A failed re-check must never leave a previously-ready adapter marked ready.
+        self._schema_initialized = False
         connection = self._connection_factory()
         cursor = None
         try:
@@ -81,7 +83,12 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 cursor.close()
             connection.close()
 
+    def _require_schema_initialized(self) -> None:
+        if not self._schema_initialized:
+            raise RuntimeError("PostgreSQL tenant storage schema is not initialized")
+
     def get(self, context: TenantContext, key: str) -> Any | None:
+        self._require_schema_initialized()
         tenant_id, subject_id, normalized = self._scope(context, key)
         connection = self._connection_factory()
         cursor = None
@@ -117,6 +124,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         )
 
     def _execute_write(self, sql: str, params: tuple[Any, ...]) -> None:
+        self._require_schema_initialized()
         connection = self._connection_factory()
         cursor = None
         try:
@@ -162,6 +170,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         """, (tenant_id, subject_id, key, self._encode(items)))
 
     def _atomic(self, operation: Callable[[Any, Any], Any]) -> Any:
+        self._require_schema_initialized()
         connection = self._connection_factory()
         cursor = None
         try:
