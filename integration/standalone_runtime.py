@@ -1031,6 +1031,7 @@ class StandaloneRuntime:
             "tenant_connection_timeframe_storage": "CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED",
             "market_timeframe_storage": "CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED",
             "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
+            "news_evidence_storage": "CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED",
             "tenant_oauth_state_storage": "CONTROLADOR_TENANT_OAUTH_STATE_POSTGRES_ENABLED",
             "tenant_oauth_token_storage": "CONTROLADOR_TENANT_OAUTH_TOKENS_POSTGRES_ENABLED",
             "tenant_mt5_relay_token_storage": "CONTROLADOR_TENANT_MT5_RELAY_TOKENS_POSTGRES_ENABLED",
@@ -1084,6 +1085,13 @@ class StandaloneRuntime:
                 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
                 kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
                     connection_factory
+                )
+            if selected["news_evidence_storage"]:
+                from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
+                kwargs["news_evidence_storage"] = PostgresNewsEvidenceStore(
+                    connection_factory,
+                    tenant_id="local-single-user",
+                    subject_id=os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip(),
                 )
             if selected["tenant_oauth_state_storage"]:
                 from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
