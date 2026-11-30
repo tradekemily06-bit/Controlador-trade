@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from core.sqlite_backup_scheduler import SQLiteBackupScheduler
 from core.aws_offsite_backup import (
     AwsKmsBackupKeyManager,
     AwsS3BackupObjectStore,
@@ -248,6 +249,23 @@ class AwsBackupProviderTests(unittest.TestCase):
             })
             self.assertEqual(result["status"], "SUCCESS")
             self.assertEqual(result["restore_drill"], "PASSED")
+
+    def test_scheduler_reports_offsite_failure_instead_of_local_only_success(self):
+        class LocalBackup:
+            def backup(self):
+                return {"results": [{"id": "prices", "status": "BACKUP_CREATED"}]}
+        class OffsiteBackup:
+            def backup(self, components):
+                self.components = components
+                return {"status": "PARTIAL_OR_FAILED", "results": []}
+        offsite = OffsiteBackup()
+        scheduler = SQLiteBackupScheduler(
+            LocalBackup(), offsite_backup_service=offsite, interval_seconds=3600
+        )
+        result = scheduler.run_once()
+        self.assertEqual(result["last_status"], "PARTIAL_OR_FAILED")
+        self.assertEqual(result["off_host_replication"], "CONFIGURED_NOT_VERIFIED")
+        self.assertIn("runtime_databases", offsite.components)
 
     def test_environment_builder_fails_closed_without_cloud_configuration(self):
         from core.aws_offsite_backup import build_aws_offsite_backup_service_from_environment
