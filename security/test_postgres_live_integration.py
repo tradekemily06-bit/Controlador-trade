@@ -37,6 +37,8 @@ from core.postgres_tenant_notification_outbox import PostgresTenantNotificationO
 from core.ecosystem_notifications import EcosystemNotification, NotificationKind, NotificationSeverity
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+from analysis.news_evidence_corroboration import NewsEvidenceRecord
+from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -132,6 +134,52 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             self.storage.initialize_schema()
 
 
+
+    def test_postgres_news_evidence_store_is_append_only_and_owner_scoped(self):
+        owner_store = PostgresNewsEvidenceStore(
+            self.factory, tenant_id="tenant-news", subject_id="subject-a"
+        )
+        owner_store.initialize_schema()
+        other_store = PostgresNewsEvidenceStore(
+            self.factory, tenant_id="tenant-news", subject_id="subject-b"
+        )
+        other_store.initialize_schema()
+        published = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+        ingested = datetime(2026, 11, 30, 12, 1, tzinfo=timezone.utc)
+        record = NewsEvidenceRecord(
+            evidence_id="news-event-001",
+            source_id="central-bank",
+            source_tier="OFFICIAL_PRIMARY",
+            source_host="example.gov",
+            title="Policy announcement",
+            url="https://example.gov/news/001",
+            published_at=published,
+            ingested_at=ingested,
+            event_categories=("MONETARY_POLICY",),
+            affected_assets=("EURUSD",),
+            fingerprint="a" * 64,
+            fact_status="CONFIRMED_SOURCE_STATEMENT",
+            corroboration_status="SINGLE_SOURCE",
+            corroborating_source_ids=(),
+            limitations=("Not a directional trading signal",),
+        )
+        self.assertTrue(owner_store.append(record))
+        self.assertFalse(owner_store.append(record))
+        self.assertEqual(owner_store.load(), [record])
+        self.assertEqual(other_store.load(), [])
+
+        connection = self.factory()
+        try:
+            with connection.cursor() as cursor:
+                with self.assertRaises(Exception):
+                    cursor.execute(
+                        "UPDATE controlador_tenant_news_evidence SET source_id=%s "
+                        "WHERE tenant_id=%s AND subject_id=%s AND evidence_id=%s",
+                        ("tampered", "tenant-news", "subject-a", "news-event-001"),
+                    )
+            connection.rollback()
+        finally:
+            connection.close()
 
     def test_runtime_dispatcher_uses_shared_postgres_notification_outbox(self):
         outbox = PostgresTenantNotificationOutbox(self.factory)
