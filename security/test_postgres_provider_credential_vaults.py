@@ -260,6 +260,20 @@ def test_mt5_relay_hash_rotation_revocation_and_cross_tenant_isolation():
 
 def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(tmp_path):
     admin, schema, role, function_owner, factory = _fixture()
+    importer_role = f"credential_import_{uuid.uuid4().hex[:12]}"
+    importer_password = uuid.uuid4().hex
+    with admin.cursor() as cur:
+        cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+            sql.Identifier(importer_role), sql.Literal(importer_password)))
+        cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+            sql.Identifier(schema), sql.Identifier(importer_role)))
+        cur.execute(sql.SQL("GRANT SELECT, INSERT ON controlador_oauth_states, "
+                            "controlador_oauth_tokens, controlador_mt5_relay_tokens TO {}").format(
+            sql.Identifier(importer_role)))
+
+    def importer_factory():
+        return psycopg.connect(DSN, user=importer_role, password=importer_password,
+                               options=f"-c search_path={schema},pg_catalog")
     try:
         now = datetime.now(timezone.utc)
         expiry = now + timedelta(minutes=10)
@@ -299,7 +313,7 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
             signing_key_id="test-sign-v1", now=now,
         )
         dry = import_provider_credential_archive(
-            archive_path=archive, connection_factory=factory, dry_run=True,
+            archive_path=archive, connection_factory=importer_factory, dry_run=True,
             verification_keys={"test-sign-v1": b"s" * 32},
             key_id_validator=lambda key_id: key_id == "kms-key-v1",
         )
@@ -308,13 +322,13 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
             "oauth_states": 1, "oauth_tokens": 1, "mt5_relay_tokens": 1,
         }
         imported = import_provider_credential_archive(
-            archive_path=archive, connection_factory=factory, dry_run=False,
+            archive_path=archive, connection_factory=importer_factory, dry_run=False,
             verification_keys={"test-sign-v1": b"s" * 32},
             key_id_validator=lambda key_id: key_id == "kms-key-v1",
         )
         assert imported["status"] == "IMPORTED"
         repeated = import_provider_credential_archive(
-            archive_path=archive, connection_factory=factory, dry_run=False,
+            archive_path=archive, connection_factory=importer_factory, dry_run=False,
             verification_keys={"test-sign-v1": b"s" * 32},
             key_id_validator=lambda key_id: key_id == "kms-key-v1",
         )
@@ -355,7 +369,7 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
         )
         with pytest.raises(RuntimeError, match="conflito de dados no cofre"):
             import_provider_credential_archive(
-                archive_path=conflict_archive, connection_factory=factory, dry_run=False,
+                archive_path=conflict_archive, connection_factory=importer_factory, dry_run=False,
                 verification_keys={"test-sign-v1": b"s" * 32},
                 key_id_validator=lambda key_id: key_id == "kms-key-v1",
             )
@@ -366,6 +380,8 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
                 cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
                 assert cur.fetchone()[0] == 1
     finally:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(importer_role)))
         _cleanup(admin, schema, role, function_owner)
 
 
