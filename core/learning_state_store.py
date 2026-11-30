@@ -16,9 +16,9 @@ from core.p128_learning_source_gate import (
 class LearningStateStore:
     """Typed, versioned persistence for the Study area.
 
-    The generic ecosystem SQLite store remains the durable backend; this
-    adapter validates and reconstructs domain objects instead of loading
-    untrusted JSON directly into application state.
+    This typed adapter validates and reconstructs domain objects while
+    delegating persistence to an injected backend. The backend may be the
+    legacy ecosystem SQLite store or the tenant-scoped learning state adapter.
     """
 
     KEY = "learning_state"
