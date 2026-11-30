@@ -241,6 +241,7 @@ class TenantFiscalSQLitePostgresMigrator:
             connection.autocommit = False
         inserted = {table: 0 for table in FISCAL_TABLES}
         unchanged = {table: 0 for table in FISCAL_TABLES}
+        reconciled = {}
         try:
             with sqlite3.connect(
                 snapshot.as_uri() + "?mode=ro", uri=True, timeout=15
@@ -288,6 +289,40 @@ class TenantFiscalSQLitePostgresMigrator:
                                 values,
                             )
                             inserted[table] += 1
+                # Reconcile the complete owner slice, not only the rows this
+                # invocation attempted to insert. Unexpected target-only rows
+                # therefore abort and roll back the entire import.
+                for table in FISCAL_TABLES:
+                    spec = manifest["tables"][table]
+                    columns = spec["columns"]
+                    pk = spec["primary_key"]
+                    target_table = _quote("controlador_" + table)
+                    quoted_columns = ", ".join(_quote(name) for name in columns)
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            f"SELECT {quoted_columns} FROM {target_table} "
+                            f"WHERE {_quote('owner_id')}=%s ORDER BY " +
+                            ", ".join(_quote(column) for column in pk),
+                            (owner_id,),
+                        )
+                        target_rows = cursor.fetchall()
+                    digest = hashlib.sha256()
+                    for target_row in target_rows:
+                        digest.update(_canonical_row(tuple(target_row)))
+                        digest.update(b"\\n")
+                    actual = {
+                        "row_count": len(target_rows),
+                        "sha256": digest.hexdigest(),
+                    }
+                    expected = {
+                        "row_count": spec["row_count"],
+                        "sha256": spec["sha256"],
+                    }
+                    if actual != expected:
+                        raise RuntimeError(
+                            f"fiscal owner-scope reconciliation failed for {table}"
+                        )
+                    reconciled[table] = actual
             connection.commit()
         except Exception:
             connection.rollback()
@@ -303,6 +338,8 @@ class TenantFiscalSQLitePostgresMigrator:
                 inserted[table] + unchanged[table] == manifest["tables"][table]["row_count"]
                 for table in FISCAL_TABLES
             ),
+            "reconciled": reconciled,
+            "reconciliation_passed": len(reconciled) == len(FISCAL_TABLES),
             "source_snapshot_preserved": True,
             "transaction_committed": True,
             "execution_authorized": False,
