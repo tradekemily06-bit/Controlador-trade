@@ -73,7 +73,13 @@ O runtime pode replicar snapshots SQLite para S3 com envelope AES-256-GCM, data 
 - `CONTROLADOR_BACKUP_KMS_KEY_ID`: ARN de chave simétrica KMS usado para envelope wrapping e SSE-KMS.
 - `CONTROLADOR_AWS_REGION`: região AWS; se omitida, o SDK usa a região padrão do ambiente.
 - `CONTROLADOR_BACKUP_OBJECT_LOCK_RETENTION_DAYS`: retenção COMPLIANCE entre 1 e 3650 dias.
-- `CONTROLADOR_BACKUP_RESTORE_DRILL_ENABLED=1`: baixa cada artefato recém-enviado, descriptografa em staging temporário e executa `PRAGMA integrity_check`; não substitui bancos ativos.
+- `CONTROLADOR_BACKUP_RESTORE_DRILL_ENABLED=1`: baixa cada snapshot SQLite recém-enviado, descriptografa em staging temporário e executa `PRAGMA integrity_check`; não substitui bancos ativos.
+- Quando existir PostgreSQL compartilhado, o scheduler usa `pg_dump` em formato custom e envia o arquivo pelo mesmo envelope AES-256-GCM/KMS/S3. O cliente `pg_dump`/ `pg_restore` deve ser da mesma versão major do servidor ou mais recente.
+- `CONTROLADOR_POSTGRES_RESTORE_DRILL_ENABLED=1`: executa um restore real com `pg_restore` em banco de teste separado.
+- `CONTROLADOR_POSTGRES_RESTORE_DSN`: DSN TLS `verify-full` de um banco descartável cujo nome comece com `controlador_restore_`; esse banco é limpo e sobrescrito durante o teste.
+- `CONTROLADOR_POSTGRES_RESTORE_DATABASE_ACK=I_UNDERSTAND_THIS_DATABASE_IS_DISPOSABLE`: confirmação explícita de que o banco de destino é descartável.
+- `CONTROLADOR_PG_DUMP_PATH` e `CONTROLADOR_PG_RESTORE_PATH`: caminhos alternativos dos executáveis, se necessário. O container inclui `postgresql-client`.
+- Sem o provider offsite configurado, qualquer conexão PostgreSQL compartilhada faz o scheduler retornar `BACKUP_PROVIDER_REQUIRED`; não há sucesso falso.
 
 A autenticação AWS usa a cadeia de credenciais padrão do SDK (por exemplo, IAM role de workload). Não grave access keys no repositório ou em arquivos versionados. As permissões IAM devem cobrir multipart upload/download/abort, leitura de versionamento/Object Lock/criptografia, retenção de objetos e KMS Encrypt/Decrypt/DescribeKey/GetKeyRotationStatus.
 
