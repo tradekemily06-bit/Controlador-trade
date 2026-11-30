@@ -1092,3 +1092,11 @@ The full test-suite step completed successfully for commit `34e65eb02dfad80187f8
 
 
 - Least-privilege refinement: the refresh-worker role now has EXECUTE only on `controlador_list_oauth_refresh_owners`; it receives no direct table privileges. The SECURITY DEFINER function owner performs the bounded token-owner read. The application role has no EXECUTE on this enumeration function.
+
+
+## Final CI and refresh-worker privilege validation — 30 November 2026
+
+- Tightened the worker role to function-only access: it can execute `controlador_list_oauth_refresh_owners`, but has no direct SELECT/INSERT/UPDATE/DELETE privileges on any vault table. The SECURITY DEFINER function owner performs the bounded owner enumeration. The app role cannot execute that function.
+- The PostgreSQL integration fixture now uses separate application, refresh-worker, importer and NOLOGIN function-owner roles. It verifies that the worker can execute the bounded function but cannot directly read, insert, update or delete OAuth token rows.
+- Latest verified code head: `60c980693b12b9ab7e7e637187c600d8a7ec8053`. PostgreSQL provider credential tests passed [run 46504041496](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46504041496); PostgreSQL storage/fiscal tests passed [run 46504041482](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46504041482); complete CI passed [run 46504041456](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46504041456), including full test suite, dependency audit, Python compilation, both container builds and both container health smoke tests. Required CI and test status contexts are successful.
+- These are repository/CI validations, not production deployment evidence. No actual production role provisioning, live SQLite export, production KMS verification, import, reconciliation, production backup/restore or rollback has been performed. SQLite remains the deployed runtime backend until the deployment-specific runbook is executed and accepted.
