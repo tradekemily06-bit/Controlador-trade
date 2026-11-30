@@ -122,5 +122,30 @@ class TenantMarketSnapshotStoreTests(unittest.TestCase):
             self.store.get(self.owner, "snap-1")
 
 
+    def test_shared_storage_injection_routes_snapshot_record_and_get(self):
+        class SharedStorage:
+            def __init__(self):
+                self.recorded = None
+
+            def record(self, owner, identity):
+                self.recorded = (owner.tenant_id, identity)
+                return {"snapshot_id": identity[2], "status": "RECORDED"}
+
+            def get(self, owner, snapshot_id):
+                return {"snapshot_id": snapshot_id, "tenant_id": owner.tenant_id}
+
+        shared = SharedStorage()
+        store = TenantMarketSnapshotStore(storage=shared)
+        result = store.record(
+            self.owner, snapshot_id="shared-snapshot", source_id="provider:account",
+            snapshot=snapshot(),
+        )
+        assert result["status"] == "RECORDED"
+        assert shared.recorded[0] == self.owner.tenant_id
+        assert store.get(self.owner, "shared-snapshot") == {
+            "snapshot_id": "shared-snapshot", "tenant_id": self.owner.tenant_id
+        }
+
+
 if __name__ == "__main__":
     unittest.main()
