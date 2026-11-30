@@ -56,6 +56,9 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
                     service_file=service_file,
                     passfile=passfile,
                     output_directory=directory,
+                    pg_dump=os.getenv("CONTROLADOR_TEST_PG_DUMP_BIN", "pg_dump"),
+                    pg_restore=os.getenv("CONTROLADOR_TEST_PG_RESTORE_BIN", "pg_restore"),
+                    psql=os.getenv("CONTROLADOR_TEST_PSQL_BIN", "psql"),
                     timeout_seconds=180,
                 )
                 artifact = native.create_dump(database_id="ci-restore-drill", backup_id=uuid4().hex)
@@ -69,6 +72,8 @@ class PostgreSQLNativeBackupRestoreDrillTests(unittest.TestCase):
                     expected_target_database_name=target_database,
                     service_file=service_file,
                     passfile=passfile,
+                    pg_restore=os.getenv("CONTROLADOR_TEST_PG_RESTORE_BIN", "pg_restore"),
+                    psql=os.getenv("CONTROLADOR_TEST_PSQL_BIN", "psql"),
                     timeout_seconds=180,
                 )
                 self.assertEqual(result["status"], "RESTORE_COMPLETED_TO_ISOLATED_TARGET")
