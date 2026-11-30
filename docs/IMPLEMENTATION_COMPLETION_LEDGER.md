@@ -870,3 +870,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Verification boundary: no real identity provider, JWKS endpoint, key rotation, OIDC discovery, hosted proxy, or production tenant claim mapping has been exercised. The verifier callable must be supplied and acceptance-tested by deployment before enabling remote access. The exact branch head still requires CI; do not treat unit test additions as executed tests.
 
 - OIDC middleware follow-up: incoming Bearer tokens are now capped at 16 KiB before the configured verifier is invoked; oversized-token rejection has a regression test. Commits: middleware `cd548f2515386bfa97289557481c247c5846bb47`; test `11608ab85858596089c51361403211dc4bdce9a4`.
+
+## Tenant repository backend selection — 30 November 2026
+
+- Wired the existing tenant-state/provider-connection repository boundary in `StandaloneRuntime` through `security/tenant_storage_factory.py`.
+- The host may select `CONTROLADOR_TENANT_STATE_BACKEND=postgresql` only when it injects a shared adapter that implements the complete `TenantAtomicListStorage` contract and reports `ready_for_production is True`. Missing, incomplete, or not-ready adapters fail startup; no SQLite fallback is attempted.
+- SQLite remains the explicit local default. Unknown backend values and accidentally supplied adapters in SQLite mode are rejected.
+- Added `security/test_tenant_storage_factory.py` for local selection, shared-adapter selection, missing/not-ready/incomplete adapter rejection, unknown backend rejection, and proof that failed PostgreSQL selection does not create a fallback SQLite file.
+- This is the first bounded-context composition seam only. It does **not** migrate fiscal reserve, cTrader OAuth, MT5 relay, TradingView, signal evidence/learning, notifications, timeframe monitors, decision memory, assistant conversations, calendar/news, or backup metadata. Those repositories still use their existing SQLite implementations.
+- The host has not supplied a real PostgreSQL connection factory/adapter to StandaloneRuntime; no PostgreSQL server, data export/import, row-count/checksum reconciliation, multi-connection test, backup/restore drill, or production cutover has been performed. Do not set the production backend flag until those deployment prerequisites are actually provisioned and verified.
+- The new tests are committed but have not been executed in this session. Exact-head CI is required before treating this increment as validated. SQLite single-replica topology guard remains active.
