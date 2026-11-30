@@ -580,6 +580,16 @@ class StandaloneRuntime:
             membership_connection_factory = getattr(
                 tenant_membership_resolver, "connection_factory", None
             )
+            if membership_connection_factory is None:
+                membership_connection_factory = next(
+                    (
+                        getattr(adapter, "connection_factory", None)
+                        for adapter in self.injected_storage_adapters.values()
+                        if getattr(adapter, "connection_factory", None) is not None
+                    ),
+                    None,
+                )
+            self.postgres_connection_factory = membership_connection_factory
             if membership_connection_factory is not None:
                 self.injected_storage_adapters["postgres_connection"] = membership_connection_factory
             # Available to trusted, explicitly addressed event producers.
@@ -633,7 +643,9 @@ class StandaloneRuntime:
                     self.runtime_dir, backup_dir_value
                 )
                 tenant_fiscal_backup_service = TenantFiscalBackupService(
-                    self.tenant_fiscal_store_factory, backup_dir_value
+                    self.tenant_fiscal_store_factory,
+                    backup_dir_value,
+                    shared_postgres_connection_factory=self.postgres_connection_factory,
                 )
                 offsite_backup_service = None
                 if offsite_backup_enabled:
