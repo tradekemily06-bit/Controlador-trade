@@ -311,7 +311,7 @@ class TenantFiscalSQLitePostgresMigrator:
                     digest = hashlib.sha256()
                     for target_row in target_rows:
                         digest.update(_canonical_row(tuple(target_row)))
-                        digest.update(b"\\n")
+                        digest.update(b"\n")
                     actual = {
                         "row_count": len(target_rows),
                         "sha256": digest.hexdigest(),
