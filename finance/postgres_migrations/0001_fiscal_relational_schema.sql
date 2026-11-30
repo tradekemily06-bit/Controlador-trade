@@ -149,6 +149,19 @@ CREATE TRIGGER fiscal_domestic_pending_reviews_immutable
     BEFORE UPDATE OR DELETE ON fiscal_domestic_pending_reviews
     FOR EACH ROW EXECUTE FUNCTION controlador_reject_fiscal_review_mutation();
 
+CREATE OR REPLACE FUNCTION controlador_reject_fiscal_receipt_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'fiscal migration receipt is append-only'
+        USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS fiscal_migration_receipts_immutable ON fiscal_migration_import_receipts;
+CREATE TRIGGER fiscal_migration_receipts_immutable
+    BEFORE UPDATE OR DELETE ON fiscal_migration_import_receipts
+    FOR EACH ROW EXECUTE FUNCTION controlador_reject_fiscal_receipt_mutation();
+
 DO $$
 DECLARE t TEXT;
 BEGIN
