@@ -441,6 +441,45 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=12,
+                    name="tenant_news_evidence_append_only",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_news_evidence (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            evidence_id TEXT NOT NULL,
+                            source_id TEXT NOT NULL,
+                            fingerprint TEXT NOT NULL,
+                            published_at TIMESTAMPTZ,
+                            ingested_at TIMESTAMPTZ NOT NULL,
+                            payload_json JSONB NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, evidence_id),
+                            UNIQUE (tenant_id, subject_id, source_id, fingerprint)
+                        )
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_tenant_news_evidence_time
+                        ON controlador_tenant_news_evidence
+                            (tenant_id, subject_id, published_at, ingested_at)
+                        """,
+                        """
+                        CREATE OR REPLACE FUNCTION controlador_reject_news_evidence_mutation()
+                        RETURNS trigger LANGUAGE plpgsql
+                        AS 'BEGIN RAISE EXCEPTION ''tenant news evidence is append-only''; END;'
+                        """,
+                        """
+                        DROP TRIGGER IF EXISTS trg_controlador_tenant_news_evidence_immutable
+                        ON controlador_tenant_news_evidence
+                        """,
+                        """
+                        CREATE TRIGGER trg_controlador_tenant_news_evidence_immutable
+                        BEFORE UPDATE OR DELETE ON controlador_tenant_news_evidence
+                        FOR EACH ROW EXECUTE FUNCTION controlador_reject_news_evidence_mutation()
+                        """,
+                    ),
+                ),
 
             ),
         )
