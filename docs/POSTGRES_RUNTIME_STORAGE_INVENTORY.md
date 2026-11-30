@@ -107,3 +107,26 @@ is an explicit operator-invoked migration primitive, not runtime startup behavio
   runtime flags remain disabled; SQLite remains the active default until
   OIDC, provider attestation, AWS backup publication, isolated restore, and
   approved cutover are complete.
+
+
+## Evidence, snapshots, strategy trials, and operation learning
+
+- Added `analysis/tenant_research_ledger_sqlite_postgres_migration.py` for
+  owner-scoped migration of signal evidence/outcomes, market snapshots,
+  strategy experiment locks/trials/robustness assessments, and operation
+  learning locks/journal.
+- The migrator explicitly accepts the four separate SQLite source files used
+  by the runtime; it does not assume the domains share one SQLite database.
+- It exports a SHA-256-bound snapshot, filters every source table by trusted
+  tenant+subject, preserves immutable record hashes, preserves operation
+  learning chain order by recorded timestamp, normalizes SQLite boolean fields
+  for PostgreSQL, and imports all domains in one transaction. It rejects
+  conflicts, duplicate source keys, and target-only owner rows.
+- Live PostgreSQL integration coverage is registered in
+  `security.test_postgres_tenant_research_ledger_migration`; its outcome must
+  be confirmed on the latest CI run before calling the migration validated.
+- Operator procedure:
+  `docs/operations/tenant-research-ledgers-sqlite-postgres-migration.md`.
+- No production research data has been migrated. Runtime flags remain disabled
+  until real provider attestation, OIDC, AWS backup publication, isolated
+  restore, and cutover evidence are complete.
