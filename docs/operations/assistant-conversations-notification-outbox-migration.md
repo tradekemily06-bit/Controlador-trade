@@ -15,11 +15,12 @@ existing rows, and preserve the SQLite source. Neither tool runs at startup.
 
 ## Critical legacy conversation identity constraint
 
-The legacy `assistant-conversations.sqlite3` schema stores only a SHA-256
-digest of the subject identity; it does not store a tenant identifier. The
-conversation migrator binds that legacy subject digest to the supplied trusted
-`TenantContext`. This is safe only when the operator has verified that the
-source SQLite database is a single-user legacy store and that the subject
+The legacy `assistant-conversations.sqlite3` schema may contain both the old
+subject-only SHA-256 owner digest and newer tenant+subject JSON-derived owner
+digests. The migrator exports the legacy subject digest plus only the exact
+tenant+subject digest for the supplied trusted `TenantContext`. The old
+subject-only rows are safe to bind only when the operator has verified that
+the source SQLite database is a single-user legacy store and that the subject
 identity maps to exactly one tenant.
 
 Do not reuse the same legacy SQLite conversation database to seed multiple
@@ -58,8 +59,11 @@ factory.
 5. Re-run the identical import. The second run must insert zero conversations
    and zero messages and report all rows unchanged.
 6. Read back the migrated conversations through
+   `PostgresAssistantConversationStore` or
    `TenantBoundPostgresAssistantConversationStore` using the same trusted
-   context. Verify message order, content, timestamps, and idempotency keys.
+   `TenantContext`. Verify message order, content, timestamps, and idempotency
+   keys. Runtime calls must pass the `TenantContext` object, not a
+   caller-supplied tenant/subject string.
 
 Existing conversation or message conflicts abort the entire transaction. The
 migrator never overwrites a target history. The SQLite file remains intact.
