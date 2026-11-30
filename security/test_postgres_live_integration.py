@@ -356,6 +356,41 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(foreign["status"], "PENDING_CLASSIFICATION")
         self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
 
+        def add_foreign_duplicate(_):
+            try:
+                primary.foreign_pending.add(
+                    primary.owner_id,
+                    {
+                        "reference": "foreign-race-001",
+                        "instrument": "ETF",
+                        "jurisdiction": "US",
+                        "original_currency": "USD",
+                        "original_amount": 50.0,
+                        "occurred_on": "2026-11-30",
+                    },
+                )
+                return True
+            except Exception:
+                return False
+
+        def add_domestic_duplicate(_):
+            try:
+                primary.domestic_pending.add(
+                    primary.owner_id,
+                    {
+                        "reference": "domestic-race-001",
+                        "instrument": "WIN",
+                        "occurred_on": "2026-11-30",
+                    },
+                )
+                return True
+            except Exception:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(add_foreign_duplicate, range(2))), [False, True])
+            self.assertEqual(sorted(pool.map(add_domestic_duplicate, range(2))), [False, True])
+
         def record_duplicate(_):
             try:
                 primary.reserve.record_realized_result(
@@ -404,8 +439,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             storage=self.timeframe_storage,
         ).get(owner)
         self.assertEqual(recovered.reserve.settings(recovered.owner_id)["BR_DAY_TRADE"], 20.0)
-        self.assertEqual(recovered.foreign_pending.list_pending(recovered.owner_id)["total"], 1)
-        self.assertEqual(recovered.domestic_pending.list_pending(recovered.owner_id)["total"], 1)
+        self.assertEqual(recovered.foreign_pending.list_pending(recovered.owner_id)["total"], 2)
+        self.assertEqual(recovered.domestic_pending.list_pending(recovered.owner_id)["total"], 2)
         self.assertEqual(recovered.reserve.summary(
             recovered.owner_id, as_of=date(2026, 11, 30)
         )["periods"]["day"]["reserve_amount_brl"], 56.0)
