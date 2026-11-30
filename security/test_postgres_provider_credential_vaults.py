@@ -396,3 +396,73 @@ def test_postgres_backup_restore_preserves_vault_data_rls_and_function_owner(tmp
             assert cur.fetchone() == (1, True)
     finally:
         _cleanup(admin, schema, role, function_owner)
+
+
+def test_deployment_role_grants_script_provisions_dedicated_function_owner(tmp_path):
+    if not shutil.which("psql"):
+        pytest.skip("psql client utility is not installed")
+    migration = (Path(__file__).parent / "postgres_migrations"
+                 / "0002_provider_credential_vaults.sql").read_text(encoding="utf-8")
+    script = Path(__file__).parent / "postgres_migrations" / "0003_provider_credential_role_grants.psql"
+    suffix = uuid.uuid4().hex[:12]
+    schema = f"role_test_{suffix}"
+    app_role = f"role_app_{suffix}"
+    worker_role = f"role_worker_{suffix}"
+    import_role = f"role_import_{suffix}"
+    function_owner = f"role_fn_owner_{suffix}"
+    password = uuid.uuid4().hex
+    admin = psycopg.connect(DSN, autocommit=True)
+    try:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+            cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(app_role), sql.Literal(password)))
+            cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(worker_role), sql.Literal(password)))
+            cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(import_role), sql.Literal(password)))
+            cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN BYPASSRLS").format(
+                sql.Identifier(function_owner)))
+            cur.execute(sql.SQL("SET search_path TO {}, pg_catalog").format(sql.Identifier(schema)))
+            cur.execute(migration)
+
+        subprocess.run([
+            "psql", DSN,
+            "-v", f"schema_name={schema}",
+            "-v", f"function_owner={function_owner}",
+            "-v", f"app_role={app_role}",
+            "-v", f"worker_role={worker_role}",
+            "-v", f"import_role={import_role}",
+            "-f", str(script),
+        ], check=True, capture_output=True, text=True)
+
+        with admin.cursor() as cur:
+            cur.execute("SELECT rolcanlogin,rolbypassrls FROM pg_roles WHERE rolname=%s",
+                        (function_owner,))
+            assert cur.fetchone() == (False, True)
+            for role_name in (app_role, worker_role, import_role):
+                cur.execute("SELECT rolbypassrls FROM pg_roles WHERE rolname=%s", (role_name,))
+                assert cur.fetchone() == (False,)
+                cur.execute("SELECT pg_has_role(%s,%s,'MEMBER')", (role_name, function_owner))
+                assert cur.fetchone() == (False,)
+            cur.execute("SELECT has_table_privilege(%s,%s,'SELECT')",
+                        (app_role, f"{schema}.controlador_oauth_states"))
+            assert cur.fetchone() == (False,)
+            cur.execute("SELECT has_table_privilege(%s,%s,'INSERT')",
+                        (import_role, f"{schema}.controlador_oauth_tokens"))
+            assert cur.fetchone() == (True,)
+            cur.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
+                        (app_role, f"{schema}.controlador_consume_oauth_state(text)"))
+            assert cur.fetchone() == (True,)
+            cur.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
+                        (worker_role, f"{schema}.controlador_list_oauth_refresh_owners(integer)"))
+            assert cur.fetchone() == (True,)
+            cur.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
+                        (app_role, f"{schema}.controlador_list_oauth_refresh_owners(integer)"))
+            assert cur.fetchone() == (False,)
+    finally:
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+            for role_name in (app_role, worker_role, import_role, function_owner):
+                cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role_name)))
+        admin.close()
