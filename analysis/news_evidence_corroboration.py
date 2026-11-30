@@ -14,7 +14,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 from urllib.parse import urlparse
 
 from integration.rss_news_provider import NewsItem
@@ -300,7 +300,7 @@ class NewsEvidenceCorroborator:
         *,
         max_age: timedelta = timedelta(hours=72),
         similarity_threshold: float = 0.82,
-        store: SQLiteNewsEvidenceStore | None = None,
+        store: Any | None = None,
     ) -> None:
         if not policies or any(key != policy.source_id for key, policy in policies.items()):
             raise ValueError("policies must be keyed by their trusted source_id")
@@ -321,7 +321,7 @@ class NewsEvidenceCorroborator:
         )
 
     @property
-    def store(self) -> SQLiteNewsEvidenceStore | None:
+    def store(self) -> Any | None:
         """Expose the configured persistence adapter for runtime boundary checks."""
         return self._store
 
