@@ -176,8 +176,8 @@ generic `TenantAtomicListStorage` protocol.
 
 - Repository/schema contract mapping: completed for the three fiscal repository
   families and both shared-file and tenant-shard topologies.
-- PostgreSQL relational schema: not implemented.
-- PostgreSQL repository adapters: not implemented.
+- PostgreSQL relational schema: initial SQL migration added at `finance/postgres_migrations/0001_fiscal_relational_schema.sql` (six normalized tables, owner-scoped keys, composite review FKs, immutable review triggers, and forced RLS policies). This is an unexecuted migration artifact, not a deployed or verified schema.
+- PostgreSQL repository adapters: not implemented; no repository can use this schema yet.
 - Host/runtime injection: not implemented.
 - Legacy + shard export/import: not implemented.
 - Ownership manifest and reconciliation: not implemented.
@@ -185,7 +185,15 @@ generic `TenantAtomicListStorage` protocol.
 - PostgreSQL backup/restore drill: not run.
 - Production cutover: not authorized; SQLite remains active.
 
-The next implementation step is to build the normalized PostgreSQL schema and
-repository adapters, then run them against an actual PostgreSQL test service.
-Do not wire the runtime or claim fiscal migration readiness before those tests
-and the import protocol pass.
+The next implementation step is to implement repository adapters matching all three existing repository APIs, using transaction-local `SET LOCAL app.fiscal_owner_id` for RLS and preserving atomic reserve posting/review insertion. Then execute this migration against an actual PostgreSQL test service and add schema/RLS/constraint tests. The SQL migration has not been executed in this session; syntax, privileges, version compatibility and runtime-role behavior remain unverified. Do not wire the runtime or claim fiscal migration readiness before adapter, import, reconciliation, concurrency and restore tests pass.
+
+
+## PostgreSQL schema increment — 30 November 2026
+
+Added `finance/postgres_migrations/0001_fiscal_relational_schema.sql` as the first implementation artifact. It defines normalized relational tables for settings, reserve entries, foreign pending items/reviews and domestic pending items/reviews. Monetary/rate columns use PostgreSQL NUMERIC, review rows are protected by database triggers, composite owner/pending foreign keys preserve ownership, and forced row-level security requires the transaction-local `app.fiscal_owner_id` context.
+
+Important limits:
+- The SQL has not been executed against PostgreSQL and is not yet covered by live integration tests.
+- The migration role/runtime role privilege split and RLS behavior under the actual deployment role still require verification.
+- No Python adapters, host injection, source importer, ownership manifest, reconciliation, backup/restore or cutover exist yet.
+- SQLite remains the active source of truth and rollback path.
