@@ -204,3 +204,20 @@ Runtime wiring for the credential adapters is now explicit and fail-closed:
   adapters only after obtaining the attested shared connection factory.
   Constructor/wiring tests assert the pair constraints and adapter selection.
   Flags remain off by default.
+
+
+## Economic calendar history
+
+- Added `integration/economic_calendar_sqlite_postgres_migration.py` for the
+  global append-only economic-calendar observations table. It preserves
+  publisher/event/observation identity, validates SQLite integrity and
+  SHA-256-bound snapshot metadata, imports idempotently, rejects conflicting
+  and target-only observations, and rolls back on conflict.
+- Live PostgreSQL tests cover multiple observations/revisions, idempotent
+  re-import, conflict rollback, and source preservation. They are registered
+  in `security.test_postgres_economic_calendar_migration`.
+- Operator procedure:
+  `docs/operations/economic-calendar-sqlite-postgres-migration.md`.
+- The calendar is global market context, not tenant data. Its PostgreSQL
+  runtime flag remains off until migration, provider attestation and runtime
+  cutover are separately approved.
