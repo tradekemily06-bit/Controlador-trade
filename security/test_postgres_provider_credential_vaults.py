@@ -293,7 +293,8 @@ def test_sqlite_credential_archive_dry_run_import_and_idempotent_reconciliation(
         archive = tmp_path / "provider-credentials.zip"
         export_provider_credential_vaults(
             oauth_state_db=state_db, oauth_token_db=token_db,
-            mt5_relay_db=relay_db, output_archive=archive, signing_key=b"s" * 32,\n            signing_key_id=\"test-sign-v1\", now=now,
+            mt5_relay_db=relay_db, output_archive=archive, signing_key=b"s" * 32,
+            signing_key_id="test-sign-v1", now=now,
         )
         dry = import_provider_credential_archive(
             archive_path=archive, connection_factory=factory, dry_run=True,
