@@ -56,7 +56,19 @@ def _metrics(value: Mapping[str, Any]) -> str:
 class TenantStrategyTrialLedger:
     """Append-only, tenant-isolated record of selection trials and one holdout."""
 
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(self, database_path: str | Path | None = None, *, storage: Any | None = None) -> None:
+        if storage is not None:
+            if not all(callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")):
+                raise TypeError("strategy ledger storage adapter is incomplete")
+            if database_path is not None:
+                raise ValueError("provide either database_path or shared storage, not both")
+            self.storage = storage
+            self.database_path = None
+            self.storage.initialize_schema()
+            return
+        if database_path is None:
+            raise ValueError("database_path is required when no shared storage is injected")
+        self.storage = None
         self.database_path = str(database_path)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
@@ -129,7 +141,9 @@ class TenantStrategyTrialLedger:
                 END
             """)
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self):
+        if self.storage is not None:
+            return self.storage.connect()
         db = sqlite3.connect(self.database_path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
