@@ -34,15 +34,13 @@ Variáveis operacionais relevantes:
 - Bloqueio atual: `EnvironmentPostgresConnectionFactory` declara `production_durable=False`, enquanto os adaptadores compartilhados exigem uma factory com `production_durable=True`. Portanto, a configuração por ambiente falha de forma intencional antes de liberar esses adaptadores. Não contorne isso alterando a attestation manualmente.
 - Além disso, a inicialização padrão ainda mantém repositórios operacionais em SQLite; habilitar apenas algumas flags não converte o runtime inteiro para PostgreSQL. Não existe fallback seguro para tratar essa combinação como multiusuário.
 - A liberação exige: backup nativo PostgreSQL e restauração ensaiada; adaptadores de todos os repositórios críticos conectados ao runtime; migração e reconciliação de dados; isolamento tenant/subject; e teste integrado de startup, concorrência e recuperação. Até lá, use somente a topologia local/single-replica documentada, sem declarar durabilidade SaaS.
-- `CONTROLADOR_OIDC_ISSUER`: issuer HTTPS exato do provedor OIDC.
-- `CONTROLADOR_OIDC_AUDIENCE`: audience destinada à API standalone.
-- `CONTROLADOR_OIDC_JWKS_URL`: endpoint HTTPS de chaves públicas JWKS do provedor.
-- `CONTROLADOR_OIDC_TENANT_CLAIM`: claim que contém o tenant verificado (padrão: `tenant_id`).
+- `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE`, `CONTROLADOR_OIDC_JWKS_URL` e `CONTROLADOR_OIDC_TENANT_CLAIM` são parâmetros previstos, mas **não são consumidos por um verificador OIDC na API atual**. Configurá-los não autentica tokens nem injeta identidade WSGI.
 - **Limite atual de OIDC:** `standalone_app.py` não instancia nem executa um verificador OIDC/JWKS. `security.wsgi_identity` apenas consome `REMOTE_USER` e os campos internos `controlador.tenant_id` / `controlador.identity_verified` que uma camada confiável teria de injetar. Esses campos não podem ser derivados de headers enviados pelo cliente. Até existir e ser testada a validação de assinatura RS256/ES256, issuer, audience, expiração, emissão e JWKS dentro do processo confiável (ou em um proxy autenticador explicitamente atestado e protegido contra acesso direto), não declare OIDC integrado nem publique acesso remoto.
 - Antes do primeiro login remoto, um operador deve provisionar o par issuer/tenant e o subject; não existe endpoint público de auto-provisionamento.
 - O CLI administrativo `python scripts/manage_tenant_membership.py` oferece `provision-tenant`, `add-member`, `revoke-member`, `suspend-tenant` e `activate-tenant`. Execute somente em ambiente administrativo com DSN e TLS configurados; não exponha o CLI no servidor HTTP.
 - A associação ativa é consultada a cada requisição; revogar um membro ou suspender o tenant bloqueia o próximo acesso. Os papéis ficam registrados, mas autorização granular por papel nas rotas ainda precisa ser concluída.
 - Não configure um bearer token compartilhado como identidade de usuário. A API atual não faz a validação OIDC por si só: ela confia exclusivamente nos atributos internos WSGI acima. A integração efetiva do verificador e os testes de requisição ainda são bloqueadores.
+- O endpoint `POST /api/assistant/ask` aceita `request_id` para idempotência. O cliente deve gerar uma chave única por pergunta e reutilizar exatamente a mesma chave em retries; sem isso, a API não distingue uma repetição de uma nova pergunta.
 - `CONTROLADOR_ALLOWED_ORIGINS`: lista explícita de origens HTTPS autorizadas para CORS.
 
 Não publique o serviço remotamente com identidade local de demonstração ou sem a cadeia confiável de autenticação.
