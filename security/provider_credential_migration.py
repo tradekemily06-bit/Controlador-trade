@@ -296,7 +296,7 @@ def import_provider_credential_archive(
     for item in records:
         if not isinstance(item, dict) or item.get("table") not in _TABLES:
             raise ValueError("registro inválido no arquivo")
-        owner_key = f"{item.get('tenant_id')}:{item.get('subject_id')}"
+        owner_key = json.dumps([item.get("tenant_id"), item.get("subject_id")], separators=(",", ":"))
         owner_groups.setdefault(owner_key, []).append(item)
         expected_counts[item["table"]] += 1
     if expected_counts != manifest.get("table_row_counts"):
