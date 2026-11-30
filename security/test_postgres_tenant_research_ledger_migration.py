@@ -75,7 +75,7 @@ class PostgreSQLTenantResearchLedgerMigrationTests(unittest.TestCase):
             db_snapshots = sqlite3.connect(source_paths["market_snapshots"])
             db_strategy = sqlite3.connect(source_paths["strategy_trials"])
             db_learning = sqlite3.connect(source_paths["operation_learning"])
-            try
+            try:
                 db_evidence.execute(
                     """INSERT INTO tenant_signal_evidence
                     (tenant_id,subject_id,source_id,signal_id,symbol,timeframe,direction,
