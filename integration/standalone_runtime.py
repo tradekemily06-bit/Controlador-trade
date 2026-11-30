@@ -258,6 +258,7 @@ class StandaloneRuntime:
         tenant_signal_evidence_storage=None,
         tenant_connection_timeframe_storage=None,
         tenant_timeframe_cycle_storage=None,
+        market_timeframe_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -291,6 +292,7 @@ class StandaloneRuntime:
                 "signal_evidence": tenant_signal_evidence_storage,
                 "tenant_market_data": tenant_connection_timeframe_storage,
                 "timeframe_cycles": tenant_timeframe_cycle_storage,
+                "market_timeframe_monitor": market_timeframe_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -720,10 +722,12 @@ class StandaloneRuntime:
                     )
 
                 self.market_monitor = MarketTimeframeMonitor(
-                    self.runtime_dir / "market-timeframe-monitor.sqlite3",
+                    None if market_timeframe_storage is not None
+                    else self.runtime_dir / "market-timeframe-monitor.sqlite3",
                     self.market_analysis_service,
                     on_result=publish_market_change,
                     default_context=self.local_tenant_context,
+                    storage=market_timeframe_storage,
                 )
                 self.market_monitor.start()
 
