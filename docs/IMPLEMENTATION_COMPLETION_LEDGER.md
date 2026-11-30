@@ -993,3 +993,13 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Corrected the schema verification expression after the first live run exposed a SQL grouping error; the corrected query separately reports schema validity and runtime-role safety.
 - Live PostgreSQL storage-contract run [46494365149](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46494365149) passed on commit `bd41c149f3fa1a28df2c00343167665384864838`. It confirms the actual RLS isolation test and that a superuser connection is rejected before readiness.
 - The general CI run for that commit was still running at the latest check.
+
+## Tenant-state SQLite export/import and PostgreSQL RLS — 30 November 2026
+
+- Added `security/tenant_state_migration.py` with deterministic, read-only export of the complete scoped `tenant_state` table, strict JSON validation, UTC timestamp normalization, per-tenant/subject row counts and hashes, and global snapshot hash. It refuses symlinks and the legacy unscoped table rather than silently omitting ambiguous data.
+- Added atomic per-tenant/subject PostgreSQL import with forced-RLS preflight, conflict-safe inserts, full partition reconciliation, and resumable receipts. Re-import is idempotent; each subject partition commits only after exact content reconciliation.
+- Extended `security/postgres_migrations/0001_tenant_state.sql` with an owner-scoped import receipt table, forced RLS policy and append-only trigger.
+- Extended `PostgresTenantStorage.initialize_schema()` to verify both data and receipt tables, exact key constraints, forced RLS policies, immutable receipt trigger, and that the runtime role is neither superuser, BYPASSRLS nor table owner. It no longer creates production tables; migrations must be applied separately.
+- Live PostgreSQL run [46495094205](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46495094205) passed for commit `d5d6c81e692c00bb3ce4420a842dc02fd99d1dd8`: tenant/subject isolation, direct SQL cross-tenant write rejection, source SQLite export, import of three distinct tenant/subject partitions, repeat-import idempotency, durable receipt and append-only receipt behavior.
+- General CI for the same commit passed the full test suite and Windows PowerShell validation; production-container build/smoke checks were still running at the latest inspection.
+- No actual runtime `tenant-state.sqlite3` file has been exported or migrated. SQLite remains the default backend until production source manifests, full reconciliation, backups and cutover approval are complete.
