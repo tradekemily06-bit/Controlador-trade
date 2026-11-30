@@ -81,6 +81,11 @@ def restore_dump_to_isolated_database(
             raise PostgresIsolatedRestoreError(f"PostgreSQL utility exited with status {result.returncode}")
         return (result.stdout or "").strip()
 
+    # Re-validate the archive at the restore boundary. The artifact may have
+    # been moved or replaced after backup creation; never query or modify the
+    # target until pg_restore confirms that this exact file is a readable dump.
+    run([pg_restore, "--list", str(dump)])
+
     identity = run([
         psql, f"service={target_service_name}", "--no-psqlrc", "--tuples-only",
         "--no-align", "--set", "ON_ERROR_STOP=1", "--command",
