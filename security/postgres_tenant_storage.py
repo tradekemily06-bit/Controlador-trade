@@ -62,7 +62,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             cursor.execute("""
                 SELECT
                     (
-                        SELECT COUNT(*) = 5
+                        (SELECT COUNT(*) = 5
                         FROM information_schema.columns
                         WHERE table_schema = current_schema()
                           AND table_name = 'controlador_tenant_state'
