@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from analysis.signal_outcome_resolver import resolve_next_candle_direction_safe
+from data.timeframes import normalize_timeframe
 from security.postgres_tenant_storage import PostgresTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_storage import require_tenant_context
@@ -95,7 +96,7 @@ class PostgresTenantSignalEvidenceStorage:
             LEFT JOIN controlador_tenant_signal_outcomes o ON o.tenant_id=e.tenant_id AND o.subject_id=e.subject_id AND o.signal_id=e.signal_id
             WHERE e.tenant_id=%s AND e.subject_id=%s AND e.source_id=%s AND e.symbol=%s AND e.timeframe=%s AND e.candle_close_at=%s::timestamptz
             AND e.direction IN ('COMPRA','VENDA') AND o.signal_id IS NULL ORDER BY e.observed_at ASC""",
-            (tenant,subject,source_id,str(candle["symbol"]).strip().upper(),candle["timeframe"],candle["open_time"]))
+            (tenant,subject,source_id,str(candle["symbol"]).strip().upper(),normalize_timeframe(candle["timeframe"]),_iso(candle["open_time"])))
             pending=[str(row[0]) for row in cur.fetchall()]
         finally:
             if cur is not None: cur.close()
