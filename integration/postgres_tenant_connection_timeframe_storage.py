@@ -55,6 +55,14 @@ class _Connection:
         if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\b",sql,re.IGNORECASE):
             sql=re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\b","INSERT INTO",sql,count=1,flags=re.IGNORECASE)
             sql=sql.rstrip().rstrip(";")+" ON CONFLICT DO NOTHING"
+        table_names = (
+            "tenant_connection_timeframe_watch",
+            "tenant_connection_timeframe_results",
+            "tenant_connection_timeframe_processing_lease",
+            "tenant_connection_notification_outbox",
+        )
+        for table_name in table_names:
+            sql=re.sub(r"\\b"+table_name+r"\\b","controlador_"+table_name,sql)
         sql=sql.replace("?","%s")
         cursor=self._connection.cursor()
         cursor.execute(sql,params)
