@@ -1064,25 +1064,27 @@ class StandaloneRuntime:
                 kwargs["tenant_notification_outbox"] = PostgresTenantNotificationOutbox(
                     connection_factory
                 )
-            from integration.postgres_tenant_connection_timeframe_storage import (
-                PostgresTenantConnectionTimeframeStorage,
-            )
-            shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
-            for key in (
+            shared_contract_keys = (
                 "tenant_fiscal_storage",
                 "tenant_market_snapshot_storage",
                 "tenant_strategy_trial_storage",
                 "tenant_operation_learning_storage",
                 "tenant_connection_timeframe_storage",
                 "market_timeframe_storage",
-            ):
-                if selected[key]:
-                    kwargs[key] = shared_storage
-            if selected["economic_calendar_store"]:
-                from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
-                kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(
-                    storage=shared_storage
+            )
+            if any(selected[key] for key in shared_contract_keys) or selected["economic_calendar_store"]:
+                from integration.postgres_tenant_connection_timeframe_storage import (
+                    PostgresTenantConnectionTimeframeStorage,
                 )
+                shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
+                for key in shared_contract_keys:
+                    if selected[key]:
+                        kwargs[key] = shared_storage
+                if selected["economic_calendar_store"]:
+                    from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
+                    kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(
+                        storage=shared_storage
+                    )
         return cls(**kwargs)
 
     def close(self) -> None:
