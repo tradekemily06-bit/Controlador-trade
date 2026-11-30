@@ -6,6 +6,7 @@ on:
       - "finance/postgres_migrations/**"
       - "finance/test_postgres_fiscal_schema.py"
       - "finance/postgres_fiscal_repositories.py"
+      - "finance/fiscal_migration.py"
       - ".github/workflows/postgres-fiscal.yml"
   push:
     branches:
