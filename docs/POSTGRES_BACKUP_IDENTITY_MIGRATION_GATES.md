@@ -37,7 +37,7 @@ A shared PostgreSQL database contains records for multiple tenants. A full datab
 
 ## 2. OIDC identity on every API request
 
-The current WSGI adapter consumes server-injected identity attributes; it is not itself a JWT/OIDC verifier. The API must not claim OIDC readiness until a verifier is installed in the trusted request path.
+The repository already wires `OIDCIdentityMiddleware` in `create_application()` when remote access is required. It verifies JWT signatures using the configured JWKS client, issuer, audience and temporal claims, then checks the active `(issuer, tenant_id, subject_id)` membership before injecting trusted WSGI identity. The remaining gap is broad end-to-end coverage of the real application bootstrap and deployed configuration, not absence of a verifier.
 
 Required behavior:
 
@@ -49,7 +49,7 @@ Required behavior:
 6. Put that context in a private WSGI environ key and ensure direct access cannot bypass the verifier by forging proxy headers or WSGI values.
 7. Reject remote requests when verifier, membership store or trusted transport configuration is unavailable.
 
-The verifier must be tested through the actual StandaloneWSGIApplication entry point, not only as a unit helper. Tests must cover two tenants with the same subject, two subjects in one tenant, revoked membership, suspended tenant, invalid signature, issuer/audience mismatch, expired token, JWKS rotation, and missing verifier. Roles must not be treated as authorization until route-level policy is implemented.
+The middleware must be tested through the actual `create_application()` / `StandaloneWSGIApplication` entry point, not only as a unit helper. Tests must cover two tenants with the same subject, two subjects in one tenant, revoked membership, suspended tenant, invalid signature, issuer/audience mismatch, expired token, JWKS rotation, and missing verifier. Roles must not be treated as authorization until route-level policy is implemented.
 
 ## 3. Controlled legacy migration
 
@@ -98,7 +98,7 @@ The attestation must be immutable for a specific provider/configuration fingerpr
 The above are acceptance requirements, not completed features. At the time this document was added:
 
 - PostgreSQL-native backup/restore provider: not implemented.
-- In-process OIDC/JWKS verifier in the standalone request path: not implemented.
+- In-process OIDC/JWKS verifier in the standalone request path: implemented and wired by `create_application()`; broad end-to-end and deployed-bootstrap verification remains outstanding.
 - Legacy fiscal and assistant history migration: not implemented.
 - Production durability attestation based on verified deployment evidence: not implemented.
 - PostgreSQL flags remain fail-closed; REAL execution and order submission remain disabled.
