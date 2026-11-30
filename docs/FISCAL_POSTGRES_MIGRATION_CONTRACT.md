@@ -227,3 +227,7 @@ Validation evidence:
 - [PostgreSQL 16 run 46492630305](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46492630305) passed the live PostgreSQL import, repeated import/idempotency, and post-import repository readback test on commit `1850ca31ee65735cead4252c44fe0be23bd89292`.
 
 Remaining gates: export the actual configured shared SQLite database and every tenant shard, verify complete owner manifests, store durable import receipts, reconcile source/target snapshots, test concurrent cutover behavior, perform encrypted backup/restore, and only then authorize a controlled production cutover. No production data has been migrated; SQLite remains the default.
+
+### Durable import receipt
+
+The migration now includes `fiscal_migration_import_receipts`, protected by the same forced owner RLS policy. The importer writes an owner/hash-keyed JSONB manifest receipt in the same transaction after the six fiscal data tables reconcile. A repeated import leaves one receipt and verifies its manifest/source kind. The live PostgreSQL integration test checks this receipt. This latest receipt-table revision is awaiting its own CI rerun.
