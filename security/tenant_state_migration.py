@@ -228,6 +228,11 @@ def import_tenant_state_snapshot(
     if snapshot.get("snapshot_sha256") != _hash(manifest):
         raise TenantStateSnapshotError("hash do snapshot tenant-state inválido")
 
+    # Refuse to write unless the pre-applied forced-RLS schema and runtime
+    # role have been verified by the production adapter.
+    from security.postgres_tenant_storage import PostgresTenantStorage
+    PostgresTenantStorage(connection_factory).initialize_schema()
+
     try:
         from psycopg import sql as pg_sql
     except ImportError as exc:
