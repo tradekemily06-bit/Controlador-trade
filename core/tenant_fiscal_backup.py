@@ -129,10 +129,6 @@ class TenantFiscalBackupService:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    def backup(self) -> dict[str, Any]:
-        """Scheduler entrypoint for local managed shards."""
-        return self.backup_all_managed_shards()
-
     def backup_all_managed_shards(self) -> dict[str, Any]:
         """Back up every managed opaque fiscal shard for the local maintenance worker.
 
