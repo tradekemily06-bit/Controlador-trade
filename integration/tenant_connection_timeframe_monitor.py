@@ -32,7 +32,7 @@ class TenantConnectionTimeframeMonitor:
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | Path | None,
         session_registry: Any,
         analyzer_factory: Callable[[Any, TenantContext], Any],
         *,
@@ -41,6 +41,7 @@ class TenantConnectionTimeframeMonitor:
         close_grace_seconds: float = 3.0,
         max_workers: int = 8,
         max_notification_attempts: int = 8,
+        storage: Any | None = None,
     ) -> None:
         if session_registry is None or not callable(getattr(session_registry, "get", None)):
             raise ValueError("tenant market-data session registry is required")
@@ -52,8 +53,15 @@ class TenantConnectionTimeframeMonitor:
             raise ValueError("max_workers deve ser inteiro entre 1 e 32")
         if isinstance(max_notification_attempts, bool) or not isinstance(max_notification_attempts, int) or not 1 <= max_notification_attempts <= 100:
             raise ValueError("max_notification_attempts deve ser inteiro entre 1 e 100")
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if storage is None and path is None:
+            raise ValueError("SQLite path is required when no shared timeframe storage is injected")
+        if storage is not None and not all(callable(getattr(storage, name, None))
+                                           for name in ("initialize_schema", "connect")):
+            raise TypeError("timeframe storage must implement initialize_schema and connect")
+        self.storage = storage
+        self.path = None if path is None else Path(path)
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.session_registry = session_registry
         self.analyzer_factory = analyzer_factory
         self.on_result = on_result
@@ -77,9 +85,16 @@ class TenantConnectionTimeframeMonitor:
         self._live_stream_retry_at: dict[tuple[str, str, str, str, str], float] = {}
         self._processing: set[tuple[str, str, str, str, str]] = set()
         self._adapter_reconnect_locks: dict[int, threading.Lock] = {}
-        self._initialize()
+        if self.storage is not None:
+            self.storage.initialize_schema()
+        else:
+            self._initialize()
 
     def _connect(self):
+        if self.storage is not None:
+            return self.storage.connect()
+        if self.path is None:
+            raise RuntimeError("SQLite timeframe storage path is unavailable")
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
