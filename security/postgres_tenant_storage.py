@@ -560,6 +560,14 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     name="tenant_strategy_trial_ledger",
                     statements=(
                         """
+                        CREATE TABLE IF NOT EXISTS controlador_tenant_strategy_experiment_locks (
+                            tenant_id TEXT NOT NULL,
+                            subject_id TEXT NOT NULL,
+                            experiment_id TEXT NOT NULL,
+                            PRIMARY KEY (tenant_id, subject_id, experiment_id)
+                        )
+                        """,
+                        """
                         CREATE TABLE IF NOT EXISTS controlador_tenant_strategy_trials (
                             tenant_id TEXT NOT NULL,
                             subject_id TEXT NOT NULL,
