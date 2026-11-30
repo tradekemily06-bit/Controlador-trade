@@ -65,14 +65,14 @@ def run_backup_once() -> dict[str, object]:
                 manifest_path=artifact.manifest_path
             )
             return {
-            "status": "OFFSITE_BACKUP_CREATED",
-            "database_id": receipt.database_id,
-            "backup_id": receipt.backup_id,
-            "object_key": receipt.object_key,
-            "plaintext_size": receipt.plaintext_size,
-            "plaintext_sha256": receipt.plaintext_sha256,
-            "encryption": receipt.encryption,
-            "created_at": receipt.created_at,
+                "status": "OFFSITE_BACKUP_CREATED",
+                "database_id": receipt.database_id,
+                "backup_id": receipt.backup_id,
+                "object_key": receipt.object_key,
+                "plaintext_size": receipt.plaintext_size,
+                "plaintext_sha256": receipt.plaintext_sha256,
+                "encryption": receipt.encryption,
+                "created_at": receipt.created_at,
                 "restore_drill": "NOT_RUN",
             }
         finally:
