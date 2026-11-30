@@ -1031,8 +1031,17 @@ class StandaloneRuntime:
             "tenant_connection_timeframe_storage": "CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED",
             "market_timeframe_storage": "CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED",
             "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
+            "tenant_oauth_state_storage": "CONTROLADOR_TENANT_OAUTH_STATE_POSTGRES_ENABLED",
+            "tenant_oauth_token_storage": "CONTROLADOR_TENANT_OAUTH_TOKENS_POSTGRES_ENABLED",
+            "tenant_mt5_relay_token_storage": "CONTROLADOR_TENANT_MT5_RELAY_TOKENS_POSTGRES_ENABLED",
+            "tenant_tradingview_webhook_storage": "CONTROLADOR_TENANT_TRADINGVIEW_WEBHOOK_POSTGRES_ENABLED",
+            "tenant_tradingview_alert_storage": "CONTROLADOR_TENANT_TRADINGVIEW_ALERTS_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
+        if selected["tenant_oauth_state_storage"] != selected["tenant_oauth_token_storage"]:
+            raise RuntimeError("cTrader OAuth state and token PostgreSQL adapters must be enabled together")
+        if selected["tenant_tradingview_webhook_storage"] != selected["tenant_tradingview_alert_storage"]:
+            raise RuntimeError("TradingView webhook and alert PostgreSQL adapters must be enabled together")
         provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
         if not remote_required and not any(selected.values()) and not provider_ids:
             return cls()
@@ -1076,6 +1085,21 @@ class StandaloneRuntime:
                 kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
                     connection_factory
                 )
+            if selected["tenant_oauth_state_storage"]:
+                from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
+                kwargs["tenant_oauth_state_storage"] = PostgresTenantOAuthStateStorage(connection_factory)
+            if selected["tenant_oauth_token_storage"]:
+                from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
+                kwargs["tenant_oauth_token_storage"] = PostgresTenantOAuthTokenStorage(connection_factory)
+            if selected["tenant_mt5_relay_token_storage"]:
+                from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
+                kwargs["tenant_mt5_relay_token_storage"] = PostgresTenantMT5RelayTokenStorage(connection_factory)
+            if selected["tenant_tradingview_webhook_storage"]:
+                from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
+                kwargs["tenant_tradingview_webhook_storage"] = PostgresTenantTradingViewWebhookStorage(connection_factory)
+            if selected["tenant_tradingview_alert_storage"]:
+                from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
+                kwargs["tenant_tradingview_alert_storage"] = PostgresTenantTradingViewAlertStorage(connection_factory)
             if selected["tenant_notification_outbox"]:
                 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
                 kwargs["tenant_notification_outbox"] = PostgresTenantNotificationOutbox(
