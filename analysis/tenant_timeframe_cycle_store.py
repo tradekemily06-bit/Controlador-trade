@@ -95,19 +95,17 @@ class TenantTimeframeCycleStore:
             "execution_authorized": False,
         }
         key = self._stream_key(source_id.strip(), canonical_symbol, canonical_timeframe)
-        inserted = self.storage.append_unique_list_item(
-            owner, key, record, unique_field="cycle_id",
-            limit=self.MAX_HISTORY_PER_STREAM,
+        record_key = f"timeframe_cycle_record:{cycle_id}"
+        index_item = {"cycle_id": cycle_id}
+        inserted = self.storage.put_if_absent_with_index(
+            owner, record_key, record, key, index_item,
+            unique_field="cycle_id", limit=self.MAX_HISTORY_PER_STREAM,
         )
         if not inserted:
-            existing = self.storage.get(owner, key)
-            matches = [
-                item for item in (existing if isinstance(existing, list) else [])
-                if isinstance(item, dict) and item.get("cycle_id") == cycle_id
-            ]
-            if not matches:
-                raise RuntimeError("cycle deduplication reported a duplicate without a readable record")
-            if matches[-1] != record:
+            existing = self.storage.get(owner, record_key)
+            if not isinstance(existing, dict):
+                raise RuntimeError("cycle deduplication reported a missing immutable record")
+            if existing != record:
                 raise ValueError("same timeframe candle produced conflicting immutable cycle evidence")
         return {"cycle_id": cycle_id, "status": "RECORDED" if inserted else "ALREADY_RECORDED"}
 
@@ -130,9 +128,18 @@ class TenantTimeframeCycleStore:
         canonical_symbol = symbol.strip().upper()
         canonical_timeframe = normalize_timeframe(timeframe)
         key = self._stream_key(source_id.strip(), canonical_symbol, canonical_timeframe)
-        records = self.storage.get(owner, key)
-        if records is None:
+        index = self.storage.get(owner, key)
+        if index is None:
             return []
-        if not isinstance(records, list) or any(not isinstance(item, dict) for item in records):
-            raise RuntimeError("stored timeframe cycle history has an invalid shape")
-        return list(reversed(records[-limit:]))
+        if not isinstance(index, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("cycle_id"), str)
+            for item in index
+        ):
+            raise RuntimeError("stored timeframe cycle index has an invalid shape")
+        output = []
+        for item in reversed(index[-limit:]):
+            record = self.storage.get(owner, f"timeframe_cycle_record:{item['cycle_id']}")
+            if not isinstance(record, dict) or record.get("cycle_id") != item["cycle_id"]:
+                raise RuntimeError("timeframe cycle index points to a missing immutable record")
+            output.append(record)
+        return output
