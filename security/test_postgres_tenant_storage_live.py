@@ -61,6 +61,17 @@ def test_postgres_tenant_storage_enforces_tenant_and_subject_rls() -> None:
 
         storage = PostgresTenantStorage(connection_factory)
         storage.initialize_schema()
+
+        def unsafe_superuser_factory():
+            return psycopg.connect(DSN, options=f"-c search_path={schema_name}")
+
+        unsafe_superuser_factory.shared_database = True
+        unsafe_superuser_factory.production_durable = True
+        unsafe_storage = PostgresTenantStorage(unsafe_superuser_factory)
+        with pytest.raises(RuntimeError, match="superuser|BYPASSRLS|proprietário"):
+            unsafe_storage.initialize_schema()
+        assert unsafe_storage.ready_for_production is False
+
         context_a = TenantContext("tenant-a", "subject-a")
         context_b = TenantContext("tenant-b", "subject-a")
         context_c = TenantContext("tenant-a", "subject-c")
