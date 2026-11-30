@@ -40,7 +40,7 @@ from finance.fiscal_identity import configured_fiscal_owner_id
 from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_reserve import FiscalReserve
 from finance.tenant_fiscal_store import TenantFiscalStoreFactory
-from finance.fiscal_schema import migrate_fiscal_schema
+from finance.fiscal_repository_factory import build_fiscal_repositories
 from integration.ecosystem_service import EcosystemService
 from integration.standalone_application_factory import build_standalone_application
 from integration.standalone_market_analysis import StandaloneMarketAnalysisService
@@ -220,6 +220,7 @@ class StandaloneRuntime:
         economic_calendar_store=None,
         news_evidence_correlator=None,
         tenant_storage_adapter=None,
+        fiscal_connection_factory=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -261,12 +262,18 @@ class StandaloneRuntime:
             )
             fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
 
-            # The process lock must be held before migrations or repositories
-            # touch the shared SQLite runtime.
-            self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
-            self.fiscal_reserve = FiscalReserve(str(fiscal_database))
-            self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
-            self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
+            # The process lock must be held before repositories touch local state.
+            # PostgreSQL is opt-in and host-injected; an unavailable or unverified
+            # backend never falls back to SQLite.
+            fiscal_repositories = build_fiscal_repositories(
+                os.getenv("CONTROLADOR_FISCAL_BACKEND", "sqlite"),
+                fiscal_database,
+                connection_factory=fiscal_connection_factory,
+            )
+            self.fiscal_owner_id = fiscal_repositories.owner_id
+            self.fiscal_reserve = fiscal_repositories.reserve
+            self.foreign_pending = fiscal_repositories.foreign_pending
+            self.domestic_pending = fiscal_repositories.domestic_pending
 
             ecosystem_state_store = EcosystemStateStore(
                 self.runtime_dir / "ecosystem-state.sqlite3"
