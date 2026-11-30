@@ -220,6 +220,7 @@ class StandaloneRuntime:
         fiscal_connection_factory=None,
         provider_credential_backend: str | None = None,
         provider_credential_connection_factory=None,
+        provider_credential_worker_connection_factory=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
@@ -323,6 +324,7 @@ class StandaloneRuntime:
                 ctrader_enabled=ctrader_oauth_configured,
                 ctrader_cipher=ctrader_oauth_cipher,
                 postgres_connection_factory=provider_credential_connection_factory,
+                postgres_worker_connection_factory=provider_credential_worker_connection_factory,
                 backend=provider_credential_backend,
             )
             self.provider_credential_backend = credential_vaults.backend
@@ -799,9 +801,17 @@ class StandaloneRuntime:
                     "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY"
                 )
             factory = load_postgres_connection_factory(specification)
+            worker_specification = os.getenv(
+                "CONTROLADOR_PROVIDER_CREDENTIAL_WORKER_CONNECTION_FACTORY", ""
+            ).strip()
+            worker_factory = (
+                load_postgres_connection_factory(worker_specification)
+                if worker_specification else None
+            )
             return cls(
                 provider_credential_backend=backend,
                 provider_credential_connection_factory=factory,
+                provider_credential_worker_connection_factory=worker_factory,
             )
         if backend != "sqlite":
             raise RuntimeError("CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND must be sqlite or postgresql")
