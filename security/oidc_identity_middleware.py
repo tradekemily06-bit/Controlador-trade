@@ -11,7 +11,7 @@ from security.tenant_context import TenantContext
 
 
 class OIDCIdentityMiddleware:
-    """WSGI boundary for a deployment-provided, cryptographically verified OIDC token.
+    """WSGI boundary for a built-in or host-provided, cryptographically verified OIDC token.
 
     The injected verifier must validate the JWT signature against trusted issuer
     keys (including key rotation), enforce an explicit algorithm allowlist, and
