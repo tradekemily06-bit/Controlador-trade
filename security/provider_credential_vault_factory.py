@@ -5,6 +5,7 @@ durable connection factory and never falls back to SQLite.
 """
 from __future__ import annotations
 
+import importlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,29 @@ from security.postgres_provider_credential_vaults import (
     PostgresOAuthStateVault,
     PostgresOAuthTokenVault,
 )
+
+
+def load_postgres_connection_factory(specification: str) -> Any:
+    """Load a trusted deployment factory using module:callable configuration."""
+    if not isinstance(specification, str) or not specification.strip() or ":" not in specification:
+        raise RuntimeError(
+            "CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY must be module:callable"
+        )
+    module_name, attribute_name = specification.strip().split(":", 1)
+    if not module_name or not attribute_name or "." in attribute_name:
+        raise RuntimeError("provider credential connection factory reference is invalid")
+    try:
+        module = importlib.import_module(module_name)
+        factory = getattr(module, attribute_name)
+    except Exception as exc:
+        raise RuntimeError("provider credential connection factory could not be loaded") from exc
+    if not callable(factory):
+        raise RuntimeError("provider credential connection factory is not callable")
+    if getattr(factory, "shared_database", False) is not True:
+        raise RuntimeError("provider credential connection factory is not attested as shared")
+    if getattr(factory, "production_durable", False) is not True:
+        raise RuntimeError("provider credential connection factory is not attested as durable")
+    return factory
 
 
 @dataclass(frozen=True)
