@@ -25,9 +25,13 @@ Variáveis operacionais relevantes:
 - `CONTROLADOR_SINGLE_USER_IDENTITY`: identidade obrigatória para inicialização do runtime local.
 - `CONTROLADOR_RUNTIME_DIR`: diretório persistente dos bancos SQLite.
 - `CONTROLADOR_BIND_HOST` e `CONTROLADOR_BIND_PORT`: endereço/porta do serviço (padrão standalone: `0.0.0.0:8765`).
-- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`: exige a fronteira de autenticação remota.
-- `CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE=1`: habilita a leitura das claims injetadas pelo middleware confiável.
-- `CONTROLADOR_STANDALONE_ACCESS_TOKEN`: token de acesso do gateway, armazenado somente no secret manager.
+- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`: exige autenticação OIDC para toda requisição remota (incluindo tráfego recebido por proxy).
+- `CONTROLADOR_OIDC_ISSUER`: issuer HTTPS exato do provedor OIDC.
+- `CONTROLADOR_OIDC_AUDIENCE`: audience destinada à API standalone.
+- `CONTROLADOR_OIDC_JWKS_URL`: endpoint HTTPS de chaves públicas JWKS do provedor.
+- `CONTROLADOR_OIDC_TENANT_CLAIM`: claim que contém o tenant verificado (padrão: `tenant_id`).
+- O middleware valida assinatura RS256/ES256, issuer, audience, expiração, emissão e subject antes de criar o TenantContext. Claims em headers HTTP do cliente são ignoradas.
+- Não configure um bearer token compartilhado como identidade de usuário. O middleware OIDC é executado dentro do processo da API.
 - `CONTROLADOR_ALLOWED_ORIGINS`: lista explícita de origens HTTPS autorizadas para CORS.
 
 Não publique o serviço remotamente com identidade local de demonstração ou sem a cadeia confiável de autenticação.
