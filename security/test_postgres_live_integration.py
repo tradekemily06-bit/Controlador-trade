@@ -162,7 +162,15 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         owner_b = TenantContext("tenant-chat-b", "same-subject")
         first = TenantBoundPostgresAssistantConversationStore(self.factory, owner_a)
         first.initialize_schema()
-        conversation_id = first.append("same-subject", None, "user", "Private tenant A")
+        conversation_id = first.append(
+            "same-subject", None, "user", "Private tenant A",
+            idempotency_key="request-tenant-a:user",
+        )
+        replay_id = first.append(
+            "same-subject", None, "user", "Private tenant A",
+            idempotency_key="request-tenant-a:user",
+        )
+        self.assertEqual(replay_id, conversation_id)
 
         second = TenantBoundPostgresAssistantConversationStore(self.factory, owner_b)
         second.initialize_schema()
