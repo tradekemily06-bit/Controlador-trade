@@ -49,8 +49,12 @@ class TenantSignalEvidenceStore:
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         if self.storage is not None:
             if not all(callable(getattr(self.storage, name, None)) for name in
-                       ("record_signal", "list_signals", "resolve", "resolve_pending_for_candle", "list_outcomes")):
+                       ("initialize_schema", "record_signal", "list_signals", "resolve",
+                        "resolve_pending_for_candle", "list_outcomes")):
                 raise TypeError("signal evidence storage adapter is incomplete")
+            # The schema must be initialized before the first signal write or
+            # outcome lookup; an injected adapter is not assumed to be ready.
+            self.storage.initialize_schema()
             return
         with self._connect() as db:
             db.execute("""
