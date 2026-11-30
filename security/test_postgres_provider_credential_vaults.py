@@ -67,15 +67,38 @@ def _fixture():
     suffix = uuid.uuid4().hex[:12]
     schema_name = f"credential_test_{suffix}"
     role = f"credential_runtime_{suffix}"
+    function_owner = f"credential_fn_owner_{suffix}"
     password = uuid.uuid4().hex
     admin = psycopg.connect(DSN, autocommit=True)
     with admin.cursor() as cur:
         cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
         cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
             sql.Identifier(role), sql.Literal(password)))
+        cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN BYPASSRLS").format(
+            sql.Identifier(function_owner)))
         cur.execute(sql.SQL("SET search_path TO {}, pg_catalog").format(
             sql.Identifier(schema_name)))
         cur.execute(migration)
+
+        # The SECURITY DEFINER owner is a dedicated NOLOGIN role. It is not
+        # the table owner and receives only the reads/update used by its functions.
+        cur.execute(sql.SQL("GRANT USAGE, CREATE ON SCHEMA {} TO {}").format(
+            sql.Identifier(schema_name), sql.Identifier(function_owner)))
+        cur.execute(sql.SQL("GRANT SELECT, UPDATE ON controlador_oauth_states TO {}").format(
+            sql.Identifier(function_owner)))
+        cur.execute(sql.SQL("GRANT SELECT ON controlador_oauth_tokens, "
+                            "controlador_mt5_relay_tokens TO {}").format(
+            sql.Identifier(function_owner)))
+        for signature in (
+            "controlador_consume_oauth_state(text)",
+            "controlador_resolve_mt5_relay_token(text)",
+            "controlador_list_oauth_refresh_owners(integer)",
+        ):
+            cur.execute(sql.SQL("ALTER FUNCTION {} OWNER TO {}").format(
+                sql.SQL(signature), sql.Identifier(function_owner)))
+        cur.execute(sql.SQL("REVOKE CREATE ON SCHEMA {} FROM {}").format(
+            sql.Identifier(schema_name), sql.Identifier(function_owner)))
+
         cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
             sql.Identifier(schema_name), sql.Identifier(role)))
         cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON "
@@ -91,23 +114,41 @@ def _fixture():
             cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}").format(
                 sql.SQL(signature), sql.Identifier(role)))
 
+        cur.execute("SELECT rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = %s",
+                    (function_owner,))
+        assert cur.fetchone() == (True, False)
+        cur.execute("SELECT rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = %s",
+                    (role,))
+        assert cur.fetchone() == (False, True)
+        cur.execute("""
+            SELECT pg_get_userbyid(p.proowner)
+              FROM pg_proc p
+              JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = %s
+               AND p.proname IN (
+                   'controlador_consume_oauth_state',
+                   'controlador_resolve_mt5_relay_token',
+                   'controlador_list_oauth_refresh_owners'
+               )
+        """, (schema_name,))
+        assert {row[0] for row in cur.fetchall()} == {function_owner}
+
     def factory():
         return psycopg.connect(DSN, user=role, password=password,
                                options=f"-c search_path={schema_name},pg_catalog")
     factory.shared_database = True
     factory.production_durable = True
-    return admin, schema_name, role, factory
-
-
-def _cleanup(admin, schema, role):
+    return admin, schema_name, role, function_owner, factory
+def _cleanup(admin, schema, role, function_owner):
     with admin.cursor() as cur:
         cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
         cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+        cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(function_owner)))
     admin.close()
 
 
 def test_oauth_state_is_owner_scoped_and_exactly_once_under_concurrency():
-    admin, schema, role, factory = _fixture()
+    admin, schema, role, function_owner, factory = _fixture()
     try:
         owner = TenantContext("tenant-a", "subject-a")
         connections = Connections()
@@ -135,7 +176,7 @@ def test_oauth_state_is_owner_scoped_and_exactly_once_under_concurrency():
             stored = cur.fetchone()[0]
         assert stored != issued["state"]
     finally:
-        _cleanup(admin, schema, role)
+        _cleanup(admin, schema, role, function_owner)
 
 
 def test_oauth_token_envelope_and_rls_isolation():
