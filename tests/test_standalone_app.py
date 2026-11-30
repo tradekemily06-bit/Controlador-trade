@@ -1780,11 +1780,12 @@ class PublicBindSecurityTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "bind público bloqueado"):
                         _validate_bind_security(host)
 
-    def test_public_bind_requires_remote_access_token_and_trusted_middleware(self):
+    def test_public_bind_requires_remote_oidc_configuration(self):
         settings = {
             "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true",
-            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "configured-test-token",
-            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "true",
+            "CONTROLADOR_OIDC_ISSUER": "https://issuer.example",
+            "CONTROLADOR_OIDC_AUDIENCE": "controlador-api",
+            "CONTROLADOR_OIDC_JWKS_URL": "https://issuer.example/.well-known/jwks.json",
         }
         with patch.dict("os.environ", settings, clear=True):
             _validate_bind_security("0.0.0.0")

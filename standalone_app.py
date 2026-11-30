@@ -66,24 +66,10 @@ def _authorized(environ) -> tuple[bool, str]:
         return True, "local"
     if not remote_required:
         return False, "acesso remoto desabilitado; configure a fronteira de identidade antes de publicar o aplicativo"
-    expected = os.getenv("CONTROLADOR_STANDALONE_ACCESS_TOKEN", "").strip()
-    if not expected:
-        return False, "token de acesso do aplicativo não configurado"
-    authorization = str(environ.get("HTTP_AUTHORIZATION") or "")
-    if not authorization.startswith("Bearer "):
-        return False, "autorização obrigatória"
-    supplied = authorization[7:].strip()
-    if not supplied or not hmac.compare_digest(supplied, expected):
-        return False, "autorização negada"
-
-    # A shared API token is only an access gate, not a user identity.
-    # Remote production access additionally requires identity claims injected
-    # by trusted server-side authentication middleware (never raw HTTP headers).
-    middleware_enabled = os.getenv(
-        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE", ""
-    ).strip().lower() in {"1", "true", "yes"}
+    # Remote access is authorized only by the in-process OIDC verifier. A
+    # shared bearer secret is not a user identity and is not accepted here.
     tenant_context = trusted_tenant_context_from_wsgi(
-        environ, middleware_enabled=middleware_enabled
+        environ, middleware_enabled=True
     )
     identity_policy = IdentityPolicy()
     if (
@@ -863,9 +849,15 @@ class StandaloneWSGIApplication:
             calendar_worker = getattr(self.runtime, "economic_calendar_worker", None)
             news_polling_worker = getattr(self.runtime, "news_polling_worker", None)
             news_evidence_correlator = getattr(ecosystem, "news_evidence_correlator", None)
-            identity_middleware = os.getenv(
-                "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE", ""
-            ).strip().lower() in {"1", "true", "yes"}
+            identity_middleware = (
+                os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+                and all(os.getenv(name, "").strip() for name in (
+                    "CONTROLADOR_OIDC_ISSUER",
+                    "CONTROLADOR_OIDC_AUDIENCE",
+                    "CONTROLADOR_OIDC_JWKS_URL",
+                ))
+            )
             readiness = {
                 "identity": IdentityPolicy().status(
                     remote_identity_middleware_configured=identity_middleware
@@ -2067,7 +2059,14 @@ class StandaloneWSGIApplication:
 
 def create_application(runtime: StandaloneRuntime | None = None):
     owned_runtime = runtime or StandaloneRuntime.from_environment()
-    return StandaloneWSGIApplication(owned_runtime)
+    application = StandaloneWSGIApplication(owned_runtime)
+    remote_required = os.getenv(
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
+    ).strip().lower() in {"1", "true", "yes"}
+    if remote_required:
+        from security.oidc_wsgi import OIDCIdentityMiddleware
+        return OIDCIdentityMiddleware.from_environment(application)
+    return application
 
 
 def _validate_bind_security(host: str) -> None:
@@ -2087,14 +2086,15 @@ def _validate_bind_security(host: str) -> None:
     remote_required = os.getenv(
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
     ).strip().lower() in {"1", "true", "yes"}
-    middleware_enabled = os.getenv(
-        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE", ""
-    ).strip().lower() in {"1", "true", "yes"}
-    access_token = os.getenv("CONTROLADOR_STANDALONE_ACCESS_TOKEN", "").strip()
-    if not (remote_required and middleware_enabled and access_token):
+    oidc_configured = all(os.getenv(name, "").strip() for name in (
+        "CONTROLADOR_OIDC_ISSUER",
+        "CONTROLADOR_OIDC_AUDIENCE",
+        "CONTROLADOR_OIDC_JWKS_URL",
+    ))
+    if not (remote_required and oidc_configured):
         raise RuntimeError(
-            "bind público bloqueado: configure acesso remoto obrigatório, "
-            "token e middleware de identidade confiável"
+            "bind público bloqueado: configure acesso remoto obrigatório e "
+            "OIDC com issuer, audience e JWKS HTTPS"
         )
 
 
@@ -2144,7 +2144,7 @@ def main() -> None:
     runtime = _runtime_from_environment()
     server = None
     try:
-        application = StandaloneWSGIApplication(runtime)
+        application = create_application(runtime)
         port = int(os.getenv("CONTROLADOR_BIND_PORT", "8765"))
         server = make_server(host, port, application, server_class=ThreadingWSGIServer)
         server.serve_forever()
