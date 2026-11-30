@@ -62,7 +62,7 @@ class _Connection:
             "tenant_connection_notification_outbox",
         )
         for table_name in table_names:
-            sql=re.sub(r"\\b"+table_name+r"\\b","controlador_"+table_name,sql)
+            sql=re.sub(r"\b"+table_name+r"\b","controlador_"+table_name,sql)
         sql=sql.replace("?","%s")
         cursor=self._connection.cursor()
         cursor.execute(sql,params)
