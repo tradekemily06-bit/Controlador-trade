@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from core.encrypted_offsite_backup import EncryptedOffsiteBackupService
 from integration.postgres_offsite_backup import PostgresOffsiteBackupService
+from core.sqlite_backup_scheduler import SQLiteBackupScheduler
 
 
 class MemoryObjectStore:
@@ -150,6 +151,32 @@ class PostgresOffsiteBackupTests(unittest.TestCase):
         commands = [call.args[0] for call in run.call_args_list]
         self.assertTrue(any("pg_dump" in command[0] and "--format=custom" in command for command in commands))
         self.assertTrue(any("pg_restore" in command[0] and "--single-transaction" in command for command in commands))
+
+    def test_composite_scheduler_accepts_delegated_fiscal_backup_and_pg_dump_result(self):
+        class LocalBackup:
+            def backup(self):
+                return {"results": [{"id": "market", "status": "BACKUP_CREATED"}]}
+        class FiscalBackup:
+            def backup_all_managed_shards(self):
+                return {"status": "SHARED_POSTGRES_BACKUP_DELEGATED", "results": []}
+        class PgBackup:
+            def backup(self):
+                return {"status": "SUCCESS", "results": [{"status": "BACKUP_CREATED"}]}
+        scheduler = SQLiteBackupScheduler(
+            LocalBackup(),
+            additional_backup_services=(FiscalBackup(), PgBackup()),
+            interval_seconds=3600,
+        )
+        result = scheduler.run_once()
+        self.assertEqual(result["last_status"], "SUCCESS")
+        self.assertEqual(
+            result["last_result"]["components"]["additional_2"]["status"],
+            "SUCCESS",
+        )
+        self.assertEqual(
+            result["last_result"]["postgres_restore_drill"],
+            "NOT_CONFIGURED",
+        )
 
     def test_restore_drill_rejects_non_disposable_target_database(self):
         with self.assertRaisesRegex(ValueError, "disposable"):
