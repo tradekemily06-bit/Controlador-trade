@@ -121,12 +121,30 @@ class EcosystemService:
 
     def notification_summary(self) -> dict[str, Any]:
         counts = self.notifications.summarize(self.notifications.all())
+        tenant_outbox = (
+            self.tenant_notification_dispatcher.outbox.status_counts(
+                self.tenant_notification_context
+            )
+            if self.tenant_notification_dispatcher is not None
+            else None
+        )
+        legacy_outbox = (
+            self.notification_outbox.status_counts()
+            if self.notification_outbox is not None
+            else None
+        )
         return {
             "total": len(self.notifications.all()),
             "by_severity": counts,
             "persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY",
-            "external_delivery": "OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED",
-            "outbox": self.notification_outbox.status_counts() if self.notification_outbox is not None else None,
+            "external_delivery": (
+                "TENANT_SCOPED_OUTBOX"
+                if self.tenant_notification_dispatcher is not None
+                else ("OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED")
+            ),
+            "outbox": tenant_outbox if tenant_outbox is not None else legacy_outbox,
+            "tenant_outbox": tenant_outbox,
+            "legacy_outbox": legacy_outbox,
         }
 
     def _persist_learning_state(self) -> None:
