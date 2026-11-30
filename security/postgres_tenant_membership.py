@@ -259,6 +259,43 @@ class PostgresTenantMembershipStore:
                 cursor.close()
             connection.close()
 
+
+    def roles_for(self, *, issuer: str, tenant_id: str, subject_id: str) -> tuple[str, ...]:
+        """Return the current active membership roles for one verified identity."""
+        issuer, tenant_id, subject_id = self._scope(issuer, tenant_id, subject_id)
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT member.roles_json
+                FROM controlador_tenant_directory AS tenant
+                JOIN controlador_tenant_memberships AS member
+                  ON member.issuer=tenant.issuer AND member.tenant_id=tenant.tenant_id
+                WHERE tenant.issuer=%s AND tenant.tenant_id=%s
+                  AND tenant.status='ACTIVE'
+                  AND member.subject_id=%s AND member.status='ACTIVE'
+                """,
+                (issuer, tenant_id, subject_id),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise PermissionError("active tenant membership is required")
+            roles = row[0]
+            if isinstance(roles, str):
+                roles = json.loads(roles)
+            if not isinstance(roles, list) or not roles:
+                raise PermissionError("membership roles are missing")
+            normalized = tuple(sorted(set(roles)))
+            if any(not isinstance(role, str) or role not in _ALLOWED_ROLES for role in normalized):
+                raise PermissionError("membership contains unsupported roles")
+            return normalized
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
     def is_active(self, *, issuer: str, tenant_id: str, subject_id: str) -> bool:
         issuer, tenant_id, subject_id = self._scope(issuer, tenant_id, subject_id)
         connection = self._connect()
