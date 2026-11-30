@@ -95,3 +95,9 @@ class TenantAtomicListStorage(Protocol):
         unique_fields: tuple[str, ...],
     ) -> bool:
         ...
+
+    def update_list_item_if_matches(
+        self, context: TenantContext, key: str, *, match_field: str,
+        match_value: str, expected: dict[str, Any], updates: dict[str, Any],
+    ) -> bool:
+        ...
