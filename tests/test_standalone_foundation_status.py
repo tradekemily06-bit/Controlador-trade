@@ -419,7 +419,7 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(states["tenant_signal_evidence"], "INJECTED_UNVERIFIED")
         self.assertEqual(states["tenant_operation_learning"], "HEALTHY")
         self.assertEqual(states["tenant_strategy_robustness"], "HEALTHY")
-        self.assertEqual(states["tenant_market_snapshots"], "SCHEMA_INCOMPLETE")
+        self.assertEqual(states["tenant_market_snapshots"], "HEALTHY")
 
 
 if __name__ == "__main__":
