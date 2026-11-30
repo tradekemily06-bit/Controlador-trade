@@ -221,7 +221,11 @@ class TenantCredentialsSQLitePostgresMigrator:
                     key = tuple(item[column] for column in keys)
                     if key in expected:
                         raise ValueError(f"duplicate credential key: {source_table}")
-                    values = tuple(item[column] for column in columns)
+                    values = tuple(
+                        bool(item[column]) if (source_table, column) in _BOOL_COLUMNS
+                        else item[column]
+                        for column in columns
+                    )
                     expected[key] = values
                     current = existing.get(key)
                     if current is not None:
