@@ -163,3 +163,61 @@ class OIDCWSGIMiddleware:
              ("WWW-Authenticate", "Bearer")],
         )
         return [body]
+
+
+class OIDCIdentityScopeMiddleware:
+    """Bind a single-user legacy application to one verified OIDC principal.
+
+    The current WSGI application owns process-global single-user repositories.
+    This guard deliberately prevents it from being mistaken for a multi-tenant
+    API: only one configured tenant, subject and role may reach those routes.
+    """
+
+    def __init__(
+        self,
+        app: Callable[..., Any],
+        *,
+        tenant_id: str,
+        subject_id: str,
+        required_role: str = "OWNER",
+    ) -> None:
+        if not callable(app):
+            raise ValueError("WSGI app is required")
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("allowed tenant id is required")
+        if not isinstance(subject_id, str) or not subject_id.strip():
+            raise ValueError("allowed subject id is required")
+        role = required_role.strip().upper() if isinstance(required_role, str) else ""
+        if role not in {item.value for item in SaaSRole}:
+            raise ValueError("required role is invalid")
+        self.app = app
+        self.tenant_id = tenant_id.strip()
+        self.subject_id = subject_id.strip()
+        self.required_role = role
+
+    def __call__(
+        self, environ: dict[str, Any], start_response: Callable[..., Any]
+    ) -> Iterable[bytes]:
+        if environ.get(OIDCWSGIMiddleware.IDENTITY_VERIFIED) is not True:
+            return self._respond(start_response, "401 Unauthorized", "unauthorized")
+        if (
+            environ.get(OIDCWSGIMiddleware.TENANT_ID) != self.tenant_id
+            or environ.get("REMOTE_USER") != self.subject_id
+            or environ.get(OIDCWSGIMiddleware.ROLE) != self.required_role
+        ):
+            return self._respond(start_response, "403 Forbidden", "forbidden")
+        return self.app(environ, start_response)
+
+    @staticmethod
+    def _respond(
+        start_response: Callable[..., Any], status: str, error: str
+    ) -> list[bytes]:
+        body = json.dumps({"error": error}).encode("utf-8")
+        start_response(
+            status,
+            [
+                ("Content-Type", "application/json"),
+                ("Content-Length", str(len(body))),
+            ],
+        )
+        return [body]
