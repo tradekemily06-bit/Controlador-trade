@@ -1079,3 +1079,13 @@ The full test-suite step completed successfully for commit `34e65eb02dfad80187f8
 - The backup/restore test used a newer PostgreSQL client against PostgreSQL 16; the workflow now explicitly installs PostgreSQL 16 client utilities so `pg_restore` does not issue unsupported server settings.
 - Added the missing standard-library `hmac` import to the archive signer/verifier.
 - These corrections have been committed, but no subsequent CI result has yet been observed. They must not be described as passing until GitHub Actions executes the updated head.
+
+
+## Provider credential runtime selection and live-migration preparation — 30 November 2026
+
+- Added an atomic credential-vault backend factory and wired it into `StandaloneRuntime`. SQLite remains the default; PostgreSQL requires an injected shared/durable connection factory and is selected for all enabled provider credential vaults as one backend. No mixed backend and no silent SQLite fallback are permitted after PostgreSQL is selected.
+- Added the environment bootstrap contract: `CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND=postgresql` plus `CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY=module:callable`. The deployment callable must attest shared-database and durable behavior; the runtime also requires the production KMS cipher when cTrader OAuth is enabled.
+- Added factory and bootstrap tests for SQLite default, PostgreSQL atomic selection, no SQLite file creation/fallback, invalid/missing/untrusted factory rejection, and runtime bootstrap dependency injection.
+- Added [PROVIDER_CREDENTIAL_LIVE_MIGRATION_RUNBOOK.md](PROVIDER_CREDENTIAL_LIVE_MIGRATION_RUNBOOK.md), covering source paths, database roles, KMS/HMAC prerequisites, signed export, dry-run/effective import, reconciliation, backup/restore, rollback and cutover gates.
+- PostgreSQL provider credential workflow passed on code head `27884bcac48120ec7a696969cea55ce77b8cfc9d`: [run 46502788088](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46502788088). PostgreSQL storage/fiscal workflow passed: [run 46502787697](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46502787697). Full CI's full test suite passed; dependency audit and final container checks were still running at the time of this update.
+- The actual deployment connection-factory module, production database roles/credentials, KMS access, HMAC key and live SQLite files are not available here. No production role provisioning, credential export/import, KMS key validation, reconciliation, production backup/restore or rollback has occurred. The deployed runtime remains on SQLite; REAL trading and order execution remain disabled.
