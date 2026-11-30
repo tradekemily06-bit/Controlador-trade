@@ -47,6 +47,7 @@ class TenantNotificationSink(Protocol):
 
 
 class PostgresTenantNotificationOutbox:
+    production_durable = True
     """Shared PostgreSQL tenant inbox/outbox with SKIP LOCKED claims and fencing.
 
     Inbox append and outbox insert commit together. Claims are safe across
@@ -166,6 +167,34 @@ class PostgresTenantNotificationOutbox:
         except Exception:
             connection.rollback()
             raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def list_inbox(
+        self, context: TenantContext, *, inbox_key: str = "ecosystem:notifications",
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        tenant_id, subject_id = self._scope(context)
+        if not isinstance(inbox_key, str) or not inbox_key.strip() or len(inbox_key.strip()) > 200:
+            raise ValueError("inbox_key is invalid")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+            raise ValueError("inbox limit must be between 1 and 2000")
+        connection = self._connection()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                "SELECT value_json FROM controlador_tenant_state "
+                "WHERE tenant_id=%s AND subject_id=%s AND key=%s",
+                (tenant_id, subject_id, inbox_key.strip()),
+            )
+            row = cursor.fetchone()
+            inbox = [] if row is None else self._decode(row[0])
+            if not isinstance(inbox, list) or any(not isinstance(item, dict) for item in inbox):
+                raise ValueError("stored tenant inbox has invalid shape")
+            return inbox[-limit:]
         finally:
             if cursor is not None:
                 cursor.close()
