@@ -27,8 +27,6 @@ from integration.tenant_mt5_relay_onboarding import TenantMT5RelayOnboardingServ
 from security.provider_credential_vault_factory import build_provider_credential_vaults
 from integration.tenant_tradingview_webhook_vault import TenantTradingViewWebhookVault, TenantTradingViewWebhookOnboardingService
 from integration.tenant_tradingview_alert_inbox import TenantTradingViewAlertInbox
-from integration.tenant_oauth_state_vault import TenantOAuthStateVault
-from integration.tenant_oauth_token_vault import TenantOAuthTokenVault
 from integration.tenant_ctrader_oauth_service import TenantCTraderOAuthService
 from integration.tenant_oauth_refresh_worker_manager import TenantOAuthRefreshWorkerManager
 from integration.tenant_ctrader_account_service import TenantCTraderAccountService
@@ -225,9 +223,10 @@ class StandaloneRuntime:
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
 
-        # The current runtime uses local SQLite and process-local adapters.
-        # Fail closed when the deployment declares multiple replicas; readiness
-        # must not rely on operators remembering an undocumented topology limit.
+        # Other runtime stores still use local SQLite and process-local adapters,
+        # even when the three provider credential vaults are explicitly selected
+        # for PostgreSQL. Keep the single-replica guard until the remaining SQLite
+        # consumers are migrated and validated.
         self.deployment_topology = validate_single_replica_sqlite_topology()
 
         self.runtime_dir = Path(
