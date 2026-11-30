@@ -608,8 +608,15 @@ class StandaloneRuntime:
                 self.tenant_state,
                 outbox=tenant_notification_outbox,
             )
-            self.notification_outbox = PersistentNotificationOutbox(
-                self.runtime_dir / "notification-outbox.sqlite3"
+            # When a tenant-aware outbox is explicitly injected, it becomes
+            # the delivery queue for ecosystem notifications. Do not also
+            # enqueue the same events into the legacy global SQLite outbox.
+            self.notification_outbox = (
+                None
+                if tenant_notification_outbox is not None
+                else PersistentNotificationOutbox(
+                    self.runtime_dir / "notification-outbox.sqlite3"
+                )
             )
             self.tenant_notification_worker = None
             if tenant_notification_sink is not None:
@@ -618,7 +625,7 @@ class StandaloneRuntime:
                 )
                 self.tenant_notification_worker.start()
             self.notification_worker = None
-            if notification_sink is not None:
+            if notification_sink is not None and self.notification_outbox is not None:
                 self.notification_worker = NotificationOutboxWorker(
                     self.notification_outbox, notification_sink
                 )
