@@ -80,7 +80,13 @@ class EcosystemService:
         self.tenant_notification_dispatcher = tenant_notification_dispatcher
         self.tenant_notification_context = tenant_context
         self.notifications = notification_center or EcosystemNotificationCenter()
-        if self.notification_state_store is not None:
+        if self.tenant_notification_dispatcher is not None:
+            self.notifications.restore(
+                self.tenant_notification_dispatcher.list_inbox(
+                    self.tenant_notification_context
+                )
+            )
+        elif self.notification_state_store is not None:
             self.notifications.restore(self.notification_state_store.load_notifications())
         self.senior_context = SeniorContextOrchestrator()
         self.automation = ControlledAutomationService(
@@ -91,6 +97,9 @@ class EcosystemService:
         return isinstance(item, EcosystemNotification)
 
     def _persist_notifications(self) -> None:
+        if self.tenant_notification_dispatcher is not None:
+            # The tenant inbox/outbox transaction is the durable source of truth.
+            return
         if self.notification_state_store is not None:
             self.notification_state_store.save_notifications([
                 asdict(item) | {"kind": item.kind.value, "severity": item.severity.value}
@@ -136,7 +145,16 @@ class EcosystemService:
         return {
             "total": len(self.notifications.all()),
             "by_severity": counts,
-            "persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY",
+            "persistence": (
+                "TENANT_SCOPED_POSTGRES"
+                if self.tenant_notification_dispatcher is not None
+                and bool(getattr(self.tenant_notification_dispatcher.outbox, "production_durable", False))
+                else (
+                    "TENANT_SCOPED_LOCAL"
+                    if self.tenant_notification_dispatcher is not None
+                    else ("SQLITE" if self.notification_state_store is not None else "IN_MEMORY")
+                )
+            ),
             "external_delivery": (
                 "TENANT_SCOPED_OUTBOX"
                 if self.tenant_notification_dispatcher is not None
@@ -565,7 +583,7 @@ class EcosystemService:
         else:
             decision_memory_status = self.store.persistence_status()
             memory_persistence = "SQLITE" if decision_memory_status["configured"] else "IN_MEMORY"
-        components = {"decision_engine": "ONLINE", "memory": "ONLINE", "replay": "ONLINE", "statistics": "ONLINE", "risk_gate": "ONLINE", "automation": "ONLINE", "learning": "ONLINE", "memory_persistence": memory_persistence, "learning_persistence": self.learning_state_store.persistence_kind if self.learning_state_store is not None else "IN_MEMORY", "notification_persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY", "news": news_component, "mt5_demo": mt5_status, "real": "DESABILITADO", "saas": "FOUNDATION", "production_storage": str(production_storage["state"]), "production_operation_gate": str(production_gate["storage_state"]), "trusted_identity_provider": str(identity["trusted_identity_provider"]), "tenant_isolation": str(identity["tenant_isolation"])}
+        components = {"decision_engine": "ONLINE", "memory": "ONLINE", "replay": "ONLINE", "statistics": "ONLINE", "risk_gate": "ONLINE", "automation": "ONLINE", "learning": "ONLINE", "memory_persistence": memory_persistence, "learning_persistence": self.learning_state_store.persistence_kind if self.learning_state_store is not None else "IN_MEMORY", "notification_persistence": ("TENANT_SCOPED_POSTGRES" if self.tenant_notification_dispatcher is not None and bool(getattr(self.tenant_notification_dispatcher.outbox, "production_durable", False)) else ("TENANT_SCOPED_LOCAL" if self.tenant_notification_dispatcher is not None else ("SQLITE" if self.notification_state_store is not None else "IN_MEMORY"))), "news": news_component, "mt5_demo": mt5_status, "real": "DESABILITADO", "saas": "FOUNDATION", "production_storage": str(production_storage["state"]), "production_operation_gate": str(production_gate["storage_state"]), "trusted_identity_provider": str(identity["trusted_identity_provider"]), "tenant_isolation": str(identity["tenant_isolation"])}
         alerts = build_health_alerts(components)
         health = "CRITICAL" if any(alert.severity == "CRITICAL" for alert in alerts) else ("WARNING" if alerts else "OK")
         return {"mode": "SIMULACAO", "execution_allowed": False, "execution": "bloqueada_por_padrao", "decision_engine": components["decision_engine"], "memory": components["memory"], "replay": components["replay"], "statistics": components["statistics"], "risk_gate": components["risk_gate"], "learning": components["learning"], "news": components["news"], "mt5_demo": components["mt5_demo"], "real": components["real"], "saas": components["saas"], "components": components, "health": health, "alerts": [alert.to_dict() for alert in alerts], "memory_persistence": memory_persistence, "decision_memory_status": decision_memory_status, "learning_persistence": components["learning_persistence"], "notification_persistence": components["notification_persistence"], "production_storage": production_storage, "production_operation_gate": production_gate, "operational_observability": observability, **identity}
