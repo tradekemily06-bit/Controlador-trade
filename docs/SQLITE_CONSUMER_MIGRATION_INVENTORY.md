@@ -114,3 +114,11 @@ part of the full runtime persistence surface and must not be omitted:
   transaction test, multi-host lease test, or production cutover is claimed.
 - Existing SQLite databases remain the active runtime persistence and the
   single-replica topology guard remains mandatory.
+
+## Fiscal PostgreSQL contract
+
+The detailed table, ownership, transaction, import, reconciliation and PostgreSQL
+acceptance contract for the fiscal domain is maintained in
+[`FISCAL_POSTGRES_MIGRATION_CONTRACT.md`](FISCAL_POSTGRES_MIGRATION_CONTRACT.md).
+It explicitly covers both the shared legacy fiscal database and the per-tenant
+SQLite shards; neither population has been migrated or cut over.
