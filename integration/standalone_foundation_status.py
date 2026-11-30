@@ -192,6 +192,10 @@ _REQUIRED_TRIGGERS = {
         "trg_tenant_signal_evidence_no_update",
         "trg_tenant_signal_evidence_no_delete",
     },
+    "tenant_signal_outcomes": {
+        "trg_tenant_signal_outcomes_no_update",
+        "trg_tenant_signal_outcomes_no_delete",
+    },
     "tenant_market_snapshots": {
         "trg_market_snapshots_no_update",
         "trg_market_snapshots_no_delete",
