@@ -80,12 +80,14 @@ class EcosystemService:
         self.tenant_notification_dispatcher = tenant_notification_dispatcher
         self.tenant_notification_context = tenant_context
         self.notifications = notification_center or EcosystemNotificationCenter()
-        if self.tenant_notification_dispatcher is not None:
-            self.notifications.restore(
-                self.tenant_notification_dispatcher.list_inbox(
-                    self.tenant_notification_context
-                )
-            )
+        tenant_inbox_reader = (
+            getattr(self.tenant_notification_dispatcher.outbox, "list_inbox", None)
+            if self.tenant_notification_dispatcher is not None
+            else None
+        )
+        self._tenant_notification_inbox_persistent = callable(tenant_inbox_reader)
+        if self._tenant_notification_inbox_persistent:
+            self.notifications.restore(tenant_inbox_reader(self.tenant_notification_context))
         elif self.notification_state_store is not None:
             self.notifications.restore(self.notification_state_store.load_notifications())
         self.senior_context = SeniorContextOrchestrator()
@@ -97,7 +99,7 @@ class EcosystemService:
         return isinstance(item, EcosystemNotification)
 
     def _persist_notifications(self) -> None:
-        if self.tenant_notification_dispatcher is not None:
+        if self._tenant_notification_inbox_persistent:
             # The tenant inbox/outbox transaction is the durable source of truth.
             return
         if self.notification_state_store is not None:
