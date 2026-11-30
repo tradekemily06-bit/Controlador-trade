@@ -255,10 +255,21 @@ class StandaloneRuntime:
         tenant_tradingview_alert_storage=None,
         tenant_signal_evidence_storage=None,
         tenant_connection_timeframe_storage=None,
+        tenant_notification_outbox_storage=None,
     ) -> None:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
+
+        if tenant_notification_outbox_storage is not None:
+            if tenant_state_storage is None:
+                raise RuntimeError("shared tenant notification outbox requires shared tenant state storage")
+            state_factory = getattr(tenant_state_storage, "connection_factory", None)
+            outbox_factory = getattr(tenant_notification_outbox_storage, "connection_factory", None)
+            if state_factory is None or state_factory is not outbox_factory:
+                raise RuntimeError("tenant state and notification outbox must share the exact PostgreSQL provider")
+            if getattr(tenant_state_storage, "ready_for_production", False) is not True:
+                raise RuntimeError("shared tenant state schema must be initialized before notification outbox startup")
 
         # The current runtime uses local SQLite and process-local adapters.
         # Fail closed when the deployment declares multiple replicas; readiness
@@ -287,6 +298,7 @@ class StandaloneRuntime:
                 "tradingview_alerts": tenant_tradingview_alert_storage,
                 "signal_evidence": tenant_signal_evidence_storage,
                 "tenant_market_data": tenant_connection_timeframe_storage,
+                "tenant_notification_outbox": tenant_notification_outbox_storage,
             }.items() if adapter is not None
         }
         if tenant_push_public_key_provider is not None and not callable(tenant_push_public_key_provider):
@@ -530,7 +542,8 @@ class StandaloneRuntime:
             # Available to trusted, explicitly addressed event producers.
             # No global broadcast or automatic legacy-event migration occurs.
             self.tenant_notification_dispatcher = TenantNotificationDispatcher(
-                self.tenant_state
+                self.tenant_state,
+                outbox=tenant_notification_outbox_storage,
             )
             self.notification_outbox = PersistentNotificationOutbox(
                 self.runtime_dir / "notification-outbox.sqlite3"

@@ -32,6 +32,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
     def ready_for_production(self) -> bool:
         return self._schema_initialized and self.production_durable
 
+    @property
+    def connection_factory(self):
+        """Expose provider identity so runtime can enforce shared transaction boundaries."""
+        return self._connection_factory
+
     @classmethod
     def _scope(cls, context: TenantContext | None, key: str) -> tuple[str, str, str]:
         owner = require_tenant_context(context)

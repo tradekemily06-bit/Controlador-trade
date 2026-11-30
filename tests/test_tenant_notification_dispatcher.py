@@ -205,3 +205,37 @@ def test_tenant_outbox_rejects_unsafe_retry_backoff_configuration(tmp_path, bad)
             SQLiteTenantStorage(tmp_path / "tenant.sqlite3"),
             base_backoff_seconds=bad,
         )
+
+
+def test_dispatcher_uses_injected_shared_outbox_without_constructing_sqlite_outbox(tmp_path):
+    class SharedOutbox:
+        def __init__(self):
+            self.events = []
+
+        def publish(self, context, notification):
+            self.events.append((context.tenant_id, context.subject_id, dict(notification)))
+            return True
+
+        def dispatch_due(self, sink, *, limit=50, now=None, lease_seconds=60.0):
+            raise NotImplementedError
+
+        def status_counts(self, context=None):
+            return {"PENDING": len(self.events), "IN_FLIGHT": 0, "DELIVERED": 0, "DEAD": 0}
+
+    state = TenantScopedEcosystemState(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    shared = SharedOutbox()
+    dispatcher = TenantNotificationDispatcher(state, outbox=shared)
+    owner = TenantContext("tenant-shared", "subject-a")
+    event = EcosystemNotification(
+        notification_id="shared-notification",
+        kind=NotificationKind.MARKET,
+        severity=NotificationSeverity.IMPORTANT,
+        title="Ciclo atualizado",
+        message="Revisão manual necessária.",
+    )
+
+    assert dispatcher.publish(owner, event) is True
+    assert len(shared.events) == 1
+    assert shared.events[0][0:2] == ("tenant-shared", "subject-a")
+    assert shared.events[0][2]["notification_id"] == "shared-notification"
+    assert dispatcher.outbox is shared

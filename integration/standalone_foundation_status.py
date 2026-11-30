@@ -35,6 +35,13 @@ _DATABASES = (
     ("tenant_state", "tenant-state.sqlite3", True, {
         "tenant_state": {"tenant_id", "subject_id", "key", "value_json", "updated_at"},
     }),
+    ("tenant_notification_outbox", "tenant-state.sqlite3", True, {
+        "tenant_notification_outbox": {
+            "tenant_id", "subject_id", "notification_id", "payload_json", "status",
+            "attempts", "available_at", "lease_until", "lease_token", "created_at",
+            "delivered_at", "last_error",
+        },
+    }),
     ("tenant_market_data", "tenant-connection-timeframe-monitor.sqlite3", True, {
         "tenant_connection_timeframe_watch": {
             "tenant_id", "subject_id", "connection_id", "symbol", "timeframe",
@@ -102,28 +109,40 @@ _DATABASES = (
         "market_timeframe_watch_v2": {"tenant_id", "subject_id", "symbol", "timeframe", "enabled", "created_at", "last_processed_candle", "last_signal", "last_status", "last_error"},
         "market_timeframe_results_v2": {"tenant_id", "subject_id", "symbol", "timeframe", "candle_at", "result_json", "recorded_at"},
     }),
-    ("tenant_signal_evidence", "tenant-signal-evidence.sqlite3", False, {
+    ("tenant_signal_evidence", "tenant-signal-evidence.sqlite3", True, {
         "tenant_signal_evidence": {
             "tenant_id", "subject_id", "source_id", "signal_id", "symbol",
             "timeframe", "direction", "model_version", "evidence_score",
             "score_semantics", "candle_close_at", "observed_at", "valid_until",
             "provenance",
         },
+        "tenant_signal_outcomes": {
+            "tenant_id", "subject_id", "signal_id", "outcome", "outcome_status",
+            "outcome_definition", "candle_open_at", "candle_close_at",
+            "provenance", "net_profit_status",
+        },
+    }),
+    ("tenant_operation_learning", "tenant-signal-evidence.sqlite3", False, {
         "tenant_operation_learning": {
             "tenant_id", "subject_id", "cycle_id", "note_id",
             "reconciliation_state", "learning_eligible", "payload_json",
             "previous_hash", "record_hash", "recorded_at",
         },
+    }),
+    ("tenant_strategy_robustness", "tenant-signal-evidence.sqlite3", False, {
         "tenant_strategy_robustness_assessments": {
             "tenant_id", "subject_id", "experiment_id", "assessment_id",
             "payload_json", "record_hash", "recorded_at",
         },
+    }),
+    ("tenant_market_snapshots", "tenant-signal-evidence.sqlite3", True, {
         "tenant_market_snapshots": {
             "tenant_id", "subject_id", "snapshot_id", "source_id", "symbol",
             "timeframe", "received_at", "first_candle_at", "last_candle_at",
             "candle_count", "payload_json", "payload_sha256", "recorded_at",
         },
     }),
+
     ("tenant_forecast_audit", "tenant-forecast-audit.sqlite3", False, {
         "tenant_probability_forecasts": {
             "tenant_id", "subject_id", "forecast_id", "symbol", "timeframe",
@@ -334,6 +353,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
     injected_by_id = {item["id"]: item for item in injected}
     local_store_adapter = {
         "tenant_state": "tenant_state",
+        "tenant_notification_outbox": "tenant_notification_outbox",
         "tenant_market_data": "tenant_market_data",
         "mt5_relay_tokens": "mt5_relay_tokens",
         "tradingview_webhook_secrets": "tradingview_webhook_secrets",
