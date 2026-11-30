@@ -248,6 +248,7 @@ class StandaloneRuntime:
         economic_calendar_store=None,
         news_evidence_correlator=None,
         news_evidence_storage=None,
+        assistant_conversation_storage=None,
         tenant_state_storage=None,
         tenant_notification_outbox=None,
         tenant_provider_connection_storage=None,
@@ -286,6 +287,7 @@ class StandaloneRuntime:
                 "tenant_state": tenant_state_storage,
                 "tenant_notification_outbox": tenant_notification_outbox,
                 "news_evidence": news_evidence_storage,
+                "assistant_conversations": assistant_conversation_storage,
                 "provider_connections": tenant_provider_connection_storage,
                 "decision_memory": tenant_decision_memory_storage,
                 "oauth_state": tenant_oauth_state_storage,
@@ -798,9 +800,16 @@ class StandaloneRuntime:
             )
             self.tenant_market_monitor.start()
 
-            self.conversation_store = AssistantConversationStore(
-                self.runtime_dir / "assistant-conversations.sqlite3"
-            )
+            if assistant_conversation_storage is None:
+                self.conversation_store = AssistantConversationStore(
+                    self.runtime_dir / "assistant-conversations.sqlite3"
+                )
+            else:
+                if not all(callable(getattr(assistant_conversation_storage, name, None))
+                           for name in ("initialize_schema", "list", "history", "append", "delete")):
+                    raise TypeError("assistant conversation storage adapter is incomplete")
+                assistant_conversation_storage.initialize_schema()
+                self.conversation_store = assistant_conversation_storage
             self.assistant = EcosystemAssistant(
                 store=self.conversation_store,
                 service=self.ecosystem_service,
