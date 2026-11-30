@@ -1,0 +1,249 @@
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from security.postgres_tenant_storage import PostgresTenantStorage
+
+
+_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$")
+_ALLOWED_ROLES = frozenset({"admin", "member", "viewer", "operator"})
+
+
+class PostgresTenantMembershipStore:
+    """Operator-provisioned OIDC issuer/tenant/subject membership directory."""
+
+    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+        if not callable(connection_factory):
+            raise ValueError("connection_factory is required")
+        if getattr(connection_factory, "shared_database", False) is not True:
+            raise RuntimeError("shared PostgreSQL provider attestation is required")
+        self.connection_factory = connection_factory
+        self._ready = False
+
+    @staticmethod
+    def _value(value: Any, field: str, *, https: bool = False) -> str:
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise ValueError(f"{field} must be a canonical non-empty string")
+        if len(value) > 512 or not _VALUE.fullmatch(value):
+            raise ValueError(f"{field} is invalid")
+        if https and not value.startswith("https://"):
+            raise ValueError(f"{field} must use HTTPS")
+        return value
+
+    @classmethod
+    def _scope(cls, issuer: Any, tenant_id: Any, subject_id: Any | None = None):
+        normalized_issuer = cls._value(issuer, "issuer", https=True)
+        normalized_tenant = cls._value(tenant_id, "tenant_id")
+        normalized_subject = (
+            None if subject_id is None else cls._value(subject_id, "subject_id")
+        )
+        return normalized_issuer, normalized_tenant, normalized_subject
+
+    @staticmethod
+    def _actor(value: Any) -> str:
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise ValueError("actor_subject is required")
+        return PostgresTenantMembershipStore._value(value, "actor_subject")
+
+    def initialize_schema(self) -> None:
+        PostgresTenantStorage(self.connection_factory).initialize_schema()
+        self._ready = True
+
+    def _connect(self):
+        if not self._ready:
+            raise RuntimeError("tenant membership schema has not been initialized")
+        return self.connection_factory()
+
+    def provision_tenant(self, issuer: str, tenant_id: str, *, actor_subject: str) -> bool:
+        issuer, tenant_id, _ = self._scope(issuer, tenant_id)
+        actor = self._actor(actor_subject)
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                INSERT INTO controlador_tenant_directory (issuer, tenant_id, status)
+                VALUES (%s, %s, 'ACTIVE')
+                ON CONFLICT (issuer, tenant_id) DO NOTHING
+                """,
+                (issuer, tenant_id),
+            )
+            created = cursor.rowcount == 1
+            if created:
+                cursor.execute(
+                    """
+                    INSERT INTO controlador_tenant_membership_audit
+                        (issuer, tenant_id, subject_id, action, actor_subject, details_json)
+                    VALUES (%s, %s, NULL, 'TENANT_PROVISIONED', %s, %s::jsonb)
+                    """,
+                    (issuer, tenant_id, actor, json.dumps({"status": "ACTIVE"})),
+                )
+            connection.commit()
+            return created
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def add_member(
+        self,
+        issuer: str,
+        tenant_id: str,
+        subject_id: str,
+        *,
+        roles: tuple[str, ...] | list[str] = ("member",),
+        actor_subject: str,
+    ) -> bool:
+        issuer, tenant_id, subject_id = self._scope(issuer, tenant_id, subject_id)
+        actor = self._actor(actor_subject)
+        if not isinstance(roles, (tuple, list)) or not roles or len(roles) > 8:
+            raise ValueError("roles must contain between 1 and 8 values")
+        normalized_roles = sorted(set(roles))
+        if any(not isinstance(role, str) or role not in _ALLOWED_ROLES for role in normalized_roles):
+            raise ValueError("unsupported membership role")
+        encoded_roles = json.dumps(normalized_roles, separators=(",", ":"), allow_nan=False)
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT status FROM controlador_tenant_directory
+                WHERE issuer=%s AND tenant_id=%s FOR UPDATE
+                """,
+                (issuer, tenant_id),
+            )
+            tenant = cursor.fetchone()
+            if tenant is None or tenant[0] != "ACTIVE":
+                raise PermissionError("tenant is not active or provisioned")
+            cursor.execute(
+                """
+                INSERT INTO controlador_tenant_memberships
+                    (issuer, tenant_id, subject_id, status, roles_json)
+                VALUES (%s, %s, %s, 'ACTIVE', %s::jsonb)
+                ON CONFLICT (issuer, tenant_id, subject_id)
+                DO UPDATE SET status='ACTIVE', roles_json=EXCLUDED.roles_json,
+                              updated_at=CURRENT_TIMESTAMP
+                """,
+                (issuer, tenant_id, subject_id, encoded_roles),
+            )
+            cursor.execute(
+                """
+                INSERT INTO controlador_tenant_membership_audit
+                    (issuer, tenant_id, subject_id, action, actor_subject, details_json)
+                VALUES (%s, %s, %s, 'MEMBER_ACTIVATED', %s, %s::jsonb)
+                """,
+                (issuer, tenant_id, subject_id, actor, json.dumps({"roles": normalized_roles})),
+            )
+            connection.commit()
+            return True
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def revoke_member(
+        self, issuer: str, tenant_id: str, subject_id: str, *, actor_subject: str
+    ) -> bool:
+        issuer, tenant_id, subject_id = self._scope(issuer, tenant_id, subject_id)
+        actor = self._actor(actor_subject)
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                UPDATE controlador_tenant_memberships
+                SET status='REVOKED', updated_at=CURRENT_TIMESTAMP
+                WHERE issuer=%s AND tenant_id=%s AND subject_id=%s AND status='ACTIVE'
+                """,
+                (issuer, tenant_id, subject_id),
+            )
+            changed = cursor.rowcount == 1
+            if changed:
+                cursor.execute(
+                    """
+                    INSERT INTO controlador_tenant_membership_audit
+                        (issuer, tenant_id, subject_id, action, actor_subject, details_json)
+                    VALUES (%s, %s, %s, 'MEMBER_REVOKED', %s, %s::jsonb)
+                    """,
+                    (issuer, tenant_id, subject_id, actor, json.dumps({"status": "REVOKED"})),
+                )
+            connection.commit()
+            return changed
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def suspend_tenant(self, issuer: str, tenant_id: str, *, actor_subject: str) -> bool:
+        issuer, tenant_id, _ = self._scope(issuer, tenant_id)
+        actor = self._actor(actor_subject)
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                UPDATE controlador_tenant_directory
+                SET status='SUSPENDED', updated_at=CURRENT_TIMESTAMP
+                WHERE issuer=%s AND tenant_id=%s AND status='ACTIVE'
+                """,
+                (issuer, tenant_id),
+            )
+            changed = cursor.rowcount == 1
+            if changed:
+                cursor.execute(
+                    """
+                    INSERT INTO controlador_tenant_membership_audit
+                        (issuer, tenant_id, subject_id, action, actor_subject, details_json)
+                    VALUES (%s, %s, NULL, 'TENANT_SUSPENDED', %s, %s::jsonb)
+                    """,
+                    (issuer, tenant_id, actor, json.dumps({"status": "SUSPENDED"})),
+                )
+            connection.commit()
+            return changed
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def is_active(self, *, issuer: str, tenant_id: str, subject_id: str) -> bool:
+        issuer, tenant_id, subject_id = self._scope(issuer, tenant_id, subject_id)
+        connection = self._connect()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT 1
+                FROM controlador_tenant_directory AS tenant
+                JOIN controlador_tenant_memberships AS member
+                  ON member.issuer=tenant.issuer AND member.tenant_id=tenant.tenant_id
+                WHERE tenant.issuer=%s AND tenant.tenant_id=%s
+                  AND tenant.status='ACTIVE'
+                  AND member.subject_id=%s AND member.status='ACTIVE'
+                """,
+                (issuer, tenant_id, subject_id),
+            )
+            return cursor.fetchone() is not None
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
