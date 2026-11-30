@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS fiscal_reserve_entries (
     reserve_amount_brl NUMERIC(24,8) NOT NULL,
     reference TEXT NOT NULL,
     occurred_on TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL,
+    created_at TEXT NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
     CONSTRAINT uq_fiscal_entry_owner_category_reference UNIQUE (owner_id, category, reference)
 );
@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS fiscal_reserve_pending_foreign (
     acquisition_cost NUMERIC(24,8) CHECK (acquisition_cost IS NULL OR acquisition_cost BETWEEN 0 AND 1000000000000),
     transaction_fees NUMERIC(24,8) CHECK (transaction_fees IS NULL OR transaction_fees BETWEEN 0 AND 1000000000000),
     foreign_tax_paid NUMERIC(24,8) CHECK (foreign_tax_paid IS NULL OR foreign_tax_paid BETWEEN 0 AND 1000000000000),
-    created_at TIMESTAMPTZ NOT NULL,
+    created_at TEXT NOT NULL,
     CONSTRAINT uq_fiscal_foreign_owner_pending UNIQUE (owner_id, pending_id),
     CONSTRAINT uq_fiscal_foreign_owner_reference UNIQUE (owner_id, reference)
 );
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS fiscal_pending_reviews (
     evidence_reference TEXT NOT NULL,
     reviewed_on TEXT NOT NULL,
     review_notes TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL,
+    created_at TEXT NOT NULL,
     CONSTRAINT fk_fiscal_foreign_review_owner_pending
         FOREIGN KEY (owner_id, pending_id)
         REFERENCES fiscal_reserve_pending_foreign(owner_id, pending_id)
@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS fiscal_reserve_pending_domestic (
     realized_result_brl NUMERIC(24,8),
     notes TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL CHECK (status = 'PENDING_CLASSIFICATION'),
-    created_at TIMESTAMPTZ NOT NULL,
+    created_at TEXT NOT NULL,
     CONSTRAINT uq_fiscal_domestic_owner_reference UNIQUE (owner_id, reference),
     CONSTRAINT uq_fiscal_domestic_owner_pending UNIQUE (owner_id, pending_id)
 );
@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS fiscal_domestic_pending_reviews (
     evidence_reference TEXT NOT NULL,
     reviewed_on TEXT NOT NULL,
     review_notes TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL,
+    created_at TEXT NOT NULL,
     CONSTRAINT fk_fiscal_domestic_review_owner_pending
         FOREIGN KEY (owner_id, pending_id)
         REFERENCES fiscal_reserve_pending_domestic(owner_id, pending_id)
