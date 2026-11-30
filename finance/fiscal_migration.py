@@ -442,3 +442,60 @@ def export_fiscal_sources(
         "snapshots": snapshots,
         "manifest_sha256": _sha256(manifest),
     }
+
+def import_fiscal_sources(
+    source_manifest: dict[str, Any],
+    *,
+    connection_factory: Any,
+) -> dict[str, Any]:
+    """Import a complete cross-database manifest owner by owner.
+
+    Each owner snapshot is atomic and has a durable idempotency receipt. If a
+    later owner fails, earlier receipts remain committed; rerunning the same
+    manifest safely resumes because completed owners reconcile idempotently.
+    """
+    if not isinstance(source_manifest, dict):
+        raise FiscalSnapshotError("manifesto fiscal global inválido")
+    snapshots = source_manifest.get("snapshots")
+    owners = source_manifest.get("owners")
+    if (
+        source_manifest.get("format_version") != FORMAT_VERSION
+        or not isinstance(snapshots, list)
+        or not snapshots
+        or source_manifest.get("source_count") != len(snapshots)
+        or not isinstance(owners, list)
+    ):
+        raise FiscalSnapshotError("manifesto fiscal global incompleto")
+    expected_owners = [
+        {
+            "owner_id": snapshot.get("owner_id"),
+            "source_kind": snapshot.get("source_kind"),
+            "snapshot_sha256": snapshot.get("snapshot_sha256"),
+        }
+        for snapshot in sorted(snapshots, key=lambda item: item.get("owner_id", ""))
+        if isinstance(snapshot, dict)
+    ]
+    if len(expected_owners) != len(snapshots) or owners != expected_owners:
+        raise FiscalSnapshotError("lista de proprietários diverge dos snapshots")
+    owner_ids = [item["owner_id"] for item in owners]
+    if len(owner_ids) != len(set(owner_ids)):
+        raise FiscalSnapshotError("proprietário duplicado no manifesto fiscal global")
+    manifest = {
+        "format_version": FORMAT_VERSION,
+        "source_count": len(snapshots),
+        "owners": owners,
+    }
+    if source_manifest.get("manifest_sha256") != _sha256(manifest):
+        raise FiscalSnapshotError("hash do manifesto fiscal global inválido")
+
+    receipts = [
+        import_fiscal_snapshot(snapshot, connection_factory=connection_factory)
+        for snapshot in sorted(snapshots, key=lambda item: item["owner_id"])
+    ]
+    return {
+        "status": "ALL_OWNERS_IMPORTED_AND_RECONCILED",
+        "manifest_sha256": source_manifest["manifest_sha256"],
+        "owner_count": len(receipts),
+        "receipts": receipts,
+        "resumable": True,
+    }
