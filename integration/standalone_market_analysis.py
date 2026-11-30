@@ -27,6 +27,46 @@ from data.models import Candle
 from data.timeframes import get_timeframe_interval, normalize_timeframe
 
 
+def _verified_provider_health(
+    provider_status_provider: Callable[[], dict[str, Any]] | None,
+    provider_id: str | None,
+) -> tuple[bool, dict[str, Any]]:
+    health: dict[str, Any] = {
+        "status": "NOT_CONFIGURED",
+        "provider_id": provider_id,
+    }
+    if provider_status_provider is None or provider_id is None:
+        return False, health
+    try:
+        registry_status = provider_status_provider()
+        providers = registry_status.get("providers", []) if isinstance(registry_status, dict) else []
+        matched = next(
+            (
+                item for item in providers
+                if isinstance(item, dict)
+                and item.get("provider_id") == provider_id
+                and item.get("selected") is True
+            ),
+            None,
+        )
+        if matched is None:
+            return False, health
+        health = {
+            "status": matched.get("status"),
+            "provider_id": provider_id,
+            "read_only": matched.get("read_only") is True,
+            "heartbeat_verified": matched.get("status") == "CONNECTED",
+        }
+        verified = (
+            matched.get("status") == "CONNECTED"
+            and matched.get("read_only") is True
+            and matched.get("execution_authorized") is False
+        )
+        return verified, health
+    except Exception:
+        return False, {"status": "STATUS_ERROR", "provider_id": provider_id}
+
+
 class StandaloneMarketAnalysisService:
     """Uses the existing analysis pipeline but never creates an execution path."""
 
@@ -436,41 +476,9 @@ class StandaloneMarketAnalysisService:
         # verified here, but it does not prove candle closure, risk invalidation,
         # verified net costs or same-cycle news correlation. This review cannot
         # upgrade a signal or authorize execution.
-        provider_verified = False
-        provider_health: dict[str, Any] = {
-            "status": "NOT_CONFIGURED",
-            "provider_id": self.provider_id,
-        }
-        if self.provider_status_provider is not None and self.provider_id is not None:
-            try:
-                registry_status = self.provider_status_provider()
-                providers = registry_status.get("providers", []) if isinstance(registry_status, dict) else []
-                matched = next(
-                    (
-                        item for item in providers
-                        if isinstance(item, dict)
-                        and item.get("provider_id") == self.provider_id
-                        and item.get("selected") is True
-                    ),
-                    None,
-                )
-                if matched is not None:
-                    provider_health = {
-                        "status": matched.get("status"),
-                        "provider_id": self.provider_id,
-                        "read_only": matched.get("read_only") is True,
-                        "heartbeat_verified": matched.get("status") == "CONNECTED",
-                    }
-                    provider_verified = (
-                        matched.get("status") == "CONNECTED"
-                        and matched.get("read_only") is True
-                        and matched.get("execution_authorized") is False
-                    )
-            except Exception:
-                provider_health = {
-                    "status": "STATUS_ERROR",
-                    "provider_id": self.provider_id,
-                }
+        provider_verified, provider_health = _verified_provider_health(
+            self.provider_status_provider, self.provider_id
+        )
 
         recommendation_evidence_review = assess_recommendation_evidence(
             {
