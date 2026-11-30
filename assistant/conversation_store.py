@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -95,7 +94,7 @@ class AssistantConversationStore:
             raise ValueError("chave de idempotência inválida")
         owner = cls._owner(identity)
         return hashlib.sha256(
-            f"{owner}\\x1f{value.strip()}".encode("utf-8")
+            f"{owner}\x1f{value.strip()}".encode("utf-8")
         ).hexdigest()
 
     def list(self, identity):
