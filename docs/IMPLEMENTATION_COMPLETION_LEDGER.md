@@ -987,3 +987,9 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Added runtime-role checks to reject superusers, BYPASSRLS roles and table owners. Added fake/unit coverage and a live PostgreSQL test for isolation across tenant and subject combinations, atomic list behavior, and direct-SQL cross-tenant write rejection.
 - PostgreSQL run [46494130093](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46494130093) passed the live RLS integration test for commit `b0226cdbf3ad0f09591f37088f3586b0b56b70a2`. A subsequent test was added for rejecting a superuser connection; its updated rerun is pending.
 - This hardens the existing PostgreSQL tenant-state adapter but does not migrate `tenant-state.sqlite3` data or switch the runtime default. SQLite remains default; host injection and data export/import/reconciliation are still required.
+
+## PostgreSQL tenant-state role verification — 30 November 2026
+
+- Corrected the schema verification expression after the first live run exposed a SQL grouping error; the corrected query separately reports schema validity and runtime-role safety.
+- Live PostgreSQL storage-contract run [46494365149](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46494365149) passed on commit `bd41c149f3fa1a28df2c00343167665384864838`. It confirms the actual RLS isolation test and that a superuser connection is rejected before readiness.
+- The general CI run for that commit was still running at the latest check.
