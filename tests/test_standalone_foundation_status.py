@@ -367,5 +367,48 @@ class StandaloneFoundationStatusTests(unittest.TestCase):
         self.assertEqual(result["required_stores"], "DEGRADED")
 
 
+    def test_signal_evidence_adapter_does_not_hide_sibling_sqlite_stores(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sibling_stores = [
+                (store_id, schema)
+                for store_id, filename, _required, schema in _DATABASES
+                if filename == "tenant-signal-evidence.sqlite3" and store_id != "tenant_signal_evidence"
+            ]
+            with sqlite3.connect(root / "tenant-signal-evidence.sqlite3") as connection:
+                for _store_id, schema in sibling_stores:
+                    for table, columns in schema.items():
+                        definitions = ", ".join(f'"{column}" TEXT' for column in sorted(columns))
+                        connection.execute(f'CREATE TABLE "{table}" ({definitions})')
+
+            class InjectedAdapter:
+                def record_signal(self, *args, **kwargs):
+                    return True
+
+                def list_signals(self, *args, **kwargs):
+                    return []
+
+                def resolve(self, *args, **kwargs):
+                    return {}
+
+                def resolve_pending_for_candle(self, *args, **kwargs):
+                    return []
+
+                def list_outcomes(self, *args, **kwargs):
+                    return []
+
+            runtime = SimpleNamespace(
+                runtime_dir=root,
+                injected_storage_adapters={"signal_evidence": InjectedAdapter()},
+            )
+            result = standalone_storage_status(runtime)
+
+        states = {item["id"]: item["state"] for item in result["stores"]}
+        self.assertEqual(states["tenant_signal_evidence"], "INJECTED_UNVERIFIED")
+        self.assertEqual(states["tenant_operation_learning"], "HEALTHY")
+        self.assertEqual(states["tenant_strategy_robustness"], "HEALTHY")
+        self.assertEqual(states["tenant_market_snapshots"], "HEALTHY")
+
+
 if __name__ == "__main__":
     unittest.main()
