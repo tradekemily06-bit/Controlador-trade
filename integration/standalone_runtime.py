@@ -18,7 +18,7 @@ from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
-from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary
+from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary, TenantCompareAndSwapStorage
 from security.tenant_provider_connections import TenantProviderConnectionRegistry
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
@@ -128,6 +128,8 @@ def _select_tenant_decision_memory_storage(default_storage: Any, injected_storag
         raise TypeError("tenant decision storage must implement TenantStorageBoundary")
     if not callable(getattr(selected, "put_if_absent_with_index", None)):
         raise TypeError("tenant decision storage must implement atomic indexed insert")
+    if not isinstance(selected, TenantCompareAndSwapStorage):
+        raise TypeError("tenant decision storage must implement atomic compare-and-swap")
     return selected
 
 
