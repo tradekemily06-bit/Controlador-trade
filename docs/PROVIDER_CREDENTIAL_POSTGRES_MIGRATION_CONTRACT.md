@@ -175,3 +175,14 @@ The runtime factory has not been switched. No production vault data was exported
 - The backup/restore test used a newer PostgreSQL client against PostgreSQL 16; the workflow now explicitly installs PostgreSQL 16 client utilities so `pg_restore` does not issue unsupported server settings.
 - Added the missing standard-library `hmac` import to the archive signer/verifier.
 - These corrections have been committed, but no subsequent CI result has yet been observed. They must not be described as passing until GitHub Actions executes the updated head.
+
+
+## Runtime backend selection and live migration preparation — 30 November 2026
+
+- Added `security/provider_credential_vault_factory.py` and wired it into `StandaloneRuntime`. The three provider credential vaults are selected atomically: SQLite remains the default; PostgreSQL requires one injected connection factory marked `shared_database=True` and `production_durable=True`. A PostgreSQL selection never creates the SQLite credential vault files and never silently falls back.
+- The environment bootstrap now recognizes `CONTROLADOR_PROVIDER_CREDENTIAL_BACKEND=postgresql` only together with `CONTROLADOR_PROVIDER_CREDENTIAL_CONNECTION_FACTORY=module:callable`. The referenced callable is loaded by the trusted deployment bootstrap and must satisfy the two factory attestations. These attestations are configuration guards, not live database health or role proof.
+- cTrader state/token vaults are instantiated from the same backend only when cTrader OAuth is configured; the MT5 relay vault follows that same selected backend. The existing single-replica guard remains because many other runtime stores still use SQLite.
+- Added factory tests for SQLite default behavior, atomic PostgreSQL selection, absence of SQLite fallback/files, KMS requirement, invalid backend rejection, shared/durable factory attestation, and runtime bootstrap injection.
+- Added `docs/PROVIDER_CREDENTIAL_LIVE_MIGRATION_RUNBOOK.md` with the exact source filenames, role/KMS/HMAC prerequisites, export/dry-run/import/reconciliation steps, restore/rollback rehearsal and runtime cutover gates.
+- PostgreSQL credential workflow on the latest code head passed: [run 46502788088](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46502788088). PostgreSQL fiscal/storage workflow passed: [run 46502787697](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46502787697). Full CI on that head has the full test suite passed; dependency audit and remaining build/smoke checks were still running at the time this entry was written.
+- No production module:callable, database DSN, role set, KMS key, HMAC signing key or SQLite source files have been supplied to this session. Therefore the deployment plugin has not been loaded, no live source export/import has run, no production reconciliation or restore/rollback has been performed, and runtime remains on SQLite.
