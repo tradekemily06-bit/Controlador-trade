@@ -1003,3 +1003,12 @@ Nothing is closed merely by being listed or implemented. Each checkbox needs a l
 - Live PostgreSQL run [46495094205](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46495094205) passed for commit `d5d6c81e692c00bb3ce4420a842dc02fd99d1dd8`: tenant/subject isolation, direct SQL cross-tenant write rejection, source SQLite export, import of three distinct tenant/subject partitions, repeat-import idempotency, durable receipt and append-only receipt behavior.
 - General CI for the same commit passed the full test suite and Windows PowerShell validation; production-container build/smoke checks were still running at the latest inspection.
 - No actual runtime `tenant-state.sqlite3` file has been exported or migrated. SQLite remains the default backend until production source manifests, full reconciliation, backups and cutover approval are complete.
+
+## Built-in production OIDC/JWKS verifier — 30 November 2026
+
+- Added `security/oidc_jwks_verifier.py` as the default verifier callable. It performs OIDC discovery, exact issuer matching, HTTPS/host allowlisting for discovery and JWKS (including redirects), response-size limits, explicit RS256/ES256 algorithm allowlist, signature verification, issuer/audience/exp/iat/nbf checks, multi-audience `azp` enforcement, and canonical `sub`/`tenant_id` validation.
+- Uses PyJWT's JWK client with a five-minute JWK-set cache and key-id lookup for key rotation; custom JWKS fetching preserves the last known-good cache on transient failures. The verifier never logs bearer tokens.
+- `security/oidc_identity_middleware.py` now selects the built-in verifier by default when remote access is required; a host may still override it with `CONTROLADOR_OIDC_VERIFIER`.
+- Added PyJWT to `requirements.txt` and CI setup. Added generated-RSA tests for signatures, algorithms, issuer, expiry, audience/azp, tenant claims and discovery host restrictions.
+- Configuration and limitations are documented in `docs/OIDC_PRODUCTION_VERIFIER.md`.
+- The OIDC verifier's current full CI run is pending. No real issuer, audience, tenant claim mapping, production JWKS endpoint, HTTPS proxy or multi-user deployment has been configured/tested. Do not mark production identity complete until those environment-specific checks pass.
