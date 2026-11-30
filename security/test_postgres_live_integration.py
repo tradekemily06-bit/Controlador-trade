@@ -833,6 +833,16 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             0,
         )
 
+        restored = EcosystemService(
+            tenant_context=owner,
+            tenant_notification_dispatcher=dispatcher,
+            news_provider=UnconfiguredNewsProvider(),
+        )
+        self.assertEqual(
+            [item.notification_id for item in restored.notifications.all()],
+            ["ecosystem-event-001"],
+        )
+
     def test_concurrent_workers_claim_disjoint_notification_rows(self):
         outbox = PostgresTenantNotificationOutbox(self.factory)
         context = TenantContext("tenant-claims", "subject")
