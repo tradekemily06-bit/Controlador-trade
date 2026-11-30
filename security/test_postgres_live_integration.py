@@ -497,7 +497,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         processed = monitor.run_once(now=datetime(2026, 11, 27, 10, 2, 10, tzinfo=timezone.utc))
         self.assertEqual(len(processed), 1)
         self.assertEqual(processed[0]["candle_at"], "2026-11-27T10:01:00+00:00")
-        self.assertEqual(monitor.subscriptions()[0]["last_status"], "ANALYZED")
+        self.assertEqual(monitor.subscriptions()[0]["status"], "ANALYZED")
         results = monitor.latest_results()
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["result"]["signal"], "COMPRA")
