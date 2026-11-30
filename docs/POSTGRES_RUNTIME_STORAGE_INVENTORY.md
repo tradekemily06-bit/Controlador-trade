@@ -22,7 +22,7 @@ This inventory is based on the current `integration/standalone_runtime.py` compo
 | Tenant notification outbox | Tenant notification dispatcher/worker | SQLite-backed by default | `tenant_notification_outbox` | Injectable |
 | General notification outbox | `PersistentNotificationOutbox` | `notification-outbox.sqlite3` | No constructor injection in current runtime | SQLite-only |
 | Decision memory | `DecisionStore` | `decision-memory.sqlite3` | `tenant_decision_memory_storage` is tracked as injected but not passed to this constructor | SQLite-only in this composition |
-| Learning area state | `LearningStateStore(EcosystemStateStore)` | Uses `ecosystem-state.sqlite3` | No independent injection; depends on ecosystem-state backend | SQLite-only |
+| Learning area state | `LearningStateStore(TenantEcosystemLearningStateStore)` | `tenant-state.sqlite3` through `SQLiteTenantStorage` by default; tenant/subject-scoped JSON key | Uses `tenant_state_storage` when injected | Tenant-scoped backend wired; domain schema validation remains in `LearningStateStore`; legacy global learning records are intentionally not auto-imported |
 | News evidence | News evidence correlator/store | `news-evidence.sqlite3` by default | `news_evidence_storage` | Injectable |
 | Economic calendar | `SQLiteEconomicCalendarStore` in environment factory | SQLite contract, optionally wraps shared storage | `economic_calendar_store` | Partial; environment factory currently routes through generic timeframe compatibility storage |
 | Generic market timeframe monitor | `MarketTimeframeMonitor` | `market-timeframe-monitor.sqlite3` | `market_timeframe_storage` | Injectable |
