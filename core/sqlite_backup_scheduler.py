@@ -45,7 +45,7 @@ class SQLiteBackupScheduler:
                 for item in component.get("results", [])
             ]
             component_failures = any(
-                component.get("status") in {"SOURCE_UNSAFE", "PARTIAL_OR_FAILED", "FAILED"}
+                component.get("status") in {"SOURCE_UNSAFE", "PARTIAL_OR_FAILED", "FAILED", "BACKUP_PROVIDER_REQUIRED"}
                 for component in components.values()
             )
             offsite = None
