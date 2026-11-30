@@ -93,6 +93,8 @@ class PostgreSQLLegacyConversationMigrationTests(unittest.TestCase):
             source = AssistantConversationStore(sqlite_path)
             first_id = source.append("legacy-subject", None, "user", "first conversation")
             second_id = source.append("legacy-subject", None, "user", "second conversation")
+            conflict_id = max(first_id, second_id)
+            non_conflict_id = min(first_id, second_id)
             migrator = LegacyAssistantConversationMigrator(sqlite_path, self.factory)
             snapshot = os.path.join(directory, "snapshot.json")
             manifest = migrator.export_snapshot(owner, snapshot)
@@ -105,7 +107,7 @@ class PostgreSQLLegacyConversationMigrationTests(unittest.TestCase):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         "INSERT INTO controlador_assistant_conversations(id,owner,title) VALUES (%s,%s,%s)",
-                        (second_id, owner_hash, "conflicting title"),
+                        (conflict_id, owner_hash, "conflicting title"),
                     )
                 connection.commit()
             with self.assertRaisesRegex(ValueError, "conversation conflict"):
@@ -117,5 +119,5 @@ class PostgreSQLLegacyConversationMigrationTests(unittest.TestCase):
                         (owner_hash,),
                     )
                     ids = [row[0] for row in cursor.fetchall()]
-            self.assertEqual(ids, [second_id])
-            self.assertNotIn(first_id, ids)
+            self.assertEqual(ids, [conflict_id])
+            self.assertNotIn(non_conflict_id, ids)
