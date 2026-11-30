@@ -110,7 +110,11 @@ def _role_authorized(environ, authorization_reason: str, method: str, path: str)
         return bool(role_set & {"operator"})
     if route == "/api/memory/decisions/outcome" and verb == "POST":
         return bool(role_set & {"member", "operator"})
-    if route.startswith("/api/market-data/") and verb in {"POST", "PUT", "DELETE"}:
+    if (
+        route.startswith("/api/market-data/")
+        or route.startswith("/api/bridge/")
+        or route.startswith("/api/oauth/")
+    ) and verb in {"POST", "PUT", "DELETE"}:
         return bool(role_set & {"operator"})
     if route.startswith("/api/assistant/conversations") and verb in {"POST", "DELETE"}:
         return bool(role_set & {"member", "operator"})
