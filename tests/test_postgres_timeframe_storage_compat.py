@@ -69,6 +69,7 @@ def test_sqlite_placeholders_and_insert_or_ignore_are_translated_for_postgres():
         "VALUES (%s, %s) ON CONFLICT DO NOTHING"
     )
     assert cursor.params == ("tenant-a", "2026-11-30T10:00:00+00:00")
+    assert "controlador_tenant_connection_timeframe_results" in cursor.statement
     assert result.rowcount == 1
 
 
