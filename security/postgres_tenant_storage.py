@@ -559,6 +559,19 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=15,
+                    name="assistant_message_idempotency",
+                    statements=(
+                        "ALTER TABLE controlador_assistant_messages "
+                        "ADD COLUMN IF NOT EXISTS idempotency_key TEXT",
+                        """
+                        CREATE UNIQUE INDEX IF NOT EXISTS idx_controlador_assistant_messages_idempotency
+                        ON controlador_assistant_messages (idempotency_key)
+                        WHERE idempotency_key IS NOT NULL
+                        """,
+                    ),
+                ),
                 *tenant_ledger_migrations(),
                 *tenant_fiscal_migrations(),
                 *tenant_membership_migrations(),
