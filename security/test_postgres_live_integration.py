@@ -28,6 +28,8 @@ from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT
 from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
 from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
 from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
+from integration.postgres_tenant_connection_timeframe_storage import PostgresTenantConnectionTimeframeStorage
+from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from security.tenant_context import TenantContext
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
@@ -77,6 +79,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.tradingview_alert_storage.initialize_schema()
         self.signal_evidence_storage = PostgresTenantSignalEvidenceStorage(self.factory)
         self.signal_evidence_storage.initialize_schema()
+        self.timeframe_storage = PostgresTenantConnectionTimeframeStorage(self.factory)
+        self.timeframe_storage.initialize_schema()
 
     def _drop_test_schema(self):
         with self.admin.cursor() as cursor:
@@ -463,6 +467,46 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                         ("tenant-signal-a", "subject-a", "signal-0001"),
                     )
                 connection.commit()
+
+
+    def test_postgres_timeframe_monitor_persists_scoped_watches_and_fenced_leases(self):
+        class Session:
+            provider_id = "test-provider"
+            adapter = object()
+
+        class SessionRegistry:
+            def get(self, owner, *, connection_id):
+                return Session()
+
+        monitor = TenantConnectionTimeframeMonitor(
+            None, SessionRegistry(), lambda session, owner: None,
+            storage=self.timeframe_storage,
+        )
+        owner = TenantContext("tenant-timeframe", "subject-a")
+        connection_id = "a" * 32
+        subscribed = monitor.subscribe(owner, connection_id, "EURUSD", "M1")
+        self.assertTrue(subscribed["enabled"])
+        watches = monitor.subscriptions(owner, connection_id=connection_id)
+        self.assertEqual(len(watches), 1)
+        self.assertEqual(watches[0]["symbol"], "EURUSD")
+        self.assertEqual(watches[0]["timeframe"], "1m")
+
+        lease_row = {
+            "tenant_id": owner.tenant_id,
+            "subject_id": owner.subject_id,
+            "connection_id": connection_id,
+            "symbol": "EURUSD",
+            "timeframe": "1m",
+        }
+        lease = monitor._acquire_processing_lease(lease_row, lease_seconds=30)
+        self.assertIsNotNone(lease)
+        self.assertIsNone(monitor._acquire_processing_lease(lease_row, lease_seconds=30))
+        self.assertTrue(monitor._renew_processing_lease(lease, lease_seconds=30))
+        monitor._release_processing_lease(lease)
+        self.assertIsNotNone(monitor._acquire_processing_lease(lease_row, lease_seconds=30))
+
+        other_owner = TenantContext("tenant-timeframe-other", "subject-a")
+        self.assertEqual(monitor.subscriptions(other_owner), [])
 
 
 if __name__ == "__main__":
