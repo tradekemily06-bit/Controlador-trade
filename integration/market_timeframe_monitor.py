@@ -27,7 +27,7 @@ class MarketTimeframeMonitor:
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | Path | None,
         analyzer: Any,
         on_result: Callable[[dict[str, Any]], None] | None = None,
         *,
