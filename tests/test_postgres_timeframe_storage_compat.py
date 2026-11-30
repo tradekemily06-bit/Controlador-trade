@@ -60,12 +60,12 @@ def test_sqlite_placeholders_and_insert_or_ignore_are_translated_for_postgres():
     connection = _Connection(raw)
 
     result = connection.execute(
-        "INSERT OR IGNORE INTO monitor_results (tenant_id, candle_at) VALUES (?, ?)",
+        "INSERT OR IGNORE INTO tenant_connection_timeframe_results (tenant_id, candle_at) VALUES (?, ?)",
         ("tenant-a", "2026-11-30T10:00:00+00:00"),
     )
 
     assert cursor.statement == (
-        "INSERT INTO monitor_results (tenant_id, candle_at) "
+        "INSERT INTO controlador_tenant_connection_timeframe_results (tenant_id, candle_at) "
         "VALUES (%s, %s) ON CONFLICT DO NOTHING"
     )
     assert cursor.params == ("tenant-a", "2026-11-30T10:00:00+00:00")
