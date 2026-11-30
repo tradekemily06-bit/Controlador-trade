@@ -177,7 +177,7 @@ generic `TenantAtomicListStorage` protocol.
 - Repository/schema contract mapping: completed for the three fiscal repository
   families and both shared-file and tenant-shard topologies.
 - PostgreSQL relational schema: initial SQL migration added at `finance/postgres_migrations/0001_fiscal_relational_schema.sql` (six normalized tables, owner-scoped keys, composite review FKs, immutable review triggers, and forced RLS policies). This is an unexecuted migration artifact, not a deployed or verified schema.
-- PostgreSQL repository adapters: initial implementations added in `finance/postgres_fiscal_repositories.py` for `FiscalReserve`, `FiscalPendingQueue`, and `FiscalDomesticPendingQueue`. They reuse the existing validation/response methods, set transaction-local owner context for RLS, serialize reserve idempotency checks with a transaction advisory lock, and fail closed until schema verification succeeds. Not yet runtime-wired or live-tested.
+- PostgreSQL repository adapters: initial implementations added in `finance/postgres_fiscal_repositories.py` for `FiscalReserve`, `FiscalPendingQueue`, and `FiscalDomesticPendingQueue`. They reuse the existing validation/response methods, set transaction-local owner context for RLS, serialize reserve idempotency checks with a transaction advisory lock, and fail closed until schema verification succeeds. The single-user StandaloneRuntime now has an opt-in, host-injected selector through `CONTROLADOR_FISCAL_BACKEND=postgresql`; multi-tenant tenant-shard routing remains SQLite. The adapter-level suite has passed on commit `adb6f73974090ced12fe9f0369c3a40020db50ef`; the later factory-selection test is pending rerun.
 - Host/runtime injection: not implemented.
 - Legacy + shard export/import: not implemented.
 - Ownership manifest and reconciliation: not implemented.
@@ -205,8 +205,13 @@ Added `finance/postgres_fiscal_repositories.py` with PostgreSQL-backed subclasse
 
 The fiscal migration stores ISO timestamp strings in TEXT columns to match the existing repository contract. The PostgreSQL driver is declared in `requirements.txt`.
 
-The live PostgreSQL test now also instantiates all three adapters using a non-owner login role and verifies reserve posting/summary plus foreign and domestic pending-queue isolation. This test is committed but has not run in the available session. Adapter compatibility, transaction behavior, schema SQL, and RLS privileges remain unverified until CI succeeds. These adapters are not wired into `StandaloneRuntime`; SQLite remains active.
+The live PostgreSQL test now also instantiates all three adapters using a non-owner login role and verifies reserve posting/summary plus foreign and domestic pending-queue isolation. This test is committed but has not run in the available session. Adapter compatibility, transaction behavior, schema SQL, and RLS privileges remain unverified until CI succeeds. The standalone single-user fiscal repositories are now wired through an explicit backend factory; SQLite remains the default and active unless the host sets `CONTROLADOR_FISCAL_BACKEND=postgresql` and injects an attested connection factory. The per-tenant `TenantFiscalStoreFactory` still uses SQLite shards; no multi-tenant PostgreSQL fiscal routing or production cutover has occurred.
 
 ### Validation evidence update
 
 GitHub Actions run [46491502603](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/46491502603) completed successfully on commit `edcb8c6cb3ed9d2752e739cb54d3a8b3fddde3c6`. Its PostgreSQL 16 job passed the live schema/security test and the adapter-level exercises for all three repositories. Subsequent changes added exact-column verification and cursor handling; reruns for commit `adb6f73974090ced12fe9f0369c3a40020db50ef` were still in progress at the latest inspection. Treat the earlier run as successful evidence for the earlier commit only, not as proof for the latest code.
+
+
+### Standalone runtime selection boundary
+
+`integration/standalone_runtime.py` accepts a host-injected `fiscal_connection_factory` and uses `CONTROLADOR_FISCAL_BACKEND` to select the backend. The default remains SQLite. PostgreSQL startup fails closed if the factory is missing, the factory does not attest a shared durable database, or any of the three adapters fails schema/RLS verification. The runtime does not execute migrations or copy data. This selector covers the existing single-user fiscal repositories only; per-tenant fiscal shards remain SQLite and the broader runtime retains other SQLite stores and a single-replica guard.
