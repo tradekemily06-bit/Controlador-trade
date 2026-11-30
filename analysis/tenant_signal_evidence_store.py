@@ -40,9 +40,18 @@ def _owner(context: TenantContext) -> TenantContext:
 class TenantSignalEvidenceStore:
     """Append-only technical-signal snapshots isolated by tenant and subject."""
 
-    def __init__(self, database_path: str | Path) -> None:
-        self.database_path = str(database_path)
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, database_path: str | Path | None = None, *, storage=None) -> None:
+        if storage is None and database_path is None:
+            raise ValueError("database_path is required when no shared storage is injected")
+        self.storage = storage
+        self.database_path = None if database_path is None else str(database_path)
+        if self.database_path is not None:
+            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        if self.storage is not None:
+            if not all(callable(getattr(self.storage, name, None)) for name in
+                       ("record_signal", "list_signals", "resolve", "resolve_pending_for_candle", "list_outcomes")):
+                raise TypeError("signal evidence storage adapter is incomplete")
+            return
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_signal_evidence (
@@ -87,6 +96,8 @@ class TenantSignalEvidenceStore:
             """)
 
     def _connect(self) -> sqlite3.Connection:
+        if self.database_path is None:
+            raise RuntimeError("SQLite connection requested while shared signal evidence storage is active")
         db = sqlite3.connect(self.database_path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
@@ -142,6 +153,16 @@ class TenantSignalEvidenceStore:
             canonical_timeframe, canonical_direction, model_version.strip(),
             evidence_score_value, score_semantics, closed, observed, expiry, provenance,
         )
+        if self.storage is not None:
+            inserted = self.storage.record_signal(owner, expected)
+            return {
+                "signal_id": signal_id.strip(),
+                "timeframe": canonical_timeframe,
+                "audit_status": "RECORDED" if inserted else "ALREADY_RECORDED",
+                "score_type": "EVIDENCE_STRENGTH",
+                "probability_of_profit": None,
+                "outcome_status": "NOT_RESOLVED",
+            }
         with self._connect() as db:
             db.execute(
                 """INSERT OR IGNORE INTO tenant_signal_evidence
@@ -196,6 +217,12 @@ class TenantSignalEvidenceStore:
         if timeframe is not None:
             clauses.append("timeframe = ?")
             params.append(normalize_timeframe(timeframe))
+        if self.storage is not None:
+            return self.storage.list_signals(
+                owner,
+                symbol=None if symbol is None else symbol.strip().upper(),
+                timeframe=None if timeframe is None else normalize_timeframe(timeframe),
+            )
         with self._connect() as db:
             rows = db.execute(
                 "SELECT signal_id, source_id, symbol, timeframe, direction, model_version, "

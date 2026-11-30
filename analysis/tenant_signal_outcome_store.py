@@ -22,6 +22,10 @@ class TenantSignalOutcomeStore:
         if not isinstance(evidence_store, TenantSignalEvidenceStore):
             raise TypeError("evidence_store must be TenantSignalEvidenceStore")
         self.evidence_store = evidence_store
+        if self.evidence_store.storage is not None:
+            if not callable(getattr(self.evidence_store.storage, "resolve", None)):
+                raise TypeError("shared signal evidence adapter must implement outcome resolution")
+            return
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_signal_outcomes (
@@ -58,6 +62,10 @@ class TenantSignalOutcomeStore:
         context = require_tenant_context(context)
         if not isinstance(signal_id, str) or not signal_id.strip():
             raise ValueError("signal_id is required")
+        if self.evidence_store.storage is not None:
+            return self.evidence_store.storage.resolve(
+                context, signal_id.strip(), candle, provenance=provenance
+            )
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -111,6 +119,10 @@ class TenantSignalOutcomeStore:
         context = require_tenant_context(context)
         if not isinstance(source_id, str) or not source_id.strip():
             raise ValueError("source_id is required")
+        if self.evidence_store.storage is not None:
+            return self.evidence_store.storage.resolve_pending_for_candle(
+                context, source_id=source_id.strip(), candle=candle, provenance=provenance
+            )
         symbol = candle.get("symbol")
         timeframe = candle.get("timeframe")
         open_time = candle.get("open_time")
@@ -154,6 +166,8 @@ class TenantSignalOutcomeStore:
 
     def list_outcomes(self, context: TenantContext) -> list[dict[str, Any]]:
         context = require_tenant_context(context)
+        if self.evidence_store.storage is not None:
+            return self.evidence_store.storage.list_outcomes(context)
         with self._connect() as db:
             rows = db.execute(
                 """SELECT signal_id, outcome, outcome_status, outcome_definition,
