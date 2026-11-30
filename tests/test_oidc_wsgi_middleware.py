@@ -354,3 +354,19 @@ def test_oidc_runtime_rechecks_membership_after_tenant_suspension(keypair):
         (ISSUER, "tenant-a", "user-1"),
         (ISSUER, "tenant-a", "user-1"),
     ]
+
+
+
+def test_remote_role_policy_distinguishes_viewer_member_and_operator():
+    from standalone_app import _role_authorized
+
+    viewer = {"controlador.roles": ("viewer",)}
+    member = {"controlador.roles": ("member",)}
+    operator = {"controlador.roles": ("operator",)}
+    assert _role_authorized(viewer, "trusted_identity", "GET", "/api/fiscal/summary")
+    assert _role_authorized(viewer, "trusted_identity", "POST", "/api/analysis/run")
+    assert not _role_authorized(viewer, "trusted_identity", "PUT", "/api/user/preferences")
+    assert _role_authorized(member, "trusted_identity", "PUT", "/api/user/preferences")
+    assert not _role_authorized(member, "trusted_identity", "POST", "/api/market-monitor/subscriptions")
+    assert _role_authorized(operator, "trusted_identity", "POST", "/api/market-monitor/subscriptions")
+    assert not _role_authorized({}, "trusted_identity", "GET", "/api/fiscal/summary")
