@@ -34,10 +34,12 @@ class TenantFiscalBackupService:
         backup_dir: str | Path,
         *,
         shared_postgres_connection_factory=None,
+        shared_postgres_backup_service=None,
     ) -> None:
         self.store_factory = store_factory
         self.backup_dir = Path(backup_dir).expanduser().resolve()
         self.shared_postgres_connection_factory = shared_postgres_connection_factory
+        self.shared_postgres_backup_service = shared_postgres_backup_service
         runtime = store_factory.runtime_dir
         if self.backup_dir == runtime or runtime in self.backup_dir.parents:
             raise ValueError("backup directory must be outside runtime data directory")
@@ -146,6 +148,12 @@ class TenantFiscalBackupService:
             self.shared_postgres_connection_factory is not None
             or getattr(self.store_factory, "storage", None) is not None
         ):
+            if self.shared_postgres_backup_service is not None:
+                return {
+                    "status": "SHARED_POSTGRES_BACKUP_DELEGATED",
+                    "results": [],
+                    "execution_authorized": False,
+                }
             return {
                 "status": "BACKUP_PROVIDER_REQUIRED",
                 "results": [],
