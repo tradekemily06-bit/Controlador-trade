@@ -96,6 +96,9 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertTrue(storage.ready_for_production)
         self.assertEqual(connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in connection.statements))
+        verification_sql = next(sql for sql, _ in connection.statements if "AS schema_valid" in sql)
+        self.assertIn("indexdef LIKE", verification_sql)
+        self.assertIn("(tenant_id, subject_id, updated_at)", verification_sql)
 
     def test_incompatible_existing_schema_never_becomes_ready(self):
         connection = FakeConnection(schema_valid=False)
