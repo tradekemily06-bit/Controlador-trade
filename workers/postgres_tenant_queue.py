@@ -45,7 +45,12 @@ class PostgresTenantJobQueue:
             raise ValueError("schema_connection_factory must be callable")
         self.connection_factory = connection_factory
         self.schema_connection_factory = schema_connection_factory
+        self.production_durable = getattr(connection_factory, "production_durable", False) is True
         self._ready = False
+
+    @property
+    def ready_for_production(self) -> bool:
+        return self._ready and self.production_durable
 
     def initialize_schema(self) -> None:
         if self.schema_connection_factory is None:
