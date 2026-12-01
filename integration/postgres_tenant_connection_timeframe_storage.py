@@ -249,7 +249,19 @@ class PostgresTenantConnectionTimeframeStorage:
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_tradingview_webhook_secrets'), 'SELECT'),
-                            has_table_privilege(current_user, 'security.rls_signing_keys', 'SELECT')
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'INSERT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'UPDATE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'DELETE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'INSERT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'UPDATE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'DELETE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'INSERT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'UPDATE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'DELETE'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'INSERT'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'UPDATE'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'DELETE')
                         """
                     )
                     worker_data_flags = worker_data_cursor.fetchone()
@@ -257,6 +269,8 @@ class PostgresTenantConnectionTimeframeStorage:
                         False, False, True, False, False, False, False, False, False, False, False,
                         True, True, True, True, True, True, True, True, True, True, True, True,
                         False, False, False, False, False, False,
+                        False, False, False, False, False, False,
+                        False, False, False, False, False, False, False
                     ):
                         raise RuntimeError("timeframe worker-data login has unexpected privileges")
                     worker_data_cursor.execute(
