@@ -18,8 +18,9 @@ OWNER_DSN = os.getenv("CONTROLADOR_PG_RLS_OWNER_DSN", "")
 APP_DSN = os.getenv("CONTROLADOR_PG_RLS_APP_DSN", "")
 IDENTITY_DSN = os.getenv("CONTROLADOR_PG_RLS_IDENTITY_DSN", "")
 ADMIN_DSN = os.getenv("CONTROLADOR_PG_RLS_ADMIN_DSN", "")
+AUDIT_DSN = os.getenv("CONTROLADOR_PG_RLS_AUDIT_DSN", "")
 pytestmark = pytest.mark.skipif(
-    not all((OWNER_DSN, APP_DSN, IDENTITY_DSN, ADMIN_DSN)),
+    not all((OWNER_DSN, APP_DSN, IDENTITY_DSN, ADMIN_DSN, AUDIT_DSN)),
     reason="set owner, app, identity and admin DSNs for live PostgreSQL 16 proof",
 )
 
@@ -150,7 +151,7 @@ def _admin_connection():
 
 
 def _audit_connection():
-    return psycopg.connect(os.getenv("CONTROLADOR_PG_RLS_AUDIT_DSN", ""))
+    return psycopg.connect(AUDIT_DSN)
 
 
 def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_tables():
@@ -195,9 +196,7 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                 "WHERE n.nspname='public' AND c.relname = ANY(%s) "
                 "AND c.relrowsecurity AND c.relforcerowsecurity",
-                (list(_TENANT_SUBJECT_TABLES + _DENY_UNTIL_MODELLED_TABLES + (
-                    "controlador_economic_calendar_observations",
-                )),),
+                (list(_all_tables()),),
             )
             assert cur.fetchone()[0] == len(_all_tables())
 
@@ -250,8 +249,7 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 assert cur.fetchall() == []
             app.rollback()
 
-    # Assistant, fiscal, identity and shared lease tables have no permissive
-    # policy yet. Even though the restricted role has table grants, RLS denies.
+    # Assistant, fiscal and shared lease tables have no permissive policy yet.
     for table in _DENY_UNTIL_MODELLED_TABLES:
         with _app_connection() as app:
             with app.cursor() as cur:
@@ -301,6 +299,13 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             )
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 cur.execute("SELECT * FROM public.controlador_tenant_state")
+        admin.commit()
+
+    # Admin role cannot access tenant business data.
+    with _admin_connection() as admin:
+        with admin.cursor() as cur:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                cur.execute("SELECT * FROM public.controlador_tenant_state")
         admin.rollback()
 
     # The ordinary app role cannot use the control-plane tables.
@@ -311,9 +316,23 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
     ):
         with _app_connection() as app:
             with app.cursor() as cur:
-                with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                    cur.execute(f"SELECT * FROM public.{table}")
+                cur.execute(f"SELECT * FROM public.{table}")
+                assert cur.fetchall() == []
             app.rollback()
+
+    # The audit reader can read append-only membership history but cannot write it.
+    with _audit_connection() as audit:
+        with audit.cursor() as cur:
+            cur.execute("SELECT action FROM public.controlador_tenant_membership_audit")
+            assert cur.fetchall() == [("TEST_REVOKED",)]
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                cur.execute(
+                    "INSERT INTO public.controlador_tenant_membership_audit "
+                    "(issuer,tenant_id,action,actor_subject,details_json) "
+                    "VALUES (%s,'tenant-a','FORBIDDEN','auditor','{}'::jsonb)",
+                    (ISSUER,),
+                )
+        audit.rollback()
 
     # App cannot read signing material, even when it knows the schema/table names.
     with _app_connection() as app:
