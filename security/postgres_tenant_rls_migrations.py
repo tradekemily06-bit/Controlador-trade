@@ -375,9 +375,9 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         SELECT 1 FROM security.assistant_owner_bindings AS binding
                         WHERE binding.owner = owner_value
                           AND binding.status = 'ACTIVE'
-                          AND binding.issuer = security.current_issuer()
-                          AND binding.tenant_id = security.current_tenant_id()
-                          AND binding.subject_id = security.current_subject_id()
+                          AND binding.issuer = security.current_tenant_claims()->>'iss'
+                          AND binding.tenant_id = security.current_tenant_claims()->>'tenant_id'
+                          AND binding.subject_id = security.current_tenant_claims()->>'sub'
                     )
                 $function$
                 """,
@@ -402,9 +402,9 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         SELECT 1 FROM security.fiscal_owner_bindings AS binding
                         WHERE binding.owner_id = owner_value
                           AND binding.status = 'ACTIVE'
-                          AND binding.issuer = security.current_issuer()
-                          AND binding.tenant_id = security.current_tenant_id()
-                          AND binding.subject_id = security.current_subject_id()
+                          AND binding.issuer = security.current_tenant_claims()->>'iss'
+                          AND binding.tenant_id = security.current_tenant_claims()->>'tenant_id'
+                          AND binding.subject_id = security.current_tenant_claims()->>'sub'
                     )
                 $function$
                 """,
