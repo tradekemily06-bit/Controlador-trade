@@ -77,3 +77,25 @@ def set_postgres_tenant_assertion(cursor: Any, assertion: str) -> None:
     if not isinstance(assertion, str) or len(assertion) > 8192 or assertion.count(".") != 1:
         raise TenantAssertionError("malformed tenant assertion")
     cursor.execute("SELECT set_config('app.tenant_assertion', %s, true)", (assertion,))
+
+def postgres_tenant_assertion_signer_from_environment(
+    *, issuer: str
+) -> PostgresTenantAssertionSigner:
+    """Load the PostgreSQL assertion signer from server-side environment secrets."""
+    import os
+
+    key_id = os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
+    key_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_HEX", "").strip()
+    if not key_id or not key_hex:
+        raise TenantAssertionError("PostgreSQL RLS signing key id and secret are required")
+    try:
+        secret = bytes.fromhex(key_hex)
+    except ValueError as exc:
+        raise TenantAssertionError("PostgreSQL RLS signing secret must be hexadecimal") from exc
+    return PostgresTenantAssertionSigner(
+        key_id=key_id,
+        secret=secret,
+        audience="controlador-postgres-rls",
+        issuer=issuer,
+        ttl_seconds=60,
+    )
