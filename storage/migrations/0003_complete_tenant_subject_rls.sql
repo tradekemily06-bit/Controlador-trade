@@ -4,19 +4,20 @@
 -- been provisioned. Never run it as controlador_app.
 
 DO $$
-DECLARE
-    role_record RECORD;
+DECLARE role_record RECORD;
 BEGIN
-    FOREACH role_record IN ARRAY ARRAY[
-        ROW('controlador_app', TRUE, FALSE)::RECORD,
-        ROW('controlador_rls_verifier', FALSE, FALSE)::RECORD,
-        ROW('controlador_identity_reader', FALSE, FALSE)::RECORD,
-        ROW('controlador_worker', FALSE, FALSE)::RECORD,
-        ROW('controlador_membership_admin', FALSE, FALSE)::RECORD,
-        ROW('controlador_worker_broker', FALSE, TRUE)::RECORD
-    ] LOOP
-        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_record.f1) THEN
-            RAISE EXCEPTION 'required PostgreSQL role % must be provisioned by DBA before migration', role_record.f1;
+    FOR role_record IN
+        SELECT role_name FROM (VALUES
+            ('controlador_app'),
+            ('controlador_rls_verifier'),
+            ('controlador_identity_reader'),
+            ('controlador_worker'),
+            ('controlador_membership_admin'),
+            ('controlador_worker_broker')
+        ) AS required_roles(role_name)
+    LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_record.role_name) THEN
+            RAISE EXCEPTION 'required PostgreSQL role % must be provisioned by DBA before migration', role_record.role_name;
         END IF;
     END LOOP;
     IF EXISTS (
