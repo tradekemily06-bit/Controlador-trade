@@ -1083,6 +1083,13 @@ class TenantConnectionTimeframeMonitor:
                 delivered += 1
         return delivered
 
+    def _process_with_tenant_scope(self, row: dict[str, Any], now: datetime):
+        if self.storage is not None and callable(getattr(self.storage, "task_scope", None)):
+            context = TenantContext(tenant_id=row["tenant_id"], subject_id=row["subject_id"])
+            with self.storage.task_scope(context):
+                return self._process(row, now)
+        return self._process(row, now)
+
     def run_once(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
         current = now or datetime.now(timezone.utc)
         if (
@@ -1091,13 +1098,16 @@ class TenantConnectionTimeframeMonitor:
             or current.utcoffset() is None
         ):
             raise ValueError("now deve conter fuso horário válido")
-        with self._lock, self._connect() as db:
-            rows = [dict(row) for row in db.execute("""
-                SELECT tenant_id, subject_id, connection_id, symbol, timeframe,
-                       last_processed_candle, last_signal
-                FROM tenant_connection_timeframe_watch WHERE enabled=1
-                ORDER BY tenant_id, subject_id, connection_id, symbol, timeframe
-            """).fetchall()]
+        if self.storage is not None and callable(getattr(self.storage, "list_active_watches", None)):
+            rows = self.storage.list_active_watches("account")
+        else:
+            with self._lock, self._connect() as db:
+                rows = [dict(row) for row in db.execute("""
+                    SELECT tenant_id, subject_id, connection_id, symbol, timeframe,
+                           last_processed_candle, last_signal
+                    FROM tenant_connection_timeframe_watch WHERE enabled=1
+                    ORDER BY tenant_id, subject_id, connection_id, symbol, timeframe
+                """).fetchall()]
         output = []
         if not rows:
             return output
@@ -1108,7 +1118,7 @@ class TenantConnectionTimeframeMonitor:
             thread_name_prefix="account-market-cycle",
         ) as executor:
             futures = [
-                executor.submit(self._process, row, current.astimezone(timezone.utc))
+                executor.submit(self._process_with_tenant_scope, row, current.astimezone(timezone.utc))
                 for row in rows
             ]
             for future in as_completed(futures):
@@ -1117,7 +1127,7 @@ class TenantConnectionTimeframeMonitor:
                     output.append(item)
         # Retry previously failed outbox deliveries even when this tick
         # produced no new analysis result.
-        if self.on_result is not None:
+        if self.on_result is not None and self.storage is None:
             self.dispatch_pending_notifications(limit=100)
         return output
 
