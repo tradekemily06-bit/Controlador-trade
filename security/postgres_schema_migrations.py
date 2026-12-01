@@ -55,8 +55,11 @@ def apply_postgres_migrations(
         raise TypeError("connection_factory must be callable")
     if getattr(connection_factory, "shared_database", False) is not True:
         raise RuntimeError("shared PostgreSQL provider attestation is required")
-    if getattr(connection_factory, "production_durable", False) is not True:
-        raise RuntimeError("production durability attestation is required")
+    if not (
+        getattr(connection_factory, "migration_authorized", False) is True
+        or getattr(connection_factory, "production_durable", False) is True
+    ):
+        raise RuntimeError("trusted schema migration connection factory is required")
     items = _validate(migrations)
     connection = connection_factory()
     cursor = None
