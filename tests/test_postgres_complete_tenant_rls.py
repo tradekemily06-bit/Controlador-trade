@@ -501,6 +501,25 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
             """
         )
 
+    # Verify the SECURITY DEFINER owner can see the exact rows under forced RLS.
+    # This separates a policy/grant defect from a function-definition defect.
+    with psycopg.connect(OWNER_DSN) as verifier_probe:
+        verifier_probe.execute("SET ROLE controlador_identity_verifier")
+        visible = verifier_probe.execute(
+            "SELECT count(*) FROM public.controlador_tenant_directory "
+            "WHERE issuer=%s AND tenant_id=%s AND status='ACTIVE'",
+            ("https://identity.example", "tenant-membership"),
+        ).fetchone()[0]
+        visible_members = verifier_probe.execute(
+            "SELECT count(*) FROM public.controlador_tenant_memberships "
+            "WHERE issuer=%s AND tenant_id=%s AND subject_id=%s AND status='ACTIVE'",
+            ("https://identity.example", "tenant-membership", "subject-membership"),
+        ).fetchone()[0]
+        assert (visible, visible_members) == (1, 1), (
+            "identity verifier cannot see active membership rows under forced RLS: "
+            f"directory={visible}, memberships={visible_members}"
+        )
+
     from security.postgres_tenant_membership import PostgresTenantMembershipStore
 
     class IdentityFactory:
