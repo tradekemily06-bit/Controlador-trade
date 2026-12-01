@@ -7,8 +7,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
     """Complete tenant + subject RLS boundary for the shared PostgreSQL schema.
 
     Provisioning rows in the assistant/fiscal owner-binding tables is an
-    operator-controlled step. Shared lease tables intentionally remain closed
-    until the worker code uses the scoped lease API.
+    operator-controlled step. Background dispatch and tenant data processing
+    use separate restricted worker roles and signed tenant assertions.
     """
     return (
         PostgresMigration(
@@ -48,6 +48,9 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_background_worker') THEN
                         CREATE ROLE controlador_background_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
                     END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_timeframe_worker_data') THEN
+                        CREATE ROLE controlador_timeframe_worker_data NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
                 END
                 $$
                 """,
@@ -64,7 +67,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         'controlador_audit_reader',
                         'controlador_calendar_ingester',
                         'controlador_tenant_provisioner',
-                        'controlador_background_worker'
+                        'controlador_background_worker',
+                        'controlador_timeframe_worker_data'
                     ] LOOP
                         SELECT rolsuper, rolbypassrls INTO role_row
                         FROM pg_roles WHERE rolname = role_name;
