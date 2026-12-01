@@ -785,7 +785,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             )
             current_user_owned_tables = sorted(str(row[0]) for row in cursor.fetchall())
             if (
-                missing or unsafe or functions != (True, True, True)
+                missing or unsafe or functions != (True, True, True, True)
                 or policy_errors or role_flags is None
                 or role_flags[:4] != (False, False, False, False)
                 or role_flags[4:] != expected_memberships
@@ -857,6 +857,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "tenant_subject_policies_verified": True,
                 "assistant_fiscal_owner_policies_verified": True,
                 "application_and_verifier_roles_restricted": True,
+                "identity_lookup_function_verified": True,
                 "runtime_role_verified": expected_role,
                 "lease_tables_blocked_pending_scoped_worker_api": True,
                 "signing_keys_hidden_from_runtime_role": True,
