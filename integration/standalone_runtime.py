@@ -1009,13 +1009,33 @@ class StandaloneRuntime:
             if selected_provider:
                 kwargs["selected_market_data_provider"] = selected_provider
 
-        connection_factory = None
-        if remote_required or any(selected.values()):
-            from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
-            connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
+        if any(selected.values()):
+            raise RuntimeError(
+                "PostgreSQL tenant data modules remain fail-closed until StandaloneRuntime "
+                "workers process one verified tenant+subject at a time with dedicated worker "
+                "assertions; no unscoped PostgreSQL fallback is permitted"
+            )
         if remote_required:
+            import os
+            from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
-            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
+
+            identity_dsn = os.getenv("CONTROLADOR_POSTGRES_IDENTITY_DSN", "").strip()
+            if not identity_dsn:
+                raise RuntimeError("CONTROLADOR_POSTGRES_IDENTITY_DSN is required for remote OIDC")
+            schema_connection_factory = (
+                EnvironmentPostgresConnectionFactory.for_schema_migrations_from_environment()
+            )
+            identity_connection_factory = EnvironmentPostgresConnectionFactory(
+                identity_dsn,
+                shared_database=True,
+                application_name="controlador-identity-reader",
+            )
+            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(
+                identity_connection_factory,
+                schema_connection_factory=schema_connection_factory,
+                allow_membership_admin=False,
+            )
         if any(selected.values()):
             from integration.postgres_tenant_connection_timeframe_storage import (
                 PostgresTenantConnectionTimeframeStorage,
