@@ -84,6 +84,37 @@ class MarketTimeframeSQLitePostgresMigrator:
                 tables[source_table] = [
                     {column: row[column] for column in columns} for row in rows
                 ]
+            legacy_verified: dict[str, int] = {}
+            if "market_timeframe_watch" in available:
+                legacy_rows = source.execute(
+                    "SELECT symbol,timeframe,enabled,created_at,last_processed_candle,last_signal,last_status,last_error "
+                    "FROM market_timeframe_watch ORDER BY symbol,timeframe"
+                ).fetchall()
+                for legacy in legacy_rows:
+                    mapped = source.execute(
+                        "SELECT enabled,created_at,last_processed_candle,last_signal,last_status,last_error "
+                        "FROM market_timeframe_watch_v2 WHERE tenant_id=? AND subject_id=? AND symbol=? AND timeframe=?",
+                        (trusted.tenant_id, trusted.subject_id, legacy["symbol"], legacy["timeframe"]),
+                    ).fetchone()
+                    if mapped is None or tuple(mapped) != tuple(legacy[key] for key in (
+                        "enabled","created_at","last_processed_candle","last_signal","last_status","last_error"
+                    )):
+                        raise ValueError("legacy market timeframe watches must be mapped to the trusted owner before export")
+                legacy_verified["market_timeframe_watch"] = len(legacy_rows)
+            if "market_timeframe_results" in available:
+                legacy_rows = source.execute(
+                    "SELECT symbol,timeframe,candle_at,result_json,recorded_at "
+                    "FROM market_timeframe_results ORDER BY symbol,timeframe,candle_at"
+                ).fetchall()
+                for legacy in legacy_rows:
+                    mapped = source.execute(
+                        "SELECT result_json,recorded_at FROM market_timeframe_results_v2 "
+                        "WHERE tenant_id=? AND subject_id=? AND symbol=? AND timeframe=? AND candle_at=?",
+                        (trusted.tenant_id, trusted.subject_id, legacy["symbol"], legacy["timeframe"], legacy["candle_at"]),
+                    ).fetchone()
+                    if mapped is None or tuple(mapped) != (legacy["result_json"], legacy["recorded_at"]):
+                        raise ValueError("legacy market timeframe results must be mapped to the trusted owner before export")
+                legacy_verified["market_timeframe_results"] = len(legacy_rows)
             lease_count = 0
             if "market_timeframe_processing_lease" in available:
                 lease_count = int(source.execute(
@@ -99,6 +130,7 @@ class MarketTimeframeSQLitePostgresMigrator:
             "subject_id": trusted.subject_id,
             "tables": tables,
             "processing_leases_omitted": lease_count,
+            "legacy_rows_verified": legacy_verified,
         }
         encoded = _canonical(payload).encode("utf-8")
         with target.open("xb") as stream:
@@ -112,6 +144,7 @@ class MarketTimeframeSQLitePostgresMigrator:
             "snapshot_bytes": len(encoded),
             "row_counts": {name: len(rows) for name, rows in tables.items()},
             "processing_leases_omitted": lease_count,
+            "legacy_rows_verified": legacy_verified,
             "source_preserved": True,
         }
 
@@ -165,6 +198,8 @@ class MarketTimeframeSQLitePostgresMigrator:
                 for item in tables[source_table]:
                     if not isinstance(item, dict) or set(item) != set(columns):
                         raise ValueError(f"invalid market timeframe row shape: {source_table}")
+                    if (item["tenant_id"], item["subject_id"]) != owner:
+                        raise PermissionError("market timeframe row owner mismatch")
                     key = tuple(item[column] for column in keys)
                     if key in expected:
                         raise ValueError(f"duplicate market timeframe key: {source_table}")
@@ -192,6 +227,7 @@ class MarketTimeframeSQLitePostgresMigrator:
                 "subject_id": trusted.subject_id,
                 "tables": results,
                 "processing_leases_omitted": payload.get("processing_leases_omitted", 0),
+                "legacy_rows_verified": payload.get("legacy_rows_verified", {}),
                 "reconciliation_passed": True,
                 "transaction_committed": True,
                 "source_preserved": True,
