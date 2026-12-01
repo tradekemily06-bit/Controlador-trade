@@ -141,3 +141,20 @@ def test_unapproved_algorithm_is_rejected():
             jwt_module=FakeJWT(claims()),
             jwks_client=FakeJWKS(),
         )
+
+
+def test_revocation_service_outage_fails_closed():
+    jwt = FakeJWT(claims())
+    oidc = OIDCIdentityProvider(
+        issuer="https://identity.example.test/",
+        audience="controlador-api",
+        jwks_uri="https://identity.example.test/.well-known/jwks.json",
+        token_provider=lambda: "signed.jwt",
+        membership_resolver=lambda *_: True,
+        revocation_checker=lambda *_: (_ for _ in ()).throw(ConnectionError("offline")),
+        jwt_module=jwt,
+        jwks_client=FakeJWKS(),
+    )
+    assert jwt.claims["iss"] == "https://identity.example.test"
+    with pytest.raises(IdentityRequiredError, match="service is unavailable"):
+        oidc.resolve_identity()
