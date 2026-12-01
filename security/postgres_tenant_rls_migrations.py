@@ -194,6 +194,8 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         "REVOKE ALL ON FUNCTION security.current_subject_id() FROM PUBLIC",
         "GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_tenant_data",
         "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_tenant_data",
+        "GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_rls_verifier",
+        "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_rls_verifier",
         """
         CREATE TABLE IF NOT EXISTS controlador_fiscal_owner_bindings (
             tenant_id TEXT NOT NULL,
@@ -270,6 +272,27 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                  "controlador_fiscal_pending_reviews",
                  "controlador_fiscal_reserve_pending_domestic",
                  "controlador_fiscal_domestic_pending_reviews")
+    protected_array = ",".join("'" + table + "'" for table in protected)
+    statements.append(
+        """
+        DO $
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid=c.relnamespace
+                JOIN pg_roles r ON r.oid=c.relowner
+                WHERE n.nspname='public'
+                  AND c.relname = ANY(ARRAY[" + protected_array + "]::TEXT[])
+                  AND r.rolname IN ('controlador_app','controlador_tenant_data')
+            ) THEN
+                RAISE EXCEPTION 'application/data role must not own any RLS-protected table';
+            END IF;
+        END
+        $
+        """
+    )
+
     for table in protected:
         if table in _TENANT_SUBJECT_TABLES or table.endswith("_processing_lease"):
             predicate = (
