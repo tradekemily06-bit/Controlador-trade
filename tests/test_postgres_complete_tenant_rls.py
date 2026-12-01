@@ -824,6 +824,42 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
             """
         )
 
+    # Prove the NOLOGIN function owner can read exactly the membership source
+    # under forced RLS, separately from the restricted runtime login.
+    with psycopg.connect(OWNER_DSN) as verifier_probe:
+        verifier_probe.execute("SET ROLE controlador_identity_verifier")
+        visible = verifier_probe.execute(
+            "SELECT count(*) FROM public.controlador_tenant_directory "
+            "WHERE issuer=%s AND tenant_id=%s AND status='ACTIVE'",
+            ("https://identity.example", "tenant-membership"),
+        ).fetchone()[0]
+        visible_members = verifier_probe.execute(
+            "SELECT count(*) FROM public.controlador_tenant_memberships "
+            "WHERE issuer=%s AND tenant_id=%s AND subject_id=%s AND status='ACTIVE'",
+            ("https://identity.example", "tenant-membership", "subject-membership"),
+        ).fetchone()[0]
+        assert (visible, visible_members) == (1, 1)
+
+    # Verify the SECURITY DEFINER function through the actual identity login.
+    with psycopg.connect(IDENTITY_DSN) as identity_probe:
+        direct_membership = identity_probe.execute(
+            "SELECT security.is_active_membership(%s,%s,%s)",
+            ("https://identity.example", "tenant-membership", "subject-membership"),
+        ).fetchone()[0]
+        function_facts = identity_probe.execute(
+            """
+            SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.prosrc,
+                   has_table_privilege('controlador_identity_verifier',
+                       'public.controlador_tenant_directory', 'SELECT'),
+                   has_table_privilege('controlador_identity_verifier',
+                       'public.controlador_tenant_memberships', 'SELECT')
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid=p.pronamespace
+            WHERE n.nspname='security' AND p.proname='is_active_membership'
+            """
+        ).fetchone()
+        assert direct_membership is True, f"membership verifier failed: {function_facts!r}"
+
     from security.postgres_tenant_membership import PostgresTenantMembershipStore
 
     class IdentityFactory:
@@ -847,22 +883,30 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
     ) is False
 
     with psycopg.connect(IDENTITY_DSN) as identity:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            with identity.transaction():
-                identity.execute("SELECT count(*) FROM controlador_tenant_state")
+        for table in (
+            "controlador_tenant_state",
+            "controlador_tenant_memberships",
+            "controlador_tenant_directory",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with identity.transaction():
+                    identity.execute(f"SELECT count(*) FROM {table}")
 
 
 def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identity_role():
     _prepare_schema()
-    with psycopg.connect(OWNER_DSN) as owner:
-        owner.execute("SET ROLE controlador_identity_reader")
-        assert owner.execute(
-            "SELECT count(*) FROM controlador_tenant_memberships"
-        ).fetchone()[0] >= 0
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            with owner.transaction():
-                owner.execute("SELECT count(*) FROM controlador_tenant_state")
-        owner.execute("RESET ROLE")
+    # Use actual restricted logins; SET ROLE from a superuser is not proof of
+    # the permissions granted to the runtime identity connection.
+    with psycopg.connect(IDENTITY_DSN) as identity:
+        for statement in (
+            "SELECT count(*) FROM controlador_tenant_memberships",
+            "SELECT count(*) FROM controlador_tenant_directory",
+            "SET ROLE controlador_identity_verifier",
+            "SELECT count(*) FROM controlador_tenant_state",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with identity.transaction():
+                    identity.execute(statement)
     with psycopg.connect(APP_DSN) as app:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with app.transaction():
