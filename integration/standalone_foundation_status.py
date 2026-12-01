@@ -321,7 +321,9 @@ _MODULE_STORAGE_BINDINGS = (
     ("tradingview_webhook_secrets", "tradingview_webhook_secrets", "tradingview_webhook_secrets", None),
     ("tradingview_alerts", "tradingview_alerts", "tenant_tradingview_alerts", None),
     ("economic_calendar", "economic_calendar", "economic_calendar", "economic_calendar_store"),
-    ("tenant_fiscal_owner_repository", "tenant_fiscal", "fiscal", "tenant_fiscal_store_factory"),
+    # The visible fiscal reserve UI still uses its direct local FiscalReserve;
+    # tenant_fiscal is a separate owner-sharded internal repository primitive.
+    ("fiscal_reserve", "", "fiscal", None),
 )
 
 
@@ -352,7 +354,7 @@ def _module_persistence_inventory(
                     "production_durable_claim_trusted": False,
                 })
                 continue
-        adapter = injected_by_id.get(adapter_id)
+        adapter = injected_by_id.get(adapter_id) if adapter_id else None
         if adapter is not None:
             inventory.append({
                 "module": module_id,
