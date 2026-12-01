@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -91,7 +92,7 @@ def verify_postgres_durability_attestation(
 
     if manifest.get("schema_version") != 2 or manifest.get("provider") != "POSTGRESQL":
         raise PostgresDurabilityAttestationError("durability evidence format is unsupported")
-    if manifest.get("signing_key_ref") != expected_signing_key_ref or not expected_signing_key_ref.startswith("arn:"):
+    if not isinstance(expected_signing_key_ref, str) or not expected_signing_key_ref.startswith("arn:") or manifest.get("signing_key_ref") != expected_signing_key_ref:
         raise PostgresDurabilityAttestationError("durability evidence signing key is not the configured trusted key")
     if manifest.get("database_host") != expected_host:
         raise PostgresDurabilityAttestationError("durability evidence belongs to another database host")
@@ -103,10 +104,19 @@ def verify_postgres_durability_attestation(
         raise PostgresDurabilityAttestationError("restore drill must use a separate database")
     if manifest.get("restore_target_host") in (None, "", expected_host):
         raise PostgresDurabilityAttestationError("restore drill must use a separate PostgreSQL host")
-    if not isinstance(manifest.get("offsite_object_ref"), str) or not manifest["offsite_object_ref"].strip():
-        raise PostgresDurabilityAttestationError("offsite backup object reference is missing")
-    if not isinstance(manifest.get("kms_key_ref"), str) or not manifest["kms_key_ref"].strip():
-        raise PostgresDurabilityAttestationError("KMS key reference is missing")
+    object_ref = manifest.get("offsite_object_ref")
+    try:
+        parsed_object = urlsplit(object_ref) if isinstance(object_ref, str) else None
+        version_ids = parse_qs(parsed_object.query, keep_blank_values=True).get("versionId", []) if parsed_object else []
+    except Exception as exc:
+        raise PostgresDurabilityAttestationError("offsite backup object reference is invalid") from exc
+    if not parsed_object or parsed_object.scheme != "s3" or not parsed_object.netloc or not parsed_object.path.lstrip("/") or len(version_ids) != 1 or not version_ids[0] or version_ids[0] == "null":
+        raise PostgresDurabilityAttestationError("offsite backup reference must identify an exact S3 object version")
+    if not isinstance(manifest.get("kms_key_ref"), str) or not manifest["kms_key_ref"].startswith("arn:"):
+
+        raise PostgresDurabilityAttestationError("KMS key reference is missing or invalid")
+    if isinstance(manifest.get("backup_size"), bool) or not isinstance(manifest.get("backup_size"), int) or manifest["backup_size"] <= 0:
+        raise PostgresDurabilityAttestationError("backup size is invalid")
     if not isinstance(manifest.get("backup_sha256"), str) or not _SHA256.fullmatch(manifest["backup_sha256"]):
         raise PostgresDurabilityAttestationError("backup checksum is invalid")
 
