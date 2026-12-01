@@ -80,6 +80,12 @@ class FakeS3:
 def evidence():
     restore = {
         "backup_sha256": DIGEST,
+        "backup_id": "drill-test",
+        "backup_size": len(ARCHIVE),
+        "provider": "POSTGRESQL",
+        "source_table_count": 3,
+        "restored_table_count": 3,
+        "restored_row_count": 12,
         "restore_target_database": "restore_drill",
         "restore_target_host": "restore.db.example.test",
         "status": "RESTORE_DRILL_PASSED",
