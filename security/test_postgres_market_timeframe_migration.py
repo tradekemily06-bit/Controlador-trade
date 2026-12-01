@@ -127,7 +127,7 @@ class PostgreSQLMarketTimeframeMigrationTests(unittest.TestCase):
             self.assertEqual(first["tables"]["market_timeframe_watch_v2"]["inserted"], 2)
             self.assertEqual(first["tables"]["market_timeframe_results_v2"]["inserted"], 2)
             self.assertEqual(second["tables"]["market_timeframe_watch_v2"]["inserted"], 0)
-            self.assertEqual(second["tables"]["market_timeframe_results_v2"]["unchanged"], 1)
+            self.assertEqual(second["tables"]["market_timeframe_results_v2"]["unchanged"], 2)
             with self.factory() as connection:
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT count(*) FROM controlador_market_timeframe_watch_v2 WHERE tenant_id=%s",
