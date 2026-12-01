@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -44,9 +44,10 @@ def test_source_id_for_url_rejects_unknown_or_ambiguous_publisher_hosts():
 
 def test_news_evidence_uses_trusted_policy_not_provider_source_label():
     result = _engine().ingest(
-        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed"),
+        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed",
+              published_at=published_at.isoformat()),
         source_id="wire-a",
-        ingested_at=NOW,
+        ingested_at=observed_at,
     )
 
     assert result["source_id"] == "wire-a"
@@ -80,9 +81,10 @@ def test_second_publisher_creates_candidate_not_confirmed_fact():
         ingested_at=NOW,
     )
     second = engine.ingest(
-        _item("Federal Reserve announces interest rate decision", "https://apnews.com/article/fed"),
+        _item("Federal Reserve announces interest rate decision", "https://apnews.com/article/fed",
+              published_at=published_at.isoformat()),
         source_id="wire-b",
-        ingested_at=NOW,
+        ingested_at=observed_at,
     )
 
     assert first["corroboration_status"] == "SINGLE_SOURCE"
@@ -101,9 +103,10 @@ def test_same_publisher_duplicate_does_not_count_as_corroboration():
         ingested_at=NOW,
     )
     duplicate = engine.ingest(
-        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed-copy"),
+        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed-copy",
+              published_at=published_at.isoformat()),
         source_id="wire-a",
-        ingested_at=NOW,
+        ingested_at=observed_at,
     )
 
     assert duplicate["status"] == "DUPLICATE_SOURCE_ITEM"
@@ -226,6 +229,8 @@ def test_news_policy_rejects_untrusted_or_empty_configuration():
 
 def test_owner_scoped_sqlite_store_recovers_evidence_after_restart(tmp_path):
     database = tmp_path / "news-evidence.sqlite3"
+    observed_at = datetime.now(timezone.utc)
+    published_at = observed_at - timedelta(minutes=5)
     store = SQLiteNewsEvidenceStore(database, tenant_id="tenant-a", subject_id="alice")
     store.initialize_schema()
     first_engine = NewsEvidenceCorroborator({
