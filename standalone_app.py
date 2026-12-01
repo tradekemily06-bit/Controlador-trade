@@ -2064,10 +2064,15 @@ def create_application(runtime: StandaloneRuntime | None = None):
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
     ).strip().lower() in {"1", "true", "yes"}
     if remote_required:
-        from security.oidc_wsgi import OIDCIdentityMiddleware
+        from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
+        from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+
         resolver = getattr(owned_runtime, "tenant_membership_resolver", None)
-        return OIDCIdentityMiddleware.from_environment(
-            application, membership_resolver=resolver
+        signer = PostgresTenantAssertionSigner.from_environment()
+        return OIDCPostgresTenantBoundary.from_environment(
+            application,
+            membership_resolver=resolver,
+            assertion_signer=signer,
         )
     return application
 
