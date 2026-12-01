@@ -6,7 +6,7 @@ Branch lineage: `feat/postgres-tenant-membership-oidc` (PR #583 family).
 
 ## Scope and conclusion
 
-The current PostgreSQL schema contains **35 tables** across migrations 1–19. Only the tables with explicit `tenant_id` and `subject_id` columns can receive a direct tenant-and-subject policy without first changing their data model. The current signed-assertion prototype from PR #595/#596 is not present in this branch lineage and, even there, it protects only `public.ecosystem_records`. It is not a complete RLS implementation for this schema.
+The current PostgreSQL schema contains **35 tables** across migrations 1–19. Only the tables with explicit `tenant_id` and `subject_id` columns can receive a direct tenant-and-subject policy without first changing their data model. The current signed-assertion prototype from PR #595/#596 is not present in this branch lineage and, even there, it protects only `public.ecosystem_records`. Its SQL verifier currently exposes `current_tenant_id()` only: it checks that `sub` is non-empty but does not expose a verified subject claim to RLS. It therefore cannot enforce user isolation within a tenant as written. It is not a complete RLS implementation for this schema.
 
 Do not connect the OIDC middleware to PostgreSQL tenant data until every table below has an explicit policy and the restricted-role integration suite proves it.
 
@@ -38,7 +38,7 @@ These tables carry both `tenant_id` and `subject_id`. Their eventual RLS predica
 | `controlador_tenant_operation_learning_locks` | Tenant + subject; lock operations must be scoped |
 | `controlador_tenant_operation_learning` | Tenant + subject append/read; immutable journal retained |
 
-The tenant/subject predicate must be enforced by PostgreSQL using verified assertion claims, not by trusting caller-supplied SQL parameters or a freely mutable `app.tenant_id` setting. The application role must not own these tables, bypass RLS, alter policies, alter verifier keys, or execute arbitrary privileged functions.
+The tenant/subject predicate must be enforced by PostgreSQL using both verified assertion claims. The current prototype needs a verified subject accessor (or a reviewed common verified-claims function) in addition to `current_tenant_id()`; checking only that `sub` exists is not enough. Do not trust caller-supplied SQL parameters or a freely mutable `app.tenant_id` setting. The application role must not own these tables, bypass RLS, alter policies, alter verifier keys, or execute arbitrary privileged functions.
 
 ## B. Shared coordination tables (2 tables)
 
@@ -120,6 +120,7 @@ Connection factories must be separate for schema migration, identity lookup, ten
 ## Current blockers (explicit)
 
 - Signed assertion code from PR #595/#596 is in a different branch lineage and is not yet integrated with this schema.
+- Its SQL verifier currently returns only the tenant claim; a verified subject accessor is missing, so same-tenant cross-user isolation cannot yet be enforced.
 - Its current policy prototype covers only `public.ecosystem_records`, not these 35 tables.
 - Assistant and fiscal tables do not yet have the required tenant + subject ownership columns/mappings.
 - The two lease tables have no tenant/subject columns and need a documented global-vs-tenant design.
