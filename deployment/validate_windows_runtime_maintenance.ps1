@@ -45,9 +45,6 @@ if (-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) { throw "Python nã
 $taskName = "$TaskPrefix-Controlador"
 $task = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
 $taskInfo = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction Stop
-if ([string]$task.State -ne 'Running') {
-    throw "A tarefa $taskName não está Running (estado observado: $($task.State)). Não vou iniciar/parar uma tarefa cujo estado inicial não foi confirmado."
-}
 New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $evidencePath = Join-Path $EvidenceDir "controlador-host-validation-$stamp.json"
@@ -134,40 +131,65 @@ function Get-LogEvidence([string]$Path) {
     }
 }
 
+# Accept only two explicit entry states:
+# 1) normal maintenance: task Running + supervisor HEALTHY + no stale maintenance marker;
+# 2) interrupted maintenance recovery: task Ready + maintenance.lock + supervisor STOPPED,
+#    no stop marker, and no listener on the runtime port.
+$taskState = [string]$task.State
+$hasMaintenanceMarker = Test-Path -LiteralPath $maintenancePath -PathType Leaf
+$hasStopMarker = Test-Path -LiteralPath $stopPath -PathType Leaf
+$portListeners = @(Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue)
+$portIsListening = $portListeners.Count -gt 0
+$observedSupervisor = Read-SupervisorState
+$resumeInterruptedMaintenance = $false
+if ($taskState -eq 'Running') {
+    if ($hasMaintenanceMarker -or $hasStopMarker -or $observedSupervisor -ne 'HEALTHY') {
+        throw "Estado inicial inconsistente: tarefa Running exige supervisor HEALTHY e ausência dos marcadores de manutenção/parada."
+    }
+} elseif ($taskState -eq 'Ready') {
+    if (-not $hasMaintenanceMarker -or $hasStopMarker -or $observedSupervisor -ne 'STOPPED' -or $portIsListening) {
+        throw "Retomada recusada: tarefa Ready exige maintenance.lock, supervisor STOPPED, ausência de marcador de parada e porta 8000 sem listener."
+    }
+    $resumeInterruptedMaintenance = $true
+    $maintenanceCreated = $true
+    $report.stop = 'PASS_RESUMED_FROM_FAIL_CLOSED'
+} else {
+    throw "Estado inicial da tarefa não permitido para manutenção: $taskState."
+}
+
 try {
     Push-Location $ProjectRoot
     try { $report.git_commit = (& git rev-parse HEAD 2>$null | Select-Object -First 1) } finally { Pop-Location }
-    $report.initial_supervisor = Read-SupervisorState
-    if ($report.initial_supervisor -ne 'HEALTHY') {
-        throw "Supervisor não estava HEALTHY antes da manutenção (estado: $($report.initial_supervisor))."
-    }
+    $report.initial_supervisor = $observedSupervisor
     foreach ($path in @($startupLog, $appStdout, $appStderr)) {
         $name = [IO.Path]::GetFileName($path)
         $report.runtime_log_hashes[$name] = Get-HashIfPresent $path
         $report.runtime_log_checks[$name] = Get-LogEvidence $path
     }
 
-    # Maintenance marker prevents auto-repair while the supervisor receives its graceful stop request.
-    New-Item -ItemType File -Force -Path $maintenancePath | Out-Null
-    $maintenanceCreated = $true
-    New-Item -ItemType File -Force -Path $stopPath | Out-Null
-    $stopRequested = $true
-    if (-not (Wait-SupervisorState 'STOPPED' $StopWaitSeconds)) {
-        throw "Supervisor não confirmou STOPPED em $StopWaitSeconds segundos. Nenhum processo será encerrado à força."
+    if (-not $resumeInterruptedMaintenance) {
+        # Maintenance marker prevents auto-repair while the supervisor receives its graceful stop request.
+        New-Item -ItemType File -Force -Path $maintenancePath | Out-Null
+        $maintenanceCreated = $true
+        New-Item -ItemType File -Force -Path $stopPath | Out-Null
+        $stopRequested = $true
+        if (-not (Wait-SupervisorState 'STOPPED' $StopWaitSeconds)) {
+            throw "Supervisor não confirmou STOPPED em $StopWaitSeconds segundos. Nenhum processo será encerrado à força."
+        }
+        $taskDeadline = (Get-Date).AddSeconds(30)
+        do {
+            $taskAfterStop = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+            if ([string]$taskAfterStop.State -ne 'Running') { break }
+            Start-Sleep -Seconds 1
+        } while ((Get-Date) -lt $taskDeadline)
+        if ([string]$taskAfterStop.State -eq 'Running') {
+            throw "Supervisor escreveu STOPPED, mas a tarefa agendada continuou Running. Manutenção interrompida."
+        }
+        if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
+            throw 'Marcador de parada ainda existe após STOPPED; não vou prosseguir.'
+        }
+        $report.stop = 'PASS'
     }
-    $taskDeadline = (Get-Date).AddSeconds(30)
-    do {
-        $taskAfterStop = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
-        if ([string]$taskAfterStop.State -ne 'Running') { break }
-        Start-Sleep -Seconds 1
-    } while ((Get-Date) -lt $taskDeadline)
-    if ([string]$taskAfterStop.State -eq 'Running') {
-        throw "Supervisor escreveu STOPPED, mas a tarefa agendada continuou Running. Manutenção interrompida."
-    }
-    if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
-        throw 'Marcador de parada ainda existe após STOPPED; não vou prosseguir.'
-    }
-    $report.stop = 'PASS'
 
     Set-Location $ProjectRoot
     $backupArgs = @('-m','deployment.validate_runtime_backup','--runtime-dir',$RuntimeDir,'--output-dir',$backupOutput)
