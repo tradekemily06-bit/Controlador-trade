@@ -153,3 +153,29 @@ def test_restore_drill_rejects_row_count_mismatch_after_restore(tmp_path):
     )
     with pytest.raises(PostgresBackupRestoreDrillError, match="row count"):
         drill.run(backup_id="drill-row-mismatch")
+
+
+
+def test_successful_restore_emits_separate_attestation_receipt(tmp_path):
+    commands = []
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 4},
+        {"table_count": 0, "object_count": 0, "row_count": 0},
+        {"table_count": 1, "object_count": 2, "row_count": 4},
+        {"table_count": 1, "object_count": 2, "row_count": 4},
+    ])
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN, RESTORE_DSN, backup_directory=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+            if command[0] == "pg_dump" else None
+        ) or SimpleNamespace(returncode=0),
+        database_probe=lambda dsn: next(probes),
+        restore_attestor=lambda report: {
+            "key_arn": "arn:aws:kms:region:account:key/restore-attestor",
+            "payload_sha256": report["backup_sha256"],
+            "signature_b64": "c2lnbmF0dXJl",
+        },
+    )
+    result = drill.run(backup_id="attested-drill")
+    assert result["attestation"]["key_arn"].endswith("restore-attestor")
