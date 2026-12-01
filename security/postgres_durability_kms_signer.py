@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -59,16 +60,30 @@ def sign_postgres_durability_manifest_with_kms(
     if restore_report.get("restore_target_database") == database:
         raise PostgresDurabilitySigningError("restore target must be separate from source database")
     restore_host = restore_report.get("restore_target_host")
-    if not isinstance(restore_host, str) or not restore_host or restore_host == parsed.hostname:
+    if (
+        restore_report.get("restore_target_isolated") is not True
+        or not isinstance(restore_host, str)
+        or not restore_host
+        or restore_host == parsed.hostname
+    ):
         raise PostgresDurabilitySigningError("restore target must be on a separate PostgreSQL host")
 
     digest = restore_and_offsite_report.get("backup_sha256")
-    if not isinstance(digest, str) or restore_report.get("backup_sha256") != digest:
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise PostgresDurabilitySigningError("backup checksum is invalid")
+    if restore_report.get("backup_sha256") != digest:
         raise PostgresDurabilitySigningError("restore-tested backup checksum is missing or inconsistent")
     if offsite_report.get("backup_sha256") != digest:
         raise PostgresDurabilitySigningError("off-site backup checksum does not match restore-tested archive")
-    if not isinstance(offsite_report.get("object_ref"), str) or not offsite_report["object_ref"].startswith("s3://"):
-        raise PostgresDurabilitySigningError("immutable S3 object reference is missing")
+    if (
+        not isinstance(offsite_report.get("object_ref"), str)
+        or not offsite_report["object_ref"].startswith("s3://")
+        or "?versionId=" not in offsite_report["object_ref"]
+        or offsite_report.get("offsite_verified") is not True
+        or offsite_report.get("kms_encryption_verified") is not True
+        or offsite_report.get("immutable_retention_verified") is not True
+    ):
+        raise PostgresDurabilitySigningError("versioned immutable S3 publication evidence is missing")
     kms_key_ref = offsite_report.get("kms_key_ref")
     if not isinstance(kms_key_ref, str) or not kms_key_ref.startswith("arn:"):
         raise PostgresDurabilitySigningError("S3 KMS key reference is missing")
