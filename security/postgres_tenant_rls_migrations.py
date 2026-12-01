@@ -655,6 +655,10 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     EXECUTE format(
+                        'GRANT USAGE ON SCHEMA %I TO controlador_identity_verifier',
+                        target_schema
+                    );
+                    EXECUTE format(
                         'GRANT SELECT ON %I.%I, %I.%I TO controlador_identity_verifier',
                         target_schema, 'controlador_tenant_directory',
                         target_schema, 'controlador_tenant_memberships'
