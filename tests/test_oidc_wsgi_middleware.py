@@ -23,6 +23,11 @@ class Memberships:
         self.calls.append((issuer, tenant_id, subject_id))
         return (issuer, tenant_id, subject_id) in self.active
 
+    def roles_for(self, *, issuer, tenant_id, subject_id):
+        if (issuer, tenant_id, subject_id) not in self.active:
+            raise PermissionError("inactive membership")
+        return ("member",)
+
 
 class FakeJWKS:
     def __init__(self, key):
@@ -85,6 +90,7 @@ def make_middleware(public_key, memberships):
         seen["subject"] = environ.get("REMOTE_USER")
         seen["tenant"] = environ.get("controlador.tenant_id")
         seen["verified"] = environ.get("controlador.identity_verified")
+        seen["roles"] = environ.get("controlador.roles")
         start_response("200 OK", [("Content-Type", "text/plain")])
         return [b"ok"]
 
@@ -113,7 +119,7 @@ def test_valid_token_injects_identity_only_after_membership_check(keypair):
 
     assert response["status"] == "200 OK"
     assert body == b"ok"
-    assert seen == {"subject": "user-1", "tenant": "tenant-a", "verified": True}
+    assert seen == {"subject": "user-1", "tenant": "tenant-a", "verified": True, "roles": ("member",)}
     assert memberships.calls == [(ISSUER, "tenant-a", "user-1")]
 
 
@@ -348,3 +354,21 @@ def test_oidc_runtime_rechecks_membership_after_tenant_suspension(keypair):
         (ISSUER, "tenant-a", "user-1"),
         (ISSUER, "tenant-a", "user-1"),
     ]
+
+
+
+def test_remote_role_policy_distinguishes_viewer_member_and_operator():
+    from standalone_app import _role_authorized
+
+    viewer = {"controlador.roles": ("viewer",)}
+    member = {"controlador.roles": ("member",)}
+    operator = {"controlador.roles": ("operator",)}
+    assert _role_authorized(viewer, "trusted_identity", "GET", "/api/fiscal/summary")
+    assert _role_authorized(viewer, "trusted_identity", "POST", "/api/analysis/run")
+    assert not _role_authorized(viewer, "trusted_identity", "PUT", "/api/user/preferences")
+    assert _role_authorized(member, "trusted_identity", "PUT", "/api/user/preferences")
+    assert not _role_authorized(member, "trusted_identity", "POST", "/api/market-monitor/subscriptions")
+    assert _role_authorized(operator, "trusted_identity", "POST", "/api/market-monitor/subscriptions")
+    assert not _role_authorized(member, "trusted_identity", "POST", "/api/bridge/mt5/connections/")
+    assert _role_authorized(operator, "trusted_identity", "POST", "/api/bridge/mt5/connections/")
+    assert not _role_authorized({}, "trusted_identity", "GET", "/api/fiscal/summary")

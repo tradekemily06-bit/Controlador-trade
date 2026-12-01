@@ -41,6 +41,8 @@ from integration.tenant_notification_dispatcher import TenantNotificationDispatc
 from integration.ecosystem_service import EcosystemService
 from integration.rss_news_provider import UnconfiguredNewsProvider
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
+from analysis.decision_record import DecisionRecord
 from analysis.news_evidence_corroboration import NewsEvidenceRecord
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
 from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
@@ -125,6 +127,87 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(self.storage.get(owner_a, "private"), {"secret": "A"})
         self.assertIsNone(self.storage.get(owner_b, "private"))
         self.assertIsNone(self.storage.get(same_tenant_other_subject, "private"))
+
+    def test_postgres_tenant_state_and_decision_memory_are_scoped_atomic_and_recover(self):
+        owner_a = TenantContext("tenant-state-memory", "subject-a")
+        owner_b = TenantContext("tenant-state-memory", "subject-b")
+        state = TenantScopedEcosystemState(self.storage)
+        state.save_preferences(owner_a, {"theme": "dark", "timeframe": "5m"})
+        self.assertEqual(
+            state.load_preferences(owner_a),
+            {"theme": "dark", "timeframe": "5m"},
+        )
+        self.assertIsNone(state.load_preferences(owner_b))
+        notification = {"notification_id": "state-event-001", "kind": "MARKET"}
+        self.assertTrue(state.append_notification(owner_a, notification))
+        self.assertFalse(state.append_notification(owner_a, notification))
+        self.assertEqual(state.load_notifications(owner_a), [notification])
+        self.assertEqual(state.load_notifications(owner_b), [])
+
+        memory = TenantScopedDecisionMemory(self.storage)
+        first = DecisionRecord(
+            decision_id="decision-postgres-001",
+            created_at="2026-11-30T12:00:00+00:00",
+            symbol="EURUSD",
+            timeframe="5m",
+            signal="COMPRA",
+            score=78.5,
+            confirmed=True,
+            reason="Technical and market context aligned",
+        )
+        self.assertTrue(memory.save(owner_a, first))
+        self.assertFalse(memory.save(owner_a, first))
+        self.assertEqual(memory.load(owner_a), [first])
+        self.assertEqual(memory.load(owner_b), [])
+
+        recovered_memory = TenantScopedDecisionMemory(self.storage)
+        self.assertEqual(recovered_memory.load(owner_a), [first])
+        updated = recovered_memory.record_outcome(
+            owner_a, first.decision_id, "WIN"
+        )
+        self.assertEqual(updated.outcome, "WIN")
+        self.assertEqual(
+            TenantScopedDecisionMemory(self.storage).load(owner_a)[0].outcome,
+            "WIN",
+        )
+        with self.assertRaisesRegex(ValueError, "execution authority"):
+            memory.save(
+                owner_a,
+                DecisionRecord(
+                    decision_id="decision-execution-forbidden",
+                    created_at="2026-11-30T12:01:00+00:00",
+                    symbol="EURUSD",
+                    timeframe="5m",
+                    signal="COMPRA",
+                    score=90.0,
+                    confirmed=True,
+                    reason="Must remain study-only",
+                    execution_allowed=True,
+                ),
+            )
+
+    def test_postgres_decision_memory_concurrent_duplicate_id_has_one_indexed_record(self):
+        owner = TenantContext("tenant-decision-race", "subject")
+        memory = TenantScopedDecisionMemory(self.storage)
+        records = [
+            DecisionRecord(
+                decision_id="same-decision-id",
+                created_at="2026-11-30T12:00:00+00:00",
+                symbol="GBPUSD",
+                timeframe="1m",
+                signal="VENDA",
+                score=71.0,
+                confirmed=True,
+                reason=f"concurrent candidate {index}",
+            )
+            for index in range(2)
+        ]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda record: memory.save(owner, record), records))
+        self.assertEqual(sorted(results), [False, True])
+        loaded = TenantScopedDecisionMemory(self.storage).load(owner)
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0].decision_id, "same-decision-id")
 
     def test_concurrent_duplicate_append_is_serialized(self):
         context = TenantContext("tenant-concurrent", "subject")
@@ -221,6 +304,9 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-1"
         ))
+        self.assertEqual(store.roles_for(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ), ("member",))
         self.assertFalse(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-2"
         ))
@@ -230,6 +316,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertFalse(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-1"
         ))
+        with self.assertRaises(PermissionError):
+            store.roles_for(issuer=issuer, tenant_id=tenant, subject_id="user-1")
         store.add_member(
             issuer, tenant, "user-1", roles=["viewer"], actor_subject=admin
         )
@@ -245,6 +333,9 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(store.is_active(
             issuer=issuer, tenant_id=tenant, subject_id="user-1"
         ))
+        self.assertEqual(store.roles_for(
+            issuer=issuer, tenant_id=tenant, subject_id="user-1"
+        ), ("viewer",))
 
         connection = self.factory()
         try:
@@ -457,6 +548,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                     runtime_dir=runtime_dir,
                     tenant_fiscal_storage=self.timeframe_storage,
                     tenant_state_storage=shared_state_storage,
+                    tenant_decision_memory_storage=shared_state_storage,
                     tenant_notification_outbox=shared_notification_outbox,
                     assistant_conversation_storage=PostgresAssistantConversationStore(self.factory),
                 )
@@ -468,6 +560,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                     self.assertIs(runtime.foreign_pending, repositories.foreign_pending)
                     self.assertIs(runtime.domestic_pending, repositories.domestic_pending)
                     self.assertIs(runtime.fiscal_reserve.storage, self.timeframe_storage)
+                    self.assertIs(runtime.tenant_decision_memory.storage, shared_state_storage)
                     self.assertEqual(runtime.fiscal_owner_id, repositories.owner_id)
                     self.assertIsNone(runtime.notification_outbox)
                     self.assertIs(

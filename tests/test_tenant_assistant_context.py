@@ -49,7 +49,8 @@ def test_tenant_assistant_chat_uses_only_tenant_context_and_tenant_owned_history
             self.items.append((identity, cid, role, content))
             return cid or "tenant-conversation"
         def history(self, identity, cid, limit):
-            assert identity == "tenant:tenant-a:subject:alice"
+            assert isinstance(identity, TenantContext)
+            assert (identity.tenant_id, identity.subject_id) == ("tenant-a", "alice")
             return [
                 {"role": role, "content": content}
                 for owner, _cid, role, content in self.items
@@ -109,8 +110,8 @@ def test_tenant_assistant_chat_uses_only_tenant_context_and_tenant_owned_history
     assert result["scope"] == "TENANT_AND_SUBJECT"
     assert result["execution_allowed"] is False
     assert result["may_execute_orders"] is False
-    assert store.items[0][0] == identity.key
-    assert store.items[-1][0] == identity.key
+    assert store.items[0][0] is identity
+    assert store.items[-1][0] is identity
     assert "fiscal_reserve" in completion.calls[0]["messages"][1]["content"]
     assert "shared_intelligence" not in completion.calls[0]["messages"][1]["content"]
     assert "EcosystemService" not in completion.calls[0]["messages"][1]["content"]

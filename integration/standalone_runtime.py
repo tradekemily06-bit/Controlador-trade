@@ -35,7 +35,7 @@ from integration.tenant_oauth_token_vault import TenantOAuthTokenVault
 from integration.tenant_ctrader_oauth_service import TenantCTraderOAuthService
 from integration.tenant_oauth_refresh_worker_manager import TenantOAuthRefreshWorkerManager
 from integration.tenant_ctrader_account_service import TenantCTraderAccountService
-from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState, TenantBoundEcosystemStateStore
 from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
 from core.runtime_process_lock import RuntimeProcessLock
@@ -238,6 +238,8 @@ class StandaloneRuntime:
         market_data_providers: Mapping[str, tuple[Any, str]] | None = None,
         selected_market_data_provider: str | None = None,
         notification_sink=None,
+        notification_outbox=None,
+        ecosystem_state_storage=None,
         tenant_notification_sink=None,
         tenant_push_subscription_registry=None,
         tenant_push_public_key_provider=None,
@@ -298,6 +300,8 @@ class StandaloneRuntime:
             name: adapter for name, adapter in {
                 "tenant_state": tenant_state_storage,
                 "tenant_notification_outbox": tenant_notification_outbox,
+                "system_notification_outbox": notification_outbox,
+                "ecosystem_state": ecosystem_state_storage,
                 "news_evidence": news_evidence_storage,
                 "assistant_conversations": assistant_conversation_storage,
                 "market_snapshots": tenant_market_snapshot_storage,
@@ -350,8 +354,10 @@ class StandaloneRuntime:
             # context is established, so primary and tenant stores share one
             # owner-scoped contract when PostgreSQL is explicitly selected.
 
-            ecosystem_state_store = EcosystemStateStore(
-                self.runtime_dir / "ecosystem-state.sqlite3"
+            ecosystem_state_store = (
+                None
+                if ecosystem_state_storage is not None
+                else EcosystemStateStore(self.runtime_dir / "ecosystem-state.sqlite3")
             )
             tenant_storage = SQLiteTenantStorage(
                 self.runtime_dir / "tenant-state.sqlite3"
@@ -623,9 +629,13 @@ class StandaloneRuntime:
             # When a tenant-aware outbox is explicitly injected, it becomes
             # the delivery queue for ecosystem notifications. Do not also
             # enqueue the same events into the legacy global SQLite outbox.
+            if tenant_notification_outbox is not None and notification_outbox is not None:
+                raise ValueError("tenant and system notification outboxes cannot be active together")
             self.notification_outbox = (
                 None
                 if tenant_notification_outbox is not None
+                else notification_outbox
+                if notification_outbox is not None
                 else PersistentNotificationOutbox(
                     self.runtime_dir / "notification-outbox.sqlite3"
                 )
@@ -726,7 +736,7 @@ class StandaloneRuntime:
                         selected_tenant_state_storage, self.local_tenant_context
                     )
                 ),
-                notification_state_store=ecosystem_state_store,
+                notification_state_store=(ecosystem_state_storage or ecosystem_state_store),
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
                 news_evidence_correlator=news_evidence_correlator,
@@ -1031,8 +1041,24 @@ class StandaloneRuntime:
             "tenant_connection_timeframe_storage": "CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED",
             "market_timeframe_storage": "CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED",
             "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
+            "news_evidence_storage": "CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED",
+            "system_notification_outbox": "CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED",
+            "ecosystem_state_storage": "CONTROLADOR_ECOSYSTEM_STATE_POSTGRES_ENABLED",
+            "tenant_oauth_state_storage": "CONTROLADOR_TENANT_OAUTH_STATE_POSTGRES_ENABLED",
+            "tenant_oauth_token_storage": "CONTROLADOR_TENANT_OAUTH_TOKENS_POSTGRES_ENABLED",
+            "tenant_mt5_relay_token_storage": "CONTROLADOR_TENANT_MT5_RELAY_TOKENS_POSTGRES_ENABLED",
+            "tenant_tradingview_webhook_storage": "CONTROLADOR_TENANT_TRADINGVIEW_WEBHOOK_POSTGRES_ENABLED",
+            "tenant_tradingview_alert_storage": "CONTROLADOR_TENANT_TRADINGVIEW_ALERTS_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
+        if selected["tenant_oauth_state_storage"] != selected["tenant_oauth_token_storage"]:
+            raise RuntimeError("cTrader OAuth state and token PostgreSQL adapters must be enabled together")
+        if selected["tenant_tradingview_webhook_storage"] != selected["tenant_tradingview_alert_storage"]:
+            raise RuntimeError("TradingView webhook and alert PostgreSQL adapters must be enabled together")
+        if selected["system_notification_outbox"] and selected["tenant_notification_outbox"]:
+            raise RuntimeError("system and tenant notification outboxes must not be enabled together")
+        if selected["ecosystem_state_storage"] and not selected["tenant_state_storage"]:
+            raise RuntimeError("ecosystem PostgreSQL state requires tenant state PostgreSQL storage")
         provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
         if not remote_required and not any(selected.values()) and not provider_ids:
             return cls()
@@ -1065,17 +1091,54 @@ class StandaloneRuntime:
                 "tenant_state_storage",
                 "tenant_decision_memory_storage",
                 "tenant_notification_outbox",
+                "ecosystem_state_storage",
             )):
                 tenant_shared_storage = PostgresTenantStorage(connection_factory)
                 if selected["tenant_state_storage"] or selected["tenant_notification_outbox"]:
                     kwargs["tenant_state_storage"] = tenant_shared_storage
                 if selected["tenant_decision_memory_storage"]:
                     kwargs["tenant_decision_memory_storage"] = tenant_shared_storage
+            if selected["system_notification_outbox"]:
+                from core.postgres_notification_outbox import PostgresPersistentNotificationOutbox
+                kwargs["notification_outbox"] = PostgresPersistentNotificationOutbox(
+                    connection_factory
+                )
+            if selected["ecosystem_state_storage"]:
+                from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState, TenantBoundEcosystemStateStore
+                local_subject = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
+                if not local_subject:
+                    raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY is required for ecosystem state")
+                kwargs["ecosystem_state_storage"] = TenantBoundEcosystemStateStore(
+                    TenantScopedEcosystemState(tenant_shared_storage),
+                    TenantContext("local-single-user", local_subject),
+                )
             if selected["assistant_conversation_storage"]:
                 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
                 kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
                     connection_factory
                 )
+            if selected["news_evidence_storage"]:
+                from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
+                kwargs["news_evidence_storage"] = PostgresNewsEvidenceStore(
+                    connection_factory,
+                    tenant_id="local-single-user",
+                    subject_id=os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip(),
+                )
+            if selected["tenant_oauth_state_storage"]:
+                from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
+                kwargs["tenant_oauth_state_storage"] = PostgresTenantOAuthStateStorage(connection_factory)
+            if selected["tenant_oauth_token_storage"]:
+                from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
+                kwargs["tenant_oauth_token_storage"] = PostgresTenantOAuthTokenStorage(connection_factory)
+            if selected["tenant_mt5_relay_token_storage"]:
+                from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
+                kwargs["tenant_mt5_relay_token_storage"] = PostgresTenantMT5RelayTokenStorage(connection_factory)
+            if selected["tenant_tradingview_webhook_storage"]:
+                from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
+                kwargs["tenant_tradingview_webhook_storage"] = PostgresTenantTradingViewWebhookStorage(connection_factory)
+            if selected["tenant_tradingview_alert_storage"]:
+                from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
+                kwargs["tenant_tradingview_alert_storage"] = PostgresTenantTradingViewAlertStorage(connection_factory)
             if selected["tenant_notification_outbox"]:
                 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
                 kwargs["tenant_notification_outbox"] = PostgresTenantNotificationOutbox(

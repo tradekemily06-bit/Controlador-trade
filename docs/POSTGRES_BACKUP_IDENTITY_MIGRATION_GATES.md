@@ -95,10 +95,45 @@ The attestation must be immutable for a specific provider/configuration fingerpr
 
 ## 5. Current status
 
-The above are acceptance requirements, not completed features. At the time this document was added:
+The following are implementation facts, not production-readiness claims:
 
-- PostgreSQL-native backup/restore provider: not implemented.
-- In-process OIDC/JWKS verifier in the standalone request path: implemented and wired by `create_application()`. Added middleware tests for valid tokens, invalid signature, issuer/audience mismatch, expiration, missing bearer, spoofed identity headers, revoked membership and same-subject tenant separation. Still outstanding: actual JWKS HTTP/key-rotation behavior, route-level end-to-end through the runtime bootstrap, and a live PostgreSQL multi-tenant request test.
-- Legacy fiscal and assistant history migration: not implemented.
-- Production durability attestation based on verified deployment evidence: not implemented.
-- PostgreSQL flags remain fail-closed; REAL execution and order submission remain disabled.
+- PostgreSQL-native custom-format backup, protected libpq service/pass files,
+  SHA-256 manifest and archive-list verification are implemented.
+- PostgreSQL AES-256-GCM envelope encryption, AWS KMS wrapping, S3 offsite
+  adapter with immutable Object Lock support, isolated restore into a
+  pre-provisioned empty target, and an independent one-shot worker are
+  implemented. Real AWS bucket/KMS/IAM provisioning, an actual offsite backup,
+  an installed scheduler, and a successful isolated restore drill remain
+  unverified.
+- OIDC/JWKS middleware is wired through `create_application()` when remote
+  access is required. It verifies token signature, issuer, audience and time
+  claims; checks active tenant membership and role assignments; injects trusted
+  identity only after verification; and the standalone API enforces route-level
+  viewer/member/operator/admin permissions. Unit and live PostgreSQL membership
+  tests exist. A real IdP deployment, provisioned tenant directory, production
+  key rotation and deployed end-to-end rehearsal remain pending.
+- Fiscal SQLite-to-PostgreSQL migration has a dedicated owner-scoped export,
+  import, reconciliation and rollback implementation with live PostgreSQL
+  integration tests.
+- Tenant state and decision-memory migration has an owner-scoped migrator,
+  runbook and live PostgreSQL integration coverage.
+- Assistant conversation history and tenant notification inbox/outbox now have
+  dedicated owner-scoped migration implementations and operator runbooks.
+  Legacy conversation ownership is ambiguous unless the old SQLite database is
+  proven single-user; the migrator refuses to imply that an unscoped legacy
+  file belongs to multiple tenants.
+- Signal evidence/outcomes, market snapshots, strategy trials/robustness and
+  operation-learning journal now have a multi-source SQLite-to-PostgreSQL
+  migrator, including source-specific database paths and hash-chain validation.
+- New conversation, notification and research migration integration tests are
+  registered in CI. Their result must be checked on the latest completed run;
+  code addition alone is not test evidence.
+- Remaining legacy consumers, including OAuth/webhook secrets, economic
+  calendar history and global legacy decision history, still require their own
+  inventory, migration/reconciliation and runtime-composition evidence.
+- Production durability attestation based on a live provider/configuration
+  fingerprint, real backup/restore evidence, and full post-restart runtime
+  composition is not implemented. PostgreSQL flags remain fail-closed.
+- The PR is not merged; no production migration has been executed. SIMULAÇÃO
+  remains the default; REAL execution and broker order submission remain
+  disabled.

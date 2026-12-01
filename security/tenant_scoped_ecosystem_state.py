@@ -90,3 +90,25 @@ class TenantScopedEcosystemState:
             "production_ready": False,
             "execution_authorized": False,
         }
+
+
+class TenantBoundEcosystemStateStore:
+    """Bind the legacy load/save interface to one trusted tenant identity."""
+
+    def __init__(self, state: TenantScopedEcosystemState, context: TenantContext) -> None:
+        if not isinstance(state, TenantScopedEcosystemState):
+            raise TypeError("TenantScopedEcosystemState is required")
+        self.state = state
+        self.context = state._context(context)
+
+    def load_preferences(self) -> dict[str, Any] | None:
+        return self.state.load_preferences(self.context)
+
+    def save_preferences(self, preferences: dict[str, Any]) -> None:
+        self.state.save_preferences(self.context, preferences)
+
+    def load_notifications(self) -> list[dict[str, Any]]:
+        return self.state.load_notifications(self.context)
+
+    def save_notifications(self, notifications: list[dict[str, Any]]) -> None:
+        self.state.save_notifications(self.context, notifications)

@@ -84,6 +84,47 @@ def _authorized(environ) -> tuple[bool, str]:
         )
     return True, "trusted_identity"
 
+def _role_authorized(environ, authorization_reason: str, method: str, path: str) -> bool:
+    """Apply least-privilege roles to remote requests; local single-user mode is unchanged."""
+    if authorization_reason != "trusted_identity":
+        return True
+    roles = environ.get("controlador.roles")
+    allowed = {"admin", "member", "viewer", "operator"}
+    if not isinstance(roles, (tuple, list)) or not roles:
+        return False
+    if any(not isinstance(role, str) or role not in allowed for role in roles):
+        return False
+    role_set = set(roles)
+    if "admin" in role_set:
+        return True
+    verb = str(method).upper()
+    route = str(path)
+
+    if verb in {"GET", "HEAD", "OPTIONS"}:
+        return bool(role_set & allowed)
+    if route == "/api/analysis/run" or route == "/api/assistant/ask":
+        return bool(role_set & {"viewer", "member", "operator"})
+    if route == "/api/user/preferences" and verb == "PUT":
+        return bool(role_set & {"member", "operator"})
+    if route == "/api/market-monitor/subscriptions" and verb in {"POST", "DELETE"}:
+        return bool(role_set & {"operator"})
+    if route == "/api/memory/decisions/outcome" and verb == "POST":
+        return bool(role_set & {"member", "operator"})
+    if (
+        route.startswith("/api/market-data/")
+        or route.startswith("/api/bridge/")
+        or route.startswith("/api/oauth/")
+    ) and verb in {"POST", "PUT", "DELETE"}:
+        return bool(role_set & {"operator"})
+    if route.startswith("/api/assistant/conversations") and verb in {"POST", "DELETE"}:
+        return bool(role_set & {"member", "operator"})
+    if route.startswith("/api/push/") and verb in {"POST", "DELETE"}:
+        return bool(role_set & {"member", "operator"})
+    if verb in {"POST", "PUT", "PATCH", "DELETE"}:
+        return bool(role_set & {"member", "operator"})
+    return False
+
+
 def _tenant_context_for_request(environ, authorization_reason: str) -> TenantContext | None:
     """Resolve request scope from trusted remote middleware or configured local identity."""
     if authorization_reason == "trusted_identity":
@@ -175,7 +216,14 @@ class StandaloneWSGIApplication:
                 context_resolver=self._push_tenant_context,
                 # The standalone API uses bearer-token access plus exact-origin
                 # CORS; it does not authenticate via ambient browser cookies.
-                mutation_authorizer=lambda environ: _authorized(environ)[0],
+                mutation_authorizer=lambda environ: (
+                    _authorized(environ)[0]
+                    and _role_authorized(
+                        environ, _authorized(environ)[1],
+                        str(environ.get("REQUEST_METHOD", "GET")).upper(),
+                        str(environ.get("PATH_INFO", "/")),
+                    )
+                ),
                 public_key_provider=getattr(runtime, "tenant_push_public_key_provider", None),
             )
 
@@ -378,6 +426,12 @@ class StandaloneWSGIApplication:
             return _json_response(
                 start_response, HTTPStatus.SERVICE_UNAVAILABLE,
                 {"error": reason, "execution_authorized": False},
+                request_id,
+            )
+        if not _role_authorized(environ, reason, method, path):
+            return _json_response(
+                start_response, HTTPStatus.FORBIDDEN,
+                {"error": "permissão insuficiente para esta operação", "execution_authorized": False},
                 request_id,
             )
 
@@ -1851,7 +1905,7 @@ class StandaloneWSGIApplication:
                     {"error": "Assistente não configurado", "execution_authorized": False},
                     request_id,
                 )
-            owner_key = tenant_context.key
+            owner_key = tenant_context
             if method == "GET" and path == "/api/assistant/conversations":
                 return _json_response(
                     start_response, HTTPStatus.OK,

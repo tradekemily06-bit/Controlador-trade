@@ -25,10 +25,13 @@ _KMS_ENCRYPTION_CONTEXT = {
 class AwsKmsBackupKeyManager:
     """AWS KMS envelope-key adapter using ambient IAM credentials only."""
 
-    def __init__(self, key_id: str, *, kms_client: Any | None = None, region_name: str | None = None) -> None:
+    def __init__(self, key_id: str, *, kms_client: Any | None = None, region_name: str | None = None, encryption_context: dict[str, str] | None = None) -> None:
         if not isinstance(key_id, str) or not key_id.strip():
             raise ValueError("AWS KMS key ID or ARN is required")
         self.key_id = key_id.strip()
+        self.encryption_context = dict(encryption_context or _KMS_ENCRYPTION_CONTEXT)
+        if any(not isinstance(k, str) or not isinstance(v, str) for k, v in self.encryption_context.items()):
+            raise ValueError("KMS encryption context must contain text keys and values")
         if kms_client is None:
             try:
                 import boto3
@@ -43,7 +46,7 @@ class AwsKmsBackupKeyManager:
         response = self.client.encrypt(
             KeyId=self.key_id,
             Plaintext=data_key,
-            EncryptionContext=dict(_KMS_ENCRYPTION_CONTEXT),
+            EncryptionContext=dict(self.encryption_context),
         )
         key_id = response.get("KeyId")
         ciphertext = response.get("CiphertextBlob")
@@ -61,7 +64,7 @@ class AwsKmsBackupKeyManager:
         response = self.client.decrypt(
             KeyId=key_id,
             CiphertextBlob=wrapped_key,
-            EncryptionContext=dict(_KMS_ENCRYPTION_CONTEXT),
+            EncryptionContext=dict(self.encryption_context),
         )
         plaintext = response.get("Plaintext")
         if not isinstance(plaintext, bytes) or len(plaintext) != 32:
@@ -447,3 +450,35 @@ def build_aws_offsite_backup_service_from_environment() -> EncryptedOffsiteBacku
         region_name=region,
     )
     return EncryptedOffsiteBackupService(object_store, kms)
+
+
+
+def build_aws_postgres_offsite_backup_service_from_environment():
+    """Build PostgreSQL-specific AES-GCM + KMS + immutable S3 transport."""
+    from core.encrypted_postgres_offsite_backup import EncryptedPostgresOffsiteBackupService
+
+    bucket = os.getenv("CONTROLADOR_BACKUP_S3_BUCKET", "").strip()
+    kms_key_id = os.getenv("CONTROLADOR_BACKUP_KMS_KEY_ID", "").strip()
+    region = os.getenv("CONTROLADOR_AWS_REGION", "").strip() or None
+    retention_raw = os.getenv("CONTROLADOR_BACKUP_OBJECT_LOCK_RETENTION_DAYS", "").strip()
+    if not bucket or not kms_key_id or not retention_raw:
+        raise RuntimeError(
+            "PostgreSQL offsite backup requires S3 bucket, KMS key ID and Object Lock retention"
+        )
+    try:
+        retention_days = int(retention_raw)
+    except ValueError as exc:
+        raise RuntimeError("Object Lock retention days must be an integer") from exc
+    kms = AwsKmsBackupKeyManager(
+        kms_key_id,
+        region_name=region,
+        encryption_context={
+            "application": "Controlador-trade",
+            "purpose": "offsite-backup-data-key",
+            "format": "controlador-encrypted-postgresql-backup-v1",
+        },
+    )
+    object_store = AwsS3BackupObjectStore(
+        bucket, kms_key_id=kms_key_id, retention_days=retention_days, region_name=region
+    )
+    return EncryptedPostgresOffsiteBackupService(object_store, kms)

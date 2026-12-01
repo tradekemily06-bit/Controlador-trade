@@ -27,6 +27,11 @@ class _FakeMembership:
         self.calls.append(kwargs)
         return self.active
 
+    def roles_for(self, **kwargs):
+        if not self.active:
+            raise PermissionError("inactive membership")
+        return ("member",)
+
 
 class OIDCIdentityMiddlewareTests(unittest.TestCase):
     @classmethod
@@ -66,6 +71,7 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
                 "subject": environ.get("REMOTE_USER"),
                 "tenant": environ.get("controlador.tenant_id"),
                 "verified": environ.get("controlador.identity_verified"),
+                "roles": environ.get("controlador.roles"),
             })
             start_response("200 OK", [])
             return [b"ok"]
@@ -85,6 +91,7 @@ class OIDCIdentityMiddlewareTests(unittest.TestCase):
             "subject": "subject-verified",
             "tenant": "tenant-verified",
             "verified": True,
+            "roles": ("member",),
         })
 
     def test_wrong_issuer_audience_expiry_and_missing_tenant_are_rejected(self):
