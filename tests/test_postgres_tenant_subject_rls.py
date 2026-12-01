@@ -335,19 +335,19 @@ def test_identity_reader_login_can_only_read_control_plane_membership(migrated_p
         ).fetchall()
         assert row == [("tenant-a","user-a","ACTIVE")]
         identity.commit()
-        with identity.transaction():
-            with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                identity.execute(
-                    "UPDATE controlador_tenant_memberships SET status='REVOKED' "
-                    "WHERE issuer='https://identity.example' AND tenant_id='tenant-a' "
-                    "AND subject_id='user-a'"
-                )
-        with identity.transaction():
-            with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                identity.execute("SELECT key FROM controlador_tenant_state")
-        with identity.transaction():
-            with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                identity.execute("SELECT secret FROM security.rls_signing_keys")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            identity.execute(
+                "UPDATE controlador_tenant_memberships SET status='REVOKED' "
+                "WHERE issuer='https://identity.example' AND tenant_id='tenant-a' "
+                "AND subject_id='user-a'"
+            )
+        identity.rollback()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            identity.execute("SELECT key FROM controlador_tenant_state")
+        identity.rollback()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            identity.execute("SELECT secret FROM security.rls_signing_keys")
+        identity.rollback()
 
 
 def test_worker_role_has_only_assertion_scoped_lease_access(migrated_postgres_16):
