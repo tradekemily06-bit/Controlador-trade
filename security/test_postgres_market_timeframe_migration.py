@@ -57,6 +57,30 @@ class PostgreSQLMarketTimeframeMigrationTests(unittest.TestCase):
             cursor.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(self.schema)))
 
     def _source(self, path, owner, other):
+        with sqlite3.connect(path) as db:
+            db.execute(
+                """CREATE TABLE market_timeframe_watch (
+                    symbol TEXT NOT NULL,timeframe TEXT NOT NULL,enabled INTEGER NOT NULL,
+                    created_at REAL NOT NULL,last_processed_candle TEXT,last_signal TEXT,
+                    last_status TEXT NOT NULL,last_error TEXT,PRIMARY KEY(symbol,timeframe)
+                )"""
+            )
+            db.execute(
+                """CREATE TABLE market_timeframe_results (
+                    symbol TEXT NOT NULL,timeframe TEXT NOT NULL,candle_at TEXT NOT NULL,
+                    result_json TEXT NOT NULL,recorded_at REAL NOT NULL,
+                    PRIMARY KEY(symbol,timeframe,candle_at)
+                )"""
+            )
+            db.execute(
+                "INSERT INTO market_timeframe_watch VALUES (?,?,?,?,?,?,?,?)",
+                ("AUDUSD","1m",1,99.0,None,None,"READY",None),
+            )
+            db.execute(
+                "INSERT INTO market_timeframe_results VALUES (?,?,?,?,?)",
+                ("AUDUSD","1m","2026-11-30T11:00:00+00:00",'{"signal":"WAIT"}',99.5),
+            )
+        # The trusted default context maps pre-tenant legacy rows into v2.
         MarketTimeframeMonitor(path, _Analyzer(), default_context=owner)
         with sqlite3.connect(path) as db:
             db.execute(
@@ -92,14 +116,16 @@ class PostgreSQLMarketTimeframeMigrationTests(unittest.TestCase):
             snapshot = os.path.join(directory, "market-timeframe.snapshot.json")
             manifest = migrator.export_snapshot(owner, snapshot)
             self.assertEqual(manifest["row_counts"], {
-                "market_timeframe_watch_v2": 1,
-                "market_timeframe_results_v2": 1,
+                "market_timeframe_watch_v2": 2,
+                "market_timeframe_results_v2": 2,
             })
+            self.assertEqual(manifest["legacy_rows_verified"]["market_timeframe_watch"], 1)
+            self.assertEqual(manifest["legacy_rows_verified"]["market_timeframe_results"], 1)
             self.assertEqual(manifest["processing_leases_omitted"], 1)
             first = migrator.import_snapshot(owner, snapshot, manifest)
             second = migrator.import_snapshot(owner, snapshot, manifest)
-            self.assertEqual(first["tables"]["market_timeframe_watch_v2"]["inserted"], 1)
-            self.assertEqual(first["tables"]["market_timeframe_results_v2"]["inserted"], 1)
+            self.assertEqual(first["tables"]["market_timeframe_watch_v2"]["inserted"], 2)
+            self.assertEqual(first["tables"]["market_timeframe_results_v2"]["inserted"], 2)
             self.assertEqual(second["tables"]["market_timeframe_watch_v2"]["inserted"], 0)
             self.assertEqual(second["tables"]["market_timeframe_results_v2"]["unchanged"], 1)
             with self.factory() as connection:
