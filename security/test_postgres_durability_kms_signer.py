@@ -83,6 +83,8 @@ def evidence():
         "backup_id": "drill-test",
         "backup_size": len(ARCHIVE),
         "provider": "POSTGRESQL",
+        "source_host": "db.example.test",
+        "source_database": "controlador",
         "source_table_count": 3,
         "source_row_count": 12,
         "restored_table_count": 3,
