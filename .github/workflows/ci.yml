@@ -128,7 +128,7 @@ jobs:
       - name: Run live PostgreSQL integration tests
         run: |
           python -m pip install "psycopg[binary]>=3.2,<4"
-          python -m unittest -v security.test_postgres_live_integration security.test_postgres_fiscal_migration_integration security.test_postgres_tenant_state_migration_integration security.test_postgres_legacy_conversation_migration security.test_postgres_tenant_notification_outbox_migration security.test_postgres_tenant_research_ledger_migration security.test_postgres_native_backup_restore_drill security.test_postgres_tenant_credentials_migration security.test_postgres_economic_calendar_migration security.test_postgres_tenant_connection_timeframe_migration security.test_postgres_tenant_news_evidence_migration security.test_postgres_market_timeframe_migration security.test_postgres_market_timeframe_migration
+          python -m unittest -v security.test_postgres_live_integration security.test_postgres_fiscal_migration_integration security.test_postgres_tenant_state_migration_integration security.test_postgres_legacy_conversation_migration security.test_postgres_tenant_notification_outbox_migration security.test_postgres_tenant_research_ledger_migration security.test_postgres_native_backup_restore_drill security.test_postgres_tenant_credentials_migration security.test_postgres_economic_calendar_migration security.test_postgres_tenant_connection_timeframe_migration security.test_postgres_tenant_news_evidence_migration security.test_postgres_market_timeframe_migration security.test_postgres_system_notification_outbox_migration security.test_postgres_market_timeframe_migration
 
       - name: Dependency security audit
         run: |
