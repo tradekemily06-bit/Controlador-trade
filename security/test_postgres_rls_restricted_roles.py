@@ -202,6 +202,23 @@ class PostgreSQLRestrictedRLSIntegrationTests(unittest.TestCase):
 
         with self.admin.cursor() as cursor:
             cursor.execute(
+                """
+                SELECT tablename, qual, with_check
+                FROM pg_policies
+                WHERE schemaname=%s AND tablename = ANY(%s)
+                """,
+                (self.schema, list(protected)),
+            )
+            policies = cursor.fetchall()
+        self.assertEqual({row[0] for row in policies}, set(protected))
+        for table, qual, with_check in policies:
+            self.assertIn("current_tenant_id", qual, table)
+            self.assertIn("current_subject_id", qual, table)
+            self.assertIn("current_tenant_id", with_check, table)
+            self.assertIn("current_subject_id", with_check, table)
+
+        with self.admin.cursor() as cursor:
+            cursor.execute(
                 "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN (%s,%s)",
                 (self.app_login, self.worker_login),
             )
