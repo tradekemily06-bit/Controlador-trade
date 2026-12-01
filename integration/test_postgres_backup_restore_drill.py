@@ -19,9 +19,9 @@ RESTORE_DSN = "postgresql://restore:restore-secret@db.example.test/controlador_r
 def test_pg_dump_and_actual_pg_restore_run_against_separate_empty_database(tmp_path):
     commands = []
     probes = iter([
-        {"table_count": 3, "row_count": 8},
-        {"table_count": 0, "row_count": 0},
-        {"table_count": 3, "row_count": 8},
+        {"table_count": 3, "object_count": 8, "row_count": 8},
+        {"table_count": 0, "object_count": 0, "row_count": 0},
+        {"table_count": 3, "object_count": 8, "row_count": 8},
     ])
 
     def runner(command, **kwargs):
@@ -60,8 +60,8 @@ def test_pg_dump_and_actual_pg_restore_run_against_separate_empty_database(tmp_p
 def test_restore_drill_refuses_non_empty_target_before_dump(tmp_path):
     commands = []
     probes = iter([
-        {"table_count": 3, "row_count": 8},
-        {"table_count": 1, "row_count": 1},
+        {"table_count": 3, "object_count": 8, "row_count": 8},
+        {"table_count": 1, "object_count": 1, "row_count": 1},
     ])
     drill = PostgresBackupRestoreDrill(
         SOURCE_DSN,
@@ -93,8 +93,8 @@ def test_restore_drill_fails_closed_when_pg_restore_fails(tmp_path):
         return SimpleNamespace(returncode=1)
 
     probes = iter([
-        {"table_count": 1, "row_count": 2},
-        {"table_count": 0, "row_count": 0},
+        {"table_count": 1, "object_count": 2, "row_count": 2},
+        {"table_count": 0, "object_count": 0, "row_count": 0},
     ])
     drill = PostgresBackupRestoreDrill(
         SOURCE_DSN,
@@ -113,7 +113,7 @@ def test_restore_drill_rejects_invalid_backup_identifier(tmp_path):
         SOURCE_DSN,
         RESTORE_DSN,
         backup_directory=tmp_path,
-        database_probe=lambda dsn: {"table_count": 0, "row_count": 0},
+        database_probe=lambda dsn: {"table_count": 0, "object_count": 0, "row_count": 0},
     )
     with pytest.raises(ValueError, match="backup_id"):
         drill.run(backup_id="../unsafe")
