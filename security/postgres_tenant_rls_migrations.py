@@ -306,7 +306,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 GRANT SELECT ON security.assistant_owner_bindings, security.fiscal_owner_bindings TO controlador_rls_verifier
                 """,
                 """
-                GRANT INSERT ON security.assistant_owner_bindings, security.fiscal_owner_bindings TO controlador_tenant_provisioner
+                GRANT SELECT, INSERT ON security.assistant_owner_bindings, security.fiscal_owner_bindings TO controlador_tenant_provisioner
                 """,
                 """
                 GRANT UPDATE (status) ON security.assistant_owner_bindings, security.fiscal_owner_bindings TO controlador_tenant_provisioner
