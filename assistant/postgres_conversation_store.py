@@ -35,10 +35,15 @@ class PostgresAssistantConversationStore:
         return self._ready and self.production_durable
 
     def initialize_schema(self) -> None:
+        # Runtime identities verify an already-migrated schema only. DDL belongs
+        # to the separately controlled migration identity, never this app role.
         PostgresTenantStorage(
             self.connection_factory,
             schema_connection_factory=self.schema_connection_factory,
-        ).initialize_schema()
+        ).verify_schema(
+            connection_factory=self.schema_connection_factory,
+            expected_role="controlador_app",
+        )
         self._ready = True
 
     def _connect(self):
