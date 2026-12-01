@@ -47,6 +47,7 @@ def verify_postgres_durability_attestation(
     *,
     expected_host: str,
     expected_database: str,
+    expected_signing_key_ref: str,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Verify externally signed, fresh PostgreSQL backup/restore evidence.
@@ -88,8 +89,10 @@ def verify_postgres_durability_attestation(
     except (InvalidSignature, ValueError, TypeError) as exc:
         raise PostgresDurabilityAttestationError("durability evidence signature is invalid") from exc
 
-    if manifest.get("schema_version") != 1 or manifest.get("provider") != "POSTGRESQL":
+    if manifest.get("schema_version") != 2 or manifest.get("provider") != "POSTGRESQL":
         raise PostgresDurabilityAttestationError("durability evidence format is unsupported")
+    if manifest.get("signing_key_ref") != expected_signing_key_ref or not expected_signing_key_ref.startswith("arn:"):
+        raise PostgresDurabilityAttestationError("durability evidence signing key is not the configured trusted key")
     if manifest.get("database_host") != expected_host:
         raise PostgresDurabilityAttestationError("durability evidence belongs to another database host")
     if manifest.get("database_name") != expected_database:
