@@ -4,7 +4,9 @@ Status: implementation candidate; not yet enabled in the standalone production r
 
 ## Implemented in migration 20
 
-`security.postgres_tenant_rls_migrations.tenant_subject_rls_migration()` is appended after schema migrations 1–19. It installs the database-side assertion verifier and forced row policies.
+`security.postgres_tenant_rls_migrations.tenant_identity_roles_migration()` is migration 20. It creates the isolated identity-reader, membership-admin and audit-reader roles and grants only the control-plane permissions required for OIDC membership checks. The standalone runtime may apply this control-plane migration without enabling tenant data RLS.
+
+`security.postgres_tenant_rls_migrations.tenant_subject_rls_migration()` is migration 21. It installs the database-side assertion verifier and forced row policies. It is deliberately excluded from the automatic identity-store startup path and is applied only through the explicit operator command `scripts/apply_postgres_security_migration.py`.
 
 - 21 tables with direct `tenant_id + subject_id` ownership.
 - 2 timeframe processing lease tables. Ownership columns are added; pre-existing rows with NULL ownership remain invisible to tenant/worker sessions.
@@ -61,10 +63,10 @@ This CI proves the migration and representative adversarial paths on an isolated
 
 ## Runtime integration still blocked
 
-Do **not** enable remote PostgreSQL tenant storage yet.
+Do **not** enable remote PostgreSQL tenant data storage yet. Remote OIDC identity validation is wired separately and does not imply that the tenant data RLS migration has been applied.
 
 The current `StandaloneRuntime` and background worker wiring have not been converted to use these separate role factories end-to-end. In particular, `TenantConnectionTimeframeMonitor.run_once()` currently scans all enabled watches without an owner context. Under forced RLS it must be changed to process one verified tenant+subject at a time, with a signed worker assertion propagated into each thread and heartbeat. The same owner-scoped treatment is required for notification delivery and OAuth refresh workers.
 
-The runtime also needs separate schema-migration, identity-reader, app-data and worker DSNs; operator-only membership/fiscal binding provisioning; signer secret-manager integration; and a verified legacy Assistant ownership migration plan.
+The remote OIDC path now uses separate `CONTROLADOR_POSTGRES_SCHEMA_DSN` and `CONTROLADOR_POSTGRES_IDENTITY_DSN` credentials, and the WSGI boundary issues the signed tenant+subject assertion. The operator membership script uses `CONTROLADOR_POSTGRES_MEMBERSHIP_ADMIN_DSN`. The tenant data/worker DSNs, signer secret-manager provisioning and a verified legacy Assistant ownership migration plan are still required before tenant data storage can be enabled.
 
 Until those changes and end-to-end HTTP/worker-to-PostgreSQL tests are complete, keep remote PostgreSQL tenant access disabled. This migration must not be applied to the operational database as part of this PR.
