@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from security.tenant_context import TenantContext
+from security.postgres_tenant_assertion import PostgresTenantAssertionSigner, TenantAssertionError
+from security.postgres_tenant_context import postgres_tenant_assertion_scope
 
 
 _ALLOWED_ALGORITHMS = ("RS256", "ES256")
@@ -33,6 +35,7 @@ class OIDCIdentityMiddleware:
         tenant_claim: str = "tenant_id",
         jwks_client: Any | None = None,
         membership_resolver: Any | None = None,
+        tenant_assertion_signer: PostgresTenantAssertionSigner | None = None,
     ) -> None:
         for value, field in (
             (issuer, "issuer"), (audience, "audience"),
@@ -48,6 +51,9 @@ class OIDCIdentityMiddleware:
             getattr(membership_resolver, "is_active", None)
         ):
             raise OIDCConfigurationError("provisioned tenant membership resolver is required")
+        if tenant_assertion_signer is not None and tenant_assertion_signer.issuer != issuer:
+            raise OIDCConfigurationError('PostgreSQL tenant assertion issuer must match verified OIDC issuer')
+        self.tenant_assertion_signer = tenant_assertion_signer
         self.membership_resolver = membership_resolver
         self.app = app
         self.issuer = issuer
@@ -63,13 +69,29 @@ class OIDCIdentityMiddleware:
 
     @classmethod
     def from_environment(cls, app: Callable, *, membership_resolver: Any) -> "OIDCIdentityMiddleware":
+        issuer = os.getenv('CONTROLADOR_OIDC_ISSUER', '').strip()
+        key_id = os.getenv('CONTROLADOR_POSTGRES_RLS_KEY_ID', '').strip()
+        key_hex = os.getenv('CONTROLADOR_POSTGRES_RLS_KEY_HEX', '').strip()
+        signer = None
+        if key_id or key_hex:
+            if not key_id or not key_hex:
+                raise OIDCConfigurationError('PostgreSQL RLS key id and secret must be configured together')
+            try:
+                secret = bytes.fromhex(key_hex)
+                signer = PostgresTenantAssertionSigner(
+                    key_id=key_id, secret=secret,
+                    audience='controlador-postgres-rls', issuer=issuer, ttl_seconds=60,
+                )
+            except (ValueError, TenantAssertionError) as exc:
+                raise OIDCConfigurationError('PostgreSQL RLS signer configuration is invalid') from exc
         return cls(
             app,
-            issuer=os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip(),
+            issuer=issuer,
             audience=os.getenv("CONTROLADOR_OIDC_AUDIENCE", "").strip(),
             jwks_url=os.getenv("CONTROLADOR_OIDC_JWKS_URL", "").strip(),
             tenant_claim=os.getenv("CONTROLADOR_OIDC_TENANT_CLAIM", "tenant_id").strip(),
             membership_resolver=membership_resolver,
+            tenant_assertion_signer=signer,
         )
 
     def _verified_context(self, authorization: Any) -> TenantContext | None:
@@ -129,4 +151,24 @@ class OIDCIdentityMiddleware:
         environ["REMOTE_USER"] = context.subject_id
         environ["controlador.tenant_id"] = context.tenant_id
         environ["controlador.identity_verified"] = True
-        return self.app(environ, start_response)
+        if self.tenant_assertion_signer is None:
+            return self.app(environ, start_response)
+        try:
+            assertion = self.tenant_assertion_signer.issue(
+                tenant_id=context.tenant_id, subject_id=context.subject_id
+            )
+            # The assertion stays in a request/task-local ContextVar and is never
+            # copied into HTTP headers, response bodies, logs, or browser state.
+            with postgres_tenant_assertion_scope(assertion):
+                return self.app(environ, start_response)
+        except Exception:
+            body = json.dumps({
+                'error': 'não foi possível estabelecer o escopo seguro do banco',
+                'execution_authorized': False,
+            }).encode('utf-8')
+            start_response('503 Service Unavailable', [
+                ('Content-Type', 'application/json; charset=utf-8'),
+                ('Content-Length', str(len(body))),
+                ('Cache-Control', 'no-store'),
+            ])
+            return [body]
