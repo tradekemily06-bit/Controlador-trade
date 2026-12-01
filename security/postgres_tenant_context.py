@@ -8,6 +8,23 @@ from typing import Any, Iterator
 _current_assertion: ContextVar[str | None] = ContextVar(
     "controlador_postgres_tenant_assertion", default=None
 )
+_worker_data_scope: ContextVar[bool] = ContextVar(
+    "controlador_postgres_worker_data_scope", default=False
+)
+
+
+@contextmanager
+def postgres_worker_data_connection_scope() -> Iterator[None]:
+    """Select the restricted worker-data login for this task/thread only."""
+    token = _worker_data_scope.set(True)
+    try:
+        yield
+    finally:
+        _worker_data_scope.reset(token)
+
+
+def current_postgres_worker_data_scope() -> bool:
+    return _worker_data_scope.get()
 
 
 def current_postgres_tenant_assertion() -> str | None:
