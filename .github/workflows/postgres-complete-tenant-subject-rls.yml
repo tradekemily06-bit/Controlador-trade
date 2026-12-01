@@ -52,7 +52,7 @@ jobs:
           GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_app;
           GRANT USAGE ON SCHEMA public TO controlador_app;
           CREATE ROLE controlador_identity_login LOGIN PASSWORD 'identity-test-password'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+            NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
           GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_identity_login;
           GRANT USAGE ON SCHEMA public TO controlador_identity_login;
           SQL
