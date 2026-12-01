@@ -28,7 +28,7 @@ preferences or notification payloads.
 
 ## Export and import
 
-Construct `EcosystemStateSQLitePostgresMigrator(sqlite_path, factory)`.
+Only after the owner has confirmed the file is from the original single-user runtime, construct `EcosystemStateSQLitePostgresMigrator(sqlite_path, factory, legacy_single_user_confirmed=True)`. The constructor deliberately refuses to proceed without this explicit confirmation.
 Call `export_snapshot(trusted_local_context, destination)`, review the
 explicit owner, key inventory, SHA-256 and size, then call
 `import_snapshot(trusted_local_context, snapshot_path, manifest)`.
