@@ -60,7 +60,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             return json.loads(value)
         return value
 
-    def initialize_schema(self) -> None:
+    def initialize_schema(self, *, include_tenant_subject_rls: bool = True) -> None:
         from security.postgres_schema_migrations import (
             PostgresMigration,
             apply_postgres_migrations,
@@ -69,11 +69,12 @@ class PostgresTenantStorage(TenantStorageBoundary):
         from security.postgres_tenant_ledger_migrations import tenant_ledger_migrations
         from security.postgres_tenant_fiscal_migrations import tenant_fiscal_migrations
         from security.postgres_tenant_membership_migrations import tenant_membership_migrations
-        from security.postgres_tenant_rls_migrations import tenant_subject_rls_migration
+        from security.postgres_tenant_rls_migrations import (
+            tenant_identity_roles_migration,
+            tenant_subject_rls_migration,
+        )
 
-        apply_postgres_migrations(
-            self._schema_connection_factory,
-            (
+        migrations = (
                 PostgresMigration(
                     version=1,
                     name="tenant_state_jsonb",
@@ -571,9 +572,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 *tenant_ledger_migrations(),
                 *tenant_fiscal_migrations(),
                 *tenant_membership_migrations(),
-                tenant_subject_rls_migration(),
-            ),
-        )
+                tenant_identity_roles_migration(),
+            )
+        if include_tenant_subject_rls:
+            migrations = (*migrations, tenant_subject_rls_migration())
+        apply_postgres_migrations(self._schema_connection_factory, migrations)
         self._schema_initialized = True
 
     def get(self, context: TenantContext, key: str) -> Any | None:
