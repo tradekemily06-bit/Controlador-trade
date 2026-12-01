@@ -41,7 +41,10 @@ REVOKE ALL ON security.rls_signing_keys FROM controlador_app;
 GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier;
 GRANT SELECT ON security.rls_signing_keys TO controlador_rls_verifier;
 
-CREATE OR REPLACE FUNCTION security.constant_time_bytea_equal(left_value BYTEA, right_value BYTEA)
+-- Full-scan XOR comparison reduces data-dependent early exits; PostgreSQL/PLpgSQL
+-- does not provide a formal constant-time execution guarantee. Treat this as
+-- defense-in-depth, not as a substitute for a reviewed cryptographic primitive.
+CREATE OR REPLACE FUNCTION security.bytea_equal_full_scan(left_value BYTEA, right_value BYTEA)
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 IMMUTABLE
@@ -61,8 +64,8 @@ BEGIN
     RETURN difference = 0;
 END
 $function$;
-REVOKE ALL ON FUNCTION security.constant_time_bytea_equal(BYTEA, BYTEA) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION security.constant_time_bytea_equal(BYTEA, BYTEA) TO controlador_rls_verifier;
+REVOKE ALL ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) TO controlador_rls_verifier;
 
 CREATE OR REPLACE FUNCTION security.current_tenant_id()
 RETURNS TEXT
@@ -112,7 +115,7 @@ BEGIN
 
     expected_signature := security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
     supplied_signature := decode(signature_part, 'hex');
-    IF NOT security.constant_time_bytea_equal(expected_signature, supplied_signature) THEN
+    IF NOT security.bytea_equal_full_scan(expected_signature, supplied_signature) THEN
         RETURN NULL;
     END IF;
 
