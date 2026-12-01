@@ -15,17 +15,22 @@ class PostgresTenantStorage(TenantStorageBoundary):
     callers must supply a TenantContext created by trusted identity middleware.
     """
 
-    production_durable = True
     _MAX_KEY_LENGTH = 200
 
-    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+    def __init__(
+        self, connection_factory: Callable[[], Any], *,
+        schema_connection_factory: Callable[[], Any] | None = None,
+    ) -> None:
         if not callable(connection_factory):
             raise ValueError("connection_factory must be callable")
         if getattr(connection_factory, "shared_database", False) is not True:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
-        if getattr(connection_factory, "production_durable", False) is not True:
-            raise RuntimeError("production durability attestation is required")
+        if schema_connection_factory is not None and not callable(schema_connection_factory):
+            raise ValueError("schema_connection_factory must be callable")
         self._connection_factory = connection_factory
+        self._schema_connection_factory = schema_connection_factory or connection_factory
+        self.shared_database = True
+        self.production_durable = getattr(connection_factory, "production_durable", False) is True
         self._schema_initialized = False
 
     @property
@@ -64,7 +69,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         from security.postgres_rls_migrations import complete_tenant_subject_rls_migration
 
         apply_postgres_migrations(
-            self._connection_factory,
+            self._schema_connection_factory,
             (
                 PostgresMigration(
                     version=1,
