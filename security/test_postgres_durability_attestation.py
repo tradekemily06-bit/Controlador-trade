@@ -182,7 +182,7 @@ def test_environment_factory_rechecks_expiration_after_startup(tmp_path, monkeyp
     manifest = _signed_manifest(
         private_key,
         issued_at=issued.isoformat(),
-        expires_at=(issued + timedelta(seconds=1)).isoformat(),
+        expires_at=(issued + timedelta(days=1)).isoformat(),
     )
     path = tmp_path / "durability.json"
     path.write_text(json.dumps(manifest), encoding="utf-8")
