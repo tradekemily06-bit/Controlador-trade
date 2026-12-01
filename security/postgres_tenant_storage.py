@@ -70,6 +70,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         from security.postgres_tenant_ledger_migrations import tenant_ledger_migrations
         from security.postgres_tenant_fiscal_migrations import tenant_fiscal_migrations
         from security.postgres_tenant_membership_migrations import tenant_membership_migrations
+        from security.postgres_tenant_rls_migrations import postgres_tenant_rls_migrations
 
         apply_postgres_migrations(
             self._schema_connection_factory,
@@ -571,9 +572,268 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 *tenant_ledger_migrations(),
                 *tenant_fiscal_migrations(),
                 *tenant_membership_migrations(),
+                *postgres_tenant_rls_migrations(),
             ),
         )
         self._schema_initialized = True
+
+    def verify_schema(
+        self,
+        *,
+        connection_factory: Callable[[], Any] | None = None,
+        expected_role: str = "controlador_app",
+    ) -> dict[str, Any]:
+        """Read-only readiness check for a pre-migrated, RLS-protected database.
+
+        Runtime logins must never run DDL migrations. A separate schema owner
+        applies migrations; request/identity logins only verify the resulting
+        catalog state here.
+        """
+        if expected_role not in {"controlador_app", "controlador_identity_reader"}:
+            raise ValueError("expected_role must be a designated restricted runtime role")
+        factory = connection_factory or self._connection_factory
+        if not callable(factory):
+            raise TypeError("schema verification connection factory is required")
+        expected_tables = {
+            "controlador_tenant_state",
+            "controlador_tenant_notification_outbox",
+            "controlador_tenant_oauth_states",
+            "controlador_tenant_oauth_tokens",
+            "controlador_tenant_mt5_relay_tokens",
+            "controlador_tenant_tradingview_webhook_secrets",
+            "controlador_tenant_tradingview_alert_events",
+            "controlador_tenant_signal_evidence",
+            "controlador_tenant_signal_outcomes",
+            "controlador_tenant_connection_timeframe_watch",
+            "controlador_tenant_connection_timeframe_results",
+            "controlador_tenant_connection_timeframe_processing_lease",
+            "controlador_tenant_connection_notification_outbox",
+            "controlador_market_timeframe_watch_v2",
+            "controlador_market_timeframe_results_v2",
+            "controlador_market_timeframe_processing_lease",
+            "controlador_tenant_news_evidence",
+            "controlador_assistant_conversations",
+            "controlador_assistant_messages",
+            "controlador_tenant_market_snapshots",
+            "controlador_tenant_strategy_experiment_locks",
+            "controlador_tenant_strategy_trials",
+            "controlador_tenant_strategy_robustness_assessments",
+            "controlador_tenant_operation_learning_locks",
+            "controlador_tenant_operation_learning",
+            "controlador_economic_calendar_observations",
+            "controlador_fiscal_reserve_settings",
+            "controlador_fiscal_reserve_entries",
+            "controlador_fiscal_reserve_pending_foreign",
+            "controlador_fiscal_pending_reviews",
+            "controlador_fiscal_reserve_pending_domestic",
+            "controlador_fiscal_domestic_pending_reviews",
+            "controlador_tenant_directory",
+            "controlador_tenant_memberships",
+            "controlador_tenant_membership_audit",
+        }
+        connection = factory()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, r.rolname
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                JOIN pg_roles AS r ON r.oid=c.relowner
+                WHERE n.nspname=current_schema() AND c.relname = ANY(%s)
+                """,
+                (sorted(expected_tables),),
+            )
+            rows = cursor.fetchall()
+            catalog = {
+                str(row[0]): (bool(row[1]), bool(row[2]), str(row[3]))
+                for row in rows
+            }
+            missing = sorted(expected_tables - set(catalog))
+            unsafe = sorted(
+                name for name, flags in catalog.items()
+                if flags[:2] != (True, True) or flags[2] == "controlador_app"
+            )
+            cursor.execute(
+                """
+                SELECT
+                    to_regprocedure('security.current_tenant_id()') IS NOT NULL,
+                    to_regprocedure('security.current_subject_id()') IS NOT NULL,
+                    to_regprocedure('security.current_tenant_claims()') IS NOT NULL
+                """
+            )
+            functions = tuple(cursor.fetchone())
+            cursor.execute(
+                """
+                SELECT tablename, policyname, qual, with_check
+                FROM pg_policies WHERE schemaname=current_schema()
+                """
+            )
+            policy_rows = cursor.fetchall()
+            policies: dict[str, list[tuple[str, str, str]]] = {}
+            for table_name, policy_name, qual, with_check in policy_rows:
+                policies.setdefault(str(table_name), []).append(
+                    (str(policy_name), str(qual or ""), str(with_check or ""))
+                )
+            direct_tables = expected_tables - {
+                "controlador_tenant_connection_timeframe_processing_lease",
+                "controlador_market_timeframe_processing_lease",
+                "controlador_assistant_conversations",
+                "controlador_assistant_messages",
+                "controlador_fiscal_reserve_settings",
+                "controlador_fiscal_reserve_entries",
+                "controlador_fiscal_reserve_pending_foreign",
+                "controlador_fiscal_pending_reviews",
+                "controlador_fiscal_reserve_pending_domestic",
+                "controlador_fiscal_domestic_pending_reviews",
+                "controlador_tenant_directory",
+                "controlador_tenant_memberships",
+                "controlador_tenant_membership_audit",
+                "controlador_economic_calendar_observations",
+            }
+            policy_errors = []
+            for table_name in direct_tables:
+                matching = policies.get(table_name, [])
+                if not any(
+                    name == "tenant_subject_isolation"
+                    and "current_tenant_id" in qual
+                    and "current_subject_id" in qual
+                    and "current_tenant_id" in check
+                    and "current_subject_id" in check
+                    for name, qual, check in matching
+                ):
+                    policy_errors.append(table_name)
+            for table_name in (
+                "controlador_tenant_connection_timeframe_processing_lease",
+                "controlador_market_timeframe_processing_lease",
+            ):
+                if policies.get(table_name):
+                    policy_errors.append(table_name + ":lease_must_remain_closed")
+            if not any(
+                name == "assistant_owner_isolation" and "assistant_owner_is_current" in qual
+                for name, qual, _ in policies.get("controlador_assistant_conversations", [])
+            ):
+                policy_errors.append("controlador_assistant_conversations")
+            if not any(
+                name == "assistant_message_owner_isolation" and "assistant_owner_is_current" in qual
+                for name, qual, _ in policies.get("controlador_assistant_messages", [])
+            ):
+                policy_errors.append("controlador_assistant_messages")
+            fiscal_tables = {
+                "controlador_fiscal_reserve_settings",
+                "controlador_fiscal_reserve_entries",
+                "controlador_fiscal_reserve_pending_foreign",
+                "controlador_fiscal_pending_reviews",
+                "controlador_fiscal_reserve_pending_domestic",
+                "controlador_fiscal_domestic_pending_reviews",
+            }
+            for table_name in fiscal_tables:
+                if not any(
+                    name == "fiscal_owner_isolation" and "fiscal_owner_is_current" in qual
+                    for name, qual, _ in policies.get(table_name, [])
+                ):
+                    policy_errors.append(table_name)
+            required_policies = {
+                "controlador_tenant_directory": "identity_reader_select",
+                "controlador_tenant_memberships": "identity_membership_reader_select",
+                "controlador_tenant_membership_audit": "membership_audit_admin_insert",
+                "controlador_economic_calendar_observations": "economic_calendar_read",
+            }
+            for table_name, required_policy in required_policies.items():
+                if not any(
+                    name == required_policy
+                    for name, _, _ in policies.get(table_name, [])
+                ):
+                    policy_errors.append(table_name + ":" + required_policy)
+
+            cursor.execute(
+                """
+                SELECT
+                    (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
+                    (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
+                    (SELECT bool_or(rolsuper) FROM pg_roles
+                     WHERE rolname IN ('controlador_app','controlador_rls_verifier')),
+                    (SELECT bool_or(rolbypassrls) FROM pg_roles
+                     WHERE rolname IN ('controlador_app','controlador_rls_verifier')),
+                    pg_has_role(current_user, 'controlador_app', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_membership_admin', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_audit_reader', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_calendar_ingester', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_tenant_provisioner', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_rls_verifier', 'USAGE')
+                """
+            )
+            role_flags = cursor.fetchone()
+            expected_memberships = (
+                (True, False, False, False, False, False, False, False)
+                if expected_role == "controlador_app"
+                else (False, True, False, False, False, False, False, False)
+            )
+            cursor.execute(
+                """
+                SELECT c.relname
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                WHERE n.nspname=current_schema() AND c.relname = ANY(%s)
+                  AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname=current_user)
+                """,
+                (sorted(expected_tables),),
+            )
+            current_user_owned_tables = sorted(str(row[0]) for row in cursor.fetchall())
+            if (
+                missing or unsafe or functions != (True, True, True)
+                or policy_errors or role_flags is None
+                or role_flags[:4] != (False, False, False, False)
+                or role_flags[4:] != expected_memberships
+                or current_user_owned_tables
+            ):
+                raise RuntimeError(
+                    "PostgreSQL tenant RLS schema is incomplete or unsafe: "
+                    f"missing_tables={missing}, unsafe_tables={unsafe}, "
+                    f"verified_claim_functions={functions}, policy_errors={policy_errors}, "
+                    f"restricted_role_flags={role_flags}, expected_role={expected_role}, "
+                    f"expected_role_memberships={expected_memberships}, "
+                    f"runtime_owned_tables={current_user_owned_tables}"
+                )
+            cursor.execute(
+                """
+                SELECT
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_market_timeframe_processing_lease'), 'SELECT'),
+                    has_table_privilege(current_user,
+                        'security.rls_signing_keys', 'SELECT')
+                """
+            )
+            lease_select, market_lease_select, signing_key_select = cursor.fetchone()
+            if lease_select or market_lease_select or signing_key_select:
+                raise RuntimeError(
+                    "PostgreSQL restricted login has an unexpected lease or signing-key privilege"
+                )
+            connection.commit()
+            return {
+                "schema_verified": True,
+                "table_count": len(expected_tables),
+                "forced_rls_table_count": len(catalog),
+                "verified_claim_functions": functions,
+                "tenant_subject_policies_verified": True,
+                "assistant_fiscal_owner_policies_verified": True,
+                "application_and_verifier_roles_restricted": True,
+                "runtime_role_verified": expected_role,
+                "lease_tables_blocked_pending_scoped_worker_api": True,
+                "signing_keys_hidden_from_runtime_role": True,
+            }
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
 
     def get(self, context: TenantContext, key: str) -> Any | None:
         tenant_id, subject_id, normalized = self._scope(context, key)

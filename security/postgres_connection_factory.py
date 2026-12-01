@@ -79,8 +79,15 @@ class EnvironmentPostgresConnectionFactory:
         self.production_durable = False
 
     @classmethod
-    def from_environment(cls) -> "EnvironmentPostgresConnectionFactory":
-        dsn = os.getenv("CONTROLADOR_POSTGRES_DSN", "").strip()
+    def from_environment(
+        cls,
+        *,
+        dsn_variable: str = "CONTROLADOR_POSTGRES_DSN",
+        application_name: str | None = None,
+    ) -> "EnvironmentPostgresConnectionFactory":
+        if not isinstance(dsn_variable, str) or not dsn_variable.startswith("CONTROLADOR_POSTGRES_"):
+            raise PostgresConnectionConfigurationError("PostgreSQL DSN environment variable name is invalid")
+        dsn = os.getenv(dsn_variable, "").strip()
         shared = os.getenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "").strip() == "1"
         timeout_raw = os.getenv("CONTROLADOR_POSTGRES_CONNECT_TIMEOUT", "5").strip()
         try:
@@ -89,7 +96,11 @@ class EnvironmentPostgresConnectionFactory:
             raise PostgresConnectionConfigurationError(
                 "CONTROLADOR_POSTGRES_CONNECT_TIMEOUT must be an integer"
             ) from exc
-        app_name = os.getenv("CONTROLADOR_POSTGRES_APPLICATION_NAME", "controlador-trade").strip()
+        app_name = (
+            application_name
+            if application_name is not None
+            else os.getenv("CONTROLADOR_POSTGRES_APPLICATION_NAME", "controlador-trade").strip()
+        )
         return cls(
             dsn,
             shared_database=shared,

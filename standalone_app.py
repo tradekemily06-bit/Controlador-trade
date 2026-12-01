@@ -2064,10 +2064,38 @@ def create_application(runtime: StandaloneRuntime | None = None):
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
     ).strip().lower() in {"1", "true", "yes"}
     if remote_required:
-        from security.oidc_wsgi import OIDCIdentityMiddleware
+        from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
+        from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+
         resolver = getattr(owned_runtime, "tenant_membership_resolver", None)
-        return OIDCIdentityMiddleware.from_environment(
-            application, membership_resolver=resolver
+        issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
+        secret_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
+        key_id = os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
+        if not issuer or not secret_hex or not key_id:
+            raise RuntimeError(
+                "remote OIDC requires CONTROLADOR_OIDC_ISSUER, "
+                "CONTROLADOR_POSTGRES_RLS_KEY_ID and a secret-managed "
+                "CONTROLADOR_POSTGRES_RLS_SECRET_HEX"
+            )
+        try:
+            signing_secret = bytes.fromhex(secret_hex)
+            assertion_signer = PostgresTenantAssertionSigner(
+                key_id=key_id,
+                secret=signing_secret,
+                audience="controlador-postgres-rls",
+                issuer=issuer,
+                ttl_seconds=60,
+            )
+        except (ValueError, TypeError) as exc:
+            raise RuntimeError("PostgreSQL RLS signing key configuration is invalid") from exc
+        return OIDCPostgresTenantBoundary(
+            application,
+            issuer=issuer,
+            audience=os.getenv("CONTROLADOR_OIDC_AUDIENCE", "").strip(),
+            jwks_url=os.getenv("CONTROLADOR_OIDC_JWKS_URL", "").strip(),
+            tenant_claim=os.getenv("CONTROLADOR_OIDC_TENANT_CLAIM", "tenant_id").strip(),
+            membership_resolver=resolver,
+            assertion_signer=assertion_signer,
         )
     return application
 

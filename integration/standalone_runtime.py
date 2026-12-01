@@ -748,6 +748,10 @@ class StandaloneRuntime:
             self.market_analysis_service = None
             self.market_monitor = None
             self.tenant_market_monitor = None
+            self.timeframe_worker_status = {
+                "market": "NOT_CONFIGURED",
+                "account": "NOT_CONFIGURED",
+            }
             selected = self.market_data_registry.selected()
             self.mt5_relay_store = (
                 selected.provider if selected is not None and selected.provider_id == "mt5_relay" else None
@@ -809,15 +813,21 @@ class StandaloneRuntime:
                         event["tenant_context"], notification
                     )
 
-                self.market_monitor = MarketTimeframeMonitor(
-                    None if market_timeframe_storage is not None
-                    else self.runtime_dir / "market-timeframe-monitor.sqlite3",
-                    self.market_analysis_service,
-                    on_result=publish_market_change,
-                    default_context=self.local_tenant_context,
-                    storage=market_timeframe_storage,
-                )
-                self.market_monitor.start()
+                if getattr(market_timeframe_storage, "worker_lease_isolation_verified", True) is False:
+                    self.timeframe_worker_status["market"] = (
+                        "BLOCKED_SCOPED_WORKER_IDENTITY_AND_LEASE_API_REQUIRED"
+                    )
+                else:
+                    self.market_monitor = MarketTimeframeMonitor(
+                        None if market_timeframe_storage is not None
+                        else self.runtime_dir / "market-timeframe-monitor.sqlite3",
+                        self.market_analysis_service,
+                        on_result=publish_market_change,
+                        default_context=self.local_tenant_context,
+                        storage=market_timeframe_storage,
+                    )
+                    self.market_monitor.start()
+                    self.timeframe_worker_status["market"] = "RUNNING"
 
             def build_account_analyzer(session, context):
                 return StandaloneMarketAnalysisService(
@@ -870,15 +880,21 @@ class StandaloneRuntime:
                     event["tenant_context"], notification
                 )
 
-            self.tenant_market_monitor = TenantConnectionTimeframeMonitor(
-                None if tenant_connection_timeframe_storage is not None
-                else self.runtime_dir / "tenant-connection-timeframe-monitor.sqlite3",
-                self.tenant_market_data_sessions,
-                build_account_analyzer,
-                on_result=publish_account_market_change,
-                storage=tenant_connection_timeframe_storage,
-            )
-            self.tenant_market_monitor.start()
+            if getattr(tenant_connection_timeframe_storage, "worker_lease_isolation_verified", True) is False:
+                self.timeframe_worker_status["account"] = (
+                    "BLOCKED_SCOPED_WORKER_IDENTITY_AND_LEASE_API_REQUIRED"
+                )
+            else:
+                self.tenant_market_monitor = TenantConnectionTimeframeMonitor(
+                    None if tenant_connection_timeframe_storage is not None
+                    else self.runtime_dir / "tenant-connection-timeframe-monitor.sqlite3",
+                    self.tenant_market_data_sessions,
+                    build_account_analyzer,
+                    on_result=publish_account_market_change,
+                    storage=tenant_connection_timeframe_storage,
+                )
+                self.tenant_market_monitor.start()
+                self.timeframe_worker_status["account"] = "RUNNING"
 
             if assistant_conversation_storage is None:
                 self.conversation_store = AssistantConversationStore(
@@ -1014,13 +1030,32 @@ class StandaloneRuntime:
             from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
             connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
         if remote_required:
+            from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
-            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
+            identity_factory = EnvironmentPostgresConnectionFactory.from_environment(
+                dsn_variable="CONTROLADOR_POSTGRES_IDENTITY_DSN",
+                application_name="controlador-identity",
+            )
+            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(
+                identity_factory
+            )
         if any(selected.values()):
+            if not remote_required:
+                raise RuntimeError(
+                    "PostgreSQL tenant storage requires the verified remote OIDC boundary; "
+                    "local single-user requests cannot use the shared tenant database"
+                )
             from integration.postgres_tenant_connection_timeframe_storage import (
                 PostgresTenantConnectionTimeframeStorage,
             )
-            shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
+            from security.postgres_tenant_context import PostgresTenantAssertionConnectionFactory
+            scoped_connection_factory = PostgresTenantAssertionConnectionFactory(
+                connection_factory
+            )
+            shared_storage = PostgresTenantConnectionTimeframeStorage(
+                scoped_connection_factory,
+                schema_connection_factory=connection_factory,
+            )
             for key in (
                 "tenant_fiscal_storage",
                 "tenant_market_snapshot_storage",

@@ -150,16 +150,28 @@ class PostgresTenantConnectionTimeframeStorage:
             getattr(connection_factory, "production_durable", False) is True
         )
         self._ready = False
+        # Lease tables remain deliberately inaccessible until the timeframe
+        # worker uses tenant+subject-scoped lease operations.
+        self.worker_lease_isolation_verified = False
 
     @property
     def ready_for_production(self) -> bool:
-        return self._ready and self.production_durable
+        return (
+            self._ready
+            and self.production_durable
+            and self.worker_lease_isolation_verified
+        )
 
     def initialize_schema(self):
-        PostgresTenantStorage(
+        storage = PostgresTenantStorage(
             self._factory,
             schema_connection_factory=self._schema_factory,
-        ).initialize_schema()
+        )
+        if getattr(self._schema_factory, "production_durable", False) is True:
+            storage.initialize_schema()
+        else:
+            # Runtime logins verify schema state; they never execute DDL.
+            storage.verify_schema(connection_factory=self._schema_factory)
         self._ready=True
     def connect(self):
         if not self._ready: raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")

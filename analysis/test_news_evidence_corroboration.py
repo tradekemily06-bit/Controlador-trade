@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -231,7 +231,7 @@ def test_owner_scoped_sqlite_store_recovers_evidence_after_restart(tmp_path):
     first_engine = NewsEvidenceCorroborator({
         "wire-a": NewsSourcePolicy("wire-a", "TRUSTED_MEDIA", ("reuters.com",)),
         "wire-b": NewsSourcePolicy("wire-b", "TRUSTED_MEDIA", ("apnews.com",)),
-    }, store=store)
+    }, store=store, max_age=timedelta(days=7))
     assert first_engine.store is store
     first = first_engine.ingest(
         _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed"),
@@ -243,7 +243,7 @@ def test_owner_scoped_sqlite_store_recovers_evidence_after_restart(tmp_path):
     restarted_engine = NewsEvidenceCorroborator({
         "wire-a": NewsSourcePolicy("wire-a", "TRUSTED_MEDIA", ("reuters.com",)),
         "wire-b": NewsSourcePolicy("wire-b", "TRUSTED_MEDIA", ("apnews.com",)),
-    }, store=restarted_store)
+    }, store=restarted_store, max_age=timedelta(days=7))
     second = restarted_engine.ingest(
         _item("Federal Reserve announces interest rate decision", "https://apnews.com/article/fed"),
         source_id="wire-b",
