@@ -125,6 +125,10 @@ def migrated_postgres_16():
             ON CONFLICT (owner_id,category) DO UPDATE SET rate=EXCLUDED.rate
             """
         )
+        audit_count = owner.execute(
+            "SELECT count(*) FROM controlador_fiscal_owner_binding_audit WHERE tenant_id='tenant-a'"
+        ).fetchone()[0]
+        assert audit_count == 2
         owner.execute(
             """
             INSERT INTO controlador_tenant_connection_timeframe_processing_lease
@@ -350,3 +354,7 @@ def test_forged_expired_missing_or_spoofed_assertion_fails_closed(migrated_postg
         with app.transaction():
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 app.execute("SELECT * FROM controlador_tenant_memberships")
+
+        with app.transaction():
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                app.execute("SELECT * FROM controlador_fiscal_owner_binding_audit")
