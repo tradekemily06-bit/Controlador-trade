@@ -3,6 +3,56 @@ from __future__ import annotations
 from security.postgres_schema_migrations import PostgresMigration
 
 
+def tenant_identity_roles_migration() -> PostgresMigration:
+    """Create the isolated identity/control-plane roles before RLS is enabled."""
+    return PostgresMigration(
+        version=20,
+        name="tenant_identity_and_membership_roles",
+        statements=(
+            """
+            DO $identity_roles$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='controlador_app') THEN
+                    CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOCREATEDB
+                        NOCREATEROLE INHERIT NOBYPASSRLS;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='controlador_identity_reader') THEN
+                    CREATE ROLE controlador_identity_reader NOLOGIN NOSUPERUSER NOCREATEDB
+                        NOCREATEROLE INHERIT NOBYPASSRLS;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='controlador_membership_admin') THEN
+                    CREATE ROLE controlador_membership_admin NOLOGIN NOSUPERUSER NOCREATEDB
+                        NOCREATEROLE INHERIT NOBYPASSRLS;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='controlador_audit_reader') THEN
+                    CREATE ROLE controlador_audit_reader NOLOGIN NOSUPERUSER NOCREATEDB
+                        NOCREATEROLE INHERIT NOBYPASSRLS;
+                END IF;
+            END
+            $identity_roles$
+            """,
+            """
+            DO $identity_grants$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_roles
+                    WHERE rolname='controlador_app'
+                      AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR NOT rolinherit)
+                ) THEN
+                    RAISE EXCEPTION 'controlador_app must inherit scoped data grants and must not be privileged';
+                END IF;
+            END
+            $identity_grants$
+            """,
+            "REVOKE ALL ON public.controlador_tenant_directory, public.controlador_tenant_memberships, public.controlador_tenant_membership_audit FROM PUBLIC, controlador_app",
+            "GRANT SELECT ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_identity_reader",
+            "GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_audit_reader",
+            "GRANT SELECT, INSERT, UPDATE ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_membership_admin",
+            "GRANT INSERT ON public.controlador_tenant_membership_audit TO controlador_membership_admin",
+        ),
+    )
+
+
 # Tables whose rows belong to exactly one authenticated tenant + subject.
 _TENANT_SUBJECT_TABLES = (
     "controlador_tenant_state",
@@ -59,10 +109,6 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                 CREATE ROLE controlador_tenant_data NOLOGIN NOSUPERUSER NOCREATEDB
                     NOCREATEROLE INHERIT NOBYPASSRLS;
             END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_identity_reader') THEN
-                CREATE ROLE controlador_identity_reader NOLOGIN NOSUPERUSER NOCREATEDB
-                    NOCREATEROLE INHERIT NOBYPASSRLS;
-            END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_calendar_ingester') THEN
                 CREATE ROLE controlador_calendar_ingester NOLOGIN NOSUPERUSER NOCREATEDB
                     NOCREATEROLE INHERIT NOBYPASSRLS;
@@ -73,14 +119,6 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_fiscal_owner_admin') THEN
                 CREATE ROLE controlador_fiscal_owner_admin NOLOGIN NOSUPERUSER NOCREATEDB
-                    NOCREATEROLE INHERIT NOBYPASSRLS;
-            END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_membership_admin') THEN
-                CREATE ROLE controlador_membership_admin NOLOGIN NOSUPERUSER NOCREATEDB
-                    NOCREATEROLE INHERIT NOBYPASSRLS;
-            END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_audit_reader') THEN
-                CREATE ROLE controlador_audit_reader NOLOGIN NOSUPERUSER NOCREATEDB
                     NOCREATEROLE INHERIT NOBYPASSRLS;
             END IF;
         END
@@ -457,7 +495,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         "REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_rls_verifier",
     ))
     return PostgresMigration(
-        version=20,
+        version=21,
         name="signed_tenant_subject_rls_all_tenant_tables",
         statements=tuple(statements),
     )
