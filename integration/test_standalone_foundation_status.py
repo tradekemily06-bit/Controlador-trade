@@ -252,7 +252,7 @@ def test_module_persistence_inventory_reports_active_adapter_without_trusting_du
     assert by_module["provider_connections"]["backend"] == "INJECTED_STORAGE_ADAPTER"
     assert by_module["assistant_conversations"]["backend"] == "LOCAL_SQLITE"
     assert by_module["assistant_conversations"]["state"] == "HEALTHY"
-    assert by_module["news_evidence"]["state"] == "NOT_AVAILABLE"
+    assert by_module["news_evidence"]["state"] == "NOT_ACTIVE"
     assert all(item["production_durable_claim_trusted"] is False for item in inventory)
 
 
