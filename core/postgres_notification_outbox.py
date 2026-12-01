@@ -105,7 +105,6 @@ class PostgresPersistentNotificationOutbox:
         claimed: list[NotificationOutboxItem] = []
         try:
             cursor = connection.cursor()
-            cursor.execute("BEGIN")
             cursor.execute(
                 """
                 UPDATE controlador_system_notification_outbox
@@ -122,7 +121,7 @@ class PostgresPersistentNotificationOutbox:
                 WHERE (status='PENDING' AND available_at<=%s)
                    OR (status='IN_FLIGHT' AND lease_until<=%s)
                 ORDER BY created_at,idempotency_key
-                FOR UPDATE SKIP LOCKED LIMIT %s
+                LIMIT %s FOR UPDATE SKIP LOCKED
                 """,
                 (current, current, limit),
             )
