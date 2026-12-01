@@ -2385,3 +2385,86 @@ class OperationLearningMemoryTests(unittest.TestCase):
             status, body = call_wsgi(app, "/api/memory/operation-learning?limit=999")
         self.assertEqual(status, "400 Bad Request")
         self.assertFalse(body["execution_authorized"])
+
+
+
+def test_remote_fiscal_summary_uses_only_verified_tenant_repositories():
+    from types import SimpleNamespace
+
+    class Reserve:
+        def __init__(self, owner_id):
+            self.owner_id = owner_id
+
+        def summary(self, owner_id, *, history_limit, history_offset):
+            assert owner_id == self.owner_id
+            return {"owner": owner_id, "history_limit": history_limit, "history_offset": history_offset}
+
+    class FiscalFactory:
+        def __init__(self):
+            self.contexts = []
+
+        def remote_storage_ready(self):
+            return True
+
+        def get(self, context):
+            self.contexts.append((context.tenant_id, context.subject_id))
+            owner_id = f"opaque:{context.tenant_id}:{context.subject_id}"
+            return SimpleNamespace(owner_id=owner_id, reserve=Reserve(owner_id))
+
+    runtime = FakeRuntime()
+    factory = FiscalFactory()
+    runtime.tenant_fiscal_store_factory = factory
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings):
+        status_a, body_a = call_wsgi(
+            app, "/api/fiscal/summary?limit=25",
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+        status_b, body_b = call_wsgi(
+            app, "/api/fiscal/summary?limit=25",
+            remote_addr="203.0.113.11",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="bob", tenant_id="tenant-b",
+        )
+
+    assert status_a == "200 OK"
+    assert status_b == "200 OK"
+    assert body_a["scope"] == "TENANT_AND_SUBJECT"
+    assert body_b["scope"] == "TENANT_AND_SUBJECT"
+    assert body_a["summary"]["owner"] == "opaque:tenant-a:alice"
+    assert body_b["summary"]["owner"] == "opaque:tenant-b:bob"
+    assert factory.contexts == [("tenant-a", "alice"), ("tenant-b", "bob")]
+
+
+def test_remote_fiscal_summary_fails_closed_without_restore_attestation():
+    class FiscalFactory:
+        def remote_storage_ready(self):
+            return False
+
+        def get(self, context):
+            raise AssertionError("fiscal data must not be read without restore attestation")
+
+    runtime = FakeRuntime()
+    runtime.tenant_fiscal_store_factory = FiscalFactory()
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings):
+        status, body = call_wsgi(
+            app, "/api/fiscal/summary",
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    assert status == "503 Service Unavailable"
+    assert body["state"] == "FISCAL_REMOTE_STORAGE_NOT_READY"
