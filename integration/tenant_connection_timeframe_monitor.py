@@ -135,9 +135,19 @@ class TenantConnectionTimeframeMonitor:
                 CREATE TABLE IF NOT EXISTS tenant_connection_timeframe_processing_lease (
                     lease_key TEXT PRIMARY KEY,
                     owner_token TEXT NOT NULL,
-                    expires_at REAL NOT NULL
+                    expires_at REAL NOT NULL,
+                    tenant_id TEXT,
+                    subject_id TEXT
                 )
             """)
+            lease_columns = {
+                str(row["name"])
+                for row in db.execute("PRAGMA table_info(tenant_connection_timeframe_processing_lease)").fetchall()
+            }
+            if "tenant_id" not in lease_columns:
+                db.execute("ALTER TABLE tenant_connection_timeframe_processing_lease ADD COLUMN tenant_id TEXT")
+            if "subject_id" not in lease_columns:
+                db.execute("ALTER TABLE tenant_connection_timeframe_processing_lease ADD COLUMN subject_id TEXT")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_connection_notification_outbox (
                     event_id TEXT PRIMARY KEY,
