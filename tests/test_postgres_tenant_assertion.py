@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import os
 import time
 
@@ -79,6 +83,22 @@ def test_signed_assertion_blocks_guc_tenant_spoofing():
                 app.cursor(),
                 assertion_a.rsplit(".", 1)[0] + "." + ("0" * 64),
             )
+            assert app.execute(
+                "SELECT count(*) FROM public.ecosystem_records"
+            ).fetchone()[0] == 0
+
+        with app.transaction():
+            # A correctly signed assertion with a missing audience must fail closed.
+            claims_part = assertion_a.split(".", 1)[0]
+            claims = json.loads(base64.urlsafe_b64decode(
+                claims_part + "=" * ((4 - len(claims_part) % 4) % 4)
+            ))
+            claims.pop("aud", None)
+            payload = base64.urlsafe_b64encode(
+                json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
+            ).rstrip(b"=").decode("ascii")
+            signature = hmac.new(secret, payload.encode("ascii"), hashlib.sha256).hexdigest()
+            set_postgres_tenant_assertion(app.cursor(), payload + "." + signature)
             assert app.execute(
                 "SELECT count(*) FROM public.ecosystem_records"
             ).fetchone()[0] == 0
