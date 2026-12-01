@@ -61,6 +61,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         from security.postgres_tenant_ledger_migrations import tenant_ledger_migrations
         from security.postgres_tenant_fiscal_migrations import tenant_fiscal_migrations
         from security.postgres_tenant_membership_migrations import tenant_membership_migrations
+        from security.postgres_rls_migrations import complete_tenant_subject_rls_migration
 
         apply_postgres_migrations(
             self._connection_factory,
@@ -562,6 +563,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 *tenant_ledger_migrations(),
                 *tenant_fiscal_migrations(),
                 *tenant_membership_migrations(),
+                complete_tenant_subject_rls_migration(),
             ),
         )
         self._schema_initialized = True
