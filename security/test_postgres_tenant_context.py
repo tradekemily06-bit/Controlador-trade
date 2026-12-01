@@ -36,6 +36,7 @@ class FakeConnection:
         self.commits = 0
         self.rollbacks = 0
         self.closed = False
+        self.autocommit = False
 
     def cursor(self, *args, **kwargs):
         return FakeCursor(self)
@@ -111,3 +112,19 @@ def test_scope_rejects_malformed_assertion():
     with pytest.raises(ValueError):
         with postgres_tenant_assertion_scope("not-a-signed-assertion"):
             pass
+
+
+def test_connection_factory_rejects_autocommit_and_closes_connection():
+    raw_connections = []
+
+    def connect():
+        connection = FakeConnection()
+        connection.autocommit = True
+        raw_connections.append(connection)
+        return connection
+
+    factory = PostgresTenantAssertionConnectionFactory(connect)
+    with postgres_tenant_assertion_scope("payload.signature"):
+        with pytest.raises(RuntimeError, match="autocommit=False"):
+            factory()
+    assert raw_connections[0].closed is True
