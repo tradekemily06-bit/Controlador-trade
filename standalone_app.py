@@ -1400,16 +1400,6 @@ class StandaloneWSGIApplication:
                 )
 
             # Local single-user compatibility path; remote requests never fall back here.
-            if reason != "local":
-                return _json_response(
-                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
-                    {
-                        "error": "resumo fiscal remoto indisponível até a persistência fiscal por tenant estar integrada e validada",
-                        "state": "FISCAL_REMOTE_STORAGE_NOT_READY",
-                        "execution_authorized": False,
-                    },
-                    request_id,
-                )
             tenant_context = _tenant_context_for_request(environ, reason)
             fiscal = getattr(self.runtime, "fiscal_reserve", None)
             owner_id = getattr(self.runtime, "fiscal_owner_id", None)
