@@ -117,6 +117,15 @@ class PostgresBackupRestoreDrill:
                     ORDER BY n.nspname, c.relname
                 """)
                 tables = cursor.fetchall()
+                cursor.execute("""
+                    SELECT count(*)
+                    FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND n.nspname NOT LIKE 'pg_toast%%'
+                      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+                """)
+                object_count = int(cursor.fetchone()[0])
                 total_rows = 0
                 for schema_name, table_name in tables:
                     from psycopg import sql
@@ -126,7 +135,11 @@ class PostgresBackupRestoreDrill:
                         )
                     )
                     total_rows += int(cursor.fetchone()[0])
-            return {"table_count": len(tables), "row_count": total_rows}
+            return {
+                "table_count": len(tables),
+                "object_count": object_count,
+                "row_count": total_rows,
+            }
         finally:
             connection.close()
 
@@ -172,7 +185,11 @@ class PostgresBackupRestoreDrill:
             if not isinstance(source_state, dict) or source_state.get("table_count", 0) <= 0:
                 raise PostgresBackupRestoreDrillError("source database has no user tables to protect")
             target_state = self.database_probe(self.restore_dsn)
-            if not isinstance(target_state, dict) or target_state.get("table_count") != 0:
+            if (
+                not isinstance(target_state, dict)
+                or target_state.get("table_count") != 0
+                or target_state.get("object_count") != 0
+            ):
                 raise PostgresBackupRestoreDrillError("restore target database is not empty")
             self._run(
                 ["pg_dump", "--format=custom", "--no-owner", "--no-acl", "--file", str(archive)],
