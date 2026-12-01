@@ -41,7 +41,7 @@ The bucket must have versioning and Object Lock enabled at bucket creation.
 Use COMPLIANCE retention as configured by the worker, block public access,
 require TLS, and use SSE-KMS. Confirm key policy and role policy independently.
 
-## Linux systemd installation
+## AWS preflight before scheduling\n\nRun `python -m integration.aws_backup_preflight` with the worker identity and the protected environment. It performs read-only KMS, S3 Object Lock/versioning/SSE-KMS and STS identity checks. Accept only `READY_FOR_BACKUP_TEST`; `NOT_READY` or `FAILED` blocks scheduling. The report deliberately keeps `backup_restore_verified=false`: preflight is not a backup or restore drill.\n\n## Linux systemd installation
 
 1. Install the application in a fixed virtual environment and install its
    production dependencies.
