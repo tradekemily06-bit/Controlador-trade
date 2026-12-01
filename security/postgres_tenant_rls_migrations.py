@@ -627,6 +627,10 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     END LOOP;
 
                     GRANT USAGE ON SCHEMA security TO controlador_rls_verifier;
+                    EXECUTE format(
+                        'GRANT USAGE ON SCHEMA %I TO controlador_app, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker, controlador_rls_verifier',
+                        target_schema
+                    );
                     EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO controlador_rls_verifier', target_schema);
                     EXECUTE format('GRANT USAGE ON SCHEMA %I TO controlador_background_worker', target_schema);
 
