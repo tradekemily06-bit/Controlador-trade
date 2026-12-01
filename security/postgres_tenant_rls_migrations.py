@@ -274,7 +274,7 @@ BEGIN
         security.digest(
             convert_to(
                 'controlador-trading:tenant-fiscal-owner:v1:tenant:' ||
-                claims->>'tenant_id' || ':subject:' || claims->>'subject_id',
+                (claims->>'tenant_id') || ':subject:' || (claims->>'subject_id'),
                 'UTF8'
             ),
             'sha256'
