@@ -1014,13 +1014,32 @@ class StandaloneRuntime:
             from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
             connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
         if remote_required:
+            from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
-            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
+            identity_factory = EnvironmentPostgresConnectionFactory.from_environment(
+                dsn_variable="CONTROLADOR_POSTGRES_IDENTITY_DSN",
+                application_name="controlador-identity",
+            )
+            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(
+                identity_factory
+            )
         if any(selected.values()):
+            if not remote_required:
+                raise RuntimeError(
+                    "PostgreSQL tenant storage requires the verified remote OIDC boundary; "
+                    "local single-user requests cannot use the shared tenant database"
+                )
             from integration.postgres_tenant_connection_timeframe_storage import (
                 PostgresTenantConnectionTimeframeStorage,
             )
-            shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
+            from security.postgres_tenant_context import PostgresTenantAssertionConnectionFactory
+            scoped_connection_factory = PostgresTenantAssertionConnectionFactory(
+                connection_factory
+            )
+            shared_storage = PostgresTenantConnectionTimeframeStorage(
+                scoped_connection_factory,
+                schema_connection_factory=connection_factory,
+            )
             for key in (
                 "tenant_fiscal_storage",
                 "tenant_market_snapshot_storage",
