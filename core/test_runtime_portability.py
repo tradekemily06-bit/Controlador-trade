@@ -634,3 +634,53 @@ def test_orphaned_scoped_transaction_for_own_runtime_fails_closed(tmp_path: Path
         recover_runtime_restore(runtime)
 
     assert orphan.exists()
+
+
+def test_isolated_runtime_backup_validation_preserves_source_and_checks_sqlite(tmp_path: Path):
+    from deployment.validate_runtime_backup import validate_runtime_backup
+
+    runtime = tmp_path / "source-runtime"
+    runtime.mkdir()
+    (runtime / "operation-memory.json").write_text('{"state":"preserve"}', encoding="utf-8")
+    database = runtime / "decision-memory.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE decisions (id TEXT PRIMARY KEY)")
+        connection.execute("INSERT INTO decisions VALUES ('decision-1')")
+    before = {
+        name: __import__("hashlib").sha256((runtime / name).read_bytes()).hexdigest()
+        for name in ("operation-memory.json", "decision-memory.sqlite")
+    }
+
+    report = validate_runtime_backup(runtime, tmp_path / "validation-output")
+
+    after = {
+        name: __import__("hashlib").sha256((runtime / name).read_bytes()).hexdigest()
+        for name in ("operation-memory.json", "decision-memory.sqlite")
+    }
+    assert report["result"] == "PASS"
+    assert report["manifest_verified"] is True
+    assert report["source_unchanged"] is True
+    assert report["isolated_restore_verified"] is True
+    assert report["application_startup"] == "NOT_TESTED"
+    assert before == after
+    assert {item["path"] for item in report["restored_files"]} == set(before)
+    assert next(
+        item for item in report["restored_files"] if item["path"] == "decision-memory.sqlite"
+    )["sqlite_integrity_check"] == "ok"
+
+
+def test_isolated_runtime_backup_validation_rejects_nested_output_without_mutation(
+    tmp_path: Path,
+):
+    from deployment.validate_runtime_backup import validate_runtime_backup
+
+    runtime = tmp_path / "source-runtime"
+    runtime.mkdir()
+    (runtime / "operation-memory.json").write_text("preserve", encoding="utf-8")
+    nested_output = runtime / "backup-output"
+
+    with pytest.raises(ValueError, match="must be separate"):
+        validate_runtime_backup(runtime, nested_output)
+
+    assert not nested_output.exists()
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "preserve"
