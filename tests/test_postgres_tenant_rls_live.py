@@ -52,9 +52,8 @@ def _reset_database():
             cur.execute("DROP ROLE IF EXISTS controlador_admin_test")
             cur.execute("DROP ROLE IF EXISTS controlador_audit_test")
             cur.execute(
-                "CREATE ROLE controlador_app_test LOGIN PASSWORD %s "
+                "CREATE ROLE controlador_app_test LOGIN PASSWORD 'ci-only-password' "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
-                ("ci-only-password",),
             )
             for table in _TENANT_SUBJECT_TABLES:
                 cur.execute(
@@ -107,21 +106,18 @@ def _apply_migration_and_key():
                 for statement in migration.statements:
                     cur.execute(statement)
             cur.execute(
-                "CREATE ROLE controlador_identity_test LOGIN PASSWORD %s "
+                "CREATE ROLE controlador_identity_test LOGIN PASSWORD 'ci-identity-password' "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
-                ("ci-identity-password",),
             )
             cur.execute("GRANT controlador_identity_reader TO controlador_identity_test")
             cur.execute(
-                "CREATE ROLE controlador_admin_test LOGIN PASSWORD %s "
+                "CREATE ROLE controlador_admin_test LOGIN PASSWORD 'ci-admin-password' "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
-                ("ci-admin-password",),
             )
             cur.execute("GRANT controlador_membership_admin TO controlador_admin_test")
             cur.execute(
-                "CREATE ROLE controlador_audit_test LOGIN PASSWORD %s "
+                "CREATE ROLE controlador_audit_test LOGIN PASSWORD 'ci-audit-password' "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
-                ("ci-audit-password",),
             )
             cur.execute("GRANT controlador_audit_reader TO controlador_audit_test")
             cur.execute(
