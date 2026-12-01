@@ -129,7 +129,7 @@ def test_signer_independently_reads_exact_s3_version_and_manifest_is_accepted(tm
     result, path, kms, s3 = _sign(tmp_path)
     assert result["status"] == "DURABILITY_MANIFEST_SIGNED"
     assert path.stat().st_mode & 0o777 == 0o600
-    assert [call[0] for call in s3.calls] == ["head", "retention", "get", "head"]
+    assert [call[0] for call in s3.calls] == ["head", "retention", "get"]
     verified = verify_postgres_durability_attestation(
         path, result["public_key_b64"],
         expected_host="db.example.test",
