@@ -143,7 +143,7 @@ def create_backup(runtime_dir: str | Path, output_file: str | Path) -> dict[str,
                 archive.write(stage / "manifest.json", "manifest.json")
                 for name, path in staged:
                     archive.write(path, name)
-            with temporary.open("rb") as handle:
+            with temporary.open("r+b") as handle:
                 os.fsync(handle.fileno())
             os.replace(temporary, output)
             _fsync_directory(output.parent)
@@ -380,7 +380,7 @@ def restore_backup(
                     backup = rollback_dir / name
                     if existed:
                         shutil.copy2(target, backup)
-                        with backup.open("rb") as handle:
+                        with backup.open("r+b") as handle:
                             os.fsync(handle.fileno())
                         if _sha256(backup) != original_hash:
                             raise RuntimeError(f"could not preserve a stable original copy: {name}")
