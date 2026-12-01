@@ -4,6 +4,8 @@
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE SCHEMA IF NOT EXISTS security;
+REVOKE CREATE ON SCHEMA security FROM PUBLIC;
+REVOKE CREATE ON SCHEMA security FROM controlador_app;
 
 DO $$
 BEGIN
@@ -79,7 +81,7 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    IF claims->>'aud' <> 'controlador-postgres-rls'
+    IF claims->>'aud' IS DISTINCT FROM 'controlador-postgres-rls'
        OR claims->>'iss' IS DISTINCT FROM trusted_issuer
        OR claims->>'sub' IS NULL OR claims->>'sub' = ''
        OR claims->>'tenant_id' IS NULL OR claims->>'tenant_id' = ''
