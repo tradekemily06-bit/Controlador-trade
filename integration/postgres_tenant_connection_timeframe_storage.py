@@ -217,6 +217,26 @@ class PostgresTenantConnectionTimeframeStorage:
         with postgres_tenant_assertion_scope(assertion):
             yield
 
+    def ensure_fiscal_owner_binding(self, context: TenantContext) -> str:
+        if not isinstance(context, TenantContext):
+            raise TypeError("verified TenantContext is required for fiscal owner binding")
+        if self._assertion_signer is None:
+            raise RuntimeError("fiscal owner binding requires a configured assertion signer")
+        with self.task_scope(context):
+            connection = self._factory()
+            cursor = None
+            try:
+                cursor = connection.cursor()
+                cursor.execute("SELECT security.ensure_fiscal_owner_binding()")
+                row = cursor.fetchone()
+                if row is None or not isinstance(row[0], str) or not row[0]:
+                    raise PermissionError("fiscal owner binding is unavailable or conflicts with legacy data")
+                return row[0]
+            finally:
+                if cursor is not None:
+                    cursor.close()
+                connection.close()
+
     def list_active_watches(self, kind: str) -> list[dict[str, Any]]:
         if not self._ready:
             raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")
