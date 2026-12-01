@@ -91,3 +91,10 @@ Before uploading, the publisher requires bucket versioning and S3 Object Lock to
 This publisher is intentionally separate from the backup/restore drill: it does not connect to PostgreSQL, does not prove that the dump can be restored, does not create or sign the durability manifest, and always returns `production_durable_claim_trusted=false` and `manifest_signed=false`. The external controlled signing service must combine independently verified source identity, completed isolated restore/integrity evidence and the S3 publication receipt before issuing the Ed25519 manifest. Unit tests use a fake S3 client; they are not evidence of a real AWS upload.
 
 AWS permissions must be scoped to the designated bucket and KMS key. The runtime application must not receive the backup publisher role or signing private key. Do not run this publisher until an operator has provisioned an Object Lock-enabled bucket, KMS key, role policy and retention policy.
+
+
+### Combined operator sequence
+
+`integration/postgres_offsite_backup_pipeline.py` composes the two operator steps in the required order: it first runs the complete local `pg_dump` plus actual isolated `pg_restore` drill, then uploads that exact archive to S3, and finally requires the S3-reported SHA-256 to match the restore-tested archive. It refuses to upload if restore fails and refuses to return combined success if the off-site checksum, KMS encryption or immutable retention checks fail.
+
+The combined report records which evidence checks passed but still explicitly sets `production_durable_claim_trusted=false` and `manifest_signed=false`. A trusted external signer remains a separate required control. These components have automated mock tests only until an operator provisions AWS and a disposable PostgreSQL restore target and runs the sequence against real infrastructure.
