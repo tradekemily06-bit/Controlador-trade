@@ -660,7 +660,10 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 SELECT
                     to_regprocedure('security.current_tenant_id()') IS NOT NULL,
                     to_regprocedure('security.current_subject_id()') IS NOT NULL,
-                    to_regprocedure('security.current_tenant_claims()') IS NOT NULL
+                    to_regprocedure('security.current_tenant_claims()') IS NOT NULL,
+                    to_regprocedure(format('%I.controlador_claim_tenant_connection_timeframe_work(integer)', current_schema())) IS NOT NULL,
+                    to_regprocedure(format('%I.controlador_claim_market_timeframe_work(integer)', current_schema())) IS NOT NULL,
+                    to_regprocedure(format('%I.controlador_claim_tenant_notification_owners(integer)', current_schema())) IS NOT NULL
                 """
             )
             functions = tuple(cursor.fetchone())
@@ -677,8 +680,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     (str(policy_name), str(qual or ""), str(with_check or ""))
                 )
             direct_tables = expected_tables - {
-                "controlador_tenant_connection_timeframe_processing_lease",
-                "controlador_market_timeframe_processing_lease",
                 "controlador_assistant_conversations",
                 "controlador_assistant_messages",
                 "controlador_fiscal_reserve_settings",
@@ -704,12 +705,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     for name, qual, check in matching
                 ):
                     policy_errors.append(table_name)
-            for table_name in (
-                "controlador_tenant_connection_timeframe_processing_lease",
-                "controlador_market_timeframe_processing_lease",
-            ):
-                if policies.get(table_name):
-                    policy_errors.append(table_name + ":lease_must_remain_closed")
             if not any(
                 name == "assistant_owner_isolation" and "assistant_owner_is_current" in qual
                 for name, qual, _ in policies.get("controlador_assistant_conversations", [])
@@ -810,9 +805,14 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
             )
             lease_select, market_lease_select, signing_key_select = cursor.fetchone()
-            if lease_select or market_lease_select or signing_key_select:
+            expected_lease_access = expected_role == "controlador_app"
+            if (
+                bool(lease_select) is not expected_lease_access
+                or bool(market_lease_select) is not expected_lease_access
+                or signing_key_select
+            ):
                 raise RuntimeError(
-                    "PostgreSQL restricted login has an unexpected lease or signing-key privilege"
+                    "PostgreSQL restricted login has unexpected lease or signing-key privileges"
                 )
             connection.commit()
             return {
