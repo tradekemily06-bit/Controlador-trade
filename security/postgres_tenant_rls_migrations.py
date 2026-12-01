@@ -274,8 +274,8 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                  "controlador_fiscal_domestic_pending_reviews")
     protected_array = ",".join("'" + table + "'" for table in protected)
     statements.append(
-        """
-        DO $
+        f"""
+        DO $$
         BEGIN
             IF EXISTS (
                 SELECT 1
@@ -283,13 +283,13 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                 JOIN pg_namespace n ON n.oid=c.relnamespace
                 JOIN pg_roles r ON r.oid=c.relowner
                 WHERE n.nspname='public'
-                  AND c.relname = ANY(ARRAY[" + protected_array + "]::TEXT[])
+                  AND c.relname = ANY(ARRAY[{protected_array}]::TEXT[])
                   AND r.rolname IN ('controlador_app','controlador_tenant_data')
             ) THEN
                 RAISE EXCEPTION 'application/data role must not own any RLS-protected table';
             END IF;
         END
-        $
+        $$
         """
     )
 
