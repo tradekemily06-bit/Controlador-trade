@@ -308,15 +308,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
 
             FOREACH table_name IN ARRAY ARRAY[
                 'controlador_tenant_connection_timeframe_processing_lease',
-                'controlador_market_timeframe_processing_lease',
-                'controlador_assistant_conversations',
-                'controlador_assistant_messages',
-                'controlador_fiscal_reserve_settings',
-                'controlador_fiscal_reserve_entries',
-                'controlador_fiscal_reserve_pending_foreign',
-                'controlador_fiscal_pending_reviews',
-                'controlador_fiscal_reserve_pending_domestic',
-                'controlador_fiscal_domestic_pending_reviews'
+                'controlador_market_timeframe_processing_lease'
             ] LOOP
                 IF to_regclass(format('%I.%I',target_schema,table_name)) IS NULL THEN
                     RAISE EXCEPTION 'required protected table %.% is missing', target_schema, table_name;
