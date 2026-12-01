@@ -563,9 +563,8 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
             "SELECT * FROM controlador_claim_tenant_notification_owners(%s)",
             (20,),
         ).fetchall()
-        assert notification_owners == [
-            ("tenant-a", "user-a", notification_owners[0][2])
-        ]
+        assert len(notification_owners) == 1
+        assert notification_owners[0][:2] == ("tenant-a", "user-a")
         assert isinstance(notification_owners[0][2], str)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with worker.transaction():
@@ -589,7 +588,31 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
         def __call__(self):
             return psycopg.connect(APP_DSN)
 
+    class WorkerFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(WORKER_DSN)
+
+    from integration.postgres_tenant_connection_timeframe_storage import (
+        PostgresTenantConnectionTimeframeStorage,
+    )
+
     scoped_factory = PostgresTenantAssertionConnectionFactory(AppFactory())
+    storage = PostgresTenantConnectionTimeframeStorage(
+        scoped_factory,
+        schema_connection_factory=AppFactory(),
+        worker_connection_factory=WorkerFactory(),
+    )
+    storage.initialize_schema()
+    assert storage.worker_lease_isolation_verified is True
+    account_jobs = storage.claim_tenant_connection_timeframe_work(limit=20)
+    market_jobs = storage.claim_market_timeframe_work(limit=20)
+    notification_owners = storage.claim_tenant_notification_owners(limit=20)
+    assert len(account_jobs) == 3
+    assert len(market_jobs) == 2
+    assert len(notification_owners) == 1
     for job in account_jobs:
         tenant_id, subject_id, connection_id, symbol, timeframe, last_candle, last_signal, assertion = job
         with postgres_tenant_assertion_scope(assertion):
