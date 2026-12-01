@@ -130,6 +130,8 @@ def sign_postgres_durability_manifest_with_kms(
         )
     except PostgresRestoreAttestationError as exc:
         raise PostgresDurabilitySigningError(f"restore-drill receipt is not trusted ({exc})") from exc
+    if restore_report.get("source_host") != parsed.hostname or restore_report.get("source_database") != database:
+        raise PostgresDurabilitySigningError("authenticated restore receipt belongs to a different source database")
     if restore_report.get("restore_target_database") in (None, "", database):
         raise PostgresDurabilitySigningError("restore target must be a separate database")
     restore_host = restore_report.get("restore_target_host")
