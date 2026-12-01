@@ -279,6 +279,22 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
             assert app.execute(
                 "SELECT count(*) FROM controlador_tenant_state WHERE subject_id='user-b'"
             ).fetchone()[0] == 0
+            # A different tenant is invisible even when the caller knows its identifiers.
+            assert app.execute(
+                "SELECT count(*) FROM controlador_tenant_state WHERE tenant_id='tenant-b'"
+            ).fetchone()[0] == 0
+            assert app.execute(
+                "UPDATE controlador_tenant_state SET value_json='{}'::jsonb "
+                "WHERE tenant_id='tenant-b' AND subject_id='user-c' AND key='rls-proof-c'"
+            ).rowcount == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with app.transaction():
+                    app.execute(
+                        """
+                        INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
+                        VALUES ('tenant-b', 'user-c', 'rls-proof-cross-tenant', '{}'::jsonb)
+                        """
+                    )
             # The legacy mutable tenant GUC cannot change the signed identity.
             app.execute("SELECT set_config('app.tenant_id', 'tenant-b', true)")
             assert app.execute(
@@ -302,6 +318,15 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
             assert app.execute(
                 "SELECT key FROM controlador_tenant_state WHERE key LIKE 'rls-proof-%' ORDER BY key"
             ).fetchall() == [("rls-proof-b",)]
+
+        with app.transaction():
+            _set_identity(app, "tenant-b", "user-c")
+            assert app.execute(
+                "SELECT key FROM controlador_tenant_state WHERE key LIKE 'rls-proof-%' ORDER BY key"
+            ).fetchall() == [("rls-proof-c",)]
+            assert app.execute(
+                "SELECT count(*) FROM controlador_tenant_state WHERE tenant_id='tenant-a'"
+            ).fetchone()[0] == 0
 
         with app.transaction():
             assertion = _signer().issue(tenant_id="tenant-a", subject_id="user-a")
