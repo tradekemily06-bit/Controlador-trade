@@ -630,19 +630,23 @@ class PostgresTenantStorage(TenantStorageBoundary):
             cursor = connection.cursor()
             cursor.execute(
                 """
-                SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+                SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, r.rolname
                 FROM pg_class AS c
                 JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                JOIN pg_roles AS r ON r.oid=c.relowner
                 WHERE n.nspname='public' AND c.relname = ANY(%s)
                 """,
                 (sorted(expected_tables),),
             )
             rows = cursor.fetchall()
-            catalog = {str(row[0]): (bool(row[1]), bool(row[2])) for row in rows}
+            catalog = {
+                str(row[0]): (bool(row[1]), bool(row[2]), str(row[3]))
+                for row in rows
+            }
             missing = sorted(expected_tables - set(catalog))
             unsafe = sorted(
                 name for name, flags in catalog.items()
-                if flags != (True, True)
+                if flags[:2] != (True, True) or flags[2] == "controlador_app"
             )
             cursor.execute(
                 """
@@ -653,11 +657,89 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
             )
             functions = tuple(cursor.fetchone())
-            if missing or unsafe or functions != (True, True, True):
+            cursor.execute(
+                """
+                SELECT tablename, policyname, qual, with_check
+                FROM pg_policies WHERE schemaname='public'
+                """
+            )
+            policy_rows = cursor.fetchall()
+            policies: dict[str, list[tuple[str, str, str]]] = {}
+            for table_name, policy_name, qual, with_check in policy_rows:
+                policies.setdefault(str(table_name), []).append(
+                    (str(policy_name), str(qual or ""), str(with_check or ""))
+                )
+            direct_tables = expected_tables - {
+                "controlador_tenant_connection_timeframe_processing_lease",
+                "controlador_market_timeframe_processing_lease",
+                "controlador_assistant_conversations",
+                "controlador_assistant_messages",
+                "controlador_fiscal_reserve_settings",
+                "controlador_fiscal_reserve_entries",
+                "controlador_fiscal_reserve_pending_foreign",
+                "controlador_fiscal_pending_reviews",
+                "controlador_fiscal_reserve_pending_domestic",
+                "controlador_fiscal_domestic_pending_reviews",
+                "controlador_tenant_directory",
+                "controlador_tenant_memberships",
+                "controlador_tenant_membership_audit",
+                "controlador_economic_calendar_observations",
+            }
+            policy_errors = []
+            for table_name in direct_tables:
+                matching = policies.get(table_name, [])
+                if not any(
+                    name == "tenant_subject_isolation"
+                    and "current_tenant_id" in qual
+                    and "current_subject_id" in qual
+                    and "current_tenant_id" in check
+                    and "current_subject_id" in check
+                    for name, qual, check in matching
+                ):
+                    policy_errors.append(table_name)
+            for table_name in (
+                "controlador_tenant_connection_timeframe_processing_lease",
+                "controlador_market_timeframe_processing_lease",
+            ):
+                if policies.get(table_name):
+                    policy_errors.append(table_name + ":lease_must_remain_closed")
+            if not any(
+                name == "assistant_owner_isolation" and "assistant_owner_is_current" in qual
+                for name, qual, _ in policies.get("controlador_assistant_conversations", [])
+            ):
+                policy_errors.append("controlador_assistant_conversations")
+            if not any(
+                name == "assistant_message_owner_isolation" and "assistant_owner_is_current" in qual
+                for name, qual, _ in policies.get("controlador_assistant_messages", [])
+            ):
+                policy_errors.append("controlador_assistant_messages")
+            fiscal_tables = {
+                "controlador_fiscal_reserve_settings",
+                "controlador_fiscal_reserve_entries",
+                "controlador_fiscal_reserve_pending_foreign",
+                "controlador_fiscal_pending_reviews",
+                "controlador_fiscal_reserve_pending_domestic",
+                "controlador_fiscal_domestic_pending_reviews",
+            }
+            for table_name in fiscal_tables:
+                if not any(
+                    name == "fiscal_owner_isolation" and "fiscal_owner_is_current" in qual
+                    for name, qual, _ in policies.get(table_name, [])
+                ):
+                    policy_errors.append(table_name)
+            cursor.execute(
+                """
+                SELECT bool_or(rolsuper), bool_or(rolbypassrls)
+                FROM pg_roles WHERE rolname IN ('controlador_app','controlador_rls_verifier')
+                """
+            )
+            role_flags = cursor.fetchone()
+            if missing or unsafe or functions != (True, True, True) or policy_errors or role_flags != (False, False):
                 raise RuntimeError(
                     "PostgreSQL tenant RLS schema is incomplete or unsafe: "
-                    f"missing_tables={missing}, tables_without_forced_rls={unsafe}, "
-                    f"verified_claim_functions={functions}"
+                    f"missing_tables={missing}, unsafe_tables={unsafe}, "
+                    f"verified_claim_functions={functions}, policy_errors={policy_errors}, "
+                    f"unsafe_role_flags={role_flags}"
                 )
             cursor.execute(
                 """
@@ -681,6 +763,9 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "table_count": len(expected_tables),
                 "forced_rls_table_count": len(catalog),
                 "verified_claim_functions": functions,
+                "tenant_subject_policies_verified": True,
+                "assistant_fiscal_owner_policies_verified": True,
+                "application_and_verifier_roles_restricted": True,
                 "lease_tables_blocked_pending_scoped_worker_api": True,
                 "signing_keys_hidden_from_runtime_role": True,
             }
