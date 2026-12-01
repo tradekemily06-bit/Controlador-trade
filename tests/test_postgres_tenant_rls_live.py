@@ -189,7 +189,7 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             assert cur.fetchone() == (False, False, False)
             cur.execute(
                 "SELECT count(*) FROM pg_policies WHERE schemaname='public' "
-                "AND policyname LIKE '%_tenant_subject_rls'"
+                "AND policyname='controlador_tenant_subject_rls'"
             )
             assert cur.fetchone()[0] == len(_TENANT_SUBJECT_TABLES)
             cur.execute(
