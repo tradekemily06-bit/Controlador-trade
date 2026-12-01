@@ -33,6 +33,8 @@ def _drill_report():
         "status": "RESTORE_DRILL_PASSED",
         "backup_file": "/secure/backups/test.dump",
         "backup_sha256": "a" * 64,
+        "restore_target_host": "restore.db.example.test",
+        "restore_target_isolated": True,
         "production_durable_claim_trusted": False,
     }
 
