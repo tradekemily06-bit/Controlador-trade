@@ -67,7 +67,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.connection = FakeConnection()
         self.storage = PostgresTenantStorage(AttestedFactory(self.connection))
 
-    def test_requires_explicit_shared_and_durable_provider_attestation(self):
+    def test_requires_shared_database_but_tracks_durability_separately(self):
         def untrusted_factory():
             return FakeConnection()
 
@@ -81,8 +81,10 @@ class PostgresTenantStorageTests(unittest.TestCase):
             def __call__(self):
                 return FakeConnection()
 
-        with self.assertRaisesRegex(RuntimeError, "durability"):
-            PostgresTenantStorage(SharedOnly())
+        storage = PostgresTenantStorage(SharedOnly())
+        self.assertTrue(storage.shared_database)
+        self.assertFalse(storage.production_durable)
+        self.assertFalse(storage.ready_for_production)
 
     def test_schema_initialization_is_required_before_readiness(self):
         self.assertFalse(self.storage.ready_for_production)
