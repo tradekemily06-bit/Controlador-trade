@@ -75,7 +75,8 @@ The drill:
 3. Refuses to restore into a non-empty target.
 4. Runs custom-format `pg_dump`.
 5. Executes a real `pg_restore --exit-on-error --single-transaction`; it never uses `--clean`, drops databases, or overwrites the source.
-6. Re-probes the restored database and requires its user-table inventory to match the source.
+6. Re-probes the source after `pg_dump` and fails closed if the source table or row counts changed during the backup window.
+7. Re-probes the restored database and requires both its user-table inventory and aggregate row count to match the stable source probes.
 
 The result includes a SHA-256 checksum and restore counts, but deliberately reports `offsite_verified=false`, `kms_encryption_verified=false`, and `production_durable_claim_trusted=false`. The archive is a local drill artifact only. It is not uploaded or signed by the application. The operator pipeline must separately transfer it to immutable off-site storage with KMS encryption, verify retention, preserve logs, and have the external signing service issue the short-lived Ed25519 manifest only after all checks pass.
 
