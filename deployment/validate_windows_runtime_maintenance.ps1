@@ -104,23 +104,33 @@ function Wait-SupervisorState([string]$Expected, [int]$Seconds) {
     return $false
 }
 function Get-HashIfPresent([string]$Path) {
-    if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
-    return $null
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    # Logs may be held with restrictive sharing flags by the running service.
+    # Their optional hash must never prevent the maintenance workflow.
+    try { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash }
+    catch { return $null }
 }
 function Get-LogEvidence([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        return [ordered]@{ exists = $false; sha256 = $null; bytes = 0; last_write_utc = $null; error_marker_count = 0; attention_marker_count = 0 }
+        return [ordered]@{ exists = $false; readable = $false; sha256 = $null; bytes = 0; last_write_utc = $null; error_marker_count = $null; attention_marker_count = $null; read_error = $null }
     }
-    $item = Get-Item -LiteralPath $Path
-    $tail = @(Get-Content -LiteralPath $Path -Tail 500 -ErrorAction SilentlyContinue)
+    $item = $null
+    try { $item = Get-Item -LiteralPath $Path -ErrorAction Stop } catch {}
+    $hash = Get-HashIfPresent $Path
+    $tail = @()
+    $readError = $null
+    try { $tail = @(Get-Content -LiteralPath $Path -Tail 500 -ErrorAction Stop) }
+    catch { $readError = $_.Exception.Message }
     $joined = $tail -join "`n"
     return [ordered]@{
         exists = $true
-        sha256 = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-        bytes = $item.Length
-        last_write_utc = $item.LastWriteTimeUtc.ToString('o')
-        error_marker_count = ([regex]::Matches($joined, '(?im)\b(ERROR|FATAL|Traceback)\b')).Count
-        attention_marker_count = ([regex]::Matches($joined, '(?im)\bATTENTION\b')).Count
+        readable = ($null -eq $readError)
+        sha256 = $hash
+        bytes = if ($null -ne $item) { $item.Length } else { $null }
+        last_write_utc = if ($null -ne $item) { $item.LastWriteTimeUtc.ToString('o') } else { $null }
+        error_marker_count = if ($null -eq $readError) { ([regex]::Matches($joined, '(?im)\b(ERROR|FATAL|Traceback)\b')).Count } else { $null }
+        attention_marker_count = if ($null -eq $readError) { ([regex]::Matches($joined, '(?im)\bATTENTION\b')).Count } else { $null }
+        read_error = $readError
     }
 }
 
@@ -220,8 +230,14 @@ finally {
     try { $report.final_task_state = [string](Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State } catch { $report.final_task_state = 'UNKNOWN' }
     foreach ($path in @($startupLog, $appStdout, $appStderr)) {
         $name = [IO.Path]::GetFileName($path)
-        $report.runtime_log_hashes[$name] = Get-HashIfPresent $path
-        $report.runtime_log_checks[$name] = Get-LogEvidence $path
+        try {
+            $report.runtime_log_hashes[$name] = Get-HashIfPresent $path
+            $report.runtime_log_checks[$name] = Get-LogEvidence $path
+        } catch {
+            # Evidence collection is best-effort; it must not suppress the host report.
+            $report.runtime_log_hashes[$name] = $null
+            $report.runtime_log_checks[$name] = [ordered]@{ exists = $null; readable = $false; sha256 = $null; read_error = $_.Exception.Message }
+        }
     }
     $report.evidence_file = $evidencePath
     $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $evidencePath -Encoding UTF8
