@@ -554,7 +554,8 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
             INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
             VALUES
                 ('tenant-a', 'user-a', 'worker-state', '{"owner":"a"}'),
-                ('tenant-a', 'user-b', 'worker-state', '{"owner":"b"}')
+                ('tenant-a', 'user-b', 'worker-state', '{"owner":"b"}'),
+                ('tenant-b', 'user-c', 'worker-state', '{"owner":"c"}')
             ON CONFLICT (tenant_id, subject_id, key) DO UPDATE
             SET value_json=EXCLUDED.value_json
             """
@@ -692,7 +693,7 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                 assert [row["owner"] for row in state_rows] == {
                     "user-a": ["a"],
                     "user-b": ["b"],
-                    "user-c": [],
+                    "user-c": ["c"],
                 }[subject_id]
                 for forbidden_table in (
                     "controlador_assistant_conversations",
