@@ -274,6 +274,22 @@ def _read_journal(path: Path) -> dict[str, Any]:
     return journal
 
 
+
+def _transaction_journal_path(transaction_dir: Path) -> Path:
+    if transaction_dir.is_symlink() or not transaction_dir.is_dir():
+        raise RuntimeError(
+            f"restore transaction path is not a regular directory; manual inspection required: {transaction_dir}"
+        )
+    journal_path = transaction_dir / "journal.json"
+    if journal_path.is_symlink() or not journal_path.is_file():
+        # The transaction directory is created before staging and its journal is
+        # committed before the first target replacement. Missing journal state
+        # is ambiguous after filesystem/metadata failure; never silently skip it.
+        raise RuntimeError(
+            f"orphaned restore transaction without a valid journal; manual inspection required: {transaction_dir}"
+        )
+    return journal_path
+
 def _recover_transaction(transaction_dir: Path, runtime: Path) -> dict[str, Any]:
     journal_path = transaction_dir / "journal.json"
     journal = _read_journal(journal_path)
@@ -334,9 +350,8 @@ def recover_runtime_restore(runtime_dir: str | Path) -> list[dict[str, Any]]:
     results = []
     with _restore_lock(runtime):
         for transaction_dir in sorted(runtime.parent.glob(".controlador-restore-*")):
-            if not transaction_dir.is_dir() or not (transaction_dir / "journal.json").exists():
-                continue
-            journal = _read_journal(transaction_dir / "journal.json")
+            journal_path = _transaction_journal_path(transaction_dir)
+            journal = _read_journal(journal_path)
             if Path(journal["runtime_dir"]) == runtime:
                 results.append(_recover_transaction(transaction_dir, runtime))
     return results
@@ -362,10 +377,10 @@ def restore_backup(
         with _restore_lock(runtime):
             # A previous interrupted restore must be reconciled before a new one.
             for transaction_dir in sorted(runtime.parent.glob(".controlador-restore-*")):
-                if transaction_dir.is_dir() and (transaction_dir / "journal.json").exists():
-                    journal = _read_journal(transaction_dir / "journal.json")
-                    if Path(journal["runtime_dir"]) == runtime:
-                        _recover_transaction(transaction_dir, runtime)
+                journal_path = _transaction_journal_path(transaction_dir)
+                journal = _read_journal(journal_path)
+                if Path(journal["runtime_dir"]) == runtime:
+                    _recover_transaction(transaction_dir, runtime)
     
             conflicts = []
             for name in entries:
