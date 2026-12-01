@@ -1028,6 +1028,13 @@ class StandaloneRuntime:
             raise RuntimeError("PostgreSQL tenant storage requires remote OIDC assertion mode; local-only mode remains on local storage")
 
         if remote_required:
+            from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+            kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
+                connection_factory,
+                schema_connection_factory=schema_connection_factory,
+            )
+
+        if remote_required:
             identity_dsn = os.getenv("CONTROLADOR_POSTGRES_IDENTITY_DSN", "").strip()
             if not identity_dsn:
                 raise RuntimeError("CONTROLADOR_POSTGRES_IDENTITY_DSN is required for isolated membership lookup")
