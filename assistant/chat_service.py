@@ -229,12 +229,12 @@ class EcosystemAssistant:
         }
 
     def ask_tenant(self, tenant_context, fiscal_store_factory, message, cid=None):
-        """Answer using only the fiscal repositories owned by a trusted tenant.
+        """Answer using tenant-owned fiscal repositories and tenant-scoped history.
 
-        This method is deliberately not wired to the remote HTTP route yet.
-        The caller must obtain tenant_context from the trusted server boundary.
-        Conversation ownership is derived from that immutable context; callers
-        cannot provide a separate owner/fiscal identity or shared context.
+        The HTTP boundary supplies tenant_context only after trusted identity
+        verification. The same immutable context is passed to the conversation
+        store for every read and write; callers cannot substitute an owner key,
+        fiscal identity, or shared context.
         """
         from assistant.tenant_read_only_context import collect_tenant_fiscal_context
         from security.tenant_context import TenantContext
