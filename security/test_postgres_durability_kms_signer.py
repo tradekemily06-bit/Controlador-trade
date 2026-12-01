@@ -115,10 +115,11 @@ def _sign(tmp_path, *, report=None, kms=None, s3=None, expected_arn=SIGNING_ARN,
     attestor = attestor or FakeKms(RESTORE_ATTESTOR_ARN)
     s3 = s3 or FakeS3()
     report = report or evidence()
-    report["restore_drill"]["attestation"] = sign_restore_drill_receipt_with_kms(
-        report["restore_drill"], kms_client=attestor,
-        kms_key_id=RESTORE_ATTESTOR_ARN, expected_key_arn=RESTORE_ATTESTOR_ARN,
-    )
+    if "attestation" not in report["restore_drill"]:
+        report["restore_drill"]["attestation"] = sign_restore_drill_receipt_with_kms(
+            report["restore_drill"], kms_client=attestor,
+            kms_key_id=RESTORE_ATTESTOR_ARN, expected_key_arn=RESTORE_ATTESTOR_ARN,
+        )
     path = tmp_path / "manifest.json"
     result = sign_postgres_durability_manifest_with_kms(
         source_dsn="postgresql://backup:secret@db.example.test/controlador?sslmode=verify-full",
