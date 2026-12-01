@@ -357,3 +357,51 @@ def test_wsgi_module_import_recovers_before_opening_runtime_services(tmp_path: P
     )
     assert process.returncode == 0, process.stdout + process.stderr
     assert not transaction.exists()
+
+
+
+def test_restore_refuses_to_run_while_live_runtime_process_holds_lock(tmp_path: Path):
+    import subprocess
+    import sys
+    import textwrap
+
+    from core.runtime_process_lock import RuntimeProcessLock
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "operation-memory.json").write_text("restored", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    create_backup(source, backup)
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / "operation-memory.json").write_text("live", encoding="utf-8")
+
+    lock = RuntimeProcessLock(runtime / "controlador-runtime.lock")
+    lock.acquire()
+    try:
+        script = textwrap.dedent(
+            """
+            import sys
+            from core.runtime_portability import restore_backup
+            try:
+                restore_backup(sys.argv[1], sys.argv[2], replace=True)
+            except RuntimeError as exc:
+                if "já existe outra instância" in str(exc):
+                    raise SystemExit(0)
+                raise
+            raise SystemExit(4)
+            """
+        )
+        process = subprocess.run(
+            [sys.executable, "-c", script, str(backup), str(runtime)],
+            cwd=Path(__file__).resolve().parents[1],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert process.returncode == 0, process.stdout + process.stderr
+        assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "live"
+    finally:
+        lock.release()
