@@ -86,7 +86,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 RAISE EXCEPTION 'controlador_rls_verifier must not participate in role memberships';
             END IF;
         END
-        $
+        $$
         """,
         """
         DO $$
