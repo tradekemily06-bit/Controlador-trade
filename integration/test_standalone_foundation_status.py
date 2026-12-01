@@ -214,3 +214,35 @@ def test_signal_evidence_readiness_requires_append_only_triggers(tmp_path):
         "trg_tenant_signal_evidence_no_delete",
         "trg_tenant_signal_evidence_no_update",
     ]
+
+
+def test_module_persistence_inventory_reports_active_adapter_without_trusting_durability():
+    from integration.standalone_foundation_status import _module_persistence_inventory
+
+    injected = {
+        "tenant_state": {
+            "id": "tenant_state",
+            "state": "INJECTED_UNVERIFIED",
+            "production_durable_claim_trusted": False,
+        },
+        "provider_connections": {
+            "id": "provider_connections",
+            "state": "INJECTED_UNVERIFIED",
+            "production_durable_claim_trusted": False,
+        },
+    }
+    stores = [
+        {"id": "tenant_state", "state": "HEALTHY"},
+        {"id": "assistant_conversations", "state": "HEALTHY"},
+    ]
+
+    inventory = _module_persistence_inventory(injected, stores)
+    by_module = {item["module"]: item for item in inventory}
+
+    assert by_module["ecosystem_state"]["backend"] == "INJECTED_STORAGE_ADAPTER"
+    assert by_module["ecosystem_state"]["state"] == "INJECTED_UNVERIFIED"
+    assert by_module["provider_connections"]["backend"] == "INJECTED_STORAGE_ADAPTER"
+    assert by_module["assistant_conversations"]["backend"] == "LOCAL_SQLITE"
+    assert by_module["assistant_conversations"]["state"] == "HEALTHY"
+    assert by_module["news_evidence"]["state"] == "NOT_AVAILABLE"
+    assert all(item["production_durable_claim_trusted"] is False for item in inventory)
