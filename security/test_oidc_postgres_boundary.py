@@ -1,13 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-
-import pytest
-
-jwt = pytest.importorskip("jwt")
-from cryptography.hazmat.primitives.asymmetric import rsa
 
 from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
 from security.postgres_tenant_context import (
@@ -16,12 +12,21 @@ from security.postgres_tenant_context import (
 )
 
 
-class FakeJWKClient:
-    def __init__(self, key):
-        self.key = key
+class FakeJWTModule:
+    def __init__(self, claims):
+        self.claims = claims
+        self.calls = []
 
+    def decode(self, token, key, **kwargs):
+        self.calls.append((token, key, kwargs))
+        if token != "valid-oidc-token":
+            raise ValueError("invalid token signature")
+        return self.claims
+
+
+class FakeJWKClient:
     def get_signing_key_from_jwt(self, token):
-        return SimpleNamespace(key=self.key)
+        return SimpleNamespace(key="verified-public-key")
 
 
 class FakeMembership:
@@ -56,23 +61,24 @@ class FakeConnection:
         self.statements = []
 
     def cursor(self):
-        cursor = FakeCursor(self)
-        self._last_cursor = cursor
-        return cursor
+        return FakeCursor(self)
 
     def close(self):
         pass
 
 
 class OIDCPostgresBoundaryTests:
-    @classmethod
-    def setup_class(cls):
-        cls.private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        cls.public_key = cls.private_key.public_key()
-
     def setup_method(self):
         self.membership = FakeMembership()
         self.raw_connections = []
+        self.claims = {
+            "iss": "https://issuer.example",
+            "aud": "controlador-api",
+            "sub": "user-1",
+            "tenant_id": "tenant-1",
+            "iat": int(datetime.now(timezone.utc).timestamp()),
+            "exp": int((datetime.now(timezone.utc) + timedelta(minutes=2)).timestamp()),
+        }
 
         def raw_factory():
             connection = FakeConnection()
@@ -81,18 +87,10 @@ class OIDCPostgresBoundaryTests:
 
         self.connection_factory = PostgresTenantAssertionConnectionFactory(raw_factory)
 
-    def token(self, **overrides):
-        now = datetime.now(timezone.utc)
-        claims = {
-            "iss": "https://issuer.example",
-            "aud": "controlador-api",
-            "sub": "user-1",
-            "tenant_id": "tenant-1",
-            "iat": int(now.timestamp()),
-            "exp": int((now + timedelta(minutes=2)).timestamp()),
-        }
-        claims.update(overrides)
-        return jwt.encode(claims, self.private_key, algorithm="RS256", headers={"kid": "test"})
+    def install_fake_jwt(self, monkeypatch):
+        fake = FakeJWTModule(self.claims)
+        monkeypatch.setitem(sys.modules, "jwt", fake)
+        return fake
 
     def boundary(self, app):
         return OIDCPostgresTenantBoundary(
@@ -102,10 +100,11 @@ class OIDCPostgresBoundaryTests:
             jwks_url="https://issuer.example/jwks.json",
             membership_resolver=self.membership,
             assertion_signer=FakeSigner(),
-            jwks_client=FakeJWKClient(self.public_key),
+            jwks_client=FakeJWKClient(),
         )
 
-    def test_verified_identity_scopes_eager_and_lazy_database_access(self):
+    def test_verified_identity_scopes_eager_and_lazy_database_access(self, monkeypatch):
+        jwt_module = self.install_fake_jwt(monkeypatch)
         observations = []
 
         def app(environ, start_response):
@@ -129,7 +128,7 @@ class OIDCPostgresBoundaryTests:
         iterable = boundary(
             {
                 "REQUEST_METHOD": "GET",
-                "HTTP_AUTHORIZATION": "Bearer " + self.token(),
+                "HTTP_AUTHORIZATION": "Bearer valid-oidc-token",
                 "HTTP_X_TENANT_ID": "attacker-tenant",
             },
             lambda status, headers: responses.append(status),
@@ -149,28 +148,32 @@ class OIDCPostgresBoundaryTests:
             "tenant_id": "tenant-1",
             "subject_id": "user-1",
         }]
+        assert jwt_module.calls[0][2]["algorithms"] == ["RS256", "ES256"]
+        assert jwt_module.calls[0][2]["issuer"] == "https://issuer.example"
+        assert jwt_module.calls[0][2]["audience"] == "controlador-api"
 
-    def test_inactive_membership_is_rejected_before_application(self):
+    def test_inactive_membership_is_rejected_before_application(self, monkeypatch):
+        self.install_fake_jwt(monkeypatch)
         self.membership.active = False
         called = []
         boundary = self.boundary(lambda environ, start_response: called.append(True) or [b"no"])
         responses = []
         body = b"".join(boundary(
-            {"REQUEST_METHOD": "GET", "HTTP_AUTHORIZATION": "Bearer " + self.token()},
+            {"REQUEST_METHOD": "GET", "HTTP_AUTHORIZATION": "Bearer valid-oidc-token"},
             lambda status, headers: responses.append(status),
         ))
         assert responses == ["401 Unauthorized"]
         assert json.loads(body)["execution_authorized"] is False
         assert called == []
 
-    def test_untrusted_identity_headers_are_never_used(self):
-        self.membership.active = False
+    def test_untrusted_identity_headers_are_never_used(self, monkeypatch):
+        self.install_fake_jwt(monkeypatch)
         boundary = self.boundary(lambda environ, start_response: [b"no"])
         responses = []
         body = b"".join(boundary(
             {
                 "REQUEST_METHOD": "GET",
-                "HTTP_AUTHORIZATION": "Bearer invalid",
+                "HTTP_AUTHORIZATION": "Bearer invalid-token",
                 "HTTP_X_TENANT_ID": "tenant-attacker",
                 "REMOTE_USER": "attacker",
             },
