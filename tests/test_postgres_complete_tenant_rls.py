@@ -527,15 +527,25 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with identity.transaction():
                 identity.execute("SELECT count(*) FROM controlador_tenant_state")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_memberships")
+        assert identity.execute(
+            "SELECT security.is_active_membership(%s,%s,%s)",
+            ("https://identity.example", "tenant-membership", "subject-membership"),
+        ).fetchone()[0] is True
 
 
 def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identity_role():
     _prepare_schema()
     with psycopg.connect(OWNER_DSN) as owner:
         owner.execute("SET ROLE controlador_identity_reader")
-        assert owner.execute(
-            "SELECT count(*) FROM controlador_tenant_memberships"
-        ).fetchone()[0] >= 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with owner.transaction():
+                owner.execute("SELECT count(*) FROM controlador_tenant_memberships")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with owner.transaction():
+                owner.execute("SET ROLE controlador_identity_verifier")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with owner.transaction():
                 owner.execute("SELECT count(*) FROM controlador_tenant_state")
