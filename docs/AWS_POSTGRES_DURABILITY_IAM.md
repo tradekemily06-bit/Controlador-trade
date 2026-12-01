@@ -4,11 +4,12 @@ This document is a configuration template only. It creates no AWS resources, rol
 
 ## Security boundaries
 
-Use three separate identities:
+Use four separate workload identities:
 
 1. **Backup publisher role** — used only by the operator-run S3 publisher. It can inspect the designated bucket, upload only under `postgresql/*`, and read back exact object versions/retention. It cannot change bucket configuration, delete objects, or sign manifests.
 2. **Durability signer role** — used only by the external signing job after restore and S3 evidence validation. It can read the exact version of the designated backup object and its retention metadata, and can describe, retrieve the public key, and sign with one dedicated Ed25519 KMS key. It has no S3 write/delete access and cannot encrypt/decrypt backup objects directly.
-3. **Application runtime role** — receives no S3 backup write permissions and no KMS signing permissions. The application receives only the public verification key and signed manifest.
+3. **Restore-drill attestor role** — assumed only by the isolated restore runner after `pg_dump`, actual `pg_restore`, and inventory comparison succeed. It can sign the compact restore receipt with a dedicated Ed25519 KMS key. It has no S3 permissions and cannot sign the final durability manifest.
+4. **Application runtime role** — receives no S3 backup write permissions and no KMS signing permissions. The application receives only the public verification key and signed manifest.
 
 The PostgreSQL source backup identity and restore-target identity must also be separate database principals. Scope the source principal to the minimum read/backup privileges required by the selected PostgreSQL backup method, and scope the restore principal to the disposable restore database only.
 
@@ -18,7 +19,9 @@ The PostgreSQL source backup identity and restore-target identity must also be s
 - `<REGION>`: bucket and data-encryption KMS key region.
 - `<BUCKET_NAME>`: dedicated Object Lock-enabled backup bucket.
 - `<DATA_KEY_ID>`: full ARN of the symmetric KMS key used by S3 SSE-KMS.
-- `<SIGNING_KEY_ID>`: full ARN of the separate asymmetric Ed25519 signing key.
+- `<SIGNING_KEY_ID>`: full ARN of the asymmetric Ed25519 key for the final durability manifest.
+- `<RESTORE_ATTESTOR_KEY_ID>`: full ARN of a different asymmetric Ed25519 key used only to authenticate isolated restore-drill receipts.
+- `<RESTORE_ATTESTOR_ROLE_ARN>`: exact workload role ARN assumed only by the isolated restore runner.
 - `<PUBLISHER_ROLE_ARN>` and `<SIGNER_ROLE_ARN>`: exact workload role ARNs.
 - `<WORKLOAD_PRINCIPAL>`: exact OIDC provider or AWS service principal for the approved workload. Do not use a wildcard principal.
 
@@ -132,11 +135,35 @@ Attach this policy only to the separate signer role. The signing key must be asy
 }
 ```
 
-The signer must use `MessageType=RAW` with `ED25519_SHA_512`. Before signing, it independently calls `HeadObject`, `GetObjectRetention`, and `GetObject` for the exact `VersionId`, hashes the downloaded bytes, and compares the actual KMS key ARN, COMPLIANCE retention, size and SHA-256 with the restore-tested archive. The role receives only `s3:GetObjectVersion` and `s3:GetObjectRetention` on `postgresql/*`, plus `kms:Decrypt` on the one data key only through S3 and only with the bucket/prefix encryption context, because S3 must decrypt the exact version for read-back. Do not grant S3 write/delete, `kms:GenerateDataKey`, or IAM administration. Confirm the actual Bucket Key encryption context before deployment. The restore-drill result is still supplied by the controlled operator pipeline and must be protected by that pipeline’s execution boundary.
+The final signer first verifies the restore report signature with the separately pinned restore-attestor KMS key; altered report fields, an unexpected key ARN, invalid signatures or incomplete inventory fail closed. The final signer uses `MessageType=RAW` with `ED25519_SHA_512` for the final manifest. Before signing, it independently calls `HeadObject`, `GetObjectRetention`, and `GetObject` for the exact `VersionId`, hashes the downloaded bytes, and compares the actual KMS key ARN, COMPLIANCE retention, size and SHA-256 with the restore-tested archive. The role receives only `s3:GetObjectVersion` and `s3:GetObjectRetention` on `postgresql/*`, plus `kms:Decrypt` on the one data key only through S3 and only with the bucket/prefix encryption context, because S3 must decrypt the exact version for read-back. Do not grant S3 write/delete, `kms:GenerateDataKey`, or IAM administration. Confirm the actual Bucket Key encryption context before deployment. The restore-drill result is still supplied by the controlled operator pipeline and must be protected by that pipeline’s execution boundary.
+
+
+## Restore-drill attestor identity policy
+
+Attach this policy only to the isolated restore runner after it has completed the actual restore and inventory comparison. The restore-attestor key must be a different KMS key from the final manifest signing key.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SignOnlyRestoreDrillReceipts",
+      "Effect": "Allow",
+      "Action": ["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign"],
+      "Resource": "<RESTORE_ATTESTOR_KEY_ID>",
+      "Condition": {"StringEquals": {"kms:SigningAlgorithm": "ED25519_SHA_512"}}
+    }
+  ]
+}
+```
+
+The restore runner invokes `sign_restore_drill_receipt_with_kms` only after a successful drill. The receipt signs a canonical, bounded set of fields: backup ID, SHA-256, archive size, source/restored table counts, restored row count, restore target database/host, provider and success status. The final signer independently checks the receipt signature against the separately configured restore-attestor key ARN and its KMS public key. The restore-attestor role has no S3 permissions and cannot sign the final durability manifest.
+
+The final signer role also needs `kms:DescribeKey` and `kms:GetPublicKey` on the exact restore-attestor key ARN so it can verify receipts, but it must not have `kms:Sign` on that key. Keep its existing final-manifest `kms:Sign` permission scoped only to `<SIGNING_KEY_ID>`.
 
 ## Key policies and trust policies
 
-The identity policies above are not sufficient by themselves if the KMS key policy does not authorize the roles. Add only the publisher role to the symmetric data key policy for the required data-key/decrypt operations, and only the signer role to the asymmetric signing key policy for Describe/GetPublicKey/Sign. Preserve the account's approved key-administration principals separately. Never grant the application runtime role permission to sign.
+The identity policies above are not sufficient by themselves if the KMS key policy does not authorize the roles. Add only the publisher role to the symmetric data key policy for the required data-key/decrypt operations. Add the final signer role to the final-manifest key for Describe/GetPublicKey/Sign, and to the restore-attestor key for Describe/GetPublicKey only. Add the restore-attestor role to the restore-attestor key for Describe/GetPublicKey/Sign. Never grant the final signer role Sign on the restore-attestor key, or the restore-attestor role Sign on the final-manifest key. Preserve approved key-administration principals separately. Never grant the application runtime role permission to sign.
 
 The role trust policy must name the exact workload principal and constrain the approved OIDC issuer, audience, and repository/environment subject (or the exact AWS service and source ARN for a service role). The exact values depend on where the operator pipeline will run and are intentionally not guessed here. Do not use `Principal: "*"`, broad `sts:AssumeRole` trust, or long-lived access keys.
 
@@ -147,7 +174,8 @@ The role trust policy must name the exact workload principal and constrain the a
 - [ ] Retention duration approved; COMPLIANCE retention is irreversible for the retained period.
 - [ ] Publisher role trust and identity policy reviewed; no delete, bucket-admin, key-admin, or signing privileges.
 - [ ] Symmetric data key enabled; key policy permits only the publisher workload for S3 data-key/decrypt operations.
-- [ ] Separate Ed25519 signing key enabled; key policy permits only the signer workload.
+- [ ] Separate Ed25519 final-manifest signing key enabled; only final signer workload can sign.
+- [ ] Different Ed25519 restore-attestor key enabled; only isolated restore runner can sign restore receipts; final signer has verify-only permissions.
 - [ ] Signer role has only read access to exact backup versions/retention, cannot write or delete S3 backups, and publisher role cannot sign manifests.
 - [ ] Separate disposable PostgreSQL restore host/cluster exists, with distinct database and credentials.
 - [ ] Source and restore DSNs use `sslmode=verify-full`; CA roots and network routes are verified.
