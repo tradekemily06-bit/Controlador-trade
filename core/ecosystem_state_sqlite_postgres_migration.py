@@ -29,8 +29,13 @@ def _digest(data: bytes) -> str:
 class EcosystemStateSQLitePostgresMigrator:
     """Migrate only a verified single-user legacy file to one explicit tenant owner."""
 
-    def __init__(self, sqlite_path: str | Path, connection_factory) -> None:
+    def __init__(
+        self, sqlite_path: str | Path, connection_factory, *,
+        legacy_single_user_confirmed: bool = False,
+    ) -> None:
         self.sqlite_path = Path(sqlite_path)
+        if legacy_single_user_confirmed is not True:
+            raise PermissionError("legacy single-user ownership must be explicitly confirmed")
         if not self.sqlite_path.is_file() or self.sqlite_path.is_symlink():
             raise ValueError("legacy ecosystem state source must be an existing regular file")
         if not callable(connection_factory):
