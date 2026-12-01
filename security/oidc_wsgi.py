@@ -80,6 +80,10 @@ class OIDCIdentityMiddleware:
             getattr(membership_resolver, "is_active", None)
         ):
             raise OIDCConfigurationError("provisioned tenant membership resolver is required")
+        if getattr(membership_resolver, "separate_identity_role_configured", True) is not True:
+            raise OIDCConfigurationError(
+                "PostgreSQL OIDC membership lookup requires a separate read-only identity connection"
+            )
         if postgres_assertion_signer is not None:
             if not isinstance(postgres_assertion_signer, PostgresTenantAssertionSigner):
                 raise OIDCConfigurationError("PostgreSQL tenant assertion signer is invalid")
