@@ -670,6 +670,32 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
     assert len(account_jobs) == 3
     assert len(market_jobs) == 2
     assert len(notification_owners) == 1
+
+    # Reuse one physical restricted connection across distinct task identities.
+    # Each transaction must install its own signed assertion and leave no identity
+    # behind after commit; an unscoped transaction must see no tenant rows.
+    with psycopg.connect(WORKER_DATA_DSN) as reused_worker_data:
+        for job in account_jobs:
+            assertion = job["tenant_assertion"]
+            tenant_id = job["tenant_id"]
+            subject_id = job["subject_id"]
+            with reused_worker_data.transaction():
+                set_postgres_tenant_assertion(reused_worker_data.cursor(), assertion)
+                scoped_rows = reused_worker_data.execute(
+                    "SELECT tenant_id, subject_id FROM controlador_tenant_state "
+                    "WHERE key='worker-state' ORDER BY tenant_id, subject_id"
+                ).fetchall()
+                assert scoped_rows == [(tenant_id, subject_id)]
+                assert reused_worker_data.execute(
+                    "SELECT count(*) FROM controlador_tenant_state "
+                    "WHERE tenant_id <> %s OR subject_id <> %s",
+                    (tenant_id, subject_id),
+                ).fetchone()[0] == 0
+            with reused_worker_data.transaction():
+                assert reused_worker_data.execute(
+                    "SELECT count(*) FROM controlador_tenant_state WHERE key='worker-state'"
+                ).fetchone()[0] == 0
+
     for job in account_jobs:
         tenant_id = job["tenant_id"]
         subject_id = job["subject_id"]
