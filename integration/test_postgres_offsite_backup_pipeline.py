@@ -10,6 +10,7 @@ class FakeDrill:
     def __init__(self, report):
         self.report = report
         self.called = False
+        self.source_dsn = "postgresql://backup:secret@db.example.test/controlador?sslmode=verify-full"
 
     def run(self, *, backup_id):
         self.called = True
