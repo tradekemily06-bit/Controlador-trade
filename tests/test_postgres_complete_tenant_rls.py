@@ -143,6 +143,9 @@ def _prepare_schema() -> None:
             """
         )
         owner.execute(
+            "DELETE FROM public.controlador_assistant_messages WHERE conversation_id IN ('rls-conversation-a', 'rls-conversation-b')"
+        )
+        owner.execute(
             """
             INSERT INTO public.controlador_assistant_messages(conversation_id, role, content)
             SELECT id, 'user', 'private message'
