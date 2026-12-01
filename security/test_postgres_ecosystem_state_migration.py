@@ -56,8 +56,8 @@ class PostgreSQLEcosystemStateMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "ecosystem-state.sqlite3")
             source = EcosystemStateStore(path)
-            source.save_preferences({"theme": "dark", "notifications_enabled": True})
-            source.save_notifications([
+            source.save("preferences", {"theme": "dark", "notifications_enabled": True})
+            source.save("notifications", [
                 {"notification_id": "n-1", "kind": "SYSTEM", "title": "First"},
                 {"notification_id": "n-2", "kind": "MARKET", "title": "Second"},
             ])
@@ -82,8 +82,8 @@ class PostgreSQLEcosystemStateMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "ecosystem-state.sqlite3")
             source = EcosystemStateStore(path)
-            source.save_notifications([{"notification_id": "n-1", "title": "Historical"}])
-            source.save_preferences({"theme": "dark"})
+            source.save("notifications", [{"notification_id": "n-1", "title": "Historical"}])
+            source.save("preferences", {"theme": "dark"})
             migrator = EcosystemStateSQLitePostgresMigrator(path, self.factory)
             snapshot = os.path.join(directory, "ecosystem-state.snapshot.json")
             manifest = migrator.export_snapshot(context, snapshot)
