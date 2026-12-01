@@ -164,12 +164,14 @@ def test_successful_restore_emits_separate_attestation_receipt(tmp_path):
         {"table_count": 1, "object_count": 2, "row_count": 4},
         {"table_count": 1, "object_count": 2, "row_count": 4},
     ])
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
     drill = PostgresBackupRestoreDrill(
         SOURCE_DSN, RESTORE_DSN, backup_directory=tmp_path,
-        command_runner=lambda command, **kwargs: (
-            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
-            if command[0] == "pg_dump" else None
-        ) or SimpleNamespace(returncode=0),
+        command_runner=runner,
         database_probe=lambda dsn: next(probes),
         restore_attestor=lambda report: {
             "key_arn": "arn:aws:kms:region:account:key/restore-attestor",
