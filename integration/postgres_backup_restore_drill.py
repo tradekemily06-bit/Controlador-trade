@@ -128,7 +128,26 @@ class PostgresBackupRestoreDrill:
                       AND n.nspname NOT LIKE 'pg_toast%%'
                       AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
                 """)
-                object_count = int(cursor.fetchone()[0])
+                relation_count = int(cursor.fetchone()[0])
+                cursor.execute("""
+                    SELECT
+                        (SELECT count(*) FROM pg_catalog.pg_proc p
+                         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                           AND n.nspname NOT LIKE 'pg_%%')
+                        +
+                        (SELECT count(*) FROM pg_catalog.pg_type t
+                         JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                           AND n.nspname NOT LIKE 'pg_%%'
+                           AND t.typtype IN ('e', 'd', 'c', 'r', 'm'))
+                        +
+                        (SELECT count(*) FROM pg_catalog.pg_namespace n
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+                           AND n.nspname NOT LIKE 'pg_%%')
+                """)
+                auxiliary_count = int(cursor.fetchone()[0])
+                object_count = relation_count + auxiliary_count
                 total_rows = 0
                 for schema_name, table_name in tables:
                     from psycopg import sql
