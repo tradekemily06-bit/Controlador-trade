@@ -11,6 +11,12 @@ Este é o desenho de uso diário do Controlador Trading: um único runtime Windo
 - Cloudflare Tunnel como transporte HTTPS sem porta inbound pública
 - Cloudflare Access como identidade na frente do hostname
 
+## Exclusividade do runtime e manutenção
+
+O diretório `CONTROLADOR_RUNTIME_DIR` pertence a **um único processo Controlador por vez**. O bloqueio de processo é adquirido antes da recuperação e da abertura dos serviços SQLite e permanece ativo durante toda a vida do processo. Não configure múltiplos workers WSGI/Gunicorn nem réplicas simultâneas apontando para o mesmo diretório; workers adicionais devem falhar ao iniciar, em vez de compartilhar estado sem coordenação.
+
+Se a recuperação encontrar diretório de transação sem diário válido, diário corrompido ou conteúdo alterado externamente, o runtime interrompe a inicialização e preserva os artefatos para inspeção manual; não ignore nem apague esses arquivos para forçar a inicialização. Novas transações usam um prefixo derivado do caminho canônico do runtime, evitando que um órfão novo de outro runtime no mesmo diretório pai bloqueie esta instância. Diários antigos continuam sendo examinados para compatibilidade; um diretório órfão antigo sem diário permanece bloqueante porque seu runtime de origem não pode ser identificado com segurança.\n\nA restauração de backup é uma operação de manutenção offline. `deployment/restore_runtime.ps1` agora usa o mesmo bloqueio de processo: se o Controlador estiver ativo, a restauração é recusada. Pare o runtime de forma controlada, execute a restauração e só então reinicie. Não apague manualmente arquivos de lock para contornar uma recusa. A criação de backup também adquire esse bloqueio: pare o runtime antes de executar `deployment/backup_runtime.ps1`, para que arquivos JSON e snapshots SQLite representem um estado consistente. Se o runtime estiver ativo, a operação falha sem produzir um novo pacote.
+
 ## Variáveis obrigatórias do runtime remoto
 
 CONTROLADOR_BIND_HOST=127.0.0.1
@@ -139,3 +145,88 @@ Os artefatos de estado portáveis são:
 Assim, a troca de Windows/VPS preserva o estado do ecossistema sem transportar a identidade da máquina. O novo host deve fornecer novamente sua configuração local, MT5, Cloudflare/Access e segredos pelo mecanismo de implantação apropriado.
 
 A escolha DEMO/REAL continua sendo uma decisão operacional separada da portabilidade. O painel pode apresentar o fluxo REAL controlado, mas a seleção ou preparação nunca substitui as barreiras de autorização, segurança, risco, recovery e confirmação humana.
+
+
+## Ensaio isolado de backup e restauração no host
+
+Antes do ensaio, confirme que o serviço/supervisor do Controlador foi parado de forma controlada e mantenha-o parado durante toda a validação. Não encerre o MT5 nem altere sua conta para este ensaio de portabilidade. Não execute o backup enquanto o Controlador estiver ativo: o bloqueio de processo deve recusar a operação.
+
+A partir da raiz do repositório, em PowerShell, execute o validador com dois diretórios separados: o runtime original e uma pasta de saída fora dele. Exemplo:
+
+```powershell
+python -m deployment.validate_runtime_backup `
+  --runtime-dir "C:\Controlador-trade\.runtime" `
+  --output-dir "C:\Controlador-validation"
+```
+
+O validador:
+- cria um ZIP de backup e verifica o manifesto, a lista de arquivos, tamanhos e SHA-256;
+- restaura somente em um diretório temporário isolado, nunca no runtime original;
+- compara cada arquivo restaurado com o manifesto e executa `PRAGMA integrity_check` nos SQLite;
+- verifica se os arquivos portáveis do runtime original mantiveram os mesmos hashes;
+- salva um relatório JSON e mantém o ZIP de backup na pasta de saída.
+
+O resultado `PASS` comprova somente o backup e a restauração isolada. O relatório marca explicitamente `application_startup: NOT_TESTED` e `host_service_restart: NOT_TESTED`: ainda é necessário reiniciar o serviço real, validar os endpoints de saúde, confirmar os bloqueios de execução e registrar logs do host. Não use a pasta restaurada isolada como runtime de produção. Não copie os arquivos de volta para o runtime original como parte deste ensaio.
+
+
+## Validação pós-inicialização segura (somente leitura)
+
+Depois do ensaio de backup/restauração isolada, a validação do processo real deve ser feita no runtime original, sem copiar arquivos restaurados para ele e sem habilitar REAL.
+
+Com o Controlador iniciado pelo supervisor, execute na raiz do repositório:
+
+```powershell
+python -m deployment.validate_runtime_startup `
+  --base-url "http://127.0.0.1:8000" `
+  --runtime-dir ".runtime" `
+  --report ".runtime\post-startup-validation.json"
+```
+
+O validador consulta exclusivamente GET em:
+- `/api/health/live`
+- `/api/health`
+- `/api/status`
+- `/api/runtime/real/status`
+
+Ele exige SIMULAÇÃO, `execution_allowed=false`, REAL desabilitado, bloqueio confirmado tanto pela observabilidade operacional quanto pelo controlador REAL independente, supervisor em `HEALTHY` e ausência do marcador `maintenance.lock`. Não chama rotas POST, não prepara confirmação e não envia ordens. Um resultado `PASS` comprova somente o contrato de segurança e a resposta HTTP observados naquele instante; não comprova a conta MT5 DEMO, Cloudflare Access, notificações, ciclo de mercado ou estabilidade após reboot. `mt5_demo=NOT_CONNECTED` deve ser tratado como pendência de conectividade, não como prova de que o MT5 está saudável.
+
+## Sequência operacional do ensaio no Windows
+
+A sequência abaixo é para uma janela de manutenção autorizada. Use o diretório real configurado em `CONTROLADOR_RUNTIME_DIR`; confirme os nomes das tarefas no Agendador antes de executar qualquer ação. Não pare o MT5 para o ensaio de portabilidade.
+
+1. Registre o horário, a versão/commit implantado, o caminho do runtime e o estado atual do serviço.
+2. Crie o marcador `.runtime\maintenance.lock` para bloquear autorreparo durante a manutenção.
+3. Crie `.runtime\controlador.supervisor.stop` e aguarde `controlador-supervisor-status.json` registrar `STOPPED`. O supervisor encerra o app de forma controlada e remove o marcador de parada.
+4. Confirme que a tarefa `ControladorTrading-Controlador` não está em execução e que não existe processo `app.py` usando aquele runtime. Se houver divergência, interrompa a validação; não mate processos nem apague locks para forçar continuidade.
+5. Com o runtime parado, execute `deployment.validate_runtime_backup` conforme a seção anterior. Preserve ZIP e relatório fora do runtime original.
+6. Revise o relatório: `result=PASS`, `manifest_verified=true`, `source_unchanged=true`, `isolated_restore_verified=true`; todos os SQLite incluídos devem apresentar `integrity_check=ok`.
+7. Remova o marcador de manutenção somente depois de registrar o resultado do backup. Inicie a tarefa `ControladorTrading-Controlador` pelo Agendador e aguarde o supervisor declarar `HEALTHY` ou `ATTENTION`.
+8. Execute `deployment.validate_runtime_startup` e guarde o relatório. Se qualquer verificação de bloqueio falhar, interrompa a validação e mantenha o runtime fora de uso; não tente corrigir habilitando REAL.
+9. Registre logs `controlador-startup.log`, `controlador-app.stdout.log`, `controlador-app.stderr.log`, `controlador-supervisor-status.json` e o status do Agendador. Remova/mascare tokens, e-mails, IDs pessoais e outros segredos antes de compartilhar os registros.
+10. Só depois de revisar os resultados, planeje um teste separado de reinicialização do host e conectividade DEMO. Esse teste exige janela própria, supervisão humana e critérios de parada.
+
+Se o supervisor ficar em `ATTENTION`, se o relatório falhar, se os logs indicarem recuperação pendente ou se a conta/estado do terminal for desconhecido, a validação não está concluída. Não migre SQLite para PostgreSQL e não altere o modo de execução. O marcador de manutenção deve permanecer ativo até que a causa seja entendida e o responsável decida como retomar o serviço.
+
+
+## Validação integrada de manutenção no host Windows
+
+Para executar a sequência completa em uma janela de manutenção autorizada, use o orquestrador `deployment/validate_windows_runtime_maintenance.ps1`. Ele exige confirmação explícita, exige que a tarefa agendada já esteja `Running` e que o supervisor esteja `HEALTHY`, registra commit/estado inicial, cria `maintenance.lock`, solicita parada graciosa pelo marcador `controlador.supervisor.stop`, aguarda `STOPPED` e a finalização da tarefa sem encerrar processos à força.
+
+Somente depois da parada confirmada, executa `deployment.validate_runtime_backup`, que cria o ZIP, confere o manifesto e os hashes, restaura em diretório temporário isolado e executa `PRAGMA integrity_check` nos SQLite. O runtime original não é sobrescrito. Se essa validação passar, o orquestrador remove o marcador de manutenção, reinicia a tarefa original, aguarda o supervisor voltar a `HEALTHY` e executa a validação HTTP somente leitura. O relatório final e os relatórios auxiliares ficam fora do runtime, em `runtime-evidence`.
+
+Exemplo (PowerShell como a mesma conta que administra a tarefa; não é necessário fornecer senhas ao script):
+
+```powershell
+Set-Location C:\\Controlador-trade
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\deployment\\validate_windows_runtime_maintenance.ps1 `
+  -ProjectRoot 'C:\\Controlador-trade' `
+  -PythonExe 'C:\\Controlador-trade\\.venv\\Scripts\\python.exe' `
+  -RuntimeDir 'C:\\Controlador-trade\\.runtime' `
+  -EvidenceDir 'C:\\Controlador-trade\\runtime-evidence' `
+  -TaskPrefix 'ControladorTrading' `
+  -ConfirmHostMaintenance
+```
+
+**Comportamento de segurança:** se a parada não for confirmada, o script não cria backup nem mata processos. Se backup/restauração isolada falhar, não reinicia automaticamente o serviço. Se a inicialização ou a validação de segurança falhar depois da tentativa de reinício, recria o bloqueio de manutenção e solicita parada graciosa; o relatório registra a falha para investigação. Não apague locks ou marcadores manualmente para forçar o serviço.
+
+O relatório `controlador-host-validation-*.json` é a evidência agregada. Guarde junto dele o relatório `runtime-validation-report-*.json`, o ZIP de backup e `post-startup-validation-*.json`. Um resultado PASS comprova apenas a execução observada nessa janela e nesse host; não comprova reboot, perda de energia, falha física de disco, autenticação Cloudflare Access, conectividade DEMO contínua ou funcionamento de notificações.
