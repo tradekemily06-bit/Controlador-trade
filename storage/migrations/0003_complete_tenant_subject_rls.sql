@@ -213,7 +213,7 @@ BEGIN
             'WITH CHECK (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id())',
             table_name
         );
-        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app, controlador_worker', table_name);
     END LOOP;
 END
 $$;
@@ -261,7 +261,7 @@ WITH CHECK (
     )
 );
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_assistant_conversations,
-    public.controlador_assistant_messages TO controlador_app;
+    public.controlador_assistant_messages TO controlador_app, controlador_worker;
 GRANT USAGE, SELECT ON SEQUENCE public.controlador_assistant_messages_id_seq TO controlador_app;
 
 -- Fiscal owner_id values are not assumed to equal OIDC subjects. An explicit,
@@ -403,15 +403,35 @@ GRANT EXECUTE ON FUNCTION security.acquire_tenant_lease(TEXT,TEXT,TEXT,INTEGER)
 GRANT EXECUTE ON FUNCTION security.release_tenant_lease(TEXT,TEXT,TEXT)
     TO controlador_app, controlador_worker;
 
+CREATE OR REPLACE FUNCTION security.is_active_membership(
+    requested_issuer TEXT, requested_tenant TEXT, requested_subject TEXT
+) RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, security
+AS $function$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.controlador_tenant_directory t
+        JOIN public.controlador_tenant_memberships m
+          ON m.issuer=t.issuer AND m.tenant_id=t.tenant_id
+        WHERE t.issuer=requested_issuer AND t.tenant_id=requested_tenant
+          AND m.subject_id=requested_subject
+          AND t.status='ACTIVE' AND m.status='ACTIVE'
+    )
+$function$;
+REVOKE ALL ON FUNCTION security.is_active_membership(TEXT,TEXT,TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security.is_active_membership(TEXT,TEXT,TEXT)
+    TO controlador_identity_reader;
+
 -- Identity tables are control-plane only. Normal tenant app sessions cannot read
 -- or mutate directory/membership/audit records.
 REVOKE ALL ON public.controlador_tenant_directory,
     public.controlador_tenant_memberships,
     public.controlador_tenant_membership_audit
     FROM PUBLIC, controlador_app, controlador_worker;
-GRANT SELECT ON public.controlador_tenant_directory,
-    public.controlador_tenant_memberships TO controlador_identity_reader;
-GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_identity_reader;
+REVOKE ALL ON public.controlador_tenant_directory,
+    public.controlador_tenant_memberships,
+    public.controlador_tenant_membership_audit FROM controlador_identity_reader;
 
 -- Shared calendar observations are intentionally global and read-only to app;
 -- a separately provisioned ingestion principal owns the write path.
