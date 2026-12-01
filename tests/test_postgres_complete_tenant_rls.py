@@ -376,7 +376,6 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
             assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
 
 
-def test_migration_and_runtime_verification_respect_non_public_search_path():
     _prepare_schema()
     schema_name = "rls_schema_isolation_test"
     with psycopg.connect(OWNER_DSN) as owner:
@@ -911,3 +910,6 @@ def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identit
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with app.transaction():
                 app.execute("SET ROLE controlador_identity_reader")
+
+
+def test_migration_and_runtime_verification_respect_non_public_search_path():
