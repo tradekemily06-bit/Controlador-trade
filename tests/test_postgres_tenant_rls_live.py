@@ -9,10 +9,14 @@ psycopg = pytest.importorskip("psycopg")
 from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
 from security.postgres_tenant_rls_migrations import (
     _DENY_UNTIL_MODELLED_TABLES,
+    _FISCAL_OWNER_TABLES,
     _TENANT_SUBJECT_TABLES,
     tenant_rls_migrations,
 )
 from security.postgres_tenant_assistant_migrations import tenant_assistant_migrations
+from security.postgres_tenant_fiscal_migrations import tenant_fiscal_migrations
+from finance.tenant_fiscal_store import TenantFiscalStoreFactory
+from security.tenant_context import TenantContext
 
 
 OWNER_DSN = os.getenv("CONTROLADOR_PG_RLS_OWNER_DSN", "")
@@ -32,7 +36,7 @@ SECRET = b"ci-only-postgres-rls-test-key-32-bytes-minimum!!"
 
 
 def _all_tables():
-    return tuple(_TENANT_SUBJECT_TABLES) + tuple(_DENY_UNTIL_MODELLED_TABLES) + (
+    return tuple(_TENANT_SUBJECT_TABLES) + tuple(_FISCAL_OWNER_TABLES) + tuple(_DENY_UNTIL_MODELLED_TABLES) + (
         "controlador_tenant_directory",
         "controlador_tenant_memberships",
         "controlador_tenant_membership_audit",
@@ -118,9 +122,13 @@ def _reset_database():
 def _apply_migration_and_key():
     with psycopg.connect(OWNER_DSN) as conn:
         with conn.cursor() as cur:
-            for migration in tenant_assistant_migrations() + tenant_rls_migrations():
+            for migration in tenant_fiscal_migrations() + tenant_assistant_migrations() + tenant_rls_migrations():
                 for statement in migration.statements:
                     cur.execute(statement)
+            for table in _FISCAL_OWNER_TABLES:
+                cur.execute(
+                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO controlador_app_test"
+                )
             cur.execute(
                 "CREATE ROLE controlador_identity_test LOGIN PASSWORD 'ci-identity-password' "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
@@ -172,6 +180,39 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
 
     with psycopg.connect(OWNER_DSN) as owner:
         with owner.cursor() as cur:
+            alice_owner = "tenant:" + TenantFiscalStoreFactory._owner_digest(
+                TenantContext("tenant-a", "alice")
+            )
+            bob_owner = "tenant:" + TenantFiscalStoreFactory._owner_digest(
+                TenantContext("tenant-a", "bob")
+            )
+            other_owner = "tenant:" + TenantFiscalStoreFactory._owner_digest(
+                TenantContext("tenant-b", "alice")
+            )
+            cur.execute(
+                "INSERT INTO public.controlador_fiscal_reserve_settings(owner_id,category,rate) "
+                "VALUES (%s,'ALICE',20),(%s,'BOB',25),(%s,'OTHER',30)",
+                (alice_owner,bob_owner,other_owner),
+            )
+            cur.execute(
+                "INSERT INTO public.controlador_fiscal_reserve_pending_foreign "
+                "(pending_id,owner_id,reference,original_amount,original_currency,instrument,"
+                "jurisdiction,occurred_on,status,created_at) VALUES "
+                "('pending-alice',%s,'ref-alice',100,'USD','ETF','US','2026-12-01',"
+                "'PENDING_CLASSIFICATION','2026-12-01'),"
+                "('pending-bob',%s,'ref-bob',200,'USD','ETF','US','2026-12-01',"
+                "'PENDING_CLASSIFICATION','2026-12-01')",
+                (alice_owner,bob_owner),
+            )
+            cur.execute(
+                "INSERT INTO public.controlador_fiscal_pending_reviews "
+                "(review_id,owner_id,pending_id,candidate_classification,confirmed_jurisdiction,"
+                "reviewer_name,reviewer_role,professional_registration,evidence_reference,"
+                "reviewed_on,created_at) VALUES "
+                "('review-alice',%s,'pending-alice','CAPITAL_GAIN','US','Reviewer A','CPA','REG-A','evidence-A','2026-12-01','2026-12-01'),"
+                "('review-bob',%s,'pending-bob','CAPITAL_GAIN','US','Reviewer B','CPA','REG-B','evidence-B','2026-12-01','2026-12-01')",
+                (alice_owner,bob_owner),
+            )
             cur.execute(
                 "INSERT INTO public.controlador_assistant_conversations "
                 "(id,owner,title,tenant_id,subject_id) VALUES "
@@ -240,6 +281,31 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             )
             assert cur.fetchone()[0] is False
             cur.execute("SELECT set_config('app.tenant_assertion', %s, true)", (assertion,))
+            cur.execute("SELECT category FROM public.controlador_fiscal_reserve_settings ORDER BY category")
+            assert [row[0] for row in cur.fetchall()] == ["ALICE"]
+            cur.execute("SELECT pending_id FROM public.controlador_fiscal_reserve_pending_foreign")
+            assert [row[0] for row in cur.fetchall()] == ["pending-alice"]
+            cur.execute("SELECT review_id FROM public.controlador_fiscal_pending_reviews")
+            assert [row[0] for row in cur.fetchall()] == ["review-alice"]
+            cur.execute("SAVEPOINT before_fiscal_owner_spoof")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                cur.execute(
+                    "INSERT INTO public.controlador_fiscal_reserve_settings(owner_id,category,rate) "
+                    "VALUES (%s,'SPOOFED',99)",
+                    (bob_owner,),
+                )
+            cur.execute("ROLLBACK TO SAVEPOINT before_fiscal_owner_spoof")
+            cur.execute("SAVEPOINT before_fiscal_parent_mismatch")
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                cur.execute(
+                    "INSERT INTO public.controlador_fiscal_pending_reviews "
+                    "(review_id,owner_id,pending_id,candidate_classification,confirmed_jurisdiction,"
+                    "reviewer_name,reviewer_role,professional_registration,evidence_reference,"
+                    "reviewed_on,created_at) VALUES "
+                    "('review-forged',%s,'pending-bob','CAPITAL_GAIN','US','Reviewer','CPA','REG','evidence','2026-12-01','2026-12-01')",
+                    (alice_owner,),
+                )
+            cur.execute("ROLLBACK TO SAVEPOINT before_fiscal_parent_mismatch")
             cur.execute("SELECT title FROM public.controlador_assistant_conversations")
             assert [row[0] for row in cur.fetchall()] == ["Alice conversation"]
             cur.execute(
@@ -292,6 +358,10 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 "SELECT set_config('app.tenant_assertion', %s, true)",
                 (signer.issue(tenant_id="tenant-a", subject_id="bob"),),
             )
+            cur.execute("SELECT category FROM public.controlador_fiscal_reserve_settings ORDER BY category")
+            assert [row[0] for row in cur.fetchall()] == ["BOB"]
+            cur.execute("SELECT review_id FROM public.controlador_fiscal_pending_reviews")
+            assert [row[0] for row in cur.fetchall()] == ["review-bob"]
             cur.execute("SELECT title FROM public.controlador_assistant_conversations")
             assert [row[0] for row in cur.fetchall()] == ["Bob conversation"]
             cur.execute("SELECT payload FROM public.controlador_tenant_state")
