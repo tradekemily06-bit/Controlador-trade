@@ -14,7 +14,7 @@ class PostgresRestoreAttestationError(RuntimeError):
 
 
 _RECEIPT_FIELDS = (
-    "status", "provider", "backup_id", "backup_sha256", "backup_size",
+    "status", "provider", "source_host", "source_database", "backup_id", "backup_sha256", "backup_size",
     "source_table_count", "source_row_count", "restored_table_count", "restored_row_count",
     "restore_target_database", "restore_target_host", "restore_target_isolated",
 )
@@ -24,7 +24,7 @@ def canonical_restore_receipt(report: dict[str, Any]) -> bytes:
     if not isinstance(report, dict):
         raise PostgresRestoreAttestationError("restore drill report is missing")
     payload = {field: report.get(field) for field in _RECEIPT_FIELDS}
-    if payload["status"] != "RESTORE_DRILL_PASSED" or payload["provider"] != "POSTGRESQL":
+    if payload["status"] != "RESTORE_DRILL_PASSED" or payload["provider"] != "POSTGRESQL" or not payload["source_host"] or not payload["source_database"]:
         raise PostgresRestoreAttestationError("restore drill did not complete successfully")
     if not isinstance(payload["backup_sha256"], str) or len(payload["backup_sha256"]) != 64:
         raise PostgresRestoreAttestationError("restore archive checksum is invalid")
