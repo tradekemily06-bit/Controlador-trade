@@ -15,7 +15,7 @@ class PostgresRestoreAttestationError(RuntimeError):
 
 _RECEIPT_FIELDS = (
     "status", "provider", "backup_id", "backup_sha256", "backup_size",
-    "source_table_count", "restored_table_count", "restored_row_count",
+    "source_table_count", "source_row_count", "restored_table_count", "restored_row_count",
     "restore_target_database", "restore_target_host", "restore_target_isolated",
 )
 
@@ -35,7 +35,7 @@ def canonical_restore_receipt(report: dict[str, Any]) -> bytes:
     for field in ("source_table_count", "restored_table_count", "restored_row_count"):
         if isinstance(payload[field], bool) or not isinstance(payload[field], int) or payload[field] < 0:
             raise PostgresRestoreAttestationError("restore inventory evidence is invalid")
-    if payload["source_table_count"] != payload["restored_table_count"]:
+    if payload["source_table_count"] != payload["restored_table_count"] or payload["source_row_count"] != payload["restored_row_count"]:
         raise PostgresRestoreAttestationError("restored table inventory does not match source")
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
