@@ -456,7 +456,12 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             ) OR EXISTS (
                 SELECT 1 FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner
                 WHERE n.nspname IN ('public','security')
-                  AND r.rolname IN ('controlador_app','controlador_tenant_data','controlador_tenant_worker')
+                  AND r.rolname IN (
+                      'controlador_app','controlador_tenant_data','controlador_tenant_worker',
+                      'controlador_identity_reader','controlador_membership_admin',
+                      'controlador_fiscal_owner_admin','controlador_calendar_ingester',
+                      'controlador_audit_reader','controlador_rls_verifier'
+                  )
             ) THEN
                 RAISE EXCEPTION 'application/data roles must not own public/security schemas or RLS signing keys';
             END IF;
