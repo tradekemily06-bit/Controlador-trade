@@ -50,6 +50,22 @@ REVOKE ALL ON security.rls_signing_keys FROM PUBLIC, controlador_app, controlado
 GRANT USAGE ON SCHEMA security TO controlador_rls_verifier;
 GRANT SELECT ON security.rls_signing_keys TO controlador_rls_verifier;
 
+CREATE OR REPLACE FUNCTION security.bytea_equal_full_scan(left_value BYTEA, right_value BYTEA)
+RETURNS BOOLEAN LANGUAGE plpgsql IMMUTABLE STRICT
+SET search_path = pg_catalog
+AS $function$
+DECLARE difference INTEGER := 0; index_value INTEGER;
+BEGIN
+    IF octet_length(left_value) <> octet_length(right_value) THEN RETURN FALSE; END IF;
+    FOR index_value IN 0..octet_length(left_value)-1 LOOP
+        difference := difference | (get_byte(left_value,index_value) # get_byte(right_value,index_value));
+    END LOOP;
+    RETURN difference = 0;
+END
+$function$;
+REVOKE ALL ON FUNCTION security.bytea_equal_full_scan(BYTEA,BYTEA) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security.bytea_equal_full_scan(BYTEA,BYTEA) TO controlador_rls_verifier;
+
 CREATE OR REPLACE FUNCTION security.current_tenant_claims()
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -96,8 +112,7 @@ BEGIN
 
     expected_signature := security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
     supplied_signature := decode(signature_part, 'hex');
-    IF octet_length(expected_signature) <> octet_length(supplied_signature)
-       OR expected_signature <> supplied_signature THEN
+    IF NOT security.bytea_equal_full_scan(expected_signature, supplied_signature) THEN
         RETURN NULL;
     END IF;
 
@@ -374,7 +389,7 @@ BEGIN
         GET DIAGNOSTICS changed = ROW_COUNT;
     ELSE
         DELETE FROM public.controlador_market_timeframe_processing_lease
-        WHERE lease_key=namespaced_key AND owner_token=release_tenant_lease.owner_token;
+        WHERE lease_key=namespaced_key AND owner_token=requested_owner_token;
         GET DIAGNOSTICS changed = ROW_COUNT;
     END IF;
     RETURN changed = 1;
