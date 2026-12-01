@@ -34,7 +34,7 @@ def migrated_postgres_16():
     with psycopg.connect(owner_dsn) as owner:
         owner.execute(
             """
-            DO $$
+            DO $setup$
             BEGIN
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='controlador_app') THEN
                     CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOBYPASSRLS;
