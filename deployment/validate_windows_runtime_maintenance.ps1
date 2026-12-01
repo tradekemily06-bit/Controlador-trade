@@ -202,10 +202,6 @@ try {
 }
 catch {
     $report.error = $_.Exception.Message
-    throw
-}
-catch {
-    $report.error = $_.Exception.Message
     if ($restartAttempted) {
         # A failed restart must not leave an unattended retry loop running.
         try {
