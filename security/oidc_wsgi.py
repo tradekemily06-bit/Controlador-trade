@@ -147,10 +147,7 @@ class OIDCIdentityMiddleware:
                 ("WWW-Authenticate", "Bearer"),
             ])
             return [body]
-        # The assertion stays in a request/task-local ContextVar and is never
-        # copied into HTTP headers, response bodies, logs, or browser state.
-        with postgres_tenant_assertion_scope(assertion):
-            return self.app(environ, start_response)
+
         # These WSGI keys are written only after cryptographic validation.
         environ["REMOTE_USER"] = context.subject_id
         environ["controlador.tenant_id"] = context.tenant_id
@@ -163,12 +160,17 @@ class OIDCIdentityMiddleware:
             )
         except Exception:
             body = json.dumps({
-                'error': 'não foi possível estabelecer o escopo seguro do banco',
-                'execution_authorized': False,
-            }).encode('utf-8')
-            start_response('503 Service Unavailable', [
-                ('Content-Type', 'application/json; charset=utf-8'),
-                ('Content-Length', str(len(body))),
-                ('Cache-Control', 'no-store'),
+                "error": "não foi possível estabelecer o escopo seguro do banco",
+                "execution_authorized": False,
+            }).encode("utf-8")
+            start_response("503 Service Unavailable", [
+                ("Content-Type", "application/json; charset=utf-8"),
+                ("Content-Length", str(len(body))),
+                ("Cache-Control", "no-store"),
             ])
             return [body]
+
+        # The assertion stays in a request/task-local ContextVar and is never
+        # copied into HTTP headers, response bodies, logs, or browser state.
+        with postgres_tenant_assertion_scope(assertion):
+            return self.app(environ, start_response)
