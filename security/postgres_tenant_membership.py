@@ -72,7 +72,10 @@ class PostgresTenantMembershipStore:
             storage.initialize_schema()
         else:
             # Identity logins verify an externally migrated schema; they never run DDL.
-            storage.verify_schema(connection_factory=self.connection_factory)
+            storage.verify_schema(
+                connection_factory=self.connection_factory,
+                expected_role="controlador_identity_reader",
+            )
         self._ready = True
 
     def _connect(self):
