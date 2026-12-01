@@ -33,9 +33,14 @@ class PostgresAssistantConversationStore:
     def _owner(identity: Any) -> str:
         if not isinstance(identity, str):
             raise ValueError("identidade inválida")
-        value = identity.strip().casefold()
+        value = identity.strip()
         if not value:
             raise ValueError("identidade inválida")
+        # TenantContext.key is already canonical and case-preserving; SQL
+        # derives its hash from the signed tenant+subject claims. Legacy
+        # single-user identities retain their historical case-fold behavior.
+        if not (value.startswith("tenant:") and ":subject:" in value):
+            value = value.casefold()
         return hashlib.sha256(value.encode()).hexdigest()
 
     @staticmethod

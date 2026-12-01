@@ -131,6 +131,21 @@ class PostgresSchemaMigrationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "shared PostgreSQL"):
             apply_postgres_migrations(factory, self.migrations)
 
+    def test_schema_migration_does_not_claim_production_durability(self):
+        class SharedButNotDurable:
+            shared_database = True
+            production_durable = False
+
+            def __init__(self):
+                self.connection = Connection()
+
+            def __call__(self):
+                return self.connection
+
+        factory = SharedButNotDurable()
+        self.assertEqual(apply_postgres_migrations(factory, self.migrations), 2)
+        self.assertEqual(factory.connection.commits, 1)
+
     def test_database_failure_rolls_back(self):
         connection = Connection(fail_on="CREATE TABLE example")
         with self.assertRaisesRegex(RuntimeError, "database failure"):
