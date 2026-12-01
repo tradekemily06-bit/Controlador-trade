@@ -36,6 +36,7 @@ def _drill_report():
         "restore_target_host": "restore.db.example.test",
         "restore_target_isolated": True,
         "production_durable_claim_trusted": False,
+        "attestation": {"key_arn": "arn:aws:kms:region:account:key/restore", "signature_b64": "c2ln", "payload_sha256": "a" * 64},
     }
 
 
