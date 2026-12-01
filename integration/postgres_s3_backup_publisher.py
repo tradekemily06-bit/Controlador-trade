@@ -64,7 +64,6 @@ class S3PostgresBackupPublisher:
             while chunk := stream.read(8 * 1024 * 1024):
                 digest.update(chunk)
         checksum_hex = digest.hexdigest()
-        checksum_b64 = base64.b64encode(digest.digest()).decode("ascii")
         object_key = f"postgresql/{backup_id}/{path.name}"
         retain_until = self.now.astimezone(timezone.utc) + timedelta(days=self.retention_days)
 
