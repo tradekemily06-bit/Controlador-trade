@@ -905,14 +905,11 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                GRANT USAGE, CREATE ON SCHEMA security TO controlador_identity_verifier
-                """,
-                """
                 DO $$
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     EXECUTE format(
-                        'GRANT USAGE ON SCHEMA %I TO controlador_identity_verifier',
+                        'GRANT USAGE ON SCHEMA %I TO controlador_identity_verifier, controlador_identity_reader',
                         target_schema
                     );
                     EXECUTE format(
@@ -950,33 +947,27 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         target_schema, 'controlador_tenant_memberships'
                     );
                     EXECUTE format(
-                        'CREATE OR REPLACE FUNCTION security.is_active_membership(requested_issuer TEXT, requested_tenant TEXT, requested_subject TEXT) RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = pg_catalog, security AS $function$ SELECT EXISTS (SELECT 1 FROM %I.controlador_tenant_directory AS tenant JOIN %I.controlador_tenant_memberships AS member ON member.issuer=tenant.issuer AND member.tenant_id=tenant.tenant_id WHERE tenant.issuer=requested_issuer AND tenant.tenant_id=requested_tenant AND tenant.status=''ACTIVE'' AND member.subject_id=requested_subject AND member.status=''ACTIVE'') $function$',
-                        target_schema, target_schema
+                        'CREATE OR REPLACE FUNCTION %I.is_active_membership(requested_issuer TEXT, requested_tenant TEXT, requested_subject TEXT) RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = pg_catalog, %I AS $function$ SELECT EXISTS (SELECT 1 FROM %I.controlador_tenant_directory AS tenant JOIN %I.controlador_tenant_memberships AS member ON member.issuer=tenant.issuer AND member.tenant_id=tenant.tenant_id WHERE tenant.issuer=requested_issuer AND tenant.tenant_id=requested_tenant AND tenant.status=''ACTIVE'' AND member.subject_id=requested_subject AND member.status=''ACTIVE'') $function$',
+                        target_schema, target_schema, target_schema, target_schema
+                    );
+                    EXECUTE format(
+                        'ALTER FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) OWNER TO controlador_identity_verifier',
+                        target_schema
+                    );
+                    EXECUTE format(
+                        'REVOKE ALL ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) FROM PUBLIC',
+                        target_schema
+                    );
+                    EXECUTE format(
+                        'GRANT EXECUTE ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) TO controlador_identity_reader',
+                        target_schema
                     );
                 END
                 $$
-                """,
-                """
-                ALTER FUNCTION security.is_active_membership(TEXT, TEXT, TEXT)
-                    OWNER TO controlador_identity_verifier
-                """,
-                """
-                REVOKE CREATE ON SCHEMA security FROM controlador_identity_verifier
-                """,
-                """
-                REVOKE ALL ON FUNCTION security.is_active_membership(TEXT, TEXT, TEXT) FROM PUBLIC
-                """,
-                """
-                GRANT USAGE ON SCHEMA security TO controlador_identity_reader
-                """,
-                """
-                GRANT EXECUTE ON FUNCTION security.is_active_membership(TEXT, TEXT, TEXT)
-                    TO controlador_identity_reader
                 """,
                 """
                 REVOKE controlador_identity_verifier FROM controlador_identity_reader
                 """,
             ),
         ),
-
     )
