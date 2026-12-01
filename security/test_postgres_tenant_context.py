@@ -8,6 +8,7 @@ from security.postgres_tenant_context import (
     PostgresTenantAssertionConnectionFactory,
     current_postgres_tenant_assertion,
     postgres_tenant_assertion_scope,
+    postgres_tenant_task_scope,
 )
 
 
@@ -106,6 +107,39 @@ def test_connection_injects_assertion_before_each_statement_and_after_commit():
         ("SELECT set_config('app.tenant_assertion', %s, true)", ("signed.payload",)),
         ("SELECT 1", None),
     ]
+
+
+def test_worker_task_scope_issues_assertion_from_verified_tenant_context():
+    from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+    from security.tenant_context import TenantContext
+
+    signer = PostgresTenantAssertionSigner(
+        key_id="worker-test",
+        secret=b"w" * 32,
+        audience="controlador-postgres-rls",
+        issuer="https://identity.example",
+    )
+    context = TenantContext("tenant-worker", "subject-7")
+    assert current_postgres_tenant_assertion() is None
+    with postgres_tenant_task_scope(signer, context) as assertion:
+        assert current_postgres_tenant_assertion() == assertion
+        assert "tenant-worker" not in assertion
+        assert "subject-7" not in assertion
+    assert current_postgres_tenant_assertion() is None
+
+
+def test_worker_task_scope_rejects_unverified_context_shapes():
+    from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+
+    signer = PostgresTenantAssertionSigner(
+        key_id="worker-test",
+        secret=b"w" * 32,
+        audience="controlador-postgres-rls",
+        issuer="https://identity.example",
+    )
+    with pytest.raises(TypeError, match="verified TenantContext"):
+        with postgres_tenant_task_scope(signer, {"tenant_id": "tenant-a", "subject_id": "user-a"}):
+            pass
 
 
 def test_scope_rejects_malformed_assertion():
