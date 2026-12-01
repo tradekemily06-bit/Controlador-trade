@@ -6,7 +6,7 @@ Branch lineage: `feat/postgres-tenant-membership-oidc` (PR #583 family).
 
 ## Scope and conclusion
 
-The current PostgreSQL schema contains **34 tables** across migrations 1–19. Only the tables with explicit `tenant_id` and `subject_id` columns can receive a direct tenant-and-subject policy without first changing their data model. The current signed-assertion prototype from PR #595/#596 is not present in this branch lineage and, even there, it protects only `public.ecosystem_records`. It is not a complete RLS implementation for this schema.
+The current PostgreSQL schema contains **35 tables** across migrations 1–19. Only the tables with explicit `tenant_id` and `subject_id` columns can receive a direct tenant-and-subject policy without first changing their data model. The current signed-assertion prototype from PR #595/#596 is not present in this branch lineage and, even there, it protects only `public.ecosystem_records`. It is not a complete RLS implementation for this schema.
 
 Do not connect the OIDC middleware to PostgreSQL tenant data until every table below has an explicit policy and the restricted-role integration suite proves it.
 
@@ -120,7 +120,7 @@ Connection factories must be separate for schema migration, identity lookup, ten
 ## Current blockers (explicit)
 
 - Signed assertion code from PR #595/#596 is in a different branch lineage and is not yet integrated with this schema.
-- Its current policy prototype covers only `public.ecosystem_records`, not these 34 tables.
+- Its current policy prototype covers only `public.ecosystem_records`, not these 35 tables.
 - Assistant and fiscal tables do not yet have the required tenant + subject ownership columns/mappings.
 - The two lease tables have no tenant/subject columns and need a documented global-vs-tenant design.
 - Identity lookup and membership administration need separate database roles and factories.
