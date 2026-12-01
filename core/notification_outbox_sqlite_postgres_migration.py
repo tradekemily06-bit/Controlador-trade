@@ -167,9 +167,11 @@ class NotificationOutboxSQLitePostgresMigrator:
                         raise ValueError("system notification conflict")
                     unchanged += 1
                     continue
+                placeholders = ["%s"] * len(_COLUMNS)
+                placeholders[_COLUMNS.index("payload_json")] = "%s::jsonb"
                 cursor.execute(
                     f"INSERT INTO controlador_system_notification_outbox ({','.join(_COLUMNS)}) "
-                    f"VALUES ({','.join(['%s'] * len(_COLUMNS))})",
+                    f"VALUES ({','.join(placeholders)})",
                     values[:1] + (_canonical(item["payload_json"]),) + values[2:],
                 )
                 inserted += 1
