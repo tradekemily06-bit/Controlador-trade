@@ -80,6 +80,7 @@ class EnvironmentPostgresConnectionFactory:
         self.shared_database = True
         self._durability_attestation_path: str | None = None
         self._durability_public_key: str | None = None
+        self._durability_signing_key_ref: str | None = None
         self._durability_attestation: dict[str, Any] | None = None
         self.durability_attestation_error: str | None = None
 
@@ -95,7 +96,7 @@ class EnvironmentPostgresConnectionFactory:
 
     def _refresh_durability_attestation(self) -> None:
         self._durability_attestation = None
-        if not self._durability_attestation_path or not self._durability_public_key:
+        if not self._durability_attestation_path or not self._durability_public_key or not self._durability_signing_key_ref:
             return
         try:
             from security.postgres_durability_attestation import (
@@ -106,6 +107,7 @@ class EnvironmentPostgresConnectionFactory:
                 self._durability_public_key,
                 expected_host=self.database_host,
                 expected_database=self.database_name,
+                expected_signing_key_ref=self._durability_signing_key_ref,
             )
             self.durability_attestation_error = None
         except Exception as exc:
@@ -143,12 +145,14 @@ class EnvironmentPostgresConnectionFactory:
         )
         manifest_path = os.getenv("CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE", "").strip()
         public_key = os.getenv("CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY", "").strip()
-        if manifest_path or public_key:
-            if not manifest_path or not public_key:
+        signing_key_ref = os.getenv("CONTROLADOR_POSTGRES_DURABILITY_SIGNING_KEY_ARN", "").strip()
+        if manifest_path or public_key or signing_key_ref:
+            if not manifest_path or not public_key or not signing_key_ref:
                 factory.durability_attestation_error = "IncompleteConfiguration"
             else:
                 factory._durability_attestation_path = manifest_path
                 factory._durability_public_key = public_key
+                factory._durability_signing_key_ref = signing_key_ref
                 factory._refresh_durability_attestation()
         return factory
 
