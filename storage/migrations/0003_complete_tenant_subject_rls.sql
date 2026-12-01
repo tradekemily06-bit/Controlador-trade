@@ -162,7 +162,7 @@ REVOKE ALL ON FUNCTION security.current_tenant_id() FROM PUBLIC;
 REVOKE ALL ON FUNCTION security.current_subject_id() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_app, controlador_worker;
 GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_app, controlador_worker;
-GRANT USAGE ON SCHEMA security TO controlador_app, controlador_worker;
+GRANT USAGE ON SCHEMA security TO controlador_app, controlador_worker, controlador_identity_reader;
 
 -- The generic ecosystem record store is tenant-shared, while the application
 -- data below is private to a specific subject inside that tenant.
