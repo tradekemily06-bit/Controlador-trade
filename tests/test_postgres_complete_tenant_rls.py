@@ -22,6 +22,8 @@ from security.postgres_tenant_context import (
 OWNER_DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN")
 APP_DSN = os.getenv("CONTROLADOR_TEST_APP_DSN")
 IDENTITY_DSN = os.getenv("CONTROLADOR_TEST_IDENTITY_DSN")
+WORKER_DSN = os.getenv("CONTROLADOR_TEST_WORKER_DSN")
+WORKER_SECRET_HEX = os.getenv("CONTROLADOR_TEST_WORKER_SECRET_HEX")
 SECRET_HEX = os.getenv("CONTROLADOR_TEST_RLS_SECRET_HEX")
 
 
@@ -36,7 +38,7 @@ class _AttestedTestFactory:
 
 
 pytestmark = pytest.mark.skipif(
-    not OWNER_DSN or not APP_DSN or not IDENTITY_DSN or not SECRET_HEX,
+    not OWNER_DSN or not APP_DSN or not IDENTITY_DSN or not WORKER_DSN or not WORKER_SECRET_HEX or not SECRET_HEX,
     reason="requires isolated PostgreSQL owner/app DSNs and CI-only HMAC key",
 )
 
@@ -65,7 +67,7 @@ DIRECT_TABLES = (
     "controlador_tenant_operation_learning",
 )
 
-DENIED_LEASE_TABLES = (
+LEASE_TABLES = (
     "controlador_tenant_connection_timeframe_processing_lease",
     "controlador_market_timeframe_processing_lease",
 )
@@ -188,7 +190,7 @@ def _prepare_schema() -> None:
 
 def test_all_35_tables_have_an_explicit_security_classification():
     _prepare_schema()
-    expected = set(DIRECT_TABLES + DENIED_LEASE_TABLES + OTHER_PROTECTED_TABLES)
+    expected = set(DIRECT_TABLES + LEASE_TABLES + OTHER_PROTECTED_TABLES)
     assert len(expected) == 35
     with psycopg.connect(OWNER_DSN) as owner:
         rows = owner.execute(
@@ -212,13 +214,11 @@ def test_all_35_tables_have_an_explicit_security_classification():
             """
         ).fetchall()
         policy_by_table = {row[0]: row[1:] for row in policies}
-        for table in DIRECT_TABLES:
+        for table in DIRECT_TABLES + LEASE_TABLES:
             assert table in policy_by_table
             policy = " ".join(str(value or "") for value in policy_by_table[table])
             assert "current_tenant_id" in policy
             assert "current_subject_id" in policy
-        for table in DENIED_LEASE_TABLES:
-            assert table not in policy_by_table
 
 
 def test_runtime_schema_verification_is_read_only_and_requires_restricted_role():
@@ -235,7 +235,7 @@ def test_runtime_schema_verification_is_read_only_and_requires_restricted_role()
     assert report["schema_verified"] is True
     assert report["table_count"] == 35
     assert report["forced_rls_table_count"] == 35
-    assert report["lease_tables_blocked_pending_scoped_worker_api"] is True
+    assert report["lease_tables_scoped_by_tenant_subject"] is True
     assert report["signing_keys_hidden_from_runtime_role"] is True
 
     # A superuser is not an acceptable runtime identity for this verifier.
@@ -455,10 +455,29 @@ def test_leases_identity_tables_and_signing_keys_are_not_open_to_app_role():
     with psycopg.connect(APP_DSN) as app:
         with app.transaction():
             _set_identity(app, "tenant-a", "user-a")
-            for table in DENIED_LEASE_TABLES:
-                with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                    with app.transaction():
-                        app.execute(f"SELECT count(*) FROM public.{table}")
+            app.execute(
+                """
+                INSERT INTO controlador_tenant_connection_timeframe_processing_lease
+                    (tenant_id, subject_id, lease_key, owner_token, expires_at)
+                VALUES ('tenant-a', 'user-a', 'lease-proof-a', 'token-a', 4102444800)
+                """
+            )
+            assert app.execute(
+                "SELECT lease_key FROM controlador_tenant_connection_timeframe_processing_lease"
+            ).fetchall() == [("lease-proof-a",)]
+            assert app.execute(
+                "SELECT count(*) FROM controlador_tenant_connection_timeframe_processing_lease "
+                "WHERE tenant_id='tenant-a' AND subject_id='user-b'"
+            ).fetchone()[0] == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with app.transaction():
+                    app.execute(
+                        """
+                        INSERT INTO controlador_tenant_connection_timeframe_processing_lease
+                            (tenant_id, subject_id, lease_key, owner_token, expires_at)
+                        VALUES ('tenant-a', 'user-b', 'lease-proof-forged', 'token-b', 4102444800)
+                        """
+                    )
             for table in (
                 "controlador_tenant_directory",
                 "controlador_tenant_memberships",
@@ -481,6 +500,118 @@ def test_leases_identity_tables_and_signing_keys_are_not_open_to_app_role():
                         "(source_id, source_event_id, observed_at, status, impact, payload_json) "
                         "VALUES ('app','forbidden','now','SCHEDULED','HIGH','{}')"
                     )
+
+
+def test_background_worker_claims_only_signed_scoped_tasks_without_table_access():
+    _prepare_schema()
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            """
+            INSERT INTO security.rls_signing_keys(key_id, secret, issuer, active)
+            VALUES ('controlador-worker-v1', %s, 'urn:controlador:worker', TRUE)
+            ON CONFLICT (key_id) DO UPDATE
+            SET secret=EXCLUDED.secret, issuer=EXCLUDED.issuer, active=TRUE
+            """,
+            (bytes.fromhex(WORKER_SECRET_HEX),),
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_connection_timeframe_watch
+                (tenant_id, subject_id, connection_id, symbol, timeframe, enabled, created_at)
+            VALUES
+                ('tenant-a', 'user-a', 'conn-a', 'EURUSD', 'M5', 1, 1),
+                ('tenant-a', 'user-b', 'conn-b', 'GBPUSD', 'M5', 1, 1),
+                ('tenant-b', 'user-c', 'conn-c', 'USDJPY', 'M5', 1, 1)
+            ON CONFLICT (tenant_id, subject_id, connection_id, symbol, timeframe)
+            DO UPDATE SET enabled=1
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_market_timeframe_watch_v2
+                (tenant_id, subject_id, symbol, timeframe, enabled, created_at)
+            VALUES
+                ('tenant-a', 'user-a', 'EURUSD', 'M5', 1, 1),
+                ('tenant-b', 'user-c', 'USDJPY', 'M15', 1, 1)
+            ON CONFLICT (tenant_id, subject_id, symbol, timeframe)
+            DO UPDATE SET enabled=1
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_connection_notification_outbox
+                (event_id, tenant_id, subject_id, connection_id, symbol, timeframe,
+                 candle_at, result_json, created_at)
+            VALUES ('worker-notification-a', 'tenant-a', 'user-a', 'conn-a',
+                    'EURUSD', 'M5', '2026-12-01T00:00:00Z', '{}', 1)
+            ON CONFLICT (event_id) DO UPDATE SET delivered_at=NULL, dead_at=NULL
+            """
+        )
+
+    with psycopg.connect(WORKER_DSN) as worker:
+        account_jobs = worker.execute(
+            "SELECT * FROM controlador_claim_tenant_connection_timeframe_work(%s)",
+            (20,),
+        ).fetchall()
+        assert len(account_jobs) == 3
+        market_jobs = worker.execute(
+            "SELECT * FROM controlador_claim_market_timeframe_work(%s)",
+            (20,),
+        ).fetchall()
+        assert len(market_jobs) == 2
+        notification_owners = worker.execute(
+            "SELECT * FROM controlador_claim_tenant_notification_owners(%s)",
+            (20,),
+        ).fetchall()
+        assert notification_owners == [
+            ("tenant-a", "user-a", notification_owners[0][2])
+        ]
+        assert isinstance(notification_owners[0][2], str)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with worker.transaction():
+                worker.execute("SELECT count(*) FROM controlador_tenant_connection_timeframe_watch")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with worker.transaction():
+                worker.execute("SELECT count(*) FROM controlador_tenant_connection_timeframe_processing_lease")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with worker.transaction():
+                worker.execute("SELECT secret FROM security.rls_signing_keys")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with worker.transaction():
+                worker.execute(
+                    "SELECT security.issue_worker_assertion('tenant-a','user-a','forged')"
+                )
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    scoped_factory = PostgresTenantAssertionConnectionFactory(AppFactory())
+    for job in account_jobs:
+        tenant_id, subject_id, connection_id, symbol, timeframe, last_candle, last_signal, assertion = job
+        with postgres_tenant_assertion_scope(assertion):
+            app_connection = scoped_factory()
+            try:
+                visible = app_connection.execute(
+                    "SELECT connection_id FROM controlador_tenant_connection_timeframe_watch "
+                    "WHERE connection_id LIKE 'conn-%' ORDER BY connection_id"
+                ).fetchall()
+                assert visible == [(connection_id,)]
+                assert app_connection.execute(
+                    "SELECT security.current_tenant_id(), security.current_subject_id()"
+                ).fetchone() == (tenant_id, subject_id)
+            finally:
+                app_connection.close()
+
+    with psycopg.connect(APP_DSN) as app:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with app.transaction():
+                app.execute(
+                    "SELECT * FROM controlador_claim_tenant_connection_timeframe_work(10)"
+                )
 
 
 def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership():
