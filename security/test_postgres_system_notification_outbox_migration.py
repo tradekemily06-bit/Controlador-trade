@@ -117,7 +117,7 @@ class PostgreSQLSystemNotificationOutboxTests(unittest.TestCase):
                         """INSERT INTO controlador_system_notification_outbox
                         (idempotency_key,payload_json,status,attempts,available_at,created_at)
                         VALUES (%s,%s::jsonb,%s,%s,%s,%s)""",
-                        ("dead", json.dumps({"kind":"SYSTEM","event_id":"wrong"}),
+                        ("pending", json.dumps({"kind":"SYSTEM","event_id":"wrong"}),
                          "DEAD", 8, 100.0, 100.0),
                     )
                 connection.commit()
