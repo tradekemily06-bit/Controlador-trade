@@ -75,3 +75,49 @@ def test_missing_shared_database_attestation_still_fails_closed():
         PostgresTenantStorage(UnattestedFactory())
     with pytest.raises(RuntimeError, match="shared PostgreSQL"):
         PostgresTenantConnectionTimeframeStorage(UnattestedFactory())
+
+
+def test_postgres_tenant_storage_runs_migrations_through_schema_factory(monkeypatch):
+    from security import postgres_schema_migrations
+
+    request_factory = ConnectionFactory()
+    schema_factory = DurableConnectionFactory()
+    captured = {}
+    monkeypatch.setattr(
+        postgres_schema_migrations,
+        "apply_postgres_migrations",
+        lambda factory, migrations: captured.update(factory=factory, migration_count=len(migrations)),
+    )
+    storage = PostgresTenantStorage(
+        request_factory,
+        schema_connection_factory=schema_factory,
+    )
+
+    storage.initialize_schema()
+
+    assert captured["factory"] is schema_factory
+    assert captured["migration_count"] > 0
+    assert storage.ready_for_production is False
+
+
+def test_timeframe_storage_runs_migrations_through_schema_factory(monkeypatch):
+    from security import postgres_schema_migrations
+
+    request_factory = ConnectionFactory()
+    schema_factory = DurableConnectionFactory()
+    captured = {}
+    monkeypatch.setattr(
+        postgres_schema_migrations,
+        "apply_postgres_migrations",
+        lambda factory, migrations: captured.update(factory=factory, migration_count=len(migrations)),
+    )
+    storage = PostgresTenantConnectionTimeframeStorage(
+        request_factory,
+        schema_connection_factory=schema_factory,
+    )
+
+    storage.initialize_schema()
+
+    assert captured["factory"] is schema_factory
+    assert captured["migration_count"] > 0
+    assert storage.ready_for_production is False
