@@ -97,7 +97,8 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             FOREACH role_name IN ARRAY ARRAY[
                 'controlador_identity_reader',
                 'controlador_membership_admin',
-                'controlador_audit_reader'
+                'controlador_audit_reader',
+                'controlador_tenant_worker'
             ] LOOP
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
                     EXECUTE format(
@@ -332,7 +333,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC',target_schema,table_name);
             END LOOP;
 
-            EXECUTE format('GRANT USAGE ON SCHEMA %I TO controlador_identity_reader, controlador_membership_admin, controlador_audit_reader',target_schema);
+            EXECUTE format('GRANT USAGE ON SCHEMA %I TO controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_tenant_worker',target_schema);
             EXECUTE format('GRANT SELECT (issuer,tenant_id,status) ON TABLE %I.controlador_tenant_directory TO controlador_identity_reader',target_schema);
             EXECUTE format('GRANT SELECT (issuer,tenant_id,subject_id,status) ON TABLE %I.controlador_tenant_memberships TO controlador_identity_reader',target_schema);
             EXECUTE format('GRANT SELECT,INSERT,UPDATE ON TABLE %I.controlador_tenant_directory, %I.controlador_tenant_memberships TO controlador_membership_admin',target_schema,target_schema);
