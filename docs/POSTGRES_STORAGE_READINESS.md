@@ -110,3 +110,11 @@ The signer requires an enabled AWS KMS asymmetric key with `KeySpec=ECC_NIST_EDW
 
 The manifest signer is implemented and has mocked cryptographic integration tests, but it has not been run against an actual AWS KMS key. Creating/configuring the KMS key and IAM role, executing the real PostgreSQL + S3 + restore sequence, and independently verifying the issued manifest remain operational acceptance steps. Do not set `production_durable=true` merely because the signer code exists.
 \n\nThe signer independently revalidates S3 object evidence, but the restore drill report is supplied by the controlled operator pipeline. Protect that pipeline execution identity and its logs; this software-only validation does not substitute for a real isolated restore run.\n
+
+### Separate authenticated restore-drill identity
+
+The isolated restore runner can attach a compact KMS-signed receipt to its successful drill report through `restore_attestor`. The receipt binds the backup ID and SHA-256, archive size, source/restored table inventory, restored row count, and the restore target identity. The attestor uses its own Ed25519 KMS key, distinct from the final durability-manifest signing key.
+
+The final manifest signer requires `expected_restore_attestor_key_arn` and a KMS verification client. It checks the exact key ARN and key configuration, retrieves the public key from KMS, and verifies the signature over the canonical receipt before accepting the restore report. A changed report, receipt signed by another key, missing receipt, or incomplete table inventory fails closed. The final signer role is verify-only on the restore-attestor key; it cannot sign restore receipts. The restore-runner attestor role has no S3 permissions and cannot sign the final manifest.
+
+The operator must configure the isolated runner to inject a `restore_attestor` callback that calls `sign_restore_drill_receipt_with_kms` using the dedicated restore-attestor workload role. The final signer must be configured with the exact expected restore-attestor key ARN and a KMS client authorized only for DescribeKey/GetPublicKey on that key. This is a software boundary; the trust still depends on protecting the restore-runner workload identity and ensuring the attestor callback is invoked only after the actual restore and inventory comparison.
