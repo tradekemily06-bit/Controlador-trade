@@ -261,6 +261,7 @@ class PostgresBackupRestoreDrill:
                 "backup_size": archive.stat().st_size,
                 "backup_sha256": digest.hexdigest(),
                 "source_table_count": source_state["table_count"],
+                "source_row_count": source_state["row_count"],
                 "restored_table_count": restored_state["table_count"],
                 "restored_row_count": restored_state["row_count"],
                 "restore_target_database": unquote(urlsplit(self.restore_dsn).path.lstrip("/")),
