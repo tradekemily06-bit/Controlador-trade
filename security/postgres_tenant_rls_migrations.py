@@ -459,7 +459,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE target_schema TEXT := current_schema();
                 DECLARE message_sequence TEXT;
                 BEGIN
@@ -492,7 +492,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE table_name TEXT;
                 DECLARE target_schema TEXT := current_schema();
                 DECLARE fiscal_tables TEXT[] := ARRAY[
@@ -518,7 +518,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE table_name TEXT;
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
@@ -535,7 +535,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_economic_calendar_observations');
@@ -550,7 +550,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE target_schema TEXT := current_schema();
                 DECLARE audit_sequence TEXT;
                 BEGIN
