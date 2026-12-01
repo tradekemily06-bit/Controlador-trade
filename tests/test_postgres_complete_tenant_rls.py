@@ -657,7 +657,11 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                 ).fetchone() == (tenant_id, subject_id)
                 assert worker_connection.execute(
                     "SELECT value_json->>'owner' FROM controlador_tenant_state WHERE key='worker-state'"
-                ).fetchall() == [("a" if subject_id == "user-a" else "b",)]
+                ).fetchall() == {
+                    "user-a": [("a",)],
+                    "user-b": [("b",)],
+                    "user-c": [],
+                }[subject_id]
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     with worker_connection._connection.transaction():
                         worker_connection.execute(
