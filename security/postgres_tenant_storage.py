@@ -10,22 +10,30 @@ from security.tenant_storage import TenantStorageBoundary, require_tenant_contex
 class PostgresTenantStorage(TenantStorageBoundary):
     """Tenant/subject-scoped PostgreSQL JSONB store with transactional list ops.
 
-    The injected factory must explicitly attest that it targets the shared,
-    durable production database. Authentication is deliberately external:
-    callers must supply a TenantContext created by trusted identity middleware.
+    Request data access and schema migration use separate trusted factories.
+    Durability readiness is reported separately; it is never inferred from a
+    successful database connection or schema migration.
     """
-
-    production_durable = True
     _MAX_KEY_LENGTH = 200
 
-    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+    def __init__(
+        self,
+        connection_factory: Callable[[], Any],
+        *,
+        schema_connection_factory: Callable[[], Any] | None = None,
+    ) -> None:
         if not callable(connection_factory):
             raise ValueError("connection_factory must be callable")
         if getattr(connection_factory, "shared_database", False) is not True:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
-        if getattr(connection_factory, "production_durable", False) is not True:
-            raise RuntimeError("production durability attestation is required")
+        if schema_connection_factory is not None and not callable(schema_connection_factory):
+            raise ValueError("schema_connection_factory must be callable")
         self._connection_factory = connection_factory
+        self._schema_connection_factory = schema_connection_factory or connection_factory
+        self.shared_database = True
+        self.production_durable = (
+            getattr(connection_factory, "production_durable", False) is True
+        )
         self._schema_initialized = False
 
     @property
@@ -64,7 +72,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
         from security.postgres_tenant_rls_migrations import tenant_subject_rls_migration
 
         apply_postgres_migrations(
-            self._connection_factory,
+            self._schema_connection_factory,
             (
                 PostgresMigration(
                     version=1,
