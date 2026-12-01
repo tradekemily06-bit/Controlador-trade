@@ -177,6 +177,44 @@ The identity policies above are not sufficient by themselves if the KMS key poli
 
 The role trust policy must name the exact workload principal and constrain the approved OIDC issuer, audience, and repository/environment subject (or the exact AWS service and source ARN for a service role). The exact values depend on where the operator pipeline will run and are intentionally not guessed here. Do not use `Principal: "*"`, broad `sts:AssumeRole` trust, or long-lived access keys.
 
+## Isolated restore-runner OIDC trust boundary
+
+For a GitHub Actions implementation, use a dedicated GitHub Environment named `postgres-restore-drill` and make the AWS restore-attestor role trust only that environment subject. The following is a template for the role trust policy; it is not an active AWS policy and does not create the environment or role.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TrustOnlyProtectedRestoreDrillEnvironment",
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": "repo:tradekemily06-bit/Controlador-trade:environment:postgres-restore-drill"
+        }
+      }
+    }
+  ]
+}
+```
+
+Before trusting this subject, configure the GitHub Environment so that:
+- only the protected restore workflow and approved protected branch can deploy to it;
+- required reviewers are enabled, self-review is disabled, and bypass is disabled where available;
+- the job uses a fresh, isolated runner with no application runtime credentials and no general-purpose deployment permissions;
+- the job obtains only the restore-attestor role through short-lived OIDC credentials, and the role session is limited to the restore drill;
+- the signing step runs only after the runner itself has completed `pg_dump`, the isolated `pg_restore`, and the full inventory comparison;
+- the runner is destroyed after the job and does not persist database credentials, archives, or KMS session material.
+
+Do not use a pull-request-controlled workflow as the trusted restore signer. Protect the workflow file and its referenced scripts with branch protection and review. If the restore drill is hosted outside GitHub Actions, replace the OIDC provider and exact subject with that workload's dedicated identity and source restrictions; do not reuse the example principal.
+
+This boundary is a prerequisite, not proof that it has been deployed. The KMS signature authenticates the receipt and key identity; it does not independently observe PostgreSQL. The trustworthiness of the receipt still depends on the isolated runner and its protected execution path.
+
 ## Provisioning and acceptance checklist
 
 - [ ] Dedicated general-purpose S3 bucket created with Object Lock enabled at creation time and versioning enabled.
