@@ -44,13 +44,13 @@ def _reset_database():
         with conn.cursor() as cur:
             cur.execute("DROP EXTENSION IF EXISTS pgcrypto CASCADE")
             cur.execute("DROP SCHEMA IF EXISTS security CASCADE")
+            for table in _all_tables():
+                cur.execute(f"DROP TABLE IF EXISTS public.{table} CASCADE")
             cur.execute("DROP ROLE IF EXISTS controlador_rls_verifier")
             cur.execute("DROP ROLE IF EXISTS controlador_app_test")
             cur.execute("DROP ROLE IF EXISTS controlador_identity_test")
             cur.execute("DROP ROLE IF EXISTS controlador_admin_test")
             cur.execute("DROP ROLE IF EXISTS controlador_audit_test")
-            for table in _all_tables():
-                cur.execute(f"DROP TABLE IF EXISTS public.{table} CASCADE")
             cur.execute(
                 "CREATE ROLE controlador_app_test LOGIN PASSWORD %s "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
