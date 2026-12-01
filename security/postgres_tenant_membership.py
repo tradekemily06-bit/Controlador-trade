@@ -301,18 +301,11 @@ class PostgresTenantMembershipStore:
         try:
             cursor = connection.cursor()
             cursor.execute(
-                """
-                SELECT 1
-                FROM controlador_tenant_directory AS tenant
-                JOIN controlador_tenant_memberships AS member
-                  ON member.issuer=tenant.issuer AND member.tenant_id=tenant.tenant_id
-                WHERE tenant.issuer=%s AND tenant.tenant_id=%s
-                  AND tenant.status='ACTIVE'
-                  AND member.subject_id=%s AND member.status='ACTIVE'
-                """,
+                "SELECT security.is_active_membership(%s, %s, %s)",
                 (issuer, tenant_id, subject_id),
             )
-            return cursor.fetchone() is not None
+            row = cursor.fetchone()
+            return bool(row and row[0] is True)
         finally:
             if cursor is not None:
                 cursor.close()
