@@ -24,6 +24,10 @@ BEGIN
         CREATE ROLE controlador_membership_admin NOLOGIN NOSUPERUSER NOCREATEDB
             NOCREATEROLE NOINHERIT NOBYPASSRLS;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_worker_broker') THEN
+        CREATE ROLE controlador_worker_broker NOLOGIN NOSUPERUSER NOCREATEDB
+            NOCREATEROLE NOINHERIT BYPASSRLS;
+    END IF;
 END
 $$;
 
@@ -152,7 +156,7 @@ $function$;
 ALTER FUNCTION security.current_tenant_claims() OWNER TO controlador_rls_verifier;
 REVOKE CREATE ON SCHEMA security FROM controlador_rls_verifier;
 REVOKE ALL ON FUNCTION security.current_tenant_claims() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION security.current_tenant_claims() TO controlador_app, controlador_worker;
+GRANT EXECUTE ON FUNCTION security.current_tenant_claims() TO controlador_app;
 
 CREATE OR REPLACE FUNCTION security.current_tenant_id()
 RETURNS TEXT LANGUAGE sql STABLE
@@ -217,7 +221,7 @@ BEGIN
             'WITH CHECK (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id())',
             table_name
         );
-        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app, controlador_worker', table_name);
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
     END LOOP;
 END
 $$;
@@ -266,7 +270,7 @@ WITH CHECK (
 );
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_assistant_conversations,
     public.controlador_assistant_messages TO controlador_app, controlador_worker;
-GRANT USAGE, SELECT ON SEQUENCE public.controlador_assistant_messages_id_seq TO controlador_app, controlador_worker;
+GRANT USAGE, SELECT ON SEQUENCE public.controlador_assistant_messages_id_seq TO controlador_app;
 
 -- Fiscal owner_id values are not assumed to equal OIDC subjects. An explicit,
 -- operator-provisioned binding is mandatory. Unmapped legacy rows stay inaccessible.
@@ -320,6 +324,45 @@ BEGIN
     END LOOP;
 END
 $$;
+
+
+-- A no-login BYPASSRLS owner is confined to one SECURITY DEFINER scheduler
+-- function. The login worker role itself has no BYPASSRLS and no table grants.
+GRANT SELECT ON public.controlador_tenant_connection_timeframe_watch,
+    public.controlador_market_timeframe_watch_v2 TO controlador_worker_broker;
+
+CREATE OR REPLACE FUNCTION security.list_active_timeframe_watches(watch_kind TEXT)
+RETURNS TABLE(
+    tenant_id TEXT, subject_id TEXT, connection_id TEXT, symbol TEXT,
+    timeframe TEXT, last_processed_candle TEXT, last_signal TEXT
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, security
+AS $function$
+BEGIN
+    IF watch_kind = 'account' THEN
+        RETURN QUERY
+        SELECT w.tenant_id, w.subject_id, w.connection_id, w.symbol, w.timeframe,
+               w.last_processed_candle, w.last_signal
+        FROM public.controlador_tenant_connection_timeframe_watch w
+        WHERE w.enabled = 1
+        ORDER BY w.tenant_id, w.subject_id, w.connection_id, w.symbol, w.timeframe;
+    ELSIF watch_kind = 'market' THEN
+        RETURN QUERY
+        SELECT w.tenant_id, w.subject_id, ''::TEXT, w.symbol, w.timeframe,
+               w.last_processed_candle, w.last_signal
+        FROM public.controlador_market_timeframe_watch_v2 w
+        WHERE w.enabled = 1
+        ORDER BY w.tenant_id, w.subject_id, w.symbol, w.timeframe;
+    ELSE
+        RAISE EXCEPTION 'unsupported timeframe watch kind';
+    END IF;
+END
+$function$;
+ALTER FUNCTION security.list_active_timeframe_watches(TEXT) OWNER TO controlador_worker_broker;
+REVOKE ALL ON FUNCTION security.list_active_timeframe_watches(TEXT) FROM PUBLIC;
+GRANT USAGE ON SCHEMA security TO controlador_worker;
+GRANT EXECUTE ON FUNCTION security.list_active_timeframe_watches(TEXT) TO controlador_worker;
 
 -- The lease tables are not directly readable/writable by application roles.
 -- SECURITY DEFINER functions namespace every lease by verified tenant+subject.
