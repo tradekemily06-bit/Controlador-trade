@@ -62,3 +62,21 @@ The controlled pipeline must retain, independently of the application:
 - sanitized execution logs and a signed, short-lived manifest.
 
 A successful `pg_dump` alone, a successful upload alone, or `pg_restore --list` alone is not a restore drill. The restore must actually complete against the isolated target and pass the integrity checks before signing.
+
+
+## Operator-run PostgreSQL restore drill
+
+`integration/postgres_backup_restore_drill.py` provides an operator-invoked drill using the PostgreSQL client tools. It requires source and restore PostgreSQL URI DSNs with `sslmode=verify-full`, plus `pg_dump`, `pg_restore`, and psycopg. The restore database must be pre-created on the same explicitly configured host, have a different database name, and contain no user tables, views, materialized views, sequences, or foreign tables.
+
+The drill:
+
+1. Creates a private temporary `.pgpass` file with restrictive permissions rather than placing DSNs/passwords in process arguments.
+2. Probes the source and refuses to run if it has no user tables.
+3. Refuses to restore into a non-empty target.
+4. Runs custom-format `pg_dump`.
+5. Executes a real `pg_restore --exit-on-error --single-transaction`; it never uses `--clean`, drops databases, or overwrites the source.
+6. Re-probes the restored database and requires its user-table inventory to match the source.
+
+The result includes a SHA-256 checksum and restore counts, but deliberately reports `offsite_verified=false`, `kms_encryption_verified=false`, and `production_durable_claim_trusted=false`. The archive is a local drill artifact only. It is not uploaded or signed by the application. The operator pipeline must separately transfer it to immutable off-site storage with KMS encryption, verify retention, preserve logs, and have the external signing service issue the short-lived Ed25519 manifest only after all checks pass.
+
+Do not point the restore DSN at a live application database. Use a dedicated disposable restore database with credentials scoped only to that database. The application runtime must not automatically execute this drill.
