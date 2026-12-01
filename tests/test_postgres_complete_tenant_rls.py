@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import os
 import time
 
@@ -695,6 +699,34 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                 assert reused_worker_data.execute(
                     "SELECT count(*) FROM controlador_tenant_state WHERE key='worker-state'"
                 ).fetchone()[0] == 0
+
+        # Invalid signatures and expired worker assertions must also fail closed.
+        sample_assertion = account_jobs[0]["tenant_assertion"]
+        payload_part, signature_part = sample_assertion.split(".", 1)
+        invalid_assertion = payload_part + "." + ("0" * len(signature_part))
+        with reused_worker_data.transaction():
+            set_postgres_tenant_assertion(reused_worker_data.cursor(), invalid_assertion)
+            assert reused_worker_data.execute(
+                "SELECT count(*) FROM controlador_tenant_state WHERE key='worker-state'"
+            ).fetchone()[0] == 0
+
+        padding = "=" * (-len(payload_part) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload_part + padding))
+        claims["exp"] = int(time.time()) - 1
+        expired_payload = base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).rstrip(b"=").decode("ascii")
+        expired_signature = hmac.new(
+            bytes.fromhex(WORKER_SECRET_HEX),
+            expired_payload.encode("ascii"),
+            hashlib.sha256,
+        ).hexdigest()
+        expired_assertion = expired_payload + "." + expired_signature
+        with reused_worker_data.transaction():
+            set_postgres_tenant_assertion(reused_worker_data.cursor(), expired_assertion)
+            assert reused_worker_data.execute(
+                "SELECT count(*) FROM controlador_tenant_state WHERE key='worker-state'"
+            ).fetchone()[0] == 0
 
     for job in account_jobs:
         tenant_id = job["tenant_id"]
