@@ -19,6 +19,7 @@ class PostgresTenantMembershipStore:
         self, connection_factory: Callable[[], Any], *,
         admin_connection_factory: Callable[[], Any] | None = None,
         schema_connection_factory: Callable[[], Any] | None = None,
+        tenant_data_connection_factory: Callable[[], Any] | None = None,
     ) -> None:
         if not callable(connection_factory):
             raise ValueError("identity connection_factory is required")
@@ -28,9 +29,12 @@ class PostgresTenantMembershipStore:
             raise ValueError("admin_connection_factory must be callable")
         if schema_connection_factory is not None and not callable(schema_connection_factory):
             raise ValueError("schema_connection_factory must be callable")
+        if tenant_data_connection_factory is not None and not callable(tenant_data_connection_factory):
+            raise ValueError("tenant_data_connection_factory must be callable")
         self.connection_factory = connection_factory
         self._admin_connection_factory = admin_connection_factory or connection_factory
         self._schema_connection_factory = schema_connection_factory or self._admin_connection_factory
+        self.tenant_data_connection_factory = tenant_data_connection_factory
         self._ready = False
 
     @staticmethod
