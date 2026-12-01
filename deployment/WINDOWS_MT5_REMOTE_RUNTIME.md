@@ -206,3 +206,27 @@ A sequência abaixo é para uma janela de manutenção autorizada. Use o diretó
 10. Só depois de revisar os resultados, planeje um teste separado de reinicialização do host e conectividade DEMO. Esse teste exige janela própria, supervisão humana e critérios de parada.
 
 Se o supervisor ficar em `ATTENTION`, se o relatório falhar, se os logs indicarem recuperação pendente ou se a conta/estado do terminal for desconhecido, a validação não está concluída. Não migre SQLite para PostgreSQL e não altere o modo de execução. O marcador de manutenção deve permanecer ativo até que a causa seja entendida e o responsável decida como retomar o serviço.
+
+
+## Validação integrada de manutenção no host Windows
+
+Para executar a sequência completa em uma janela de manutenção autorizada, use o orquestrador `deployment/validate_windows_runtime_maintenance.ps1`. Ele exige confirmação explícita, exige que a tarefa agendada já esteja `Running` e que o supervisor esteja `HEALTHY`, registra commit/estado inicial, cria `maintenance.lock`, solicita parada graciosa pelo marcador `controlador.supervisor.stop`, aguarda `STOPPED` e a finalização da tarefa sem encerrar processos à força.
+
+Somente depois da parada confirmada, executa `deployment.validate_runtime_backup`, que cria o ZIP, confere o manifesto e os hashes, restaura em diretório temporário isolado e executa `PRAGMA integrity_check` nos SQLite. O runtime original não é sobrescrito. Se essa validação passar, o orquestrador remove o marcador de manutenção, reinicia a tarefa original, aguarda o supervisor voltar a `HEALTHY` e executa a validação HTTP somente leitura. O relatório final e os relatórios auxiliares ficam fora do runtime, em `runtime-evidence`.
+
+Exemplo (PowerShell como a mesma conta que administra a tarefa; não é necessário fornecer senhas ao script):
+
+```powershell
+Set-Location C:\\Controlador-trade
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\deployment\\validate_windows_runtime_maintenance.ps1 `
+  -ProjectRoot 'C:\\Controlador-trade' `
+  -PythonExe 'C:\\Controlador-trade\\.venv\\Scripts\\python.exe' `
+  -RuntimeDir 'C:\\Controlador-trade\\.runtime' `
+  -EvidenceDir 'C:\\Controlador-trade\\runtime-evidence' `
+  -TaskPrefix 'ControladorTrading' `
+  -ConfirmHostMaintenance
+```
+
+**Comportamento de segurança:** se a parada não for confirmada, o script não cria backup nem mata processos. Se backup/restauração isolada falhar, não reinicia automaticamente o serviço. Se a inicialização ou a validação de segurança falhar depois da tentativa de reinício, recria o bloqueio de manutenção e solicita parada graciosa; o relatório registra a falha para investigação. Não apague locks ou marcadores manualmente para forçar o serviço.
+
+O relatório `controlador-host-validation-*.json` é a evidência agregada. Guarde junto dele o relatório `runtime-validation-report-*.json`, o ZIP de backup e `post-startup-validation-*.json`. Um resultado PASS comprova apenas a execução observada nessa janela e nesse host; não comprova reboot, perda de energia, falha física de disco, autenticação Cloudflare Access, conectividade DEMO contínua ou funcionamento de notificações.
