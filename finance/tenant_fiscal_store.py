@@ -62,6 +62,13 @@ class TenantFiscalStoreFactory:
         """
         digest = self._owner_digest(context)
         owner_id = f"tenant:{digest}"
+        if self.storage is not None:
+            ensure_binding = getattr(self.storage, "ensure_fiscal_owner_binding", None)
+            if not callable(ensure_binding):
+                raise RuntimeError("shared fiscal storage must provide a verified owner-binding operation")
+            bound_owner = ensure_binding(context)
+            if bound_owner != owner_id:
+                raise RuntimeError("PostgreSQL fiscal owner binding does not match the verified tenant context")
         with self._lock:
             cached = self._stores.get(digest)
             if cached is not None:
