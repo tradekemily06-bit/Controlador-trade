@@ -52,12 +52,17 @@ def sign_postgres_durability_manifest_with_kms(
         raise PostgresDurabilitySigningError("source database identity is invalid")
     if query.get("sslmode") != ["verify-full"]:
         raise PostgresDurabilitySigningError("source DSN must require sslmode=verify-full")
-    if restore_and_offsite_report.get("restore_drill", {}).get("restore_target_database") == database:
-        raise PostgresDurabilitySigningError("restore target must be separate from source database")
-
-    digest = restore_and_offsite_report.get("backup_sha256")
     restore_report = restore_and_offsite_report.get("restore_drill", {})
     offsite_report = restore_and_offsite_report.get("offsite_publication", {})
+    if restore_report.get("status") != "RESTORE_DRILL_PASSED" or offsite_report.get("status") != "OFFSITE_BACKUP_VERIFIED":
+        raise PostgresDurabilitySigningError("raw restore and S3 publication receipts are required")
+    if restore_report.get("restore_target_database") == database:
+        raise PostgresDurabilitySigningError("restore target must be separate from source database")
+    restore_host = restore_report.get("restore_target_host")
+    if not isinstance(restore_host, str) or not restore_host or restore_host == parsed.hostname:
+        raise PostgresDurabilitySigningError("restore target must be on a separate PostgreSQL host")
+
+    digest = restore_and_offsite_report.get("backup_sha256")
     if not isinstance(digest, str) or restore_report.get("backup_sha256") != digest:
         raise PostgresDurabilitySigningError("restore-tested backup checksum is missing or inconsistent")
     if offsite_report.get("backup_sha256") != digest:
@@ -82,6 +87,7 @@ def sign_postgres_durability_manifest_with_kms(
         "database_host": parsed.hostname,
         "database_name": database,
         "restore_target_database": restore_report.get("restore_target_database"),
+        "restore_target_host": restore_report.get("restore_target_host"),
         "backup_sha256": digest,
         "offsite_object_ref": offsite_report["object_ref"],
         "kms_key_ref": kms_key_ref,
