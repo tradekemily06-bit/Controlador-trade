@@ -365,7 +365,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
     """Install signed tenant+subject RLS on all tenant-owned PostgreSQL records."""
     statements: list[str] = [
         "CREATE SCHEMA IF NOT EXISTS security",
-        "REVOKE CREATE ON SCHEMA security FROM PUBLIC",
+        "REVOKE ALL ON SCHEMA security FROM PUBLIC",
         "CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA security",
         """
         DO $extension$
@@ -414,6 +414,13 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         "ALTER FUNCTION security.current_verified_claims() OWNER TO controlador_rls_verifier",
         _TENANT_ACCESSORS,
         _SCOPE_TRIGGER_FUNCTIONS,
+        "REVOKE ALL ON FUNCTION security.current_verified_claims() FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION security.current_tenant_id() FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION security.current_subject_id() FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION security.assign_assistant_parent_scope() FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION security.assign_assistant_message_scope() FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION security.assign_fiscal_scope() FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION security.assign_processing_lease_scope() FROM PUBLIC",
         "GRANT EXECUTE ON FUNCTION security.current_verified_claims() TO controlador_app, controlador_worker",
         "GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_app, controlador_worker",
         "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_app, controlador_worker",
