@@ -44,8 +44,13 @@ class AssistantConversationStore:
 
     @staticmethod
     def _owner(identity):
+        # Local single-user SQLite remains supported, but authenticated request
+        # contexts are normalized only through their immutable server-side key.
         if not isinstance(identity, str):
-            raise ValueError("identidade inválida")
+            from security.tenant_context import TenantContext
+            if not isinstance(identity, TenantContext):
+                raise ValueError("identidade inválida")
+            identity = identity.key
         value = identity.strip().casefold()
         if not value:
             raise ValueError("identidade inválida")
