@@ -646,7 +646,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 GRANT USAGE, SELECT ON SEQUENCE public.controlador_tenant_membership_audit_audit_id_seq TO controlador_membership_admin
                 """,
                 """
-                GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner
+                GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner, controlador_identity_reader
                 """,
                 """
                 REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_rls_verifier, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker
