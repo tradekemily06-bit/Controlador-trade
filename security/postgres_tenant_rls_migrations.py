@@ -31,6 +31,9 @@ _TENANT_SUBJECT_TABLES = (
 
 # These tables deliberately remain inaccessible to tenant-data sessions until
 # their ownership/lease model is migrated and independently tested.
+_FISCAL_OWNER_TABLES = (
+)
+
 _DENY_UNTIL_MODELLED_TABLES = (
     "controlador_tenant_connection_timeframe_processing_lease",
     "controlador_market_timeframe_processing_lease",
@@ -202,6 +205,29 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         END
         $function$
         """,
+        """
+        CREATE OR REPLACE FUNCTION security.current_fiscal_owner_id()
+        RETURNS TEXT
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path=pg_catalog,security
+        AS $function$
+            SELECT 'tenant:' || encode(
+                security.digest(
+                    convert_to(
+                        'controlador-trading:tenant-fiscal-owner:v1:' ||
+                        'tenant:' || claims.tenant_id || ':subject:' || claims.subject_id,
+                        'UTF8'
+                    ),
+                    'sha256'
+                ),
+                'hex'
+            )
+            FROM security.current_tenant_claims() AS claims
+        $function$
+        """,
+        "ALTER FUNCTION security.current_fiscal_owner_id() OWNER TO controlador_rls_verifier",
+        "REVOKE ALL ON FUNCTION security.current_fiscal_owner_id() FROM PUBLIC",
+        "GRANT EXECUTE ON FUNCTION security.current_fiscal_owner_id() TO PUBLIC",
         "ALTER FUNCTION security.current_tenant_claims() OWNER TO controlador_rls_verifier",
         "REVOKE CREATE ON SCHEMA security FROM controlador_rls_verifier",
         "REVOKE ALL ON FUNCTION security.current_tenant_claims() FROM PUBLIC",
@@ -253,6 +279,29 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     'CREATE POLICY controlador_tenant_subject_rls ON %I.%I FOR ALL '
                     'USING ((tenant_id,subject_id) = (SELECT c.tenant_id,c.subject_id FROM security.current_tenant_claims() AS c)) '
                     'WITH CHECK ((tenant_id,subject_id) = (SELECT c.tenant_id,c.subject_id FROM security.current_tenant_claims() AS c))',
+                    target_schema,table_name
+                );
+            END LOOP;
+
+            FOREACH table_name IN ARRAY ARRAY[
+                'controlador_fiscal_reserve_settings',
+                'controlador_fiscal_reserve_entries',
+                'controlador_fiscal_reserve_pending_foreign',
+                'controlador_fiscal_pending_reviews',
+                'controlador_fiscal_reserve_pending_domestic',
+                'controlador_fiscal_domestic_pending_reviews',
+            ] LOOP
+                IF to_regclass(format('%I.%I',target_schema,table_name)) IS NULL THEN
+                    RAISE EXCEPTION 'required fiscal table %.% is missing', target_schema, table_name;
+                END IF;
+                EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY',target_schema,table_name);
+                EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY',target_schema,table_name);
+                EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC',target_schema,table_name);
+                EXECUTE format('DROP POLICY IF EXISTS controlador_fiscal_owner_rls ON %I.%I',target_schema,table_name);
+                EXECUTE format(
+                    'CREATE POLICY controlador_fiscal_owner_rls ON %I.%I FOR ALL '
+                    'USING (owner_id = (SELECT security.current_fiscal_owner_id())) '
+                    'WITH CHECK (owner_id = (SELECT security.current_fiscal_owner_id()))',
                     target_schema,table_name
                 );
             END LOOP;
