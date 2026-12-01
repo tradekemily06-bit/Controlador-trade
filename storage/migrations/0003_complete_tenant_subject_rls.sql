@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS security.rls_signing_keys (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 REVOKE ALL ON security.rls_signing_keys FROM PUBLIC, controlador_app, controlador_identity_reader, controlador_worker;
-GRANT USAGE ON SCHEMA security TO controlador_rls_verifier;
+GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier;
 GRANT SELECT ON security.rls_signing_keys TO controlador_rls_verifier;
 
 CREATE OR REPLACE FUNCTION security.bytea_equal_full_scan(left_value BYTEA, right_value BYTEA)
@@ -328,6 +328,7 @@ $$;
 
 -- A no-login BYPASSRLS owner is confined to one SECURITY DEFINER scheduler
 -- function. The login worker role itself has no BYPASSRLS and no table grants.
+GRANT USAGE, CREATE ON SCHEMA security TO controlador_worker_broker;
 GRANT SELECT ON public.controlador_tenant_connection_timeframe_watch,
     public.controlador_market_timeframe_watch_v2 TO controlador_worker_broker;
 
@@ -360,6 +361,7 @@ BEGIN
 END
 $function$;
 ALTER FUNCTION security.list_active_timeframe_watches(TEXT) OWNER TO controlador_worker_broker;
+REVOKE CREATE ON SCHEMA security FROM controlador_worker_broker;
 REVOKE ALL ON FUNCTION security.list_active_timeframe_watches(TEXT) FROM PUBLIC;
 GRANT USAGE ON SCHEMA security TO controlador_worker;
 GRANT EXECUTE ON FUNCTION security.list_active_timeframe_watches(TEXT) TO controlador_worker;
@@ -448,6 +450,80 @@ REVOKE ALL ON FUNCTION security.release_tenant_lease(TEXT,TEXT,TEXT) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION security.acquire_tenant_lease(TEXT,TEXT,TEXT,INTEGER)
     TO controlador_app, controlador_worker;
 GRANT EXECUTE ON FUNCTION security.release_tenant_lease(TEXT,TEXT,TEXT)
+    TO controlador_app, controlador_worker;
+
+
+CREATE OR REPLACE FUNCTION security.renew_tenant_lease(
+    target_table TEXT, lease_key TEXT, requested_owner_token TEXT, ttl_seconds INTEGER
+) RETURNS BOOLEAN
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, security
+AS $function$
+DECLARE claims JSONB := security.current_tenant_claims();
+    namespaced_key TEXT;
+    changed INTEGER;
+BEGIN
+    IF claims IS NULL OR target_table NOT IN (
+        'controlador_tenant_connection_timeframe_processing_lease',
+        'controlador_market_timeframe_processing_lease'
+    ) OR lease_key IS NULL OR length(lease_key) NOT BETWEEN 1 AND 512
+      OR requested_owner_token IS NULL OR length(requested_owner_token) NOT BETWEEN 1 AND 256
+      OR ttl_seconds NOT BETWEEN 1 AND 3600 THEN
+        RETURN FALSE;
+    END IF;
+    namespaced_key := claims->>'tenant_id' || chr(31) || claims->>'subject_id' || chr(31) || lease_key;
+    IF target_table = 'controlador_tenant_connection_timeframe_processing_lease' THEN
+        UPDATE public.controlador_tenant_connection_timeframe_processing_lease
+        SET expires_at=extract(epoch FROM clock_timestamp()) + ttl_seconds
+        WHERE lease_key=namespaced_key AND owner_token=requested_owner_token
+          AND expires_at>extract(epoch FROM clock_timestamp());
+    ELSE
+        UPDATE public.controlador_market_timeframe_processing_lease
+        SET expires_at=extract(epoch FROM clock_timestamp()) + ttl_seconds
+        WHERE lease_key=namespaced_key AND owner_token=requested_owner_token
+          AND expires_at>extract(epoch FROM clock_timestamp());
+    END IF;
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    RETURN changed = 1;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION security.owns_tenant_lease(
+    target_table TEXT, lease_key TEXT, requested_owner_token TEXT
+) RETURNS BOOLEAN
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, security
+AS $function$
+DECLARE claims JSONB := security.current_tenant_claims();
+    namespaced_key TEXT;
+BEGIN
+    IF claims IS NULL OR target_table NOT IN (
+        'controlador_tenant_connection_timeframe_processing_lease',
+        'controlador_market_timeframe_processing_lease'
+    ) OR lease_key IS NULL OR length(lease_key) NOT BETWEEN 1 AND 512
+      OR requested_owner_token IS NULL OR length(requested_owner_token) NOT BETWEEN 1 AND 256 THEN
+        RETURN FALSE;
+    END IF;
+    namespaced_key := claims->>'tenant_id' || chr(31) || claims->>'subject_id' || chr(31) || lease_key;
+    IF target_table = 'controlador_tenant_connection_timeframe_processing_lease' THEN
+        RETURN EXISTS (
+            SELECT 1 FROM public.controlador_tenant_connection_timeframe_processing_lease
+            WHERE lease_key=namespaced_key AND owner_token=requested_owner_token
+              AND expires_at>extract(epoch FROM clock_timestamp())
+        );
+    END IF;
+    RETURN EXISTS (
+        SELECT 1 FROM public.controlador_market_timeframe_processing_lease
+        WHERE lease_key=namespaced_key AND owner_token=requested_owner_token
+          AND expires_at>extract(epoch FROM clock_timestamp())
+    );
+END
+$function$;
+REVOKE ALL ON FUNCTION security.renew_tenant_lease(TEXT,TEXT,TEXT,INTEGER) FROM PUBLIC;
+REVOKE ALL ON FUNCTION security.owns_tenant_lease(TEXT,TEXT,TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security.renew_tenant_lease(TEXT,TEXT,TEXT,INTEGER)
+    TO controlador_app, controlador_worker;
+GRANT EXECUTE ON FUNCTION security.owns_tenant_lease(TEXT,TEXT,TEXT)
     TO controlador_app, controlador_worker;
 
 CREATE OR REPLACE FUNCTION security.is_active_membership(
