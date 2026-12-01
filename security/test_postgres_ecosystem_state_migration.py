@@ -57,6 +57,8 @@ class PostgreSQLEcosystemStateMigrationTests(unittest.TestCase):
             path = os.path.join(directory, "ecosystem-state.sqlite3")
             source = EcosystemStateStore(path)
             source.save("preferences", {"theme": "dark", "notifications_enabled": True})
+            with self.assertRaisesRegex(PermissionError, "explicitly confirmed"):
+                EcosystemStateSQLitePostgresMigrator(path, self.factory)
             source.save("notifications", [
                 {"notification_id": "n-1", "kind": "SYSTEM", "title": "First"},
                 {"notification_id": "n-2", "kind": "MARKET", "title": "Second"},
