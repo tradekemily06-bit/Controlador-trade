@@ -44,7 +44,9 @@ class FakeS3:
             "SSEKMSKeyId": args["SSEKMSKeyId"],
             "ObjectLockMode": "COMPLIANCE",
             "ObjectLockRetainUntilDate": args["ObjectLockRetainUntilDate"],
-            "ChecksumSHA256": base64.b64encode(digest).decode("ascii"),
+            # Multipart SHA-256 is composite and must not be compared to a
+            # direct full-file digest. The publisher verifies exact-version bytes.
+            "ChecksumSHA256": base64.b64encode(b"composite-checksum").decode("ascii"),
             "ContentLength": len(self.archive),
         }
         result.update(self.overrides)
