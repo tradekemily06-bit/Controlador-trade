@@ -1,0 +1,146 @@
+# AWS IAM preparation for PostgreSQL durability
+
+This document is a configuration template only. It creates no AWS resources, roles, policies, keys, buckets, or costs. Replace every placeholder and have an AWS administrator review the trust relationship and account boundaries before use.
+
+## Security boundaries
+
+Use three separate identities:
+
+1. **Backup publisher role** — used only by the operator-run S3 publisher. It can inspect the designated bucket, upload only under `postgresql/*`, and read back exact object versions/retention. It cannot change bucket configuration, delete objects, or sign manifests.
+2. **Durability signer role** — used only by the external signing job after restore and S3 evidence validation. It can describe, retrieve the public key, and sign with one dedicated Ed25519 KMS key. It cannot encrypt/decrypt backup objects or access S3.
+3. **Application runtime role** — receives no S3 backup write permissions and no KMS signing permissions. The application receives only the public verification key and signed manifest.
+
+The PostgreSQL source backup identity and restore-target identity must also be separate database principals. Scope the source principal to the minimum read/backup privileges required by the selected PostgreSQL backup method, and scope the restore principal to the disposable restore database only.
+
+## Placeholder values
+
+- `<ACCOUNT_ID>`: AWS account ID.
+- `<REGION>`: bucket and data-encryption KMS key region.
+- `<BUCKET_NAME>`: dedicated Object Lock-enabled backup bucket.
+- `<DATA_KEY_ID>`: full ARN of the symmetric KMS key used by S3 SSE-KMS.
+- `<SIGNING_KEY_ID>`: full ARN of the separate asymmetric Ed25519 signing key.
+- `<PUBLISHER_ROLE_ARN>` and `<SIGNER_ROLE_ARN>`: exact workload role ARNs.
+- `<WORKLOAD_PRINCIPAL>`: exact OIDC provider or AWS service principal for the approved workload. Do not use a wildcard principal.
+
+## Backup publisher identity policy
+
+Attach this policy only to the dedicated publisher role. The object prefix is deliberately fixed to `postgresql/*`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InspectDedicatedBucketControls",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketVersioning",
+        "s3:GetBucketObjectLockConfiguration"
+      ],
+      "Resource": "arn:aws:s3:::<BUCKET_NAME>"
+    },
+    {
+      "Sid": "UploadAndReadBackPostgresBackupVersions",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObjectVersion",
+        "s3:GetObjectRetention",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::<BUCKET_NAME>/postgresql/*"
+    },
+    {
+      "Sid": "UseOnlyTheBackupDataKeyThroughS3",
+      "Effect": "Allow",
+      "Action": [
+        "kms:GenerateDataKey",
+        "kms:Decrypt"
+      ],
+      "Resource": "<DATA_KEY_ID>",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.<REGION>.amazonaws.com"
+        },
+        "StringLike": {
+          "kms:EncryptionContext:aws:s3:arn": [
+            "arn:aws:s3:::<BUCKET_NAME>/postgresql/*",
+            "arn:aws:s3:::<BUCKET_NAME>"
+          ]
+        }
+      }
+    }
+  ]
+}
+```
+
+The publisher calls bucket versioning/Object Lock inspection, uploads with COMPLIANCE retention and SSE-KMS, reads object metadata, and downloads the exact version to verify its full-file SHA-256. S3 multipart SSE-KMS operations require both `kms:GenerateDataKey` and `kms:Decrypt`; read-back also requires decrypt capability. The role deliberately has no `s3:DeleteObject`, `s3:PutBucketVersioning`, `s3:PutBucketObjectLockConfiguration`, `s3:PutObjectLegalHold`, `s3:BypassGovernanceRetention`, or KMS key-administration permissions.
+
+Review the encryption-context condition against the actual S3 Bucket Key setting. If Bucket Keys are enabled, S3 may use the bucket ARN as the encryption context; if disabled, object ARNs are used. Do not broaden the condition without confirming the actual request context.
+
+## Signer identity policy
+
+Attach this policy only to the separate signer role. The signing key must be asymmetric with `KeySpec=ECC_NIST_EDWARDS25519` and `KeyUsage=SIGN_VERIFY`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SignDurabilityEvidenceWithOneEd25519Key",
+      "Effect": "Allow",
+      "Action": [
+        "kms:DescribeKey",
+        "kms:GetPublicKey",
+        "kms:Sign"
+      ],
+      "Resource": "<SIGNING_KEY_ID>",
+      "Condition": {
+        "StringEquals": {
+          "kms:SigningAlgorithm": "ED25519_SHA_512"
+        }
+      }
+    }
+  ]
+}
+```
+
+The signer must use `MessageType=RAW` with `ED25519_SHA_512`. It must independently verify restore evidence, the S3 version-specific receipt, matching SHA-256 values, KMS encryption and COMPLIANCE retention before calling KMS. Do not grant this role `kms:Decrypt`, `kms:GenerateDataKey`, S3 write access, or IAM administration.
+
+## Key policies and trust policies
+
+The identity policies above are not sufficient by themselves if the KMS key policy does not authorize the roles. Add only the publisher role to the symmetric data key policy for the required data-key/decrypt operations, and only the signer role to the asymmetric signing key policy for Describe/GetPublicKey/Sign. Preserve the account's approved key-administration principals separately. Never grant the application runtime role permission to sign.
+
+The role trust policy must name the exact workload principal and constrain the approved OIDC issuer, audience, and repository/environment subject (or the exact AWS service and source ARN for a service role). The exact values depend on where the operator pipeline will run and are intentionally not guessed here. Do not use `Principal: "*"`, broad `sts:AssumeRole` trust, or long-lived access keys.
+
+## Provisioning and acceptance checklist
+
+- [ ] Dedicated general-purpose S3 bucket created with Object Lock enabled at creation time and versioning enabled.
+- [ ] Bucket default encryption and the publisher's explicit SSE-KMS key agree.
+- [ ] Retention duration approved; COMPLIANCE retention is irreversible for the retained period.
+- [ ] Publisher role trust and identity policy reviewed; no delete, bucket-admin, key-admin, or signing privileges.
+- [ ] Symmetric data key enabled; key policy permits only the publisher workload for S3 data-key/decrypt operations.
+- [ ] Separate Ed25519 signing key enabled; key policy permits only the signer workload.
+- [ ] Signer role cannot write S3 backups and publisher role cannot sign manifests.
+- [ ] Separate disposable PostgreSQL restore host/cluster exists, with distinct database and credentials.
+- [ ] Source and restore DSNs use `sslmode=verify-full`; CA roots and network routes are verified.
+- [ ] Real drill completes `pg_dump`, actual `pg_restore`, and integrity comparison before S3 upload.
+- [ ] Exact uploaded S3 version is read back and verified for bytes, KMS key, version ID, and COMPLIANCE retention.
+- [ ] External signer creates a short-lived manifest; application verifier independently validates signature, database identity, expiry, and evidence fields.
+- [ ] Only after all above pass may readiness report `production_durable=true`.
+
+## Operational cautions
+
+Object Lock COMPLIANCE cannot be shortened or bypassed for the protected version during its retention period. Confirm retention, legal, residency, and cost requirements before provisioning. Do not test against production data until access, data minimization, restore isolation, and deletion obligations are approved.
+
+No resources have been provisioned and no live AWS/PostgreSQL operation is implied by this template.
+
+## Official AWS references
+
+- [S3 API permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
+- [S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+- [Object Lock permissions and retention visibility](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html)
+- [S3 multipart upload and KMS permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
+- [KMS Ed25519 key specifications](https://docs.aws.amazon.com/kms/latest/developerguide/symm-asymm-choose-key-spec.html)
+- [KMS Sign API](https://docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html)
