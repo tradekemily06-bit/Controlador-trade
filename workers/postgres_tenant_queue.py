@@ -139,7 +139,7 @@ class PostgresTenantJobQueue:
                 return str(row[0])
             cursor.execute(
                 """
-                SELECT job_id::text,payload::text,job_type
+                SELECT job_id::text,payload::text,job_type,max_attempts,priority
                 FROM worker_jobs
                 WHERE tenant_id=%s AND subject_id=%s AND idempotency_key=%s
                 """,
@@ -149,8 +149,13 @@ class PostgresTenantJobQueue:
             if existing is None:
                 raise JobLeaseError("idempotent job record is not visible in the authenticated scope")
             existing_payload = json.loads(existing[1]) if isinstance(existing[1], str) else dict(existing[1])
-            if existing[2] != job_type.strip() or existing_payload != dict(payload):
-                raise JobLeaseError("idempotency key was reused with a different job payload")
+            if (
+                existing[2] != job_type.strip()
+                or existing_payload != dict(payload)
+                or int(existing[3]) != max_attempts
+                or int(existing[4]) != priority
+            ):
+                raise JobLeaseError("idempotency key was reused with a different job contract")
             connection.commit()
             return str(existing[0])
         except Exception:
