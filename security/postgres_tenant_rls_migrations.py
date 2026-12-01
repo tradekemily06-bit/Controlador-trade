@@ -880,8 +880,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
             ),
-        ),,
-PostgresMigration(
+        ),
+        PostgresMigration(
             version=21,
             name="narrow_identity_membership_lookup",
             statements=(
