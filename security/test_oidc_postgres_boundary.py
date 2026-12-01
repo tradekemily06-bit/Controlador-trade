@@ -43,11 +43,11 @@ class FakeSigner:
 
 
 class FakeCursor:
-    def __init__(self):
-        self.statements = []
+    def __init__(self, connection):
+        self.connection = connection
 
     def execute(self, query, params=None):
-        self.statements.append((query, params))
+        self.connection.statements.append((query, params))
         return self
 
 
@@ -56,7 +56,7 @@ class FakeConnection:
         self.statements = []
 
     def cursor(self):
-        cursor = FakeCursor()
+        cursor = FakeCursor(self)
         self._last_cursor = cursor
         return cursor
 
