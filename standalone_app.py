@@ -1856,14 +1856,14 @@ class StandaloneWSGIApplication:
             if method == "GET" and path == "/api/assistant/conversations":
                 return _json_response(
                     start_response, HTTPStatus.OK,
-                    {"conversations": assistant.conversations(owner_key), "scope": "TENANT_SCOPED", "execution_authorized": False},
+                    {"conversations": assistant.conversations(tenant_context), "scope": "TENANT_SCOPED", "execution_authorized": False},
                     request_id,
                 )
             if method == "GET" and path == "/api/assistant/conversations/history":
                 params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
                 conversation_id = params.get("conversation_id", [""])[-1]
                 try:
-                    history = assistant.history(owner_key, conversation_id)
+                    history = assistant.history(tenant_context, conversation_id)
                 except PermissionError:
                     return _json_response(
                         start_response, HTTPStatus.NOT_FOUND,
@@ -1884,7 +1884,7 @@ class StandaloneWSGIApplication:
             if method == "DELETE" and path == "/api/assistant/conversations":
                 try:
                     payload = _read_json(environ)
-                    assistant.delete_conversation(owner_key, payload.get("conversation_id"))
+                    assistant.delete_conversation(tenant_context, payload.get("conversation_id"))
                 except PermissionError:
                     return _json_response(
                         start_response, HTTPStatus.NOT_FOUND,
