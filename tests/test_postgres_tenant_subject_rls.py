@@ -334,6 +334,7 @@ def test_identity_reader_login_can_only_read_control_plane_membership(migrated_p
             """
         ).fetchall()
         assert row == [("tenant-a","user-a","ACTIVE")]
+        identity.commit()
         with identity.transaction():
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 identity.execute(
