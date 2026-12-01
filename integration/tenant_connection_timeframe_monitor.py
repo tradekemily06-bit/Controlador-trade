@@ -20,6 +20,10 @@ from typing import Any, Callable
 
 from data.timeframes import get_timeframe_interval, normalize_timeframe
 from security.tenant_context import TenantContext
+from security.postgres_tenant_context import (
+    postgres_tenant_assertion_scope,
+    postgres_worker_data_connection_scope,
+)
 from security.tenant_storage import require_tenant_context
 
 
@@ -134,9 +138,19 @@ class TenantConnectionTimeframeMonitor:
                 CREATE TABLE IF NOT EXISTS tenant_connection_timeframe_processing_lease (
                     lease_key TEXT PRIMARY KEY,
                     owner_token TEXT NOT NULL,
-                    expires_at REAL NOT NULL
+                    expires_at REAL NOT NULL,
+                    tenant_id TEXT,
+                    subject_id TEXT
                 )
             """)
+            lease_columns = {
+                str(row["name"])
+                for row in db.execute("PRAGMA table_info(tenant_connection_timeframe_processing_lease)").fetchall()
+            }
+            if "tenant_id" not in lease_columns:
+                db.execute("ALTER TABLE tenant_connection_timeframe_processing_lease ADD COLUMN tenant_id TEXT")
+            if "subject_id" not in lease_columns:
+                db.execute("ALTER TABLE tenant_connection_timeframe_processing_lease ADD COLUMN subject_id TEXT")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tenant_connection_notification_outbox (
                     event_id TEXT PRIMARY KEY,
@@ -702,8 +716,8 @@ class TenantConnectionTimeframeMonitor:
 
     def _acquire_processing_lease(
         self, row: dict[str, Any], *, lease_seconds: float = 300.0,
-    ) -> tuple[str, str] | None:
-        """Atomically claim a watch across workers sharing this SQLite database."""
+    ) -> tuple[str, str, str, str] | None:
+        """Atomically claim a watch within its verified tenant+subject scope."""
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float)):
             raise ValueError("lease_seconds deve ser um número finito positivo")
         try:
@@ -719,35 +733,40 @@ class TenantConnectionTimeframeMonitor:
             db.execute("BEGIN IMMEDIATE")
             claimed = db.execute("""
                 INSERT INTO tenant_connection_timeframe_processing_lease
-                    (lease_key, owner_token, expires_at)
-                VALUES (?, ?, ?)
+                    (tenant_id, subject_id, lease_key, owner_token, expires_at)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(lease_key) DO UPDATE SET
                     owner_token=excluded.owner_token,
                     expires_at=excluded.expires_at
-                WHERE tenant_connection_timeframe_processing_lease.expires_at <= ?
-            """, (key, token, now + lease_seconds, now)).rowcount
+                WHERE tenant_connection_timeframe_processing_lease.tenant_id = excluded.tenant_id
+                  AND tenant_connection_timeframe_processing_lease.subject_id = excluded.subject_id
+                  AND tenant_connection_timeframe_processing_lease.expires_at <= ?
+            """, (
+                row["tenant_id"], row["subject_id"], key, token,
+                now + lease_seconds, now,
+            )).rowcount
             db.commit()
-        return (key, token) if claimed == 1 else None
+        return (row["tenant_id"], row["subject_id"], key, token) if claimed == 1 else None
 
     def _renew_processing_lease(
-        self, lease: tuple[str, str], *, lease_seconds: float = 300.0,
+        self, lease: tuple[str, str, str, str], *, lease_seconds: float = 300.0,
     ) -> bool:
-        key, token = lease
+        tenant_id, subject_id, key, token = lease
         with self._connect() as db:
             updated = db.execute("""
                 UPDATE tenant_connection_timeframe_processing_lease
                 SET expires_at=?
-                WHERE lease_key=? AND owner_token=? AND expires_at>?
-            """, (time.time() + lease_seconds, key, token, time.time())).rowcount
+                WHERE tenant_id=? AND subject_id=? AND lease_key=? AND owner_token=? AND expires_at>?
+            """, (time.time() + lease_seconds, tenant_id, subject_id, key, token, time.time())).rowcount
         return updated == 1
 
-    def _release_processing_lease(self, lease: tuple[str, str]) -> None:
-        key, token = lease
+    def _release_processing_lease(self, lease: tuple[str, str, str, str]) -> None:
+        tenant_id, subject_id, key, token = lease
         with self._connect() as db:
             db.execute("""
                 DELETE FROM tenant_connection_timeframe_processing_lease
-                WHERE lease_key=? AND owner_token=?
-            """, (key, token))
+                WHERE tenant_id=? AND subject_id=? AND lease_key=? AND owner_token=?
+            """, (tenant_id, subject_id, key, token))
 
     def _process(self, row: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         owner_key = (
@@ -804,7 +823,7 @@ class TenantConnectionTimeframeMonitor:
     def _process_claimed(
         self, row: dict[str, Any], now: datetime, *,
         lease_lost: threading.Event | None = None,
-        processing_lease: tuple[str, str] | None = None,
+        processing_lease: tuple[str, str, str, str] | None = None,
     ) -> dict[str, Any] | None:
         owner = TenantContext(row["tenant_id"], row["subject_id"])
         connection = row["connection_id"]
@@ -890,11 +909,11 @@ class TenantConnectionTimeframeMonitor:
                 # acquired by another worker after the analysis completed.
                 db.execute("BEGIN IMMEDIATE")
                 if processing_lease is not None:
-                    lease_key, lease_token = processing_lease
+                    lease_tenant, lease_subject, lease_key, lease_token = processing_lease
                     held = db.execute("""
                         SELECT 1 FROM tenant_connection_timeframe_processing_lease
-                        WHERE lease_key=? AND owner_token=? AND expires_at>?
-                    """, (lease_key, lease_token, time.time())).fetchone()
+                        WHERE tenant_id=? AND subject_id=? AND lease_key=? AND owner_token=? AND expires_at>?
+                    """, (lease_tenant, lease_subject, lease_key, lease_token, time.time())).fetchone()
                     if held is None or (lease_lost is not None and lease_lost.is_set()):
                         db.rollback()
                         return None
@@ -1091,35 +1110,66 @@ class TenantConnectionTimeframeMonitor:
             or current.utcoffset() is None
         ):
             raise ValueError("now deve conter fuso horário válido")
-        with self._lock, self._connect() as db:
-            rows = [dict(row) for row in db.execute("""
-                SELECT tenant_id, subject_id, connection_id, symbol, timeframe,
-                       last_processed_candle, last_signal
-                FROM tenant_connection_timeframe_watch WHERE enabled=1
-                ORDER BY tenant_id, subject_id, connection_id, symbol, timeframe
-            """).fetchall()]
+        worker_claims = (
+            self.storage is not None
+            and getattr(self.storage, "worker_lease_isolation_verified", False) is True
+        )
+        if worker_claims:
+            claimed_rows = self.storage.claim_tenant_connection_timeframe_work(limit=500)
+            rows = []
+            for claimed in claimed_rows:
+                item = dict(claimed)
+                assertion = item.pop("tenant_assertion")
+                rows.append((item, assertion))
+        else:
+            with self._lock, self._connect() as db:
+                rows = [
+                    (dict(row), None) for row in db.execute("""
+                        SELECT tenant_id, subject_id, connection_id, symbol, timeframe,
+                               last_processed_candle, last_signal
+                        FROM tenant_connection_timeframe_watch WHERE enabled=1
+                        ORDER BY tenant_id, subject_id, connection_id, symbol, timeframe
+                    """).fetchall()
+                ]
         output = []
-        if not rows:
-            return output
-        # One slow/disconnected provider must not stall every other account.
-        # A bounded pool prevents unbounded fan-out when many watches are active.
-        with ThreadPoolExecutor(
-            max_workers=min(self.max_workers, len(rows)),
-            thread_name_prefix="account-market-cycle",
-        ) as executor:
-            futures = [
-                executor.submit(self._process, row, current.astimezone(timezone.utc))
-                for row in rows
-            ]
-            for future in as_completed(futures):
-                item = future.result()
-                if item is not None:
-                    output.append(item)
-        # Retry previously failed outbox deliveries even when this tick
-        # produced no new analysis result.
+        if rows:
+            # One slow/disconnected provider must not stall every other account.
+            # A bounded pool prevents unbounded fan-out when many watches are active.
+            with ThreadPoolExecutor(
+                max_workers=min(self.max_workers, len(rows)),
+                thread_name_prefix="account-market-cycle",
+            ) as executor:
+                futures = [
+                    executor.submit(
+                        self._process_with_assertion,
+                        row,
+                        current.astimezone(timezone.utc),
+                        assertion,
+                    )
+                    for row, assertion in rows
+                ]
+                for future in as_completed(futures):
+                    item = future.result()
+                    if item is not None:
+                        output.append(item)
+        # Retry durable notifications under one signed identity per owner.
         if self.on_result is not None:
-            self.dispatch_pending_notifications(limit=100)
+            if worker_claims:
+                owners = self.storage.claim_tenant_notification_owners(limit=500)
+                for owner in owners:
+                    with postgres_tenant_assertion_scope(owner["tenant_assertion"]), postgres_worker_data_connection_scope():
+                        self.dispatch_pending_notifications(limit=100)
+            else:
+                self.dispatch_pending_notifications(limit=100)
         return output
+
+    def _process_with_assertion(
+        self, row: dict[str, Any], now: datetime, assertion: str | None
+    ) -> dict[str, Any] | None:
+        if assertion is None:
+            return self._process(row, now)
+        with postgres_tenant_assertion_scope(assertion), postgres_worker_data_connection_scope():
+            return self._process(row, now)
 
     def start(self) -> None:
         with self._lock:

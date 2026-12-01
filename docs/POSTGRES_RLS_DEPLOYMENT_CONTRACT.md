@@ -1,23 +1,26 @@
 # PostgreSQL tenant RLS deployment contract
 
-Status: implementation contract for PR #599. Not a production deployment approval.
+Status: implementation contract for PR #601 (depends on PR #599). Not a production deployment approval.
 
 ## Required order
 
 1. Provision a PostgreSQL database and a separately controlled schema-migration identity.
-2. Apply `PostgresTenantStorage.initialize_schema()` using the trusted schema connection factory. This applies migrations 1–20, including forced RLS.
+2. Apply `PostgresTenantStorage.initialize_schema()` using the trusted schema connection factory. This applies migrations 1–20 plus scoped worker-claim functions, including forced RLS.
 3. Provision the HMAC verification row in `security.rls_signing_keys` out-of-band. The same key ID, secret and issuer must be supplied to the trusted OIDC boundary; never commit the secret or place it in client configuration.
 4. Create separate login identities and grant each only its matching NOLOGIN group role:
-   - `controlador_app`: tenant data requests; no key, identity, membership administration, or lease-table access.
+   - `controlador_app`: tenant data requests; no key, identity, or membership administration.
    - `controlador_identity_reader`: read-only tenant directory/membership lookup.
    - `controlador_membership_admin`: operator-controlled membership provisioning/revocation and audit insertion.
    - `controlador_audit_reader`: read-only membership audit.
    - `controlador_tenant_provisioner`: explicit assistant/fiscal owner binding insert and revocation.
    - `controlador_calendar_ingester`: insert-only shared economic calendar ingestion.
-   - `controlador_background_worker`: currently has no tenant-table or lease privileges.
+   - `controlador_background_worker`: can execute only bounded timeframe/notification claim functions; no direct table or signing-key privileges.
+   - `controlador_timeframe_worker_data`: tenant-scoped DML only on timeframe watches/results/leases/outbox and the minimum market-data/signal evidence tables; no Assistant, fiscal, identity, strategy, or signing-key access.
 5. Configure runtime DSNs:
    - `CONTROLADOR_POSTGRES_DSN`: restricted data login, member of `controlador_app`.
    - `CONTROLADOR_POSTGRES_IDENTITY_DSN`: separate login, member of `controlador_identity_reader`.
+   - `CONTROLADOR_POSTGRES_WORKER_DSN`: separate login, member of `controlador_background_worker`; claim functions only.
+   - `CONTROLADOR_POSTGRES_WORKER_DATA_DSN`: separate login, member of `controlador_timeframe_worker_data`; signed tenant-scoped processing only.
    - `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`.
    - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`.
 6. Configure OIDC `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE`, `CONTROLADOR_OIDC_JWKS_URL`, and `CONTROLADOR_OIDC_TENANT_CLAIM`.
@@ -50,14 +53,18 @@ The application role cannot read or mutate these mappings. Identity fields are i
 
 The request runtime uses only the identity-reader connection for `is_active()`. Membership provisioning/revocation must run through a separate operator process using a login granted `controlador_membership_admin`. Do not give that credential to the HTTP runtime. The identity-reader role cannot access tenant data; the app role cannot access identity or audit tables.
 
-## Timeframe leases and background workers — intentionally blocked
+## Timeframe leases and background workers
 
-The two legacy shared lease tables are RLS-enabled and forced, but have no policy and no grants to the app or worker roles. This prevents one tenant's worker from claiming or releasing another tenant's lease through a shared key.
+The two timeframe lease tables carry `tenant_id` and `subject_id`, have forced RLS policies using both verified claims, and grant lease DML only to the tenant data role. Legacy lease rows with NULL ownership remain invisible; they are never assigned to a tenant by inference.
 
-This also means the existing PostgreSQL timeframe worker lease path is not ready for production. The adapter's `ready_for_production` remains false. Do not enable account/generic timeframe PostgreSQL flags for production until a tenant+subject-scoped lease API, signed worker-task identity, fencing/lease ownership checks, retries and cross-tenant adversarial tests are implemented. A background process is not trusted merely because it is server-side.
+The claim-worker login cannot SELECT watch, outbox, lease, identity, or signing-key tables. It can execute only three bounded SECURITY DEFINER claim functions: account timeframe watches, market timeframe watches, and owners with pending timeframe notifications. Those functions run as a non-login verifier role with a fixed search path, read only designated dispatch tables under explicit verifier-only RLS policies, and return short-lived HMAC assertions for the exact tenant + subject. The worker then uses a separate `controlador_timeframe_worker_data` login under that assertion; each processing thread scopes both the signed assertion and the restricted worker-data connection. That data role cannot read Assistant or fiscal tables, even when it holds a valid tenant assertion.
+
+The worker signing key is stored only in `security.rls_signing_keys` under key ID `controlador-worker-v1` and issuer `urn:controlador:worker`. Provision this row out-of-band with a secret generated and held by the database/security operator. The worker login and app role never receive the signing secret. The claim-worker runtime receives `CONTROLADOR_POSTGRES_WORKER_DSN`; the processing path separately receives `CONTROLADOR_POSTGRES_WORKER_DATA_DSN`. Neither login receives the worker signing secret.
+
+If the worker key, worker role, claim function, or role membership is missing, the adapter leaves `worker_lease_isolation_verified=false` and the timeframe workers remain stopped. The adapter's `ready_for_production` also requires the separate production durability attestation. CI proves the restricted claim path in PostgreSQL 16, but not live deployment role provisioning, worker host hardening, backup/restore durability, or production operation.
 
 ## What the CI proves — and does not prove
 
-The PostgreSQL 16 CI service uses a restricted app login and tests tenant + subject isolation, invalid/expired signatures, mutable legacy GUC spoofing, assistant/fiscal owner binding, role separation, lease denial, catalog coverage and request-scoped connection injection.
+The PostgreSQL 16 CI service uses a restricted app login and tests tenant + subject isolation, invalid/expired signatures, mutable legacy GUC spoofing, assistant/fiscal owner binding, role separation, scoped worker claims, tenant-owned leases, catalog coverage and request-scoped connection injection.
 
-It does not prove live OIDC provider behavior, production key lifecycle, deployment IAM, backup/restore durability, pooler configuration, worker task identity, owner-binding completeness, or a production database deployment. Keep `production_durable` and production readiness false until those are independently verified.
+It does not prove live OIDC provider behavior, production key lifecycle, deployment IAM, backup/restore durability, pooler configuration, production worker key lifecycle, owner-binding completeness, or a production database deployment. Keep `production_durable` and production readiness false until those are independently verified.

@@ -7,8 +7,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
     """Complete tenant + subject RLS boundary for the shared PostgreSQL schema.
 
     Provisioning rows in the assistant/fiscal owner-binding tables is an
-    operator-controlled step. Shared lease tables intentionally remain closed
-    until the worker code uses the scoped lease API.
+    operator-controlled step. Background dispatch and tenant data processing
+    use separate restricted worker roles and signed tenant assertions.
     """
     return (
         PostgresMigration(
@@ -48,6 +48,9 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_background_worker') THEN
                         CREATE ROLE controlador_background_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
                     END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_timeframe_worker_data') THEN
+                        CREATE ROLE controlador_timeframe_worker_data NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
                 END
                 $$
                 """,
@@ -64,7 +67,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         'controlador_audit_reader',
                         'controlador_calendar_ingester',
                         'controlador_tenant_provisioner',
-                        'controlador_background_worker'
+                        'controlador_background_worker',
+                        'controlador_timeframe_worker_data'
                     ] LOOP
                         SELECT rolsuper, rolbypassrls INTO role_row
                         FROM pg_roles WHERE rolname = role_name;
@@ -278,6 +282,73 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 """,
                 """
                 GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_app
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.issue_worker_assertion(
+                    tenant_value TEXT,
+                    subject_value TEXT,
+                    task_value TEXT
+                )
+                RETURNS TEXT
+                LANGUAGE plpgsql
+                SECURITY DEFINER
+                SET search_path = pg_catalog, security
+                AS $function$
+                DECLARE
+                    signing_secret BYTEA;
+                    claims JSONB;
+                    payload_part TEXT;
+                    signature_part TEXT;
+                    issued_at BIGINT;
+                BEGIN
+                    IF tenant_value IS NULL OR tenant_value = '' OR length(tenant_value) > 255
+                       OR subject_value IS NULL OR subject_value = '' OR length(subject_value) > 512
+                       OR task_value IS NULL OR task_value = '' OR length(task_value) > 512 THEN
+                        RAISE EXCEPTION 'invalid worker assertion scope';
+                    END IF;
+                    SELECT secret INTO signing_secret
+                    FROM security.rls_signing_keys
+                    WHERE key_id = 'controlador-worker-v1'
+                      AND issuer = 'urn:controlador:worker'
+                      AND active = TRUE;
+                    IF signing_secret IS NULL THEN
+                        RAISE EXCEPTION 'worker assertion signing key is not provisioned';
+                    END IF;
+                    issued_at := extract(epoch FROM statement_timestamp())::BIGINT;
+                    claims := jsonb_build_object(
+                        'aud', 'controlador-postgres-rls',
+                        'exp', issued_at + 300,
+                        'iat', issued_at,
+                        'iss', 'urn:controlador:worker',
+                        'kid', 'controlador-worker-v1',
+                        'sub', subject_value,
+                        'tenant_id', tenant_value,
+                        'task_id', task_value,
+                        'token_use', 'worker'
+                    );
+                    payload_part := rtrim(
+                        translate(
+                            replace(encode(convert_to(claims::TEXT, 'UTF8'), 'base64'), chr(10), ''),
+                            '+/', '-_'
+                        ),
+                        '='
+                    );
+                    signature_part := encode(
+                        security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256'),
+                        'hex'
+                    );
+                    RETURN payload_part || '.' || signature_part;
+                END
+                $function$
+                """,
+                """
+                ALTER FUNCTION security.issue_worker_assertion(TEXT, TEXT, TEXT) OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.issue_worker_assertion(TEXT, TEXT, TEXT) FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.issue_worker_assertion(TEXT, TEXT, TEXT) TO controlador_rls_verifier
                 """,
                 """
                 CREATE TABLE IF NOT EXISTS security.assistant_owner_bindings (
@@ -526,11 +597,197 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         'controlador_tenant_connection_timeframe_processing_lease',
                         'controlador_market_timeframe_processing_lease'
                     ] LOOP
+                        EXECUTE format('ALTER TABLE %I.%I ADD COLUMN IF NOT EXISTS tenant_id TEXT', target_schema, table_name);
+                        EXECUTE format('ALTER TABLE %I.%I ADD COLUMN IF NOT EXISTS subject_id TEXT', target_schema, table_name);
+                        -- Legacy lease keys are JSON arrays beginning with tenant + subject.
+                        -- Backfill those exact values; invalidate unparseable legacy keys
+                        -- so they cannot permanently block a new scoped lease via PK conflict.
+                        EXECUTE format(
+                            'UPDATE %I.%I SET tenant_id = CASE WHEN pg_input_is_valid(lease_key, ''jsonb'') AND jsonb_typeof(lease_key::jsonb) = ''array'' THEN lease_key::jsonb ->> 0 ELSE NULL END, subject_id = CASE WHEN pg_input_is_valid(lease_key, ''jsonb'') AND jsonb_typeof(lease_key::jsonb) = ''array'' THEN lease_key::jsonb ->> 1 ELSE NULL END WHERE tenant_id IS NULL AND subject_id IS NULL',
+                            target_schema, table_name
+                        );
+                        EXECUTE format(
+                            'UPDATE %I.%I SET lease_key = ''legacy:'' || md5(lease_key || clock_timestamp()::text), expires_at = 0 WHERE tenant_id IS NULL OR subject_id IS NULL',
+                            target_schema, table_name
+                        );
                         EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, table_name);
                         EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, table_name);
-                        EXECUTE format('REVOKE ALL ON %I.%I FROM PUBLIC, controlador_app, controlador_background_worker', target_schema, table_name);
-                        -- No policy is intentional: deny every role until the worker uses scoped lease RPCs.
+                        EXECUTE format('DROP POLICY IF EXISTS tenant_subject_isolation ON %I.%I', target_schema, table_name);
+                        EXECUTE format(
+                            'CREATE POLICY tenant_subject_isolation ON %I.%I USING (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id()) WITH CHECK (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id())',
+                            target_schema, table_name
+                        );
+                        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app', target_schema, table_name);
                     END LOOP;
+                END
+                $$
+                """,
+                """
+                DO $$
+                DECLARE
+                    target_schema TEXT := current_schema();
+                    table_name TEXT;
+                BEGIN
+                    -- The verifier role can read only the minimal dispatch columns
+                    -- through a dedicated permissive policy. The worker login can
+                    -- execute claim functions but cannot SELECT these tables.
+                    FOREACH table_name IN ARRAY ARRAY[
+                        'controlador_tenant_connection_timeframe_watch',
+                        'controlador_market_timeframe_watch_v2',
+                        'controlador_tenant_connection_notification_outbox'
+                    ] LOOP
+                        EXECUTE format('DROP POLICY IF EXISTS worker_claim_read ON %I.%I', target_schema, table_name);
+                        EXECUTE format('CREATE POLICY worker_claim_read ON %I.%I FOR SELECT TO controlador_rls_verifier USING (TRUE)', target_schema, table_name);
+                        EXECUTE format('GRANT SELECT ON %I.%I TO controlador_rls_verifier', target_schema, table_name);
+                    END LOOP;
+
+                    GRANT USAGE ON SCHEMA security TO controlador_rls_verifier, controlador_timeframe_worker_data;
+                    EXECUTE format(
+                        'GRANT USAGE ON SCHEMA %I TO controlador_app, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker, controlador_timeframe_worker_data, controlador_rls_verifier',
+                        target_schema
+                    );
+                    EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO controlador_rls_verifier', target_schema);
+                    EXECUTE format('GRANT USAGE ON SCHEMA %I TO controlador_background_worker', target_schema);
+
+                    EXECUTE format($ddl$
+                        CREATE OR REPLACE FUNCTION %I.controlador_claim_tenant_connection_timeframe_work(p_limit INTEGER DEFAULT 200)
+                        RETURNS TABLE(
+                            tenant_id TEXT, subject_id TEXT, connection_id TEXT, symbol TEXT,
+                            timeframe TEXT, last_processed_candle TEXT, last_signal TEXT,
+                            tenant_assertion TEXT
+                        )
+                        LANGUAGE plpgsql
+                        SECURITY DEFINER
+                        SET search_path = pg_catalog, security, %I
+                        AS $function$
+                        BEGIN
+                            IF NOT pg_has_role(session_user, 'controlador_background_worker', 'USAGE') THEN
+                                RAISE EXCEPTION 'background worker role required';
+                            END IF;
+                            IF p_limit < 1 OR p_limit > 500 THEN
+                                RAISE EXCEPTION 'invalid worker claim limit';
+                            END IF;
+                            PERFORM security.issue_worker_assertion('probe', 'probe', 'schema-readiness');
+                            RETURN QUERY
+                            SELECT watch.tenant_id, watch.subject_id, watch.connection_id,
+                                   watch.symbol, watch.timeframe, watch.last_processed_candle,
+                                   watch.last_signal,
+                                   security.issue_worker_assertion(
+                                       watch.tenant_id, watch.subject_id,
+                                       'account:' || watch.connection_id || ':' || watch.symbol || ':' || watch.timeframe
+                                   )
+                            FROM controlador_tenant_connection_timeframe_watch AS watch
+                            WHERE watch.enabled = 1
+                            ORDER BY watch.tenant_id, watch.subject_id, watch.connection_id, watch.symbol, watch.timeframe
+                            LIMIT p_limit;
+                        END
+                        $function$
+                    $ddl$, target_schema, target_schema);
+                    EXECUTE format('ALTER FUNCTION %I.controlador_claim_tenant_connection_timeframe_work(INTEGER) OWNER TO controlador_rls_verifier', target_schema);
+                    EXECUTE format('REVOKE ALL ON FUNCTION %I.controlador_claim_tenant_connection_timeframe_work(INTEGER) FROM PUBLIC', target_schema);
+                    EXECUTE format('GRANT EXECUTE ON FUNCTION %I.controlador_claim_tenant_connection_timeframe_work(INTEGER) TO controlador_background_worker', target_schema);
+
+                    EXECUTE format($ddl$
+                        CREATE OR REPLACE FUNCTION %I.controlador_claim_market_timeframe_work(p_limit INTEGER DEFAULT 200)
+                        RETURNS TABLE(
+                            tenant_id TEXT, subject_id TEXT, symbol TEXT, timeframe TEXT,
+                            last_processed_candle TEXT, last_signal TEXT, tenant_assertion TEXT
+                        )
+                        LANGUAGE plpgsql
+                        SECURITY DEFINER
+                        SET search_path = pg_catalog, security, %I
+                        AS $function$
+                        BEGIN
+                            IF NOT pg_has_role(session_user, 'controlador_background_worker', 'USAGE') THEN
+                                RAISE EXCEPTION 'background worker role required';
+                            END IF;
+                            IF p_limit < 1 OR p_limit > 500 THEN
+                                RAISE EXCEPTION 'invalid worker claim limit';
+                            END IF;
+                            PERFORM security.issue_worker_assertion('probe', 'probe', 'schema-readiness');
+                            RETURN QUERY
+                            SELECT watch.tenant_id, watch.subject_id, watch.symbol, watch.timeframe,
+                                   watch.last_processed_candle, watch.last_signal,
+                                   security.issue_worker_assertion(
+                                       watch.tenant_id, watch.subject_id,
+                                       'market:' || watch.symbol || ':' || watch.timeframe
+                                   )
+                            FROM controlador_market_timeframe_watch_v2 AS watch
+                            WHERE watch.enabled = 1
+                            ORDER BY watch.tenant_id, watch.subject_id, watch.symbol, watch.timeframe
+                            LIMIT p_limit;
+                        END
+                        $function$
+                    $ddl$, target_schema, target_schema);
+                    EXECUTE format('ALTER FUNCTION %I.controlador_claim_market_timeframe_work(INTEGER) OWNER TO controlador_rls_verifier', target_schema);
+                    EXECUTE format('REVOKE ALL ON FUNCTION %I.controlador_claim_market_timeframe_work(INTEGER) FROM PUBLIC', target_schema);
+                    EXECUTE format('GRANT EXECUTE ON FUNCTION %I.controlador_claim_market_timeframe_work(INTEGER) TO controlador_background_worker', target_schema);
+
+                    EXECUTE format($ddl$
+                        CREATE OR REPLACE FUNCTION %I.controlador_claim_tenant_notification_owners(p_limit INTEGER DEFAULT 200)
+                        RETURNS TABLE(tenant_id TEXT, subject_id TEXT, tenant_assertion TEXT)
+                        LANGUAGE plpgsql
+                        SECURITY DEFINER
+                        SET search_path = pg_catalog, security, %I
+                        AS $function$
+                        BEGIN
+                            IF NOT pg_has_role(session_user, 'controlador_background_worker', 'USAGE') THEN
+                                RAISE EXCEPTION 'background worker role required';
+                            END IF;
+                            IF p_limit < 1 OR p_limit > 500 THEN
+                                RAISE EXCEPTION 'invalid worker claim limit';
+                            END IF;
+                            PERFORM security.issue_worker_assertion('probe', 'probe', 'schema-readiness');
+                            RETURN QUERY
+                            SELECT DISTINCT outbox.tenant_id, outbox.subject_id,
+                                   security.issue_worker_assertion(
+                                       outbox.tenant_id, outbox.subject_id, 'notification-dispatch'
+                                   )
+                            FROM controlador_tenant_connection_notification_outbox AS outbox
+                            WHERE outbox.delivered_at IS NULL AND outbox.dead_at IS NULL
+                            ORDER BY outbox.tenant_id, outbox.subject_id
+                            LIMIT p_limit;
+                        END
+                        $function$
+                    $ddl$, target_schema, target_schema);
+                    EXECUTE format('ALTER FUNCTION %I.controlador_claim_tenant_notification_owners(INTEGER) OWNER TO controlador_rls_verifier', target_schema);
+                    EXECUTE format('REVOKE ALL ON FUNCTION %I.controlador_claim_tenant_notification_owners(INTEGER) FROM PUBLIC', target_schema);
+                    EXECUTE format('GRANT EXECUTE ON FUNCTION %I.controlador_claim_tenant_notification_owners(INTEGER) TO controlador_background_worker', target_schema);
+
+                    EXECUTE format('REVOKE CREATE ON SCHEMA %I FROM PUBLIC, controlador_app, controlador_background_worker, controlador_rls_verifier', target_schema);
+                END
+                $$
+                """,
+                """
+                DO $$
+                DECLARE target_schema TEXT := current_schema();
+                BEGIN
+                    EXECUTE format(
+                        'GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I, %I.%I, %I.%I, %I.%I, %I.%I, %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        target_schema, 'controlador_tenant_connection_timeframe_watch',
+                        target_schema, 'controlador_tenant_connection_timeframe_results',
+                        target_schema, 'controlador_market_timeframe_watch_v2',
+                        target_schema, 'controlador_market_timeframe_results_v2',
+                        target_schema, 'controlador_tenant_connection_notification_outbox',
+                        target_schema, 'controlador_tenant_connection_timeframe_processing_lease',
+                        target_schema, 'controlador_market_timeframe_processing_lease'
+                    );
+                    EXECUTE format(
+                        'GRANT SELECT ON %I.%I, %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        target_schema, 'controlador_tenant_state',
+                        target_schema, 'controlador_tenant_oauth_tokens',
+                        target_schema, 'controlador_tenant_mt5_relay_tokens'
+                    );
+                    EXECUTE format(
+                        'GRANT SELECT, INSERT ON %I.%I, %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        target_schema, 'controlador_tenant_signal_evidence',
+                        target_schema, 'controlador_tenant_signal_outcomes',
+                        target_schema, 'controlador_tenant_market_snapshots'
+                    );
+                    GRANT USAGE ON SCHEMA security TO controlador_timeframe_worker_data;
+                    GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_timeframe_worker_data;
+                    GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_timeframe_worker_data;
+                    GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_timeframe_worker_data;
                 END
                 $$
                 """,
@@ -598,7 +855,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner, controlador_identity_reader
+                GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner, controlador_identity_reader, controlador_timeframe_worker_data
                 """,
                 """
                 REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_rls_verifier, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker

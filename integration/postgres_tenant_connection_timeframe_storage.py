@@ -8,6 +8,10 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 from security.postgres_tenant_storage import PostgresTenantStorage
+from security.postgres_tenant_context import (
+    PostgresTenantAssertionConnectionFactory,
+    current_postgres_worker_data_scope,
+)
 
 class _Row(dict):
     def __init__(self, names, values):
@@ -136,6 +140,8 @@ class PostgresTenantConnectionTimeframeStorage:
         connection_factory: Callable[[], Any],
         *,
         schema_connection_factory: Callable[[], Any] | None = None,
+        worker_connection_factory: Callable[[], Any] | None = None,
+        worker_data_connection_factory: Callable[[], Any] | None = None,
     ):
         if not callable(connection_factory):
             raise ValueError("connection_factory must be callable")
@@ -143,16 +149,33 @@ class PostgresTenantConnectionTimeframeStorage:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
         if schema_connection_factory is not None and not callable(schema_connection_factory):
             raise ValueError("schema_connection_factory must be callable")
+        if worker_connection_factory is not None:
+            if not callable(worker_connection_factory):
+                raise ValueError("worker_connection_factory must be callable")
+            if getattr(worker_connection_factory, "shared_database", False) is not True:
+                raise RuntimeError("shared PostgreSQL worker provider attestation is required")
         self._factory = connection_factory
         self._schema_factory = schema_connection_factory or connection_factory
+        if worker_data_connection_factory is not None:
+            if not callable(worker_data_connection_factory):
+                raise ValueError("worker_data_connection_factory must be callable")
+            if getattr(worker_data_connection_factory, "shared_database", False) is not True:
+                raise RuntimeError("shared PostgreSQL worker-data provider attestation is required")
+        self._worker_factory = worker_connection_factory
+        self._worker_data_raw_factory = worker_data_connection_factory
+        self._worker_data_factory = (
+            PostgresTenantAssertionConnectionFactory(worker_data_connection_factory)
+            if worker_data_connection_factory is not None else None
+        )
         self.shared_database = True
         self.production_durable = (
             getattr(connection_factory, "production_durable", False) is True
         )
         self._ready = False
-        # Lease tables remain deliberately inaccessible until the timeframe
-        # worker uses tenant+subject-scoped lease operations.
+        # Worker readiness is granted only after the separate worker login
+        # successfully executes every bounded claim function with its DB-held key.
         self.worker_lease_isolation_verified = False
+        self.worker_readiness_error: str | None = None
 
     @property
     def ready_for_production(self) -> bool:
@@ -172,7 +195,210 @@ class PostgresTenantConnectionTimeframeStorage:
         else:
             # Runtime logins verify schema state; they never execute DDL.
             storage.verify_schema(connection_factory=self._schema_factory)
-        self._ready=True
+        self._ready = True
+        self.worker_lease_isolation_verified = False
+        self.worker_readiness_error = None
+        if self._worker_factory is not None and self._worker_data_raw_factory is not None:
+            readiness_stage = "claim_login"
+            try:
+                # Readiness must be side-effect free: calling a claim function
+                # here would reserve a real task and discard its lease/assertion.
+                # Verify catalog visibility, EXECUTE grants and role isolation only.
+                worker_connection = self._worker_factory()
+                worker_cursor = None
+                try:
+                    worker_cursor = worker_connection.cursor()
+                    worker_cursor.execute(
+                        """
+                        SELECT
+                            (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
+                            (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
+                            pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_app', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_timeframe_worker_data', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_membership_admin', 'USAGE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_watch'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_watch_v2'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_notification_outbox'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_processing_lease'), 'SELECT'),
+                            COALESCE((
+                                SELECT has_table_privilege(current_user, c.oid, 'SELECT')
+                                FROM pg_class AS c
+                                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                                WHERE n.nspname = 'security' AND c.relname = 'rls_signing_keys'
+                            ), FALSE)
+                        """
+                    )
+                    worker_flags = worker_cursor.fetchone()
+                    if worker_flags != (
+                        False, False, True, False, False, False, False,
+                        False, False, False, False, False, False
+                    ):
+                        raise RuntimeError("timeframe claim-worker login has unexpected privileges")
+                    for function_name in (
+                        "controlador_claim_tenant_connection_timeframe_work",
+                        "controlador_claim_market_timeframe_work",
+                        "controlador_claim_tenant_notification_owners",
+                    ):
+                        worker_cursor.execute(
+                            """
+                            SELECT
+                                to_regprocedure(format('%%I.%%I(integer)', current_schema(), %s::text)) IS NOT NULL,
+                                has_function_privilege(
+                                    current_user,
+                                    format('%%I.%%I(integer)', current_schema(), %s::text),
+                                    'EXECUTE'
+                                )
+                            """,
+                            (function_name, function_name),
+                        )
+                        if worker_cursor.fetchone() != (True, True):
+                            raise RuntimeError("timeframe claim function is unavailable or not executable")
+                    worker_connection.commit()
+                finally:
+                    if worker_cursor is not None:
+                        worker_cursor.close()
+                    worker_connection.close()
+                readiness_stage = "worker_data_login"
+                worker_data_connection = self._worker_data_raw_factory()
+                worker_data_cursor = None
+                try:
+                    worker_data_cursor = worker_data_connection.cursor()
+                    worker_data_cursor.execute(
+                        """
+                        SELECT
+                            (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
+                            (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
+                            pg_has_role(current_user, 'controlador_timeframe_worker_data', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_app', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_membership_admin', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_tenant_provisioner', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_audit_reader', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_calendar_ingester', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_rls_verifier', 'USAGE'),
+                            has_schema_privilege(current_user, 'security', 'USAGE'),
+                            has_function_privilege(current_user, 'security.current_tenant_id()', 'EXECUTE'),
+                            has_function_privilege(current_user, 'security.current_subject_id()', 'EXECUTE'),
+                            has_function_privilege(current_user, 'security.current_issuer()', 'EXECUTE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_state'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_watch'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_results'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_watch_v2'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_results_v2'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_notification_outbox'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_oauth_tokens'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_mt5_relay_tokens'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_signal_evidence'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_signal_outcomes'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_market_snapshots'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_messages'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_tradingview_webhook_secrets'), 'SELECT'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'INSERT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'UPDATE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'DELETE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'INSERT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'UPDATE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'DELETE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'INSERT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'UPDATE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'DELETE'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'INSERT'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'UPDATE'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'DELETE')
+                        """
+                    )
+                    worker_data_flags = worker_data_cursor.fetchone()
+                    if worker_data_flags != (
+                        False, False, True, False, False, False, False, False, False, False, False,
+                        True, True, True, True,
+                        True, True, True, True, True, True, True, True, True, True, True, True,
+                        False, False, False, False, False, False,
+                        False, False, False, False, False, False,
+                        False, False, False, False, False, False
+                    ):
+                        raise RuntimeError("timeframe worker-data login has unexpected privileges")
+                    worker_data_cursor.execute(
+                        """
+                        SELECT count(*)
+                        FROM pg_class AS c
+                        JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                        WHERE n.nspname=current_schema()
+                          AND c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)
+                        """
+                    )
+                    if int(worker_data_cursor.fetchone()[0]) != 0:
+                        raise RuntimeError("timeframe worker-data login must not own protected tables")
+                    worker_data_connection.commit()
+                finally:
+                    if worker_data_cursor is not None:
+                        worker_data_cursor.close()
+                    worker_data_connection.close()
+                self.worker_lease_isolation_verified = True
+            except Exception as exc:
+                # Keep the worker path closed on every failure. Expose only the
+                # exception class for diagnostics; never log credentials,
+                # assertion contents, SQL parameters, or tenant data.
+                self.worker_lease_isolation_verified = False
+                diagnostic = getattr(getattr(exc, "diag", None), "message_primary", None)
+                sqlstate = getattr(exc, "sqlstate", None)
+                safe_message = re.sub(r"[\\r\\n]+", " ", str(diagnostic or ""))[:180]
+                self.worker_readiness_error = (
+                    f"{readiness_stage}:{type(exc).__name__}:"
+                    f"{sqlstate or 'no-sqlstate'}:{safe_message}"
+                )
+
+    def _claim_worker_rows(self, function_name: str, limit: int) -> list[dict[str, Any]]:
+        if not self._ready or not self.worker_lease_isolation_verified or self._worker_factory is None:
+            raise RuntimeError("scoped PostgreSQL worker identity and lease API are not verified")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("worker claim limit must be between 1 and 500")
+        connection = self._worker_factory()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(f"SELECT * FROM {function_name}(%s)", (limit,))
+            names = [getattr(column, "name", column[0]) for column in (cursor.description or ())]
+            rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+            for row in rows:
+                if (
+                    not isinstance(row.get("tenant_id"), str) or not row["tenant_id"]
+                    or not isinstance(row.get("subject_id"), str) or not row["subject_id"]
+                    or not isinstance(row.get("tenant_assertion"), str)
+                    or row["tenant_assertion"].count(".") != 1
+                ):
+                    raise RuntimeError("worker claim returned an invalid tenant assertion scope")
+            connection.commit()
+            return rows
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def claim_tenant_connection_timeframe_work(self, limit: int = 200) -> list[dict[str, Any]]:
+        return self._claim_worker_rows("controlador_claim_tenant_connection_timeframe_work", limit)
+
+    def claim_market_timeframe_work(self, limit: int = 200) -> list[dict[str, Any]]:
+        return self._claim_worker_rows("controlador_claim_market_timeframe_work", limit)
+
+    def claim_tenant_notification_owners(self, limit: int = 200) -> list[dict[str, Any]]:
+        return self._claim_worker_rows("controlador_claim_tenant_notification_owners", limit)
+
     def connect(self):
         if not self._ready: raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")
+        if current_postgres_worker_data_scope():
+            if not self.worker_lease_isolation_verified or self._worker_data_factory is None:
+                raise RuntimeError("restricted PostgreSQL timeframe worker-data role is not verified")
+            return _Connection(self._worker_data_factory())
         return _Connection(self._factory())
