@@ -81,7 +81,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         $$
         """,
         """
-        DO $
+        DO $$
         DECLARE role_name TEXT;
         BEGIN
             FOREACH role_name IN ARRAY ARRAY[
@@ -104,7 +104,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 END IF;
             END LOOP;
         END
-        $
+        $$
         """,
         """
         CREATE TABLE IF NOT EXISTS security.rls_signing_keys (
