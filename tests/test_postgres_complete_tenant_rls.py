@@ -273,12 +273,13 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
                 "WHERE tenant_id='tenant-a' AND subject_id='user-b' AND key='rls-proof-b'"
             ).rowcount == 0
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                app.execute(
-                    """
-                    INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
-                    VALUES ('tenant-a', 'user-b', 'rls-proof-forged', '{}'::jsonb)
-                    """
-                )
+                with app.transaction():
+                    app.execute(
+                        """
+                        INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
+                        VALUES ('tenant-a', 'user-b', 'rls-proof-forged', '{}'::jsonb)
+                        """
+                    )
 
         with app.transaction():
             _set_identity(app, "tenant-a", "user-b")
@@ -348,7 +349,8 @@ def test_leases_identity_tables_and_signing_keys_are_not_open_to_app_role():
             _set_identity(app, "tenant-a", "user-a")
             for table in DENIED_LEASE_TABLES:
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                    app.execute(f"SELECT count(*) FROM public.{table}")
+                    with app.transaction():
+                        app.execute(f"SELECT count(*) FROM public.{table}")
             for table in (
                 "controlador_tenant_directory",
                 "controlador_tenant_memberships",
@@ -357,13 +359,15 @@ def test_leases_identity_tables_and_signing_keys_are_not_open_to_app_role():
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     app.execute(f"SELECT count(*) FROM public.{table}")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                app.execute("SELECT secret FROM security.rls_signing_keys")
+                with app.transaction():
+                    app.execute("SELECT secret FROM security.rls_signing_keys")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                app.execute(
-                    "INSERT INTO controlador_economic_calendar_observations "
-                    "(source_id, source_event_id, observed_at, status, impact, payload_json) "
-                    "VALUES ('app','forbidden','now','SCHEDULED','HIGH','{}')"
-                )
+                with app.transaction():
+                    app.execute(
+                        "INSERT INTO controlador_economic_calendar_observations "
+                        "(source_id, source_event_id, observed_at, status, impact, payload_json) "
+                        "VALUES ('app','forbidden','now','SCHEDULED','HIGH','{}')"
+                    )
 
 
 def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identity_role():
@@ -374,8 +378,10 @@ def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identit
             "SELECT count(*) FROM controlador_tenant_memberships"
         ).fetchone()[0] >= 0
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            owner.execute("SELECT count(*) FROM controlador_tenant_state")
+            with owner.transaction():
+                owner.execute("SELECT count(*) FROM controlador_tenant_state")
         owner.execute("RESET ROLE")
     with psycopg.connect(APP_DSN) as app:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            app.execute("SET ROLE controlador_identity_reader")
+            with app.transaction():
+                app.execute("SET ROLE controlador_identity_reader")
