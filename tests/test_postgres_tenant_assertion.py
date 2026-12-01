@@ -36,9 +36,9 @@ def test_signed_assertion_blocks_guc_tenant_spoofing():
         )
         owner.execute(
             """
-            INSERT INTO security.rls_signing_keys(key_id, secret, active)
-            VALUES ('ci-key', %s, TRUE)
-            ON CONFLICT (key_id) DO UPDATE SET secret=EXCLUDED.secret, active=TRUE
+            INSERT INTO security.rls_signing_keys(key_id, secret, issuer, active)
+            VALUES ('ci-key', %s, 'https://identity.example', TRUE)
+            ON CONFLICT (key_id) DO UPDATE SET secret=EXCLUDED.secret, issuer=EXCLUDED.issuer, active=TRUE
             """,
             (secret,),
         )
