@@ -60,10 +60,10 @@ def validate_runtime_backup(runtime_dir: str | Path, output_dir: str | Path) -> 
     runtime = requested_runtime.resolve()
 
     requested_output = Path(output_dir).expanduser()
-    requested_output.mkdir(parents=True, exist_ok=True)
     output = requested_output.resolve()
     if output == runtime or runtime in output.parents or output in runtime.parents:
         raise ValueError("output directory and runtime directory must be separate")
+    output.mkdir(parents=True, exist_ok=True)
 
     before = _source_hashes(runtime)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
