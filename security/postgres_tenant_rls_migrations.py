@@ -47,7 +47,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             IF EXISTS (
                 SELECT 1 FROM pg_roles
                 WHERE rolname = 'controlador_app'
-                  AND (rolsuper OR rolbypassrls)
+                  AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR NOT rolinherit)
             ) THEN
                 RAISE EXCEPTION 'controlador_app must be NOSUPERUSER and NOBYPASSRLS';
             END IF;
@@ -295,7 +295,14 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                  "controlador_fiscal_pending_reviews",
                  "controlador_fiscal_reserve_pending_domestic",
                  "controlador_fiscal_domestic_pending_reviews")
-    protected_array = ",".join("'" + table + "'" for table in protected)
+    ownership_guard = protected + (
+        "controlador_fiscal_owner_bindings",
+        "controlador_economic_calendar_observations",
+        "controlador_tenant_directory",
+        "controlador_tenant_memberships",
+        "controlador_tenant_membership_audit",
+    )
+    protected_array = ",".join("'" + table + "'" for table in ownership_guard)
     statements.append(
         f"""
         DO $$
@@ -307,7 +314,12 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                 JOIN pg_roles r ON r.oid=c.relowner
                 WHERE n.nspname='public'
                   AND c.relname = ANY(ARRAY[{protected_array}]::TEXT[])
-                  AND r.rolname IN ('controlador_app','controlador_tenant_data')
+                  AND r.rolname IN (
+                      'controlador_app','controlador_tenant_data','controlador_tenant_worker',
+                      'controlador_identity_reader','controlador_membership_admin',
+                      'controlador_fiscal_owner_admin','controlador_calendar_ingester',
+                      'controlador_audit_reader','controlador_rls_verifier'
+                  )
             ) THEN
                 RAISE EXCEPTION 'application/data role must not own any RLS-protected table';
             END IF;
