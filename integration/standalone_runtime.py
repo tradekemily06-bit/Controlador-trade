@@ -1052,9 +1052,16 @@ class StandaloneRuntime:
             scoped_connection_factory = PostgresTenantAssertionConnectionFactory(
                 connection_factory
             )
+            worker_connection_factory = None
+            if os.getenv("CONTROLADOR_POSTGRES_WORKER_DSN", "").strip():
+                worker_connection_factory = EnvironmentPostgresConnectionFactory.from_environment(
+                    dsn_variable="CONTROLADOR_POSTGRES_WORKER_DSN",
+                    application_name="controlador-timeframe-worker",
+                )
             shared_storage = PostgresTenantConnectionTimeframeStorage(
                 scoped_connection_factory,
                 schema_connection_factory=connection_factory,
+                worker_connection_factory=worker_connection_factory,
             )
             for key in (
                 "tenant_fiscal_storage",
