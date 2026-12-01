@@ -73,15 +73,23 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             IF EXISTS (
                 SELECT 1 FROM pg_roles
                 WHERE rolname='controlador_rls_verifier'
-                  AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole)
+                  AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole
+                       OR rolreplication OR rolbypassrls OR rolinherit)
             ) THEN
                 RAISE EXCEPTION 'controlador_rls_verifier has unsafe role attributes';
             END IF;
+            IF EXISTS (
+                SELECT 1 FROM pg_auth_members m
+                WHERE m.roleid=(SELECT oid FROM pg_roles WHERE rolname='controlador_rls_verifier')
+                   OR m.member=(SELECT oid FROM pg_roles WHERE rolname='controlador_rls_verifier')
+            ) THEN
+                RAISE EXCEPTION 'controlador_rls_verifier must not participate in role memberships';
+            END IF;
         END
-        $$
+        $
         """,
         """
-        DO $$
+        DO $
         DECLARE role_name TEXT;
         BEGIN
             FOREACH role_name IN ARRAY ARRAY[
@@ -98,7 +106,8 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 IF EXISTS (
                     SELECT 1 FROM pg_roles
                     WHERE rolname=role_name
-                      AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole)
+                      AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole
+                           OR rolreplication OR rolbypassrls OR rolinherit)
                 ) THEN
                     RAISE EXCEPTION 'security role % has unsafe attributes', role_name;
                 END IF;
