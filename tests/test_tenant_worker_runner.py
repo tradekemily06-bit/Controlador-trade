@@ -15,6 +15,7 @@ from workers.tenant_worker_runner import TenantWorkerRunner
 class FakeQueue(PostgresTenantJobQueue):
     def __init__(self, lease):
         self.lease = lease
+        self.ready_for_production = True
         self.claimed = []
         self.completed = []
         self.failed = []
