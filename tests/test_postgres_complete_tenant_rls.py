@@ -526,6 +526,16 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
         )
         owner.execute(
             """
+            INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
+            VALUES
+                ('tenant-a', 'user-a', 'worker-state', '{"owner":"a"}'),
+                ('tenant-a', 'user-b', 'worker-state', '{"owner":"b"}')
+            ON CONFLICT (tenant_id, subject_id, key) DO UPDATE
+            SET value_json=EXCLUDED.value_json
+            """
+        )
+        owner.execute(
+            """
             INSERT INTO controlador_tenant_connection_timeframe_watch
                 (tenant_id, subject_id, connection_id, symbol, timeframe, enabled, created_at)
             VALUES
@@ -645,6 +655,9 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                 assert worker_connection.execute(
                     "SELECT security.current_tenant_id(), security.current_subject_id()"
                 ).fetchone() == (tenant_id, subject_id)
+                assert worker_connection.execute(
+                    "SELECT value_json->>'owner' FROM controlador_tenant_state WHERE key='worker-state'"
+                ).fetchall() == [("a" if subject_id == "user-a" else "b",)]
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     with worker_connection._connection.transaction():
                         worker_connection.execute(
