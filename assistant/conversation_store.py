@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+
+from security.tenant_context import TenantContext
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -44,9 +46,12 @@ class AssistantConversationStore:
 
     @staticmethod
     def _owner(identity):
-        if not isinstance(identity, str):
+        if isinstance(identity, TenantContext):
+            value = identity.key.casefold()
+        elif isinstance(identity, str):
+            value = identity.strip().casefold()
+        else:
             raise ValueError("identidade inválida")
-        value = identity.strip().casefold()
         if not value:
             raise ValueError("identidade inválida")
         return hashlib.sha256(value.encode()).hexdigest()
