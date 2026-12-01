@@ -80,3 +80,14 @@ The drill:
 The result includes a SHA-256 checksum and restore counts, but deliberately reports `offsite_verified=false`, `kms_encryption_verified=false`, and `production_durable_claim_trusted=false`. The archive is a local drill artifact only. It is not uploaded or signed by the application. The operator pipeline must separately transfer it to immutable off-site storage with KMS encryption, verify retention, preserve logs, and have the external signing service issue the short-lived Ed25519 manifest only after all checks pass.
 
 Do not point the restore DSN at a live application database. Use a dedicated disposable restore database with credentials scoped only to that database. The application runtime must not automatically execute this drill.
+
+
+## Operator-run encrypted S3 publication
+
+`integration/postgres_s3_backup_publisher.py` publishes an already-created PostgreSQL dump using the AWS SDK default credential chain (for example, a short-lived workload role); static AWS access keys are not accepted as constructor inputs or stored by this component. The operator must configure the bucket, a full KMS key ARN and an explicit retention period.
+
+Before uploading, the publisher requires bucket versioning and S3 Object Lock to be enabled. The upload requests SSE-KMS, COMPLIANCE retention, and SHA-256 checksum. It then reads the object metadata back and verifies the version ID, encryption algorithm, exact KMS key ARN, COMPLIANCE retention deadline, checksum and content length. A mismatch fails closed. It returns an immutable version-specific S3 object reference.
+
+This publisher is intentionally separate from the backup/restore drill: it does not connect to PostgreSQL, does not prove that the dump can be restored, does not create or sign the durability manifest, and always returns `production_durable_claim_trusted=false` and `manifest_signed=false`. The external controlled signing service must combine independently verified source identity, completed isolated restore/integrity evidence and the S3 publication receipt before issuing the Ed25519 manifest. Unit tests use a fake S3 client; they are not evidence of a real AWS upload.
+
+AWS permissions must be scoped to the designated bucket and KMS key. The runtime application must not receive the backup publisher role or signing private key. Do not run this publisher until an operator has provisioned an Object Lock-enabled bucket, KMS key, role policy and retention policy.
