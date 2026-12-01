@@ -759,7 +759,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     EXECUTE format(
@@ -787,10 +787,10 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_timeframe_worker_data;
                     GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_timeframe_worker_data;
                 END
-                $
+                $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_economic_calendar_observations');
