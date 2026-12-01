@@ -84,3 +84,56 @@ def test_backup_rejects_duplicate_manifest(tmp_path: Path):
             archive.writestr("manifest.json", '{"format":"controlador-runtime-portable","version":1,"files":[]}')
     with pytest.raises(ValueError, match="manifest is missing or duplicated"):
         verify_backup(bad)
+
+
+
+def test_restore_rolls_back_every_file_when_install_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import core.runtime_portability as portability
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "operation-memory.json").write_text("new-memory", encoding="utf-8")
+    (source / "operational-safety.json").write_text("new-safety", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    create_backup(source, backup)
+
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "operation-memory.json").write_text("old-memory", encoding="utf-8")
+    (target / "operational-safety.json").write_text("old-safety", encoding="utf-8")
+
+    real_replace = portability.os.replace
+    calls = 0
+
+    def fail_during_second_install(src, dst):
+        nonlocal calls
+        calls += 1
+        if calls == 4:
+            raise OSError("simulated install failure")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(portability.os, "replace", fail_during_second_install)
+
+    with pytest.raises(OSError, match="simulated install failure"):
+        restore_backup(backup, target, replace=True)
+
+    assert (target / "operation-memory.json").read_text(encoding="utf-8") == "old-memory"
+    assert (target / "operational-safety.json").read_text(encoding="utf-8") == "old-safety"
+    assert not list(tmp_path.glob(".controlador-restore-*"))
+
+
+def test_restore_rejects_directory_as_file_target(tmp_path: Path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "operation-memory.json").write_text("new", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    create_backup(source, backup)
+
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "operation-memory.json").mkdir()
+
+    with pytest.raises(ValueError, match="not a regular file"):
+        restore_backup(backup, target, replace=True)
