@@ -75,6 +75,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install targeted test dependency
+        run: python -m pip install --upgrade pip pytest
+
+      - name: Run runtime portability tests on Windows
+        run: python -m pytest -q core/test_runtime_portability.py
+
       - name: Parse deployment PowerShell scripts
         shell: powershell
         run: |
