@@ -46,14 +46,17 @@ def test_tenant_assistant_chat_uses_only_tenant_context_and_tenant_owned_history
         def __init__(self):
             self.items = []
         def append(self, identity, cid, role, content):
-            self.items.append((identity, cid, role, content))
+            assert isinstance(identity, TenantContext)
+            self.items.append((identity.key, cid, role, content))
             return cid or "tenant-conversation"
         def history(self, identity, cid, limit):
-            assert identity == "tenant:tenant-a:subject:alice"
+            assert isinstance(identity, TenantContext)
+            owner_key = identity.key
+            assert owner_key == "tenant:tenant-a:subject:alice"
             return [
                 {"role": role, "content": content}
                 for owner, _cid, role, content in self.items
-                if owner == identity
+                if owner == owner_key
             ][-limit:]
 
     class Completion:

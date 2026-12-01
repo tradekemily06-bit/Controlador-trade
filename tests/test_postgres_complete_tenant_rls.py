@@ -148,11 +148,14 @@ def _prepare_schema() -> None:
         )
         owner.execute(
             """
-            INSERT INTO public.controlador_assistant_conversations(id, owner, title)
+            INSERT INTO public.controlador_assistant_conversations
+                (id, owner, title, tenant_id, subject_id)
             VALUES
-              ('rls-conversation-a', 'assistant-owner-a', 'A'),
-              ('rls-conversation-b', 'assistant-owner-b', 'B')
-            ON CONFLICT (id) DO UPDATE SET owner=EXCLUDED.owner, title=EXCLUDED.title
+              ('rls-conversation-a', 'assistant-owner-a', 'A', 'tenant-a', 'user-a'),
+              ('rls-conversation-b', 'assistant-owner-b', 'B', 'tenant-a', 'user-b')
+            ON CONFLICT (id) DO UPDATE
+            SET owner=EXCLUDED.owner, title=EXCLUDED.title,
+                tenant_id=EXCLUDED.tenant_id, subject_id=EXCLUDED.subject_id
             """
         )
         owner.execute(
@@ -160,8 +163,9 @@ def _prepare_schema() -> None:
         )
         owner.execute(
             """
-            INSERT INTO public.controlador_assistant_messages(conversation_id, role, content)
-            SELECT id, 'user', 'private message'
+            INSERT INTO public.controlador_assistant_messages
+                (conversation_id, role, content, tenant_id, subject_id)
+            SELECT id, 'user', 'private message', tenant_id, subject_id
             FROM public.controlador_assistant_conversations
             WHERE id IN ('rls-conversation-a', 'rls-conversation-b')
             """

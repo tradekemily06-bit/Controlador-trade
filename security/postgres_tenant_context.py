@@ -115,7 +115,12 @@ class PostgresTenantAssertionConnectionFactory:
             raise TypeError("connection_factory must be callable")
         self._connection_factory = connection_factory
         self.shared_database = getattr(connection_factory, "shared_database", False)
-        self.production_durable = getattr(connection_factory, "production_durable", False)
+
+    @property
+    def production_durable(self) -> bool:
+        # The underlying environment factory re-verifies its signed manifest
+        # on every read; do not freeze an attestation that may later expire.
+        return getattr(self._connection_factory, "production_durable", False) is True
 
     def __call__(self) -> _ScopedConnection:
         assertion = current_postgres_tenant_assertion()

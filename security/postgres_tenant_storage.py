@@ -585,6 +585,60 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 *tenant_fiscal_migrations(),
                 *tenant_membership_migrations(),
                 *postgres_tenant_rls_migrations(),
+                PostgresMigration(
+                    version=22,
+                    name="assistant_conversations_verified_tenant_subject_scope",
+                    statements=(
+                        """
+                        ALTER TABLE controlador_assistant_conversations
+                        ADD COLUMN IF NOT EXISTS tenant_id TEXT
+                        """,
+                        """
+                        ALTER TABLE controlador_assistant_conversations
+                        ADD COLUMN IF NOT EXISTS subject_id TEXT
+                        """,
+                        """
+                        ALTER TABLE controlador_assistant_messages
+                        ADD COLUMN IF NOT EXISTS tenant_id TEXT
+                        """,
+                        """
+                        ALTER TABLE controlador_assistant_messages
+                        ADD COLUMN IF NOT EXISTS subject_id TEXT
+                        """,
+                        """
+                        DO $$
+                        BEGIN
+                            IF NOT EXISTS (
+                                SELECT 1 FROM pg_constraint
+                                WHERE conname='assistant_conversations_require_verified_owner'
+                                  AND conrelid='controlador_assistant_conversations'::regclass
+                            ) THEN
+                                ALTER TABLE controlador_assistant_conversations
+                                ADD CONSTRAINT assistant_conversations_require_verified_owner
+                                CHECK (tenant_id IS NOT NULL AND subject_id IS NOT NULL) NOT VALID;
+                            END IF;
+                            IF NOT EXISTS (
+                                SELECT 1 FROM pg_constraint
+                                WHERE conname='assistant_messages_require_verified_owner'
+                                  AND conrelid='controlador_assistant_messages'::regclass
+                            ) THEN
+                                ALTER TABLE controlador_assistant_messages
+                                ADD CONSTRAINT assistant_messages_require_verified_owner
+                                CHECK (tenant_id IS NOT NULL AND subject_id IS NOT NULL) NOT VALID;
+                            END IF;
+                        END
+                        $$
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_assistant_conversations_tenant_subject
+                        ON controlador_assistant_conversations (tenant_id, subject_id, updated_at DESC)
+                        """,
+                        """
+                        CREATE INDEX IF NOT EXISTS idx_controlador_assistant_messages_tenant_subject
+                        ON controlador_assistant_messages (tenant_id, subject_id, conversation_id, id DESC)
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
@@ -705,6 +759,30 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 for row in rows
             }
             missing = sorted(expected_tables - set(catalog))
+            cursor.execute(
+                """
+                SELECT relation.relname, attribute.attname
+                FROM pg_catalog.pg_attribute AS attribute
+                JOIN pg_catalog.pg_class AS relation
+                  ON relation.oid = attribute.attrelid
+                JOIN pg_catalog.pg_namespace AS namespace
+                  ON namespace.oid = relation.relnamespace
+                WHERE namespace.nspname = current_schema()
+                  AND relation.relname = ANY(%s)
+                  AND attribute.attname IN ('tenant_id','subject_id')
+                  AND attribute.attnum > 0
+                  AND NOT attribute.attisdropped
+                """,
+                (["controlador_assistant_conversations", "controlador_assistant_messages"],),
+            )
+            assistant_columns = {(str(row[0]), str(row[1])) for row in cursor.fetchall()}
+            required_assistant_columns = {
+                ("controlador_assistant_conversations", "tenant_id"),
+                ("controlador_assistant_conversations", "subject_id"),
+                ("controlador_assistant_messages", "tenant_id"),
+                ("controlador_assistant_messages", "subject_id"),
+            }
+            missing_assistant_columns = sorted(required_assistant_columns - assistant_columns)
             unsafe = sorted(
                 name for name, flags in catalog.items()
                 if flags[:2] != (True, True) or flags[2] == "controlador_app"
@@ -838,7 +916,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             )
             current_user_owned_tables = sorted(str(row[0]) for row in cursor.fetchall())
             if (
-                missing or unsafe or unclassified_tables
+                missing or missing_assistant_columns or unsafe or unclassified_tables
                 or functions != (True, True, True, True, True, True, True)
                 or policy_errors or role_flags is None
                 or role_flags[:4] != (False, False, False, False)
@@ -847,7 +925,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
             ):
                 raise RuntimeError(
                     "PostgreSQL tenant RLS schema is incomplete or unsafe: "
-                    f"missing_tables={missing}, unsafe_tables={unsafe}, "
+                    f"missing_tables={missing}, missing_assistant_columns={missing_assistant_columns}, "
+                    f"unsafe_tables={unsafe}, "
                     f"unclassified_tables={unclassified_tables}, "
                     f"verified_claim_functions={functions}, policy_errors={policy_errors}, "
                     f"restricted_role_flags={role_flags}, expected_role={expected_role}, "
@@ -920,6 +999,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "verified_claim_functions": functions,
                 "tenant_subject_policies_verified": True,
                 "assistant_fiscal_owner_policies_verified": True,
+                "assistant_tenant_subject_columns_verified": True,
                 "application_and_verifier_roles_restricted": True,
                 "identity_lookup_function_verified": True,
                 "runtime_role_verified": expected_role,
