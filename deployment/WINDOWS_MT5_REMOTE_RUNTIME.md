@@ -145,3 +145,25 @@ Os artefatos de estado portáveis são:
 Assim, a troca de Windows/VPS preserva o estado do ecossistema sem transportar a identidade da máquina. O novo host deve fornecer novamente sua configuração local, MT5, Cloudflare/Access e segredos pelo mecanismo de implantação apropriado.
 
 A escolha DEMO/REAL continua sendo uma decisão operacional separada da portabilidade. O painel pode apresentar o fluxo REAL controlado, mas a seleção ou preparação nunca substitui as barreiras de autorização, segurança, risco, recovery e confirmação humana.
+
+
+## Ensaio isolado de backup e restauração no host
+
+Antes do ensaio, confirme que o serviço/supervisor do Controlador foi parado de forma controlada e mantenha-o parado durante toda a validação. Não encerre o MT5 nem altere sua conta para este ensaio de portabilidade. Não execute o backup enquanto o Controlador estiver ativo: o bloqueio de processo deve recusar a operação.
+
+A partir da raiz do repositório, em PowerShell, execute o validador com dois diretórios separados: o runtime original e uma pasta de saída fora dele. Exemplo:
+
+```powershell
+python -m deployment.validate_runtime_backup `
+  --runtime-dir "C:\Controlador-trade\.runtime" `
+  --output-dir "C:\Controlador-validation"
+```
+
+O validador:
+- cria um ZIP de backup e verifica o manifesto, a lista de arquivos, tamanhos e SHA-256;
+- restaura somente em um diretório temporário isolado, nunca no runtime original;
+- compara cada arquivo restaurado com o manifesto e executa `PRAGMA integrity_check` nos SQLite;
+- verifica se os arquivos portáveis do runtime original mantiveram os mesmos hashes;
+- salva um relatório JSON e mantém o ZIP de backup na pasta de saída.
+
+O resultado `PASS` comprova somente o backup e a restauração isolada. O relatório marca explicitamente `application_startup: NOT_TESTED` e `host_service_restart: NOT_TESTED`: ainda é necessário reiniciar o serviço real, validar os endpoints de saúde, confirmar os bloqueios de execução e registrar logs do host. Não use a pasta restaurada isolada como runtime de produção. Não copie os arquivos de volta para o runtime original como parte deste ensaio.
