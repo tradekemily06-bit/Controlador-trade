@@ -244,7 +244,6 @@ class EcosystemAssistant:
         if not isinstance(message, str) or not message.strip() or len(message) > 4000:
             raise ValueError("Mensagem deve ter de 1 a 4.000 caracteres.")
 
-        identity = tenant_context.key
         context = collect_tenant_fiscal_context(fiscal_store_factory, tenant_context)
         try:
             context_payload = json.dumps(context, ensure_ascii=False, allow_nan=False)
@@ -255,8 +254,10 @@ class EcosystemAssistant:
                 "Contexto fiscal isolado indisponível; mensagem não foi enviada."
             ) from exc
 
-        conversation_id = self.store.append(identity, cid, "user", message)
-        history = self.store.history(identity, conversation_id, 12)
+        # Pass the verified immutable context into the tenant store. Never
+        # reduce it to a caller-controlled identity string for persistence.
+        conversation_id = self.store.append(tenant_context, cid, "user", message)
+        history = self.store.history(tenant_context, conversation_id, 12)
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {
@@ -288,7 +289,7 @@ class EcosystemAssistant:
                 "Não foi possível obter resposta agora; sua mensagem ficou no histórico.",
                 conversation_id=conversation_id,
             ) from exc
-        self.store.append(identity, conversation_id, "assistant", answer)
+        self.store.append(tenant_context, conversation_id, "assistant", answer)
         return {
             "conversation_id": conversation_id,
             "answer": answer,
