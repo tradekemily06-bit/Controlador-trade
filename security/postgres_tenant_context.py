@@ -8,10 +8,16 @@ from typing import Any, Iterator
 _current_assertion: ContextVar[str | None] = ContextVar(
     "controlador_postgres_tenant_assertion", default=None
 )
+_current_assertion_provider: ContextVar[Any | None] = ContextVar(
+    "controlador_postgres_tenant_assertion_provider", default=None
+)
 
 
 def current_postgres_tenant_assertion() -> str | None:
-    """Return the assertion bound to the current request/task, never a global value."""
+    """Return a current assertion for this request/task, never a global value."""
+    provider = _current_assertion_provider.get()
+    if callable(provider):
+        return provider()
     return _current_assertion.get()
 
 
@@ -22,9 +28,11 @@ def postgres_tenant_assertion_scope(assertion: str) -> Iterator[None]:
     if assertion.count(".") != 1:
         raise ValueError("malformed signed PostgreSQL tenant assertion")
     token = _current_assertion.set(assertion)
+    provider_token = _current_assertion_provider.set(None)
     try:
         yield
     finally:
+        _current_assertion_provider.reset(provider_token)
         _current_assertion.reset(token)
 
 
@@ -42,12 +50,20 @@ def postgres_tenant_task_scope(assertion_signer: Any, tenant_context: Any) -> It
         raise TypeError("a trusted PostgreSQL assertion signer is required")
     if not isinstance(tenant_context, TenantContext):
         raise TypeError("a verified TenantContext is required for worker tasks")
-    assertion = assertion_signer.issue(
-        tenant_id=tenant_context.tenant_id,
-        subject_id=tenant_context.subject_id,
-    )
-    with postgres_tenant_assertion_scope(assertion):
+    def issue_for_this_statement() -> str:
+        return assertion_signer.issue(
+            tenant_id=tenant_context.tenant_id,
+            subject_id=tenant_context.subject_id,
+        )
+
+    assertion = issue_for_this_statement()
+    token = _current_assertion.set(assertion)
+    provider_token = _current_assertion_provider.set(issue_for_this_statement)
+    try:
         yield assertion
+    finally:
+        _current_assertion_provider.reset(provider_token)
+        _current_assertion.reset(token)
 
 
 class _ScopedCursor:
@@ -56,9 +72,12 @@ class _ScopedCursor:
         self._cursor = cursor
 
     def execute(self, query: str, params: Any = None) -> Any:
+        assertion = self._connection._assertion_provider()
+        if not isinstance(assertion, str) or not assertion:
+            raise RuntimeError("tenant assertion context is no longer active")
         self._cursor.execute(
             "SELECT set_config('app.tenant_assertion', %s, true)",
-            (self._connection.assertion,),
+            (assertion,),
         )
         if params is None:
             return self._cursor.execute(query)
@@ -83,9 +102,9 @@ class _ScopedCursor:
 
 
 class _ScopedConnection:
-    def __init__(self, connection: Any, assertion: str) -> None:
+    def __init__(self, connection: Any, assertion_provider: Any) -> None:
         self._connection = connection
-        self.assertion = assertion
+        self._assertion_provider = assertion_provider
 
     def cursor(self, *args: Any, **kwargs: Any) -> _ScopedCursor:
         return _ScopedCursor(self, self._connection.cursor(*args, **kwargs))
@@ -136,7 +155,7 @@ class PostgresTenantAssertionConnectionFactory:
                 raise RuntimeError(
                     "tenant-scoped PostgreSQL connections must use explicit transactions (autocommit=False)"
                 )
-        return _ScopedConnection(connection, assertion)
+        return _ScopedConnection(connection, current_postgres_tenant_assertion)
 
     def __repr__(self) -> str:
         return (
