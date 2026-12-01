@@ -489,7 +489,7 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
     # A dedicated worker login can see and mutate only jobs for its signed tenant+subject.
     from security.postgres_tenant_assertion_connection import PostgresTenantAssertionConnectionFactory
     from security.postgres_tenant_context import postgres_tenant_assertion_scope
-    from workers.postgres_tenant_queue import PostgresTenantJobQueue
+    from workers.postgres_tenant_queue import JobLeaseError, PostgresTenantJobQueue
 
     class WorkerFactory:
         shared_database = True
@@ -514,6 +514,19 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             payload={"asset": "EURUSD"},
         )
         assert job_id
+        assert queue.enqueue(
+            alice_context,
+            idempotency_key="alice-private-job",
+            job_type="TEST_PRIVATE",
+            payload={"asset": "EURUSD"},
+        ) == job_id
+        with pytest.raises(JobLeaseError, match="different job contract"):
+            queue.enqueue(
+                alice_context,
+                idempotency_key="alice-private-job",
+                job_type="TEST_PRIVATE",
+                payload={"asset": "GBPUSD"},
+            )
     with postgres_tenant_assertion_scope(
         signer.issue(tenant_id="tenant-a", subject_id="bob")
     ):
@@ -538,8 +551,23 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
         lease = queue.claim(alice_context, worker_id="worker-alice")
         assert lease is not None and lease.job_id == job_id
         assert lease.tenant_id == "tenant-a" and lease.subject_id == "alice"
-        assert queue.heartbeat(alice_context, lease, lease_seconds=30) is True
-        assert queue.complete(alice_context, lease, result={"processed": True}) is True
+        with psycopg.connect(OWNER_DSN) as owner:
+            with owner.cursor() as cur:
+                cur.execute(
+                    "UPDATE public.worker_jobs SET lease_expires_at=now()-interval '1 second' "
+                    "WHERE job_id=%s",
+                    (job_id,),
+                )
+            owner.commit()
+        replacement_lease = queue.claim(alice_context, worker_id="worker-alice")
+        assert replacement_lease is not None
+        assert replacement_lease.fencing_token == lease.fencing_token + 1
+        assert replacement_lease.attempts == lease.attempts + 1
+        assert queue.heartbeat(alice_context, lease, lease_seconds=30) is False
+        assert queue.heartbeat(alice_context, replacement_lease, lease_seconds=30) is True
+        assert queue.complete(
+            alice_context, replacement_lease, result={"processed": True}
+        ) is True
 
     # App cannot read signing material, even when it knows the schema/table names.
     with _app_connection() as app:
