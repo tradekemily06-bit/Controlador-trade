@@ -260,6 +260,11 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             )
             assert cur.fetchone()[0] == len(_TENANT_SUBJECT_TABLES)
             cur.execute(
+                "SELECT count(*) FROM pg_policies WHERE schemaname='public' "
+                "AND policyname='controlador_fiscal_owner_rls'"
+            )
+            assert cur.fetchone()[0] == len(_FISCAL_OWNER_TABLES)
+            cur.execute(
                 "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                 "WHERE n.nspname='public' AND c.relname = ANY(%s) "
                 "AND c.relrowsecurity AND c.relforcerowsecurity",
@@ -281,6 +286,8 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             )
             assert cur.fetchone()[0] is False
             cur.execute("SELECT set_config('app.tenant_assertion', %s, true)", (assertion,))
+            cur.execute("SELECT security.current_fiscal_owner_id()")
+            assert cur.fetchone()[0] == alice_owner
             cur.execute("SELECT category FROM public.controlador_fiscal_reserve_settings ORDER BY category")
             assert [row[0] for row in cur.fetchall()] == ["ALICE"]
             cur.execute("SELECT pending_id FROM public.controlador_fiscal_reserve_pending_foreign")
