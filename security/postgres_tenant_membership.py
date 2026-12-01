@@ -301,7 +301,7 @@ class PostgresTenantMembershipStore:
         try:
             cursor = connection.cursor()
             cursor.execute(
-                "SELECT security.is_active_membership(%s, %s, %s)",
+                "SELECT is_active_membership(%s, %s, %s)",
                 (issuer, tenant_id, subject_id),
             )
             row = cursor.fetchone()
