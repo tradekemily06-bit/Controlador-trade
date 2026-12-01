@@ -81,10 +81,9 @@ def test_second_publisher_creates_candidate_not_confirmed_fact():
         ingested_at=NOW,
     )
     second = engine.ingest(
-        _item("Federal Reserve announces interest rate decision", "https://apnews.com/article/fed",
-              published_at=published_at.isoformat()),
+        _item("Federal Reserve announces interest rate decision", "https://apnews.com/article/fed"),
         source_id="wire-b",
-        ingested_at=observed_at,
+        ingested_at=NOW,
     )
 
     assert first["corroboration_status"] == "SINGLE_SOURCE"
@@ -103,10 +102,9 @@ def test_same_publisher_duplicate_does_not_count_as_corroboration():
         ingested_at=NOW,
     )
     duplicate = engine.ingest(
-        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed-copy",
-              published_at=published_at.isoformat()),
+        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed-copy"),
         source_id="wire-a",
-        ingested_at=observed_at,
+        ingested_at=NOW,
     )
 
     assert duplicate["status"] == "DUPLICATE_SOURCE_ITEM"
@@ -239,9 +237,10 @@ def test_owner_scoped_sqlite_store_recovers_evidence_after_restart(tmp_path):
     }, store=store)
     assert first_engine.store is store
     first = first_engine.ingest(
-        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed"),
+        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed",
+              published_at=published_at.isoformat()),
         source_id="wire-a",
-        ingested_at=NOW,
+        ingested_at=observed_at,
     )
 
     restarted_store = SQLiteNewsEvidenceStore(database, tenant_id="tenant-a", subject_id="alice")
@@ -250,14 +249,16 @@ def test_owner_scoped_sqlite_store_recovers_evidence_after_restart(tmp_path):
         "wire-b": NewsSourcePolicy("wire-b", "TRUSTED_MEDIA", ("apnews.com",)),
     }, store=restarted_store)
     second = restarted_engine.ingest(
-        _item("Federal Reserve announces interest rate decision", "https://apnews.com/article/fed"),
+        _item("Federal Reserve announces interest rate decision", "https://apnews.com/article/fed",
+              published_at=published_at.isoformat()),
         source_id="wire-b",
-        ingested_at=NOW,
+        ingested_at=observed_at,
     )
     duplicate = restarted_engine.ingest(
-        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed-copy"),
+        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed-copy",
+              published_at=published_at.isoformat()),
         source_id="wire-a",
-        ingested_at=NOW,
+        ingested_at=observed_at,
     )
 
     assert first["fact_status"] == "UNVERIFIED_REPORT"
