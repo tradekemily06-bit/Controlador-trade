@@ -37,6 +37,7 @@ class FakeKms:
 def report():
     return {
         "status": "RESTORE_DRILL_PASSED", "provider": "POSTGRESQL",
+        "source_host": "db.example.test", "source_database": "controlador",
         "backup_id": "drill-1", "backup_sha256": "a" * 64, "backup_size": 1024,
         "source_table_count": 3, "source_row_count": 25, "restored_table_count": 3, "restored_row_count": 25,
         "restore_target_database": "restore_db", "restore_target_host": "restore.example.test",
