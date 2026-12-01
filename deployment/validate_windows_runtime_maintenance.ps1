@@ -126,9 +126,14 @@ try {
     if (-not (Wait-SupervisorState 'STOPPED' $StopWaitSeconds)) {
         throw "Supervisor não confirmou STOPPED em $StopWaitSeconds segundos. Nenhum processo será encerrado à força."
     }
-    $taskAfterStop = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    $taskDeadline = (Get-Date).AddSeconds(30)
+    do {
+        $taskAfterStop = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        if ([string]$taskAfterStop.State -ne 'Running') { break }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $taskDeadline)
     if ([string]$taskAfterStop.State -eq 'Running') {
-        throw "Supervisor escreveu STOPPED, mas a tarefa agendada ainda consta Running. Manutenção interrompida."
+        throw "Supervisor escreveu STOPPED, mas a tarefa agendada continuou Running. Manutenção interrompida."
     }
     if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
         throw 'Marcador de parada ainda existe após STOPPED; não vou prosseguir.'
@@ -178,6 +183,21 @@ try {
 }
 catch {
     $report.error = $_.Exception.Message
+    throw
+}
+catch {
+    $report.error = $_.Exception.Message
+    if ($restartAttempted) {
+        # A failed restart must not leave an unattended retry loop running.
+        try {
+            New-Item -ItemType File -Force -Path $maintenancePath | Out-Null
+            $maintenanceCreated = $true
+            New-Item -ItemType File -Force -Path $stopPath | Out-Null
+            [void](Wait-SupervisorState 'STOPPED' 45)
+        } catch {
+            $report.fail_closed_stop = "Não foi possível confirmar parada segura: $($_.Exception.Message)"
+        }
+    }
     throw
 }
 finally {
