@@ -259,7 +259,7 @@ def _recover_transaction(transaction_dir: Path, runtime: Path) -> dict[str, Any]
             if backup_hash != expected_old:
                 conflicts.append(f"{name}: original backup missing or changed")
                 continue
-            if current not in (None, expected_new):
+            if current != expected_new:
                 conflicts.append(f"{name}: target changed externally")
                 continue
             os.replace(backup, target)
