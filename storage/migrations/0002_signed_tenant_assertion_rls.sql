@@ -19,7 +19,7 @@ BEGIN
 END
 $;
 
-DO $$
+DO $
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_rls_verifier') THEN
         CREATE ROLE controlador_rls_verifier NOLOGIN NOSUPERUSER NOCREATEDB
