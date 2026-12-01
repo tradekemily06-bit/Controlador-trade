@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from typing import Any
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+
+class PostgresRestoreAttestationError(RuntimeError):
+    """Raised when an isolated restore receipt cannot be authenticated."""
+
+
+_RECEIPT_FIELDS = (
+    "status", "provider", "backup_id", "backup_sha256", "backup_size",
+    "source_table_count", "restored_table_count", "restored_row_count",
+    "restore_target_database", "restore_target_host", "restore_target_isolated",
+)
+
+
+def canonical_restore_receipt(report: dict[str, Any]) -> bytes:
+    if not isinstance(report, dict):
+        raise PostgresRestoreAttestationError("restore drill report is missing")
+    payload = {field: report.get(field) for field in _RECEIPT_FIELDS}
+    if payload["status"] != "RESTORE_DRILL_PASSED" or payload["provider"] != "POSTGRESQL":
+        raise PostgresRestoreAttestationError("restore drill did not complete successfully")
+    if not isinstance(payload["backup_sha256"], str) or len(payload["backup_sha256"]) != 64:
+        raise PostgresRestoreAttestationError("restore archive checksum is invalid")
+    if isinstance(payload["backup_size"], bool) or not isinstance(payload["backup_size"], int) or payload["backup_size"] <= 0:
+        raise PostgresRestoreAttestationError("restore archive size is invalid")
+    if payload["restore_target_isolated"] is not True:
+        raise PostgresRestoreAttestationError("restore target is not attested as isolated")
+    for field in ("source_table_count", "restored_table_count", "restored_row_count"):
+        if isinstance(payload[field], bool) or not isinstance(payload[field], int) or payload[field] < 0:
+            raise PostgresRestoreAttestationError("restore inventory evidence is invalid")
+    if payload["source_table_count"] != payload["restored_table_count"]:
+        raise PostgresRestoreAttestationError("restored table inventory does not match source")
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def sign_restore_drill_receipt_with_kms(
+    report: dict[str, Any], *, kms_client: Any, kms_key_id: str, expected_key_arn: str
+) -> dict[str, str]:
+    if not isinstance(expected_key_arn, str) or not expected_key_arn.startswith("arn:"):
+        raise PostgresRestoreAttestationError("expected restore-attestor key ARN is required")
+    message = canonical_restore_receipt(report)
+    try:
+        metadata = kms_client.describe_key(KeyId=kms_key_id)["KeyMetadata"]
+        if metadata.get("Arn") != expected_key_arn or metadata.get("KeySpec") != "ECC_NIST_EDWARDS25519" or metadata.get("KeyUsage") != "SIGN_VERIFY" or metadata.get("Enabled") is not True:
+            raise PostgresRestoreAttestationError("restore-attestor KMS key identity or configuration is not authorized")
+        signature = kms_client.sign(
+            KeyId=expected_key_arn, Message=message, MessageType="RAW",
+            SigningAlgorithm="ED25519_SHA_512",
+        )["Signature"]
+        public_der = kms_client.get_public_key(KeyId=expected_key_arn)["PublicKey"]
+        public_key = serialization.load_der_public_key(public_der)
+        if not isinstance(public_key, Ed25519PublicKey):
+            raise PostgresRestoreAttestationError("restore-attestor public key is not Ed25519")
+        public_key.verify(signature, message)
+    except PostgresRestoreAttestationError:
+        raise
+    except Exception as exc:
+        raise PostgresRestoreAttestationError(f"restore-drill attestation failed ({type(exc).__name__})") from exc
+    return {
+        "key_arn": expected_key_arn,
+        "payload_sha256": hashlib.sha256(message).hexdigest(),
+        "signature_b64": base64.b64encode(signature).decode("ascii"),
+    }
+
+
+def verify_restore_drill_receipt_with_kms(
+    report: dict[str, Any], *, kms_client: Any, expected_key_arn: str
+) -> None:
+    receipt = report.get("attestation") if isinstance(report, dict) else None
+    if not isinstance(receipt, dict) or receipt.get("key_arn") != expected_key_arn:
+        raise PostgresRestoreAttestationError("restore-drill receipt is missing or uses an untrusted signer")
+    message = canonical_restore_receipt(report)
+    if receipt.get("payload_sha256") != hashlib.sha256(message).hexdigest():
+        raise PostgresRestoreAttestationError("restore-drill receipt payload has changed")
+    try:
+        signature = base64.b64decode(receipt.get("signature_b64", ""), validate=True)
+        metadata = kms_client.describe_key(KeyId=expected_key_arn)["KeyMetadata"]
+        if metadata.get("Arn") != expected_key_arn or metadata.get("KeySpec") != "ECC_NIST_EDWARDS25519" or metadata.get("KeyUsage") != "SIGN_VERIFY" or metadata.get("Enabled") is not True:
+            raise PostgresRestoreAttestationError("restore-attestor KMS key identity or configuration is not trusted")
+        public_der = kms_client.get_public_key(KeyId=expected_key_arn)["PublicKey"]
+        public_key = serialization.load_der_public_key(public_der)
+        if not isinstance(public_key, Ed25519PublicKey):
+            raise PostgresRestoreAttestationError("restore-attestor public key is not Ed25519")
+        public_key.verify(signature, message)
+    except PostgresRestoreAttestationError:
+        raise
+    except Exception as exc:
+        raise PostgresRestoreAttestationError(f"restore-drill receipt signature is invalid ({type(exc).__name__})") from exc
