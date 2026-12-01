@@ -198,22 +198,61 @@ class PostgresTenantConnectionTimeframeStorage:
         self.worker_lease_isolation_verified = False
         if self._worker_factory is not None and self._worker_data_raw_factory is not None:
             try:
-                for function_name in (
-                    "controlador_claim_tenant_connection_timeframe_work",
-                    "controlador_claim_market_timeframe_work",
-                    "controlador_claim_tenant_notification_owners",
-                ):
-                    connection = self._worker_factory()
-                    cursor = None
-                    try:
-                        cursor = connection.cursor()
-                        cursor.execute(f"SELECT * FROM {function_name}(%s)", (1,))
-                        cursor.fetchall()
-                        connection.commit()
-                    finally:
-                        if cursor is not None:
-                            cursor.close()
-                        connection.close()
+                # Readiness must be side-effect free: calling a claim function
+                # here would reserve a real task and discard its lease/assertion.
+                # Verify catalog visibility, EXECUTE grants and role isolation only.
+                worker_connection = self._worker_factory()
+                worker_cursor = None
+                try:
+                    worker_cursor = worker_connection.cursor()
+                    worker_cursor.execute(
+                        """
+                        SELECT
+                            (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
+                            (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
+                            pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_app', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_timeframe_worker_data', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_membership_admin', 'USAGE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_watch'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_watch_v2'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_notification_outbox'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_processing_lease'), 'SELECT'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'SELECT')
+                        """
+                    )
+                    worker_flags = worker_cursor.fetchone()
+                    if worker_flags != (
+                        False, False, True, False, False, False, False,
+                        False, False, False, False, False, False
+                    ):
+                        raise RuntimeError("timeframe claim-worker login has unexpected privileges")
+                    for function_name in (
+                        "controlador_claim_tenant_connection_timeframe_work",
+                        "controlador_claim_market_timeframe_work",
+                        "controlador_claim_tenant_notification_owners",
+                    ):
+                        worker_cursor.execute(
+                            """
+                            SELECT
+                                to_regprocedure(format('%I.%I(integer)', current_schema(), %s)) IS NOT NULL,
+                                has_function_privilege(
+                                    current_user,
+                                    format('%I.%I(integer)', current_schema(), %s),
+                                    'EXECUTE'
+                                )
+                            """,
+                            (function_name, function_name),
+                        )
+                        if worker_cursor.fetchone() != (True, True):
+                            raise RuntimeError("timeframe claim function is unavailable or not executable")
+                    worker_connection.commit()
+                finally:
+                    if worker_cursor is not None:
+                        worker_cursor.close()
+                    worker_connection.close()
                 worker_data_connection = self._worker_data_raw_factory()
                 worker_data_cursor = None
                 try:
