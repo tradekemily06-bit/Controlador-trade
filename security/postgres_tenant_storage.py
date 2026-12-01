@@ -7,6 +7,18 @@ from security.tenant_context import TenantContext
 from security.tenant_storage import TenantStorageBoundary, require_tenant_context
 
 
+def _unclassified_schema_tables(
+    discovered_tables: set[str],
+    classifications: dict[str, str],
+) -> list[str]:
+    """Return every discovered table without an explicit non-empty classification."""
+    return sorted(
+        name for name in discovered_tables
+        if not isinstance(classifications.get(name), str)
+        or not classifications[name].strip()
+    )
+
+
 class PostgresTenantStorage(TenantStorageBoundary):
     """Tenant/subject-scoped PostgreSQL JSONB store with transactional list ops.
 
@@ -674,7 +686,9 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
             )
             discovered_tables = {str(row[0]) for row in cursor.fetchall()}
-            unclassified_tables = sorted(discovered_tables - set(table_classification))
+            unclassified_tables = _unclassified_schema_tables(
+                discovered_tables, table_classification
+            )
             cursor.execute(
                 """
                 SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, r.rolname
