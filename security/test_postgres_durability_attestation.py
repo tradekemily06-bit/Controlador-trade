@@ -173,3 +173,38 @@ def test_environment_factory_keeps_durability_false_for_invalid_evidence(tmp_pat
     assert factory.production_durable is False
     assert factory.durability_attestation is None
     assert factory.durability_attestation_error == "PostgresDurabilityAttestationError"
+
+def test_environment_factory_rechecks_expiration_after_startup(tmp_path, monkeypatch):
+    from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+
+    private_key = Ed25519PrivateKey.generate()
+    issued = datetime.now(timezone.utc)
+    manifest = _signed_manifest(
+        private_key,
+        issued_at=issued.isoformat(),
+        expires_at=(issued + timedelta(seconds=1)).isoformat(),
+    )
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv(
+        "CONTROLADOR_POSTGRES_DSN",
+        "postgresql://app:secret@db.example.test/controlador?sslmode=verify-full",
+    )
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE", str(path))
+    monkeypatch.setenv(
+        "CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY",
+        _public_key(private_key),
+    )
+
+    factory = EnvironmentPostgresConnectionFactory.from_environment()
+    assert factory.production_durable is True
+
+    expired = _signed_manifest(
+        private_key,
+        issued_at=(issued - timedelta(days=2)).isoformat(),
+        expires_at=(issued - timedelta(days=1)).isoformat(),
+    )
+    path.write_text(json.dumps(expired), encoding="utf-8")
+    assert factory.production_durable is False
+    assert factory.durability_attestation is None
