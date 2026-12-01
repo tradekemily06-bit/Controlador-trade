@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import unittest
 
-from security.postgres_tenant_storage import PostgresTenantStorage
+from security.postgres_tenant_storage import (
+    PostgresTenantStorage,
+    _unclassified_schema_tables,
+)
 from security.tenant_context import TenantContext
 from security.tenant_storage import TenantAtomicListStorage
 
@@ -92,6 +95,30 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertTrue(self.storage.ready_for_production)
         self.assertEqual(self.connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in self.connection.statements))
+
+    def test_schema_discovery_requires_explicit_table_classification(self):
+        discovered = {
+            "controlador_tenant_state",
+            "controlador_schema_migrations",
+            "controlador_new_customer_data",
+        }
+        classifications = {
+            "controlador_tenant_state": "tenant_subject",
+            "controlador_schema_migrations": "infrastructure",
+        }
+        self.assertEqual(
+            _unclassified_schema_tables(discovered, classifications),
+            ["controlador_new_customer_data"],
+        )
+
+    def test_schema_discovery_accepts_all_explicit_classifications(self):
+        discovered = {"tenant_rows", "assistant_rows", "shared_calendar"}
+        classifications = {
+            "tenant_rows": "tenant_subject",
+            "assistant_rows": "owner_bound",
+            "shared_calendar": "shared_read_only",
+        }
+        self.assertEqual(_unclassified_schema_tables(discovered, classifications), [])
 
     def test_implements_full_atomic_list_contract(self):
         self.assertIsInstance(self.storage, TenantAtomicListStorage)

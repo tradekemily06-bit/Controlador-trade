@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from integration.postgres_backup_restore_drill import (
+    PostgresBackupRestoreDrill,
+    PostgresBackupRestoreDrillError,
+)
+
+
+SOURCE_DSN = "postgresql://backup:source-secret@db.example.test/controlador?sslmode=verify-full"
+RESTORE_DSN = "postgresql://restore:restore-secret@restore.db.example.test/controlador_restore_drill?sslmode=verify-full"
+
+
+def test_pg_dump_and_actual_pg_restore_run_against_separate_empty_database(tmp_path):
+    commands = []
+    probes = iter([
+        {"table_count": 3, "object_count": 8, "row_count": 8, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 3, "object_count": 8, "row_count": 8, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 3, "object_count": 8, "row_count": 8, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    ])
+
+    def runner(command, **kwargs):
+        commands.append((command, kwargs))
+        if command[0] == "pg_dump":
+            archive = Path(command[command.index("--file") + 1])
+            archive.write_bytes(b"custom-format-postgres-backup")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path / "backups",
+        command_runner=runner,
+        database_probe=lambda dsn: next(probes),
+    )
+    report = drill.run(backup_id="drill-001")
+
+    assert report["status"] == "RESTORE_DRILL_PASSED"
+    assert report["backup_sha256"]
+    assert report["source_table_count"] == report["restored_table_count"] == 3
+    assert report["restored_row_count"] == 8
+    assert report["offsite_verified"] is False
+    assert report["production_durable_claim_trusted"] is False
+    assert [item[0][0] for item in commands] == ["pg_dump", "pg_restore"]
+    assert "--format=custom" in commands[0][0]
+    assert "--exit-on-error" in commands[1][0]
+    assert "--single-transaction" in commands[1][0]
+    assert "--clean" not in commands[1][0]
+    assert SOURCE_DSN not in commands[0][0]
+    assert RESTORE_DSN not in commands[1][0]
+    assert commands[0][1]["env"]["PGPASSFILE"]
+    assert commands[1][1]["env"]["PGPASSFILE"]
+
+
+def test_restore_drill_refuses_non_empty_target_before_dump(tmp_path):
+    commands = []
+    probes = iter([
+        {"table_count": 3, "object_count": 8, "row_count": 8, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 1, "object_count": 1, "row_count": 1, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    ])
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        command_runner=lambda command, **kwargs: commands.append(command),
+        database_probe=lambda dsn: next(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="not empty"):
+        drill.run(backup_id="drill-002")
+    assert commands == []
+
+
+def test_restore_drill_rejects_source_database_as_restore_target(tmp_path):
+    with pytest.raises(ValueError, match="different database"):
+        PostgresBackupRestoreDrill(
+            SOURCE_DSN,
+            SOURCE_DSN,
+            backup_directory=tmp_path,
+        )
+
+
+def test_restore_drill_fails_closed_when_pg_restore_fails(tmp_path):
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+            return SimpleNamespace(returncode=0)
+        return SimpleNamespace(returncode=1)
+
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 2, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 1, "object_count": 2, "row_count": 2, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    ])
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        command_runner=runner,
+        database_probe=lambda dsn: next(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="exit code 1"):
+        drill.run(backup_id="drill-003")
+
+
+def test_restore_drill_rejects_invalid_backup_identifier(tmp_path):
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        database_probe=lambda dsn: {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    )
+    with pytest.raises(ValueError, match="backup_id"):
+        drill.run(backup_id="../unsafe")
+
+
+def test_restore_drill_rejects_same_host_even_with_different_database(tmp_path):
+    same_host_restore = "postgresql://restore:secret@db.example.test/isolated?sslmode=verify-full"
+    with pytest.raises(ValueError, match="different PostgreSQL host"):
+        PostgresBackupRestoreDrill(
+            SOURCE_DSN,
+            same_host_restore,
+            backup_directory=tmp_path,
+        )
+
+
+def test_restore_drill_rejects_row_count_mismatch_after_restore(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 10, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 1, "object_count": 2, "row_count": 10, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 1, "object_count": 2, "row_count": 9, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    ])
+
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        command_runner=runner,
+        database_probe=lambda dsn: next(probes),
+    )
+    with pytest.raises(PostgresBackupRestoreDrillError, match="row count"):
+        drill.run(backup_id="drill-row-mismatch")
+
+
+
+def test_successful_restore_emits_separate_attestation_receipt(tmp_path):
+    commands = []
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 4, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 1, "object_count": 2, "row_count": 4, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"table_count": 1, "object_count": 2, "row_count": 4, "inventory_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    ])
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN, RESTORE_DSN, backup_directory=tmp_path,
+        command_runner=runner,
+        database_probe=lambda dsn: next(probes),
+        restore_attestor=lambda report: {
+            "key_arn": "arn:aws:kms:region:account:key/restore-attestor",
+            "payload_sha256": report["backup_sha256"],
+            "signature_b64": "c2lnbmF0dXJl",
+        },
+    )
+    result = drill.run(backup_id="attested-drill")
+    assert result["attestation"]["key_arn"].endswith("restore-attestor")
+
+
+def test_restore_drill_rejects_same_counts_with_different_table_inventory(tmp_path):
+    probes = iter([
+        {"table_count": 2, "object_count": 4, "row_count": 10, "inventory_sha256": "a" * 64},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "0" * 64},
+        {"table_count": 2, "object_count": 4, "row_count": 10, "inventory_sha256": "a" * 64},
+        {"table_count": 2, "object_count": 4, "row_count": 10, "inventory_sha256": "b" * 64},
+    ])
+
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN, RESTORE_DSN, backup_directory=tmp_path,
+        command_runner=runner, database_probe=lambda dsn: next(probes),
+    )
+    with pytest.raises(PostgresBackupRestoreDrillError, match="inventory"):
+        drill.run(backup_id="inventory-mismatch")

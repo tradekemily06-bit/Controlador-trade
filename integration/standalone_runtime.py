@@ -131,6 +131,28 @@ def _select_tenant_decision_memory_storage(default_storage: Any, injected_storag
     return selected
 
 
+_GENERIC_POSTGRES_TENANT_STORAGE_KEYS = (
+    "tenant_state_storage",
+    "tenant_provider_connection_storage",
+    "tenant_decision_memory_storage",
+    "tenant_timeframe_cycle_storage",
+)
+
+
+def _inject_generic_postgres_tenant_stores(
+    kwargs: dict[str, Any],
+    storage: TenantStorageBoundary,
+    selected: Mapping[str, bool],
+) -> tuple[str, ...]:
+    """Inject the shared tenant/subject JSONB store only into compatible repositories."""
+    injected = []
+    for key in _GENERIC_POSTGRES_TENANT_STORAGE_KEYS:
+        if selected.get(key) is True:
+            kwargs[key] = storage
+            injected.append(key)
+    return tuple(injected)
+
+
 # Failed startup workers may be blocked in an external provider/sink. Retain
 # their references and the process lock until process exit rather than allowing
 # a second runtime to open the same SQLite files concurrently.
@@ -1005,6 +1027,10 @@ class StandaloneRuntime:
             "tenant_connection_timeframe_storage": "CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED",
             "market_timeframe_storage": "CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED",
             "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
+            "tenant_state_storage": "CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED",
+            "tenant_provider_connection_storage": "CONTROLADOR_PROVIDER_CONNECTIONS_POSTGRES_ENABLED",
+            "tenant_decision_memory_storage": "CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED",
+            "tenant_timeframe_cycle_storage": "CONTROLADOR_TIMEFRAME_CYCLES_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
         provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
@@ -1090,6 +1116,19 @@ class StandaloneRuntime:
             ):
                 if selected[key]:
                     kwargs[key] = shared_storage
+            generic_tenant_keys = _GENERIC_POSTGRES_TENANT_STORAGE_KEYS
+            if any(selected.get(key, False) for key in generic_tenant_keys):
+                from security.postgres_tenant_storage import PostgresTenantStorage
+                generic_tenant_storage = PostgresTenantStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                )
+                # shared_storage.initialize_schema() above has already performed
+                # read-only catalog verification for this request-scoped factory.
+                # The generic store never applies DDL from the runtime login.
+                _inject_generic_postgres_tenant_stores(
+                    kwargs, generic_tenant_storage, selected
+                )
             if selected["economic_calendar_store"]:
                 from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
                 kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(

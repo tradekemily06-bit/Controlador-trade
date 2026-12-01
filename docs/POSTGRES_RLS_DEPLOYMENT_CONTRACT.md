@@ -27,7 +27,20 @@ Status: implementation contract for PR #601 (depends on PR #599). Not a producti
 7. Supply `CONTROLADOR_POSTGRES_RLS_KEY_ID` and `CONTROLADOR_POSTGRES_RLS_SECRET_HEX` from a secret manager. The secret must be at least 32 random bytes and match the protected verification row.
 8. Start the runtime only after the read-only schema verification succeeds under the actual restricted app and identity logins.
 
-The runtime does not run DDL as an app or identity login. If the 35-table forced-RLS catalog, policy expressions, role membership, or privilege checks do not match, startup fails closed.
+The runtime does not run DDL as an app or identity login. The read-only verifier discovers every regular or partitioned-parent table in the active application schema. Each discovered table must have an explicit classification; unknown tables fail startup until reviewed. All 35 required tenant/subject, owner-bound, identity-control, and shared-read-only tables must also retain their required forced-RLS and policy checks.
+
+## Core tenant repository injection
+
+When remote OIDC and PostgreSQL schema verification are enabled, the runtime can move these generic repositories from the local tenant-state SQLite file to the request-scoped PostgreSQL JSONB store, one by one:
+
+- `CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED=1`: ecosystem preferences and tenant notification state.
+- `CONTROLADOR_PROVIDER_CONNECTIONS_POSTGRES_ENABLED=1`: broker/provider connection metadata.
+- `CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED=1`: tenant-scoped decision memory.
+- `CONTROLADOR_TIMEFRAME_CYCLES_POSTGRES_ENABLED=1`: timeframe cycle history.
+
+Each selected repository receives the same tenant/subject-scoped store, which injects the verified assertion transaction-locally. The flags are opt-in; unset flags preserve the existing SQLite path. The runtime's foundation report shows the active adapter per module. These injected generic adapters remain `INJECTED_UNVERIFIED` until independent backup/restore and durability evidence is supplied; selecting PostgreSQL does not certify production readiness.
+
+Assistant conversations, news evidence, OAuth state/tokens, tenant notification delivery, signal evidence, and economic-calendar ingestion have specialized adapters and stricter owner, worker, or durability requirements. Do not mark them PostgreSQL-connected merely because their tables exist. They remain separate integration gates until their own runtime injection and adversarial tests pass.
 
 ## Owner bindings: Assistant and Reserva Fiscal
 

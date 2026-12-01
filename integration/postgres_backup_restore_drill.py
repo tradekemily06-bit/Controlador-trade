@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import unquote, urlsplit
+
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+
+
+class PostgresBackupRestoreDrillError(RuntimeError):
+    """Raised when a PostgreSQL backup/restore drill cannot be proven."""
+
+
+def _pgpass_escape(value: str) -> str:
+    if "\n" in value or "\r" in value:
+        raise ValueError("PostgreSQL pgpass fields must not contain line breaks")
+    return value.replace("\\", "\\\\").replace(":", "\\:")
+def _connection_environment(dsn: str, passfile: Path) -> dict[str, str]:
+    if not isinstance(dsn, str) or not dsn.strip():
+        raise ValueError("PostgreSQL DSN is required")
+    parsed = urlsplit(dsn)
+    if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname:
+        raise ValueError("backup drill requires a PostgreSQL URI DSN")
+    if parsed.query.count("sslmode=") != 1:
+        raise ValueError("backup drill DSN must specify sslmode exactly once")
+    from urllib.parse import parse_qs
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    if query.get("sslmode") != ["verify-full"]:
+        raise ValueError("backup drill DSN must require sslmode=verify-full")
+    database = unquote(parsed.path.lstrip("/"))
+    username = unquote(parsed.username or "")
+    if not database or not username:
+        raise ValueError("backup drill DSN must include database and user")
+    host = parsed.hostname
+    port = str(parsed.port or 5432)
+    password = unquote(parsed.password or "")
+    if not password:
+        raise ValueError("backup drill DSN must include a password for pg_dump/pg_restore")
+    passfile.write_text(
+        ":".join(_pgpass_escape(item) for item in (host, port, database, username, password)),
+        encoding="utf-8",
+    )
+    os.chmod(passfile, 0o600)
+    env = dict(os.environ)
+    env.update({
+        "PGHOST": host,
+        "PGPORT": port,
+        "PGDATABASE": database,
+        "PGUSER": username,
+        "PGPASSFILE": str(passfile),
+        "PGSSLMODE": "verify-full",
+    })
+    root_cert = query.get("sslrootcert", [None])[0]
+    if root_cert:
+        env["PGSSLROOTCERT"] = root_cert
+    return env
+
+
+class PostgresBackupRestoreDrill:
+    """Create a custom-format pg_dump and actually restore it into an empty isolated DB.
+
+    This operator-invoked drill never drops a database, never uses --clean, never
+    restores over the source, and does not sign production durability evidence.
+    Off-site upload/retention/KMS verification and external signing are separate.
+    """
+
+    def __init__(
+        self,
+        source_dsn: str,
+        restore_dsn: str,
+        *,
+        backup_directory: str | Path,
+        command_runner: Callable[..., Any] = subprocess.run,
+        database_probe: Callable[[str], dict[str, Any]] | None = None,
+        restore_attestor: Callable[[dict[str, Any]], dict[str, str]] | None = None,
+        timeout_seconds: int = 1800,
+    ) -> None:
+        self.source_dsn = source_dsn
+        self.restore_dsn = restore_dsn
+        self.backup_directory = Path(backup_directory).expanduser()
+        self.command_runner = command_runner
+        self.database_probe = database_probe or self._probe_database
+        self.restore_attestor = restore_attestor
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 7200:
+            raise ValueError("backup drill timeout must be between 30 and 7200 seconds")
+        self.timeout_seconds = timeout_seconds
+        source = urlsplit(source_dsn)
+        restore = urlsplit(restore_dsn)
+        if unquote(source.path.lstrip("/")) == unquote(restore.path.lstrip("/")):
+            raise ValueError("restore target must be a different database from the source")
+        if source.scheme not in {"postgres", "postgresql"} or restore.scheme not in {"postgres", "postgresql"}:
+            raise ValueError("source and restore DSNs must be PostgreSQL URIs")
+        if source.hostname == restore.hostname:
+            raise ValueError("restore target must use a different PostgreSQL host for isolated recovery")
+
+    @staticmethod
+    def _probe_database(dsn: str) -> dict[str, Any]:
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise PostgresBackupRestoreDrillError("psycopg is required for restore validation") from exc
+        connection = psycopg.connect(dsn, connect_timeout=10)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT n.nspname, c.relname
+                    FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND n.nspname NOT LIKE 'pg_toast%%'
+                      AND c.relkind IN ('r', 'p')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid
+                      )
+                    ORDER BY n.nspname, c.relname
+                """)
+                tables = cursor.fetchall()
+                cursor.execute("""
+                    SELECT count(*)
+                    FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND n.nspname NOT LIKE 'pg_toast%%'
+                      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+                """)
+                relation_count = int(cursor.fetchone()[0])
+                cursor.execute("""
+                    SELECT
+                        (SELECT count(*) FROM pg_catalog.pg_proc p
+                         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                           AND n.nspname NOT LIKE 'pg_%%')
+                        +
+                        (SELECT count(*) FROM pg_catalog.pg_type t
+                         JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                           AND n.nspname NOT LIKE 'pg_%%'
+                           AND t.typtype IN ('e', 'd', 'c', 'r', 'm'))
+                        +
+                        (SELECT count(*) FROM pg_catalog.pg_namespace n
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+                           AND n.nspname NOT LIKE 'pg_%%')
+                """)
+                auxiliary_count = int(cursor.fetchone()[0])
+                object_count = relation_count + auxiliary_count
+                total_rows = 0
+                for schema_name, table_name in tables:
+                    from psycopg import sql
+                    cursor.execute(
+                        sql.SQL("SELECT count(*) FROM {}.{}").format(
+                            sql.Identifier(schema_name), sql.Identifier(table_name)
+                        )
+                    )
+                    total_rows += int(cursor.fetchone()[0])
+            inventory = [f"{schema_name}.{table_name}" for schema_name, table_name in tables]
+            inventory_sha256 = hashlib.sha256(
+                json.dumps(inventory, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            return {
+                "table_count": len(tables),
+                "object_count": object_count,
+                "row_count": total_rows,
+                "inventory_sha256": inventory_sha256,
+            }
+        finally:
+            connection.close()
+
+    def _run(self, command: list[str], env: dict[str, str]) -> None:
+        try:
+            result = self.command_runner(
+                command,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_seconds,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise PostgresBackupRestoreDrillError("pg_dump/pg_restore binary is unavailable") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise PostgresBackupRestoreDrillError("PostgreSQL backup/restore drill timed out") from exc
+        if getattr(result, "returncode", 1) != 0:
+            # Do not propagate raw stderr; client tools may echo connection details.
+            raise PostgresBackupRestoreDrillError(
+                f"PostgreSQL backup/restore command failed with exit code {getattr(result, 'returncode', 'unknown')}"
+            )
+
+    def run(self, *, backup_id: str | None = None) -> dict[str, Any]:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        selected_id = backup_id or stamp
+        if not isinstance(selected_id, str) or not _SAFE_ID.fullmatch(selected_id):
+            raise ValueError("backup_id must be a safe 1-63 character identifier")
+        if self.backup_directory.is_symlink():
+            raise PostgresBackupRestoreDrillError("backup directory must not be a symlink")
+        self.backup_directory.mkdir(parents=True, exist_ok=True)
+        if self.backup_directory.is_symlink():
+            raise PostgresBackupRestoreDrillError("backup directory must not be a symlink")
+        self.backup_directory = self.backup_directory.resolve()
+        os.chmod(self.backup_directory, 0o700)
+        archive = self.backup_directory / f"postgres-{selected_id}.dump"
+        if archive.exists() or archive.is_symlink():
+            raise FileExistsError("backup artifact already exists; refusing to overwrite")
+
+        with tempfile.TemporaryDirectory(prefix="controlador-pg-drill-") as secrets_dir:
+            source_passfile = Path(secrets_dir) / "source.pgpass"
+            restore_passfile = Path(secrets_dir) / "restore.pgpass"
+            source_env = _connection_environment(self.source_dsn, source_passfile)
+            restore_env = _connection_environment(self.restore_dsn, restore_passfile)
+            source_state = self.database_probe(self.source_dsn)
+            if not isinstance(source_state, dict) or source_state.get("table_count", 0) <= 0:
+                raise PostgresBackupRestoreDrillError("source database has no user tables to protect")
+            target_state = self.database_probe(self.restore_dsn)
+            if (
+                not isinstance(target_state, dict)
+                or target_state.get("table_count") != 0
+                or target_state.get("object_count") != 0
+            ):
+                raise PostgresBackupRestoreDrillError("restore target database is not empty")
+            self._run(
+                ["pg_dump", "--format=custom", "--no-owner", "--no-acl", "--file", str(archive)],
+                source_env,
+            )
+            if archive.is_symlink() or not archive.is_file() or archive.stat().st_size <= 0:
+                raise PostgresBackupRestoreDrillError("pg_dump did not produce a regular non-empty archive")
+            os.chmod(archive, 0o600)
+            digest = hashlib.sha256()
+            with archive.open("rb") as backup_file:
+                while chunk := backup_file.read(8 * 1024 * 1024):
+                    digest.update(chunk)
+            source_state_after_dump = self.database_probe(self.source_dsn)
+            if (
+                not isinstance(source_state_after_dump, dict)
+                or source_state_after_dump.get("table_count") != source_state.get("table_count")
+                or source_state_after_dump.get("row_count") != source_state.get("row_count")
+                or source_state_after_dump.get("object_count") != source_state.get("object_count")
+                or source_state_after_dump.get("inventory_sha256") != source_state.get("inventory_sha256")
+            ):
+                raise PostgresBackupRestoreDrillError(
+                    "source database changed during backup; refusing an unverified restore comparison"
+                )
+            self._run(
+                [
+                    "pg_restore", "--exit-on-error", "--single-transaction",
+                    "--no-owner", "--no-acl", "--dbname", unquote(urlsplit(self.restore_dsn).path.lstrip("/")),
+                    str(archive),
+                ],
+                restore_env,
+            )
+            restored_state = self.database_probe(self.restore_dsn)
+            if (
+                not isinstance(restored_state, dict)
+                or restored_state.get("table_count", 0) != source_state.get("table_count")
+                or restored_state.get("row_count", -1) != source_state.get("row_count")
+                or restored_state.get("object_count") != source_state.get("object_count")
+                or restored_state.get("inventory_sha256") != source_state.get("inventory_sha256")
+            ):
+                raise PostgresBackupRestoreDrillError("restored database table inventory or row count does not match source")
+            report = {
+                "status": "RESTORE_DRILL_PASSED",
+                "provider": "POSTGRESQL",
+                "source_host": urlsplit(self.source_dsn).hostname,
+                "source_database": unquote(urlsplit(self.source_dsn).path.lstrip("/")),
+                "backup_file": str(archive),
+                "backup_id": selected_id,
+                "backup_size": archive.stat().st_size,
+                "backup_sha256": digest.hexdigest(),
+                "source_table_count": source_state["table_count"],
+                "source_row_count": source_state["row_count"],
+                "restored_table_count": restored_state["table_count"],
+                "restored_row_count": restored_state["row_count"],
+                "source_inventory_sha256": source_state["inventory_sha256"],
+                "restored_inventory_sha256": restored_state["inventory_sha256"],
+                "restore_target_database": unquote(urlsplit(self.restore_dsn).path.lstrip("/")),
+                "restore_target_host": urlsplit(self.restore_dsn).hostname,
+                "restore_target_isolated": True,
+                "offsite_verified": False,
+                "kms_encryption_verified": False,
+                "production_durable_claim_trusted": False,
+                "execution_authorized": False,
+            }
+            if self.restore_attestor is not None:
+                report["attestation"] = self.restore_attestor(report)
+            return report

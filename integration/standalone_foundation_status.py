@@ -301,6 +301,80 @@ def _backup_status(runtime: Any) -> dict[str, Any]:
     }
 
 
+_MODULE_STORAGE_BINDINGS = (
+    ("ecosystem_state", "tenant_state", "tenant_state", None),
+    ("provider_connections", "provider_connections", "tenant_state", None),
+    ("tenant_decision_memory", "decision_memory", "tenant_state", None),
+    ("timeframe_cycle_history", "timeframe_cycles", "tenant_state", None),
+    ("assistant_conversations", "assistant_conversations", "assistant_conversations", None),
+    ("news_evidence", "news_evidence", "news_evidence", "news_evidence_correlator"),
+    ("oauth_state", "oauth_state", "ctrader_oauth_state", "tenant_ctrader_oauth_service"),
+    ("oauth_tokens", "oauth_tokens", "ctrader_oauth_tokens", "tenant_ctrader_oauth_service"),
+    ("tenant_notifications", "tenant_notification_outbox", "tenant_state", None),
+    ("signal_evidence", "signal_evidence", "tenant_signal_evidence", None),
+    ("market_snapshots", "market_snapshots", "tenant_signal_evidence", None),
+    ("strategy_trials", "strategy_trials", "tenant_signal_evidence", None),
+    ("operation_learning", "operation_learning", "tenant_signal_evidence", None),
+    ("account_timeframe_monitor", "tenant_market_data", "tenant_market_data", "tenant_market_monitor"),
+    ("market_timeframe_monitor", "market_timeframe", "market_timeframe_monitor", "market_monitor"),
+    ("mt5_relay_tokens", "mt5_relay_tokens", "mt5_relay_tokens", None),
+    ("tradingview_webhook_secrets", "tradingview_webhook_secrets", "tradingview_webhook_secrets", None),
+    ("tradingview_alerts", "tradingview_alerts", "tenant_tradingview_alerts", None),
+    ("economic_calendar", "economic_calendar", "economic_calendar", "economic_calendar_store"),
+    # The visible fiscal reserve UI still uses its direct local FiscalReserve;
+    # tenant_fiscal is a separate owner-sharded internal repository primitive.
+    ("fiscal_reserve", "", "fiscal", None),
+)
+
+
+def _module_persistence_inventory(
+    injected_by_id: dict[str, dict[str, Any]],
+    stores: list[dict[str, Any]],
+    runtime: Any | None = None,
+) -> list[dict[str, Any]]:
+    """Expose active persistence bindings without upgrading readiness or claiming durability."""
+    local_by_id = {item.get("id"): item for item in stores}
+    inventory = []
+    for module_id, adapter_id, local_store_id, activation_attr in _MODULE_STORAGE_BINDINGS:
+        if activation_attr is not None:
+            if activation_attr == "news_evidence_correlator":
+                active = getattr(
+                    getattr(runtime, "ecosystem_service", None),
+                    "news_evidence_correlator",
+                    None,
+                )
+            else:
+                active = getattr(runtime, activation_attr, None) if runtime is not None else None
+            if active is None:
+                inventory.append({
+                    "module": module_id,
+                    "backend": "NOT_ACTIVE",
+                    "adapter_id": None,
+                    "state": "NOT_ACTIVE",
+                    "production_durable_claim_trusted": False,
+                })
+                continue
+        adapter = injected_by_id.get(adapter_id) if adapter_id else None
+        if adapter is not None:
+            inventory.append({
+                "module": module_id,
+                "backend": "INJECTED_STORAGE_ADAPTER",
+                "adapter_id": adapter_id,
+                "state": adapter.get("state", "INJECTED_UNVERIFIED"),
+                "production_durable_claim_trusted": False,
+            })
+            continue
+        local = local_by_id.get(local_store_id)
+        inventory.append({
+            "module": module_id,
+            "backend": "LOCAL_SQLITE" if local is not None else "NOT_AVAILABLE",
+            "adapter_id": None,
+            "state": local.get("state", "NOT_AVAILABLE") if local is not None else "NOT_AVAILABLE",
+            "production_durable_claim_trusted": False,
+        })
+    return inventory
+
+
 def standalone_storage_status(runtime: Any) -> dict[str, Any]:
     """Report actual local SQLite presence/integrity without overstating production readiness."""
     runtime_dir = getattr(runtime, "runtime_dir", None)
@@ -310,6 +384,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
             "provider": "LOCAL_SQLITE",
             "required_stores": "NOT_AVAILABLE",
             "stores": [],
+            "module_persistence": [],
             "tenant_isolation": "UNKNOWN",
             "multi_tenant_isolation": "NOT_IMPLEMENTED",
             "backup_restore": backup["state"],
@@ -393,6 +468,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
         "provider": "LOCAL_SQLITE",
         "required_stores": "HEALTHY" if required_ready else "DEGRADED",
         "stores": stores,
+        "module_persistence": _module_persistence_inventory(injected_by_id, stores, runtime),
         "injected_storage_adapters": injected,
         "external_storage_readiness": (
             "NONE_INJECTED" if not injected else

@@ -214,3 +214,68 @@ def test_signal_evidence_readiness_requires_append_only_triggers(tmp_path):
         "trg_tenant_signal_evidence_no_delete",
         "trg_tenant_signal_evidence_no_update",
     ]
+
+
+def test_module_persistence_inventory_reports_active_adapter_without_trusting_durability():
+    from integration.standalone_foundation_status import _module_persistence_inventory
+
+    injected = {
+        "tenant_state": {
+            "id": "tenant_state",
+            "state": "INJECTED_UNVERIFIED",
+            "production_durable_claim_trusted": False,
+        },
+        "provider_connections": {
+            "id": "provider_connections",
+            "state": "INJECTED_UNVERIFIED",
+            "production_durable_claim_trusted": False,
+        },
+    }
+    stores = [
+        {"id": "tenant_state", "state": "HEALTHY"},
+        {"id": "assistant_conversations", "state": "HEALTHY"},
+    ]
+
+    runtime = SimpleNamespace(
+        tenant_ctrader_oauth_service=None,
+        tenant_market_monitor=None,
+        market_monitor=None,
+        economic_calendar_store=None,
+        tenant_fiscal_store_factory=object(),
+        ecosystem_service=SimpleNamespace(news_evidence_correlator=None),
+    )
+    inventory = _module_persistence_inventory(injected, stores, runtime)
+    by_module = {item["module"]: item for item in inventory}
+
+    assert by_module["ecosystem_state"]["backend"] == "INJECTED_STORAGE_ADAPTER"
+    assert by_module["ecosystem_state"]["state"] == "INJECTED_UNVERIFIED"
+    assert by_module["provider_connections"]["backend"] == "INJECTED_STORAGE_ADAPTER"
+    assert by_module["assistant_conversations"]["backend"] == "LOCAL_SQLITE"
+    assert by_module["assistant_conversations"]["state"] == "HEALTHY"
+    assert by_module["news_evidence"]["state"] == "NOT_ACTIVE"
+    assert all(item["production_durable_claim_trusted"] is False for item in inventory)
+
+
+def test_module_inventory_does_not_mark_inactive_optional_modules_as_connected():
+    from integration.standalone_foundation_status import _module_persistence_inventory
+
+    runtime = SimpleNamespace(
+        tenant_ctrader_oauth_service=None,
+        tenant_market_monitor=None,
+        market_monitor=None,
+        economic_calendar_store=None,
+        tenant_fiscal_store_factory=object(),
+        ecosystem_service=SimpleNamespace(news_evidence_correlator=None),
+    )
+    injected = {
+        "oauth_state": {"id": "oauth_state", "state": "INJECTED_UNVERIFIED"},
+        "oauth_tokens": {"id": "oauth_tokens", "state": "INJECTED_UNVERIFIED"},
+        "news_evidence": {"id": "news_evidence", "state": "INJECTED_UNVERIFIED"},
+    }
+
+    inventory = _module_persistence_inventory(injected, [], runtime)
+    by_module = {item["module"]: item for item in inventory}
+
+    assert by_module["oauth_state"]["state"] == "NOT_ACTIVE"
+    assert by_module["oauth_tokens"]["state"] == "NOT_ACTIVE"
+    assert by_module["news_evidence"]["state"] == "NOT_ACTIVE"
