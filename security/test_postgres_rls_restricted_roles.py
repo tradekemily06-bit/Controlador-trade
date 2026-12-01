@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 import unittest
 from uuid import uuid4
 
@@ -363,10 +364,11 @@ class PostgreSQLRestrictedRLSIntegrationTests(unittest.TestCase):
                 self.assertEqual(cursor.fetchone(), (0,))
             app.rollback()
 
+            now = int(time.time())
             valid_shape = {
                 "aud": "controlador-postgres-rls",
-                "exp": 4_000_000_000,
-                "iat": 3_999_999_950,
+                "exp": now + 60,
+                "iat": now,
                 "iss": "https://identity.example",
                 "kid": self.key_id,
                 "sub": "subject-a",
