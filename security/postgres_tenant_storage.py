@@ -750,8 +750,12 @@ class PostgresTenantStorage(TenantStorageBoundary):
             cursor.execute(
                 """
                 SELECT
-                    bool_or(rolsuper),
-                    bool_or(rolbypassrls),
+                    (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
+                    (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
+                    (SELECT bool_or(rolsuper) FROM pg_roles
+                     WHERE rolname IN ('controlador_app','controlador_rls_verifier')),
+                    (SELECT bool_or(rolbypassrls) FROM pg_roles
+                     WHERE rolname IN ('controlador_app','controlador_rls_verifier')),
                     pg_has_role(current_user, 'controlador_app', 'USAGE'),
                     pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
                     pg_has_role(current_user, 'controlador_membership_admin', 'USAGE'),
@@ -760,8 +764,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     pg_has_role(current_user, 'controlador_tenant_provisioner', 'USAGE'),
                     pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
                     pg_has_role(current_user, 'controlador_rls_verifier', 'USAGE')
-                FROM pg_roles
-                WHERE rolname IN ('controlador_app','controlador_rls_verifier')
                 """
             )
             role_flags = cursor.fetchone()
@@ -770,18 +772,31 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 if expected_role == "controlador_app"
                 else (False, True, False, False, False, False, False, False)
             )
+            cursor.execute(
+                """
+                SELECT c.relname
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relname = ANY(%s)
+                  AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname=current_user)
+                """,
+                (sorted(expected_tables),),
+            )
+            current_user_owned_tables = sorted(str(row[0]) for row in cursor.fetchall())
             if (
                 missing or unsafe or functions != (True, True, True)
                 or policy_errors or role_flags is None
-                or role_flags[:2] != (False, False)
-                or role_flags[2:] != expected_memberships
+                or role_flags[:4] != (False, False, False, False)
+                or role_flags[4:] != expected_memberships
+                or current_user_owned_tables
             ):
                 raise RuntimeError(
                     "PostgreSQL tenant RLS schema is incomplete or unsafe: "
                     f"missing_tables={missing}, unsafe_tables={unsafe}, "
                     f"verified_claim_functions={functions}, policy_errors={policy_errors}, "
                     f"restricted_role_flags={role_flags}, expected_role={expected_role}, "
-                    f"expected_role_memberships={expected_memberships}"
+                    f"expected_role_memberships={expected_memberships}, "
+                    f"runtime_owned_tables={current_user_owned_tables}"
                 )
             cursor.execute(
                 """
