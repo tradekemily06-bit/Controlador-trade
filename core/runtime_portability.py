@@ -197,6 +197,7 @@ def restore_backup(
     rollback_dir.mkdir()
     installed: set[str] = set()
     backed_up: set[str] = set()
+    rollback_incomplete = False
 
     try:
         with zipfile.ZipFile(backup_file, "r") as archive:
@@ -225,6 +226,7 @@ def restore_backup(
                 except Exception as rollback_error:
                     rollback_errors.append(f"{name}: {rollback_error}")
             if rollback_errors:
+                rollback_incomplete = True
                 raise RuntimeError(
                     "restore failed and rollback was incomplete; "
                     f"recovery files preserved at {transaction_dir}; "
@@ -233,7 +235,7 @@ def restore_backup(
             raise
     except Exception:
         # Keep recovery material only when rollback itself failed.
-        if not any((rollback_dir / name).exists() for name in backed_up):
+        if not rollback_incomplete:
             shutil.rmtree(transaction_dir, ignore_errors=True)
         raise
     else:
