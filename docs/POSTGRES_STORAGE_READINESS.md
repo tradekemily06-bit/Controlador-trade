@@ -35,3 +35,30 @@ tenant-scoped connection wrapper.
 
 Do not treat `shared_database = True` as proof of tenant isolation or
 `production_durable = True`.
+
+
+## Signed PostgreSQL backup/restore attestation
+
+The environment connection factory still defaults to `production_durable = False`.
+It may report durable readiness only when both environment settings are present:
+
+- `CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE`: path to a JSON evidence manifest produced by the controlled backup/restore pipeline.
+- `CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY`: base64-encoded raw Ed25519 public key. The corresponding private key must remain outside the application runtime, in the controlled operations/backup pipeline.
+
+The signed manifest is bound to the exact PostgreSQL host and database parsed from the TLS-verified DSN. It must attest successful `pg_dump`, `pg_restore` into a different isolated database, integrity validation, off-site storage, immutable retention and KMS encryption. It also carries the backup checksum, immutable object reference, KMS key reference, issue time and expiry. The signature covers the canonical JSON payload. Invalid, mismatched, incomplete, tampered, expired or missing evidence leaves `production_durable = False`.
+
+The factory re-verifies the manifest whenever durability is queried, so expiry during a long-running process removes the durability claim. The application never receives the signing private key and cannot mint its own durability evidence.
+
+This verifier is a trust boundary, not a backup implementation. It does not run `pg_dump` or `pg_restore`, create an AWS object, or prove that a real deployment has completed a drill. Until the external pipeline actually performs those operations and supplies a valid signed manifest, production durability remains false and migrations that require that attestation remain blocked.
+
+### Required operational evidence
+
+The controlled pipeline must retain, independently of the application:
+
+- source database identity and timestamped `pg_dump` artifact checksum;
+- successful restore into a separate, disposable PostgreSQL database;
+- schema/object and data integrity validation after restore;
+- immutable off-site object reference, retention configuration and KMS key identity;
+- sanitized execution logs and a signed, short-lived manifest.
+
+A successful `pg_dump` alone, a successful upload alone, or `pg_restore --list` alone is not a restore drill. The restore must actually complete against the isolated target and pass the integrity checks before signing.
