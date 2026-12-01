@@ -168,14 +168,26 @@ class PostgresTenantConnectionTimeframeStorage:
             if worker_data_connection_factory is not None else None
         )
         self.shared_database = True
-        self.production_durable = (
-            getattr(connection_factory, "production_durable", False) is True
-        )
         self._ready = False
         # Worker readiness is granted only after the separate worker login
         # successfully executes every bounded claim function with its DB-held key.
         self.worker_lease_isolation_verified = False
         self.worker_readiness_error: str | None = None
+
+    @property
+    def production_durable(self) -> bool:
+        # Re-evaluate the signed durability attestation; never cache expiry.
+        return getattr(self._factory, "production_durable", False) is True
+
+    @property
+    def fiscal_ready_for_production(self) -> bool:
+        # Fiscal requests do not depend on the unrelated timeframe worker lease.
+        return self._ready and self.production_durable
+
+    @property
+    def backup_restore_verified(self) -> bool:
+        # A durability manifest alone is not proof of a successful restore drill.
+        return getattr(self._factory, "backup_restore_verified", False) is True
 
     @property
     def ready_for_production(self) -> bool:
@@ -184,6 +196,20 @@ class PostgresTenantConnectionTimeframeStorage:
             and self.production_durable
             and self.worker_lease_isolation_verified
         )
+
+    def is_fiscal_owner_current(self, owner_id: str) -> bool:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 512:
+            raise ValueError("fiscal owner key is invalid")
+        if not self._ready:
+            raise RuntimeError("PostgreSQL fiscal schema has not been verified")
+        # This narrow SECURITY DEFINER function checks the signed tenant assertion
+        # and exact issuer/tenant/subject binding without exposing the binding table.
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT security.fiscal_owner_is_current(?) AS is_current",
+                (owner_id,),
+            ).fetchone()
+        return bool(row["is_current"]) if row is not None else False
 
     def initialize_schema(self):
         storage = PostgresTenantStorage(
