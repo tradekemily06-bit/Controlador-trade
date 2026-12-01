@@ -13,6 +13,7 @@ on:
       - "tests/test_postgres_tenant_rls_live.py"
       - "tests/test_postgres_tenant_assertion_context.py"
       - "tests/test_postgres_membership_role_split.py"
+      - "tests/test_tenant_worker_runner.py"
       - ".github/workflows/postgres-tenant-subject-rls.yml"
   push:
     branches: ["feat/postgres-complete-tenant-rls-20261201"]
@@ -39,6 +40,7 @@ jobs:
       CONTROLADOR_PG_RLS_IDENTITY_DSN: postgresql://controlador_identity_test:ci-identity-password@localhost:5432/controlador_rls_test
       CONTROLADOR_PG_RLS_ADMIN_DSN: postgresql://controlador_admin_test:ci-admin-password@localhost:5432/controlador_rls_test
       CONTROLADOR_PG_RLS_AUDIT_DSN: postgresql://controlador_audit_test:ci-audit-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_PG_RLS_WORKER_DSN: postgresql://controlador_worker_test:ci-worker-password@localhost:5432/controlador_rls_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,4 +49,4 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install --upgrade pip pytest "psycopg[binary]"
       - name: Prove tenant and subject isolation with restricted login
-        run: python -m pytest -q tests/test_postgres_tenant_rls_live.py tests/test_postgres_tenant_assertion_context.py tests/test_postgres_membership_role_split.py
+        run: python -m pytest -q tests/test_postgres_tenant_rls_live.py tests/test_postgres_tenant_assertion_context.py tests/test_postgres_membership_role_split.py tests/test_tenant_worker_runner.py
