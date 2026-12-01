@@ -232,7 +232,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         """
         CREATE OR REPLACE FUNCTION security.current_fiscal_owner_id()
         RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER
-        SET search_path = pg_catalog, security, public
+        SET search_path = pg_catalog, security
         AS $function$
             SELECT binding.owner_id
             FROM public.controlador_fiscal_owner_bindings AS binding
