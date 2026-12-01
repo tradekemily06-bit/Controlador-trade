@@ -41,16 +41,23 @@ def migrated_postgres_16():
                 END IF;
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_app') THEN
                     CREATE ROLE rls_app LOGIN PASSWORD 'ci-only-password'
-                        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                        NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
                 END IF;
             END
-            $$
+            $
             """
         )
         owner.execute("GRANT controlador_app TO rls_app")
+        owner.execute(
+            "CREATE ROLE rls_worker LOGIN INHERIT PASSWORD 'ci-worker-password' "
+            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+        )
         owner.commit()
 
     PostgresTenantStorage(_MigrationFactory()).initialize_schema()
+    with psycopg.connect(owner_dsn) as owner:
+        owner.execute("GRANT controlador_tenant_worker TO rls_worker")
+        owner.commit()
 
     secret = bytes.fromhex(secret_hex)
     with psycopg.connect(owner_dsn) as owner:
