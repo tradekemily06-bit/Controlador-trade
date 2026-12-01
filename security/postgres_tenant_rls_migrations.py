@@ -69,13 +69,20 @@ BEGIN
                           'controlador_identity_reader', 'controlador_tenant_admin',
                           'controlador_audit_reader', 'controlador_calendar_ingester',
                           'controlador_rls_verifier')
-          AND (rolsuper OR rolbypassrls)
+          AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)
     ) THEN
-        RAISE EXCEPTION 'application, worker, identity, admin, audit, ingester and verifier roles must not be SUPERUSER or BYPASSRLS';
+        RAISE EXCEPTION 'security group roles must not have SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE or REPLICATION';
     END IF;
 
-    IF (SELECT rolcanlogin FROM pg_roles WHERE rolname='controlador_rls_verifier') THEN
-        RAISE EXCEPTION 'controlador_rls_verifier must be NOLOGIN';
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname IN ('controlador_app', 'controlador_worker',
+                          'controlador_identity_reader', 'controlador_tenant_admin',
+                          'controlador_audit_reader', 'controlador_calendar_ingester',
+                          'controlador_rls_verifier')
+          AND rolcanlogin
+    ) THEN
+        RAISE EXCEPTION 'security privilege groups must be NOLOGIN; use separate LOGIN principals';
     END IF;
 END
 $roles$;
