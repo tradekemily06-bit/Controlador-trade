@@ -145,7 +145,9 @@ class PostgresTenantAssertionConnectionFactory:
         self.production_durable = getattr(connection_factory, "production_durable", False)
 
     def __call__(self) -> _ScopedConnection:
-        assertion = current_postgres_tenant_assertion()
+        # Check that an authenticated scope exists without consuming a fresh
+        # worker assertion; the scoped cursor obtains a new assertion per SQL.
+        assertion = _current_assertion.get()
         if assertion is None:
             raise RuntimeError(
                 "tenant-scoped PostgreSQL connection requested outside an authenticated tenant request"
