@@ -595,6 +595,17 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     ] LOOP
                         EXECUTE format('ALTER TABLE %I.%I ADD COLUMN IF NOT EXISTS tenant_id TEXT', target_schema, table_name);
                         EXECUTE format('ALTER TABLE %I.%I ADD COLUMN IF NOT EXISTS subject_id TEXT', target_schema, table_name);
+                        -- Legacy lease keys are JSON arrays beginning with tenant + subject.
+                        -- Backfill those exact values; invalidate unparseable legacy keys
+                        -- so they cannot permanently block a new scoped lease via PK conflict.
+                        EXECUTE format(
+                            'UPDATE %I.%I SET tenant_id = CASE WHEN pg_input_is_valid(lease_key, ''jsonb'') AND jsonb_typeof(lease_key::jsonb) = ''array'' THEN lease_key::jsonb ->> 0 ELSE NULL END, subject_id = CASE WHEN pg_input_is_valid(lease_key, ''jsonb'') AND jsonb_typeof(lease_key::jsonb) = ''array'' THEN lease_key::jsonb ->> 1 ELSE NULL END WHERE tenant_id IS NULL AND subject_id IS NULL',
+                            target_schema, table_name
+                        );
+                        EXECUTE format(
+                            'UPDATE %I.%I SET lease_key = ''legacy:'' || md5(lease_key || clock_timestamp()::text), expires_at = 0 WHERE tenant_id IS NULL OR subject_id IS NULL',
+                            target_schema, table_name
+                        );
                         EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, table_name);
                         EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, table_name);
                         EXECUTE format('DROP POLICY IF EXISTS tenant_subject_isolation ON %I.%I', target_schema, table_name);
