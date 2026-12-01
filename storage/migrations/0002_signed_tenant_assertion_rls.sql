@@ -6,7 +6,7 @@ CREATE SCHEMA IF NOT EXISTS security;
 REVOKE CREATE ON SCHEMA security FROM PUBLIC;
 REVOKE CREATE ON SCHEMA security FROM controlador_app;
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA security;
-DO $
+DO $$
 DECLARE extension_schema TEXT;
 BEGIN
     SELECT namespace.nspname INTO extension_schema
@@ -17,9 +17,9 @@ BEGIN
         RAISE EXCEPTION 'pgcrypto must be installed in the locked security schema; relocate it only after DBA review';
     END IF;
 END
-$;
+$$;
 
-DO $
+DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_rls_verifier') THEN
         CREATE ROLE controlador_rls_verifier NOLOGIN NOSUPERUSER NOCREATEDB
