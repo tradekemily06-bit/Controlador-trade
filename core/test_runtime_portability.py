@@ -257,3 +257,61 @@ def test_restore_recovers_previous_transaction_before_new_restore(tmp_path: Path
     assert result["persistent_recovery_journal"] is True
     assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "new-backup"
     assert not transaction.exists()
+
+
+
+def test_subprocess_crash_after_first_replace_recovers_on_next_process(tmp_path: Path):
+    import subprocess
+    import sys
+    import textwrap
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "operation-memory.json").write_text("new-memory", encoding="utf-8")
+    (source / "operational-safety.json").write_text("new-safety", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    create_backup(source, backup)
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / "operation-memory.json").write_text("old-memory", encoding="utf-8")
+
+    crash_script = textwrap.dedent(
+        """
+        import os
+        import sys
+        from pathlib import Path
+        import core.runtime_portability as portability
+
+        real_replace = portability.os.replace
+
+        def crash_after_install(source, destination):
+            if Path(source).parent.name == "stage":
+                os._exit(73)
+            return real_replace(source, destination)
+
+        portability.os.replace = crash_after_install
+        portability.restore_backup(sys.argv[1], sys.argv[2], replace=True)
+        """
+    )
+    process = subprocess.run(
+        [sys.executable, "-c", crash_script, str(backup), str(runtime)],
+        cwd=Path(__file__).resolve().parents[1],
+        check=False,
+        timeout=30,
+    )
+    assert process.returncode == 73
+
+    recovered = recover_runtime_restore(runtime)
+
+    assert recovered == [{"recovered": True, "action": "rolled-back"}]
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "old-memory"
+    assert not (runtime / "operational-safety.json").exists()
+    assert not list(tmp_path.glob(".controlador-restore-*"))
+
+
+def test_application_startup_recovers_before_runtime_construction():
+    app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    recovery_call = app_source.index("RESTORE_RECOVERY = recover_runtime_restore(RUNTIME_DIR)")
+    runtime_construction = app_source.index("OPERATIONAL_RUNTIME = build_operational_runtime(")
+    assert recovery_call < runtime_construction
