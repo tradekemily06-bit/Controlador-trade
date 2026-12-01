@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
+import io
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,14 +15,22 @@ from security.postgres_durability_kms_signer import (
     sign_postgres_durability_manifest_with_kms,
 )
 
+SIGNING_ARN = "arn:aws:kms:us-east-1:123456789012:key/signing-key"
+DATA_ARN = "arn:aws:kms:us-east-1:123456789012:key/data-key"
+OBJECT_REF = "s3://controlador-backups/postgresql/drill/backup.dump?versionId=v1"
+ARCHIVE = b"verified postgres archive"
+DIGEST = __import__("hashlib").sha256(ARCHIVE).hexdigest()
+
 
 class FakeKms:
-    def __init__(self):
+    def __init__(self, arn=SIGNING_ARN):
         self.private = Ed25519PrivateKey.generate()
+        self.arn = arn
         self.calls = []
 
     def describe_key(self, **kwargs):
         return {"KeyMetadata": {
+            "Arn": self.arn,
             "KeySpec": "ECC_NIST_EDWARDS25519",
             "KeyUsage": "SIGN_VERIFY",
             "Enabled": True,
@@ -39,26 +48,52 @@ class FakeKms:
         return {"Signature": self.private.sign(kwargs["Message"])}
 
 
+class FakeS3:
+    def __init__(self, data=ARCHIVE, kms_arn=DATA_ARN, version="v1", mode="COMPLIANCE"):
+        self.data, self.kms_arn, self.version, self.mode = data, kms_arn, version, mode
+        self.calls = []
+
+    def head_object(self, **kwargs):
+        self.calls.append(("head", kwargs))
+        return {
+            "VersionId": self.version,
+            "ServerSideEncryption": "aws:kms",
+            "SSEKMSKeyId": self.kms_arn,
+            "ObjectLockMode": self.mode,
+            "ContentLength": len(self.data),
+        }
+
+    def get_object_retention(self, **kwargs):
+        self.calls.append(("retention", kwargs))
+        return {"Retention": {
+            "Mode": self.mode,
+            "RetainUntilDate": datetime.now(timezone.utc) + timedelta(days=30),
+        }}
+
+    def get_object(self, **kwargs):
+        self.calls.append(("get", kwargs))
+        return {"Body": io.BytesIO(self.data)}
+
+
 def evidence():
-    digest = "a" * 64
     restore = {
-        "backup_sha256": digest,
+        "backup_sha256": DIGEST,
         "restore_target_database": "restore_drill",
         "restore_target_host": "restore.db.example.test",
         "status": "RESTORE_DRILL_PASSED",
         "restore_target_isolated": True,
     }
     offsite = {
-        "backup_sha256": digest,
-        "object_ref": "s3://controlador-backups/postgresql/drill/backup.dump?versionId=v1",
-        "kms_key_ref": "arn:aws:kms:us-east-1:123456789012:key/data-key",
+        "backup_sha256": DIGEST,
+        "object_ref": OBJECT_REF,
+        "kms_key_ref": DATA_ARN,
         "status": "OFFSITE_BACKUP_VERIFIED",
         "offsite_verified": True,
         "kms_encryption_verified": True,
         "immutable_retention_verified": True,
     }
     return {
-        "backup_sha256": digest,
+        "backup_sha256": DIGEST,
         "restore_drill": restore,
         "offsite_publication": offsite,
         "pg_dump_verified": True,
@@ -73,26 +108,33 @@ def evidence():
     }
 
 
-def test_kms_signer_creates_manifest_accepted_by_application_verifier(tmp_path):
-    kms = FakeKms()
+def _sign(tmp_path, *, report=None, kms=None, s3=None, expected_arn=SIGNING_ARN):
+    kms = kms or FakeKms()
+    s3 = s3 or FakeS3()
     path = tmp_path / "manifest.json"
-    report = sign_postgres_durability_manifest_with_kms(
+    result = sign_postgres_durability_manifest_with_kms(
         source_dsn="postgresql://backup:secret@db.example.test/controlador?sslmode=verify-full",
-        restore_and_offsite_report=evidence(),
-        kms_key_id="arn:aws:kms:us-east-1:123456789012:key/signing-key",
+        restore_and_offsite_report=report or evidence(),
+        kms_key_id=SIGNING_ARN,
+        expected_signing_key_arn=expected_arn,
         manifest_path=path,
         kms_client=kms,
+        s3_client=s3,
         now=datetime(2026, 12, 1, tzinfo=timezone.utc),
     )
+    return result, path, kms, s3
 
-    assert report["status"] == "DURABILITY_MANIFEST_SIGNED"
-    assert report["production_durable_claim_trusted"] is True
+
+def test_signer_independently_reads_exact_s3_version_and_manifest_is_accepted(tmp_path):
+    result, path, kms, s3 = _sign(tmp_path)
+    assert result["status"] == "DURABILITY_MANIFEST_SIGNED"
     assert path.stat().st_mode & 0o777 == 0o600
+    assert [call[0] for call in s3.calls] == ["head", "retention", "get", "head"]
     verified = verify_postgres_durability_attestation(
-        path,
-        report["public_key_b64"],
+        path, result["public_key_b64"],
         expected_host="db.example.test",
         expected_database="controlador",
+        expected_signing_key_ref=SIGNING_ARN,
         now=datetime(2026, 12, 2, tzinfo=timezone.utc),
     )
     assert verified["verified"] is True
@@ -100,31 +142,42 @@ def test_kms_signer_creates_manifest_accepted_by_application_verifier(tmp_path):
     assert kms.calls[0]["SigningAlgorithm"] == "ED25519_SHA_512"
 
 
-def test_signer_rejects_incomplete_evidence_before_kms_call(tmp_path):
+def test_signer_rejects_forged_report_when_s3_bytes_do_not_match(tmp_path):
+    s3 = FakeS3(data=b"different archive")
     kms = FakeKms()
-    report = evidence()
-    report["pg_restore_verified"] = False
-    with pytest.raises(PostgresDurabilitySigningError, match="incomplete"):
-        sign_postgres_durability_manifest_with_kms(
-            source_dsn="postgresql://backup:secret@db.example.test/controlador?sslmode=verify-full",
-            restore_and_offsite_report=report,
-            kms_key_id="arn:aws:kms:us-east-1:123456789012:key/signing-key",
-            manifest_path=tmp_path / "manifest.json",
-            kms_client=kms,
-        )
+    with pytest.raises(PostgresDurabilitySigningError, match="checksum"):
+        _sign(tmp_path, kms=kms, s3=s3)
     assert kms.calls == []
 
 
-def test_signer_rejects_mismatched_offsite_checksum(tmp_path):
+def test_signer_rejects_changed_object_version(tmp_path):
+    s3 = FakeS3(version="attacker-version")
     kms = FakeKms()
+    with pytest.raises(PostgresDurabilitySigningError, match="different object version"):
+        _sign(tmp_path, kms=kms, s3=s3)
+    assert kms.calls == []
+
+
+def test_signer_rejects_wrong_kms_data_key_or_retention(tmp_path):
+    kms = FakeKms()
+    with pytest.raises(PostgresDurabilitySigningError, match="reported data-encryption key"):
+        _sign(tmp_path, kms=kms, s3=FakeS3(kms_arn="arn:aws:kms:us-east-1:123456789012:key/other"))
+    with pytest.raises(PostgresDurabilitySigningError, match="COMPLIANCE retention"):
+        _sign(tmp_path, kms=kms, s3=FakeS3(mode="GOVERNANCE"))
+    assert kms.calls == []
+
+
+def test_signer_rejects_unapproved_kms_signing_key(tmp_path):
+    kms = FakeKms(arn="arn:aws:kms:us-east-1:123456789012:key/attacker")
+    with pytest.raises(PostgresDurabilitySigningError, match="identity or configuration"):
+        _sign(tmp_path, kms=kms)
+    assert kms.calls == []
+
+
+def test_signer_rejects_incomplete_restore_evidence_before_kms_call(tmp_path):
     report = evidence()
-    report["offsite_publication"]["backup_sha256"] = "b" * 64
-    with pytest.raises(PostgresDurabilitySigningError, match="checksum"):
-        sign_postgres_durability_manifest_with_kms(
-            source_dsn="postgresql://backup:secret@db.example.test/controlador?sslmode=verify-full",
-            restore_and_offsite_report=report,
-            kms_key_id="arn:aws:kms:us-east-1:123456789012:key/signing-key",
-            manifest_path=tmp_path / "manifest.json",
-            kms_client=kms,
-        )
+    report["pg_restore_verified"] = False
+    kms = FakeKms()
+    with pytest.raises(PostgresDurabilitySigningError, match="incomplete"):
+        _sign(tmp_path, report=report, kms=kms)
     assert kms.calls == []
