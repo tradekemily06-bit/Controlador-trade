@@ -47,6 +47,7 @@ def tenant_worker_migrations() -> tuple[PostgresMigration, ...]:
                 "ALTER TABLE worker_jobs ENABLE ROW LEVEL SECURITY",
                 "ALTER TABLE worker_jobs FORCE ROW LEVEL SECURITY",
                 "REVOKE ALL ON TABLE worker_jobs FROM PUBLIC",
+                "GRANT SELECT,INSERT,UPDATE ON TABLE worker_jobs TO controlador_tenant_worker",
                 "DROP POLICY IF EXISTS worker_jobs_tenant_subject_isolation ON worker_jobs",
                 """
                 CREATE POLICY worker_jobs_tenant_subject_isolation ON worker_jobs
