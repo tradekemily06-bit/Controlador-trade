@@ -215,6 +215,28 @@ def test_all_35_tables_have_an_explicit_security_classification():
             assert table not in policy_by_table
 
 
+def test_runtime_schema_verification_is_read_only_and_requires_restricted_role():
+    _prepare_schema()
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    report = PostgresTenantStorage(AppFactory()).verify_schema()
+    assert report["schema_verified"] is True
+    assert report["table_count"] == 35
+    assert report["forced_rls_table_count"] == 35
+    assert report["lease_tables_blocked_pending_scoped_worker_api"] is True
+    assert report["signing_keys_hidden_from_runtime_role"] is True
+
+    # A superuser is not an acceptable runtime identity for this verifier.
+    with pytest.raises(RuntimeError, match="unexpected lease or signing-key privilege"):
+        PostgresTenantStorage(_AttestedTestFactory()).verify_schema()
+
+
 def test_restricted_application_role_is_tenant_and_subject_isolated():
     _prepare_schema()
     with psycopg.connect(APP_DSN) as app:
