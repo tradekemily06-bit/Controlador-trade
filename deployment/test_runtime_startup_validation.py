@@ -34,7 +34,7 @@ def _healthy_payloads():
     }
 
 
-def test_post_startup_validation_checks_all_read_only_safety_contracts(monkeypatch):
+def test_post_startup_validation_checks_all_read_only_safety_contracts(monkeypatch, tmp_path):
     payloads = _healthy_payloads()
     requested = []
 
@@ -44,9 +44,15 @@ def test_post_startup_validation_checks_all_read_only_safety_contracts(monkeypat
 
     monkeypatch.setattr(validator.ReadOnlyProbe, "get_json", fake_get_json)
 
-    report = validator.validate_post_startup("http://127.0.0.1:8000")
+    (tmp_path / "controlador-supervisor-status.json").write_text(
+        '{"state":"HEALTHY"}', encoding="utf-8"
+    )
+    report = validator.validate_post_startup(
+        "http://127.0.0.1:8000", runtime_dir=tmp_path
+    )
 
     assert report["result"] == "PASS"
+    assert report["supervisor_state"] == "HEALTHY"
     assert report["read_only"] is True
     assert report["mutation_routes_called"] is False
     assert report["order_routes_called"] is False
@@ -82,3 +88,30 @@ def test_post_startup_validation_fails_closed_on_unsafe_runtime_state(
 
     with pytest.raises(RuntimeError):
         validator.validate_post_startup("http://127.0.0.1:8000")
+
+
+def test_post_startup_validation_rejects_supervisor_attention_and_maintenance_marker(
+    monkeypatch, tmp_path
+):
+    payloads = _healthy_payloads()
+
+    def fake_get_json(self, path):
+        return 200, payloads[path]
+
+    monkeypatch.setattr(validator.ReadOnlyProbe, "get_json", fake_get_json)
+    (tmp_path / "controlador-supervisor-status.json").write_text(
+        '{"state":"ATTENTION"}', encoding="utf-8"
+    )
+    with pytest.raises(RuntimeError, match="HEALTHY"):
+        validator.validate_post_startup(
+            "http://127.0.0.1:8000", runtime_dir=tmp_path
+        )
+
+    (tmp_path / "controlador-supervisor-status.json").write_text(
+        '{"state":"HEALTHY"}', encoding="utf-8"
+    )
+    (tmp_path / "maintenance.lock").write_text("maintenance", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="marcador de manutenção"):
+        validator.validate_post_startup(
+            "http://127.0.0.1:8000", runtime_dir=tmp_path
+        )
