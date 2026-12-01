@@ -67,7 +67,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.connection = FakeConnection()
         self.storage = PostgresTenantStorage(AttestedFactory(self.connection))
 
-    def test_requires_explicit_shared_and_durable_provider_attestation(self):
+    def test_shared_database_and_durability_are_attested_separately(self):
         def untrusted_factory():
             return FakeConnection()
 
@@ -81,8 +81,29 @@ class PostgresTenantStorageTests(unittest.TestCase):
             def __call__(self):
                 return FakeConnection()
 
-        with self.assertRaisesRegex(RuntimeError, "durability"):
-            PostgresTenantStorage(SharedOnly())
+        storage = PostgresTenantStorage(SharedOnly())
+        self.assertFalse(storage.production_durable)
+        self.assertFalse(storage.ready_for_production)
+
+    def test_schema_migration_factory_is_separate_from_data_durability(self):
+        data_connection = FakeConnection()
+        schema_connection = FakeConnection()
+
+        class SharedOnly:
+            shared_database = True
+            production_durable = False
+            def __call__(self):
+                return data_connection
+
+        schema_factory = AttestedFactory(schema_connection)
+        storage = PostgresTenantStorage(
+            SharedOnly(), schema_connection_factory=schema_factory
+        )
+        storage.initialize_schema()
+        self.assertFalse(storage.ready_for_production)
+        self.assertTrue(any("CREATE TABLE IF NOT EXISTS controlador_schema_migrations" in sql
+                            for sql, _ in schema_connection.statements))
+        self.assertEqual(data_connection.statements, [])
 
     def test_schema_initialization_is_required_before_readiness(self):
         self.assertFalse(self.storage.ready_for_production)
