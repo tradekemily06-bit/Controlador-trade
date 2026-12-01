@@ -326,8 +326,12 @@ def test_wsgi_module_import_recovers_before_opening_runtime_services(tmp_path: P
 
     runtime, transaction = _write_interrupted_restore(
         tmp_path,
-        original={"operation-memory.json": "pre-restore"},
-        restored={"operation-memory.json": "interrupted"},
+        original={
+            "operation-memory.json": '[{"timestamp":"2026-01-01T00:00:00+00:00","signal":"AGUARDAR","score":0.0,"decision":"AGUARDAR","reason":"pre-restore"}]'
+        },
+        restored={
+            "operation-memory.json": '[{"timestamp":"2026-01-01T00:00:00+00:00","signal":"AGUARDAR","score":0.0,"decision":"AGUARDAR","reason":"interrupted"}]'
+        },
     )
     script = textwrap.dedent(
         """
@@ -335,7 +339,9 @@ def test_wsgi_module_import_recovers_before_opening_runtime_services(tmp_path: P
         from pathlib import Path
         runtime = Path(app.RUNTIME_DIR)
         assert app.RESTORE_RECOVERY == [{"recovered": True, "action": "rolled-back"}]
-        assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "pre-restore"
+        import json
+        restored_memory = json.loads((runtime / "operation-memory.json").read_text(encoding="utf-8"))
+        assert restored_memory[0]["reason"] == "pre-restore"
         """
     )
     environment = os.environ.copy()
