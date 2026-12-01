@@ -69,7 +69,7 @@ class PostgresTenantMembershipStore:
         PostgresTenantStorage(
             self.connection_factory,
             schema_connection_factory=self._schema_connection_factory,
-        ).initialize_schema()
+        ).initialize_schema(include_tenant_subject_rls=False)
         self._ready = True
 
     def _connect(self, *, admin: bool = False):
