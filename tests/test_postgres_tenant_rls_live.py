@@ -13,7 +13,6 @@ from security.postgres_tenant_rls_migrations import (
     tenant_rls_migrations,
 )
 from security.postgres_tenant_assistant_migrations import tenant_assistant_migrations
-)
 
 
 OWNER_DSN = os.getenv("CONTROLADOR_PG_RLS_OWNER_DSN", "")
