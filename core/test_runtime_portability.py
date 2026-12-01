@@ -405,3 +405,46 @@ def test_restore_refuses_to_run_while_live_runtime_process_holds_lock(tmp_path: 
         assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "live"
     finally:
         lock.release()
+
+
+def test_backup_refuses_to_snapshot_a_live_runtime_process(tmp_path: Path):
+    import subprocess
+    import sys
+    import textwrap
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / "operation-memory.json").write_text("live", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    script = textwrap.dedent(
+        """
+        import sys
+        from core.runtime_process_lock import RuntimeProcessLock
+        lock = RuntimeProcessLock(sys.argv[1])
+        lock.acquire()
+        print("LOCKED", flush=True)
+        try:
+            sys.stdin.readline()
+        finally:
+            lock.release()
+        """
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(runtime / "controlador-runtime.lock")],
+        cwd=Path(__file__).resolve().parents[1],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == "LOCKED"
+        with pytest.raises(RuntimeError, match="já existe outra instância"):
+            create_backup(runtime, backup)
+        assert not backup.exists()
+    finally:
+        if process.stdin is not None:
+            process.stdin.write("\\n")
+            process.stdin.flush()
+        process.wait(timeout=15)
