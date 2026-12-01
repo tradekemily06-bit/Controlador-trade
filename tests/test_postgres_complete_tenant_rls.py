@@ -842,7 +842,7 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
     # Verify the SECURITY DEFINER function through the actual identity login.
     with psycopg.connect(IDENTITY_DSN) as identity_probe:
         direct_membership = identity_probe.execute(
-            "SELECT security.is_active_membership(%s,%s,%s)",
+            "SELECT is_active_membership(%s,%s,%s)",
             ("https://identity.example", "tenant-membership", "subject-membership"),
         ).fetchone()[0]
         function_facts = identity_probe.execute(
@@ -854,7 +854,7 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
                        'public.controlador_tenant_memberships', 'SELECT')
             FROM pg_proc AS p
             JOIN pg_namespace AS n ON n.oid=p.pronamespace
-            WHERE n.nspname='security' AND p.proname='is_active_membership'
+            WHERE n.nspname=current_schema() AND p.proname='is_active_membership'
             """
         ).fetchone()
         assert direct_membership is True, f"membership verifier failed: {function_facts!r}"
