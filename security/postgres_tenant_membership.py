@@ -64,10 +64,15 @@ class PostgresTenantMembershipStore:
         return PostgresTenantMembershipStore._value(value, "actor_subject")
 
     def initialize_schema(self) -> None:
-        PostgresTenantStorage(
+        storage = PostgresTenantStorage(
             self.connection_factory,
             schema_connection_factory=self.schema_connection_factory,
-        ).initialize_schema()
+        )
+        if getattr(self.schema_connection_factory, "production_durable", False) is True:
+            storage.initialize_schema()
+        else:
+            # Identity logins verify an externally migrated schema; they never run DDL.
+            storage.verify_schema(connection_factory=self.connection_factory)
         self._ready = True
 
     def _connect(self):
