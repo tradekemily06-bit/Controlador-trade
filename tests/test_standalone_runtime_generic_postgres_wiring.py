@@ -8,7 +8,7 @@ from integration.standalone_runtime import StandaloneRuntime
 from integration.postgres_tenant_connection_timeframe_storage import PostgresTenantConnectionTimeframeStorage
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from security.postgres_tenant_storage import PostgresTenantStorage
-from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+from security.tenant_scoped_ecosystem_state import TenantBoundEcosystemStateStore
 
 
 class _Factory:
@@ -53,10 +53,9 @@ class StandaloneRuntimeGenericPostgresWiringTests(unittest.TestCase):
         self.assertIs(kwargs["tenant_operation_learning_storage"], shared)
         self.assertIs(kwargs["tenant_connection_timeframe_storage"], shared)
         self.assertIs(kwargs["market_timeframe_storage"], shared)
-        self.assertIs(kwargs["tenant_state_storage"], kwargs["tenant_state_storage"])
         self.assertIsInstance(kwargs["tenant_state_storage"], PostgresTenantStorage)
-        self.assertIsInstance(kwargs["ecosystem_state_storage"], TenantScopedEcosystemState)
-        self.assertIs(kwargs["ecosystem_state_storage"].storage, kwargs["tenant_state_storage"])
+        self.assertIsInstance(kwargs["ecosystem_state_storage"], TenantBoundEcosystemStateStore)
+        self.assertIs(kwargs["ecosystem_state_storage"].state.storage, shared)
         self.assertIs(kwargs["economic_calendar_store"].storage, shared)
         self.assertIsInstance(kwargs["news_evidence_storage"], PostgresNewsEvidenceStore)
         self.assertEqual(kwargs["news_evidence_storage"].tenant_id, "local-single-user")
