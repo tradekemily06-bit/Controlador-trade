@@ -271,6 +271,10 @@ class PostgresTenantConnectionTimeframeStorage:
                             pg_has_role(current_user, 'controlador_audit_reader', 'USAGE'),
                             pg_has_role(current_user, 'controlador_calendar_ingester', 'USAGE'),
                             pg_has_role(current_user, 'controlador_rls_verifier', 'USAGE'),
+                            has_schema_privilege(current_user, 'security', 'USAGE'),
+                            has_function_privilege(current_user, 'security.current_tenant_id()', 'EXECUTE'),
+                            has_function_privilege(current_user, 'security.current_subject_id()', 'EXECUTE'),
+                            has_function_privilege(current_user, 'security.current_issuer()', 'EXECUTE'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_state'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_watch'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_results'), 'SELECT'),
@@ -306,6 +310,7 @@ class PostgresTenantConnectionTimeframeStorage:
                     worker_data_flags = worker_data_cursor.fetchone()
                     if worker_data_flags != (
                         False, False, True, False, False, False, False, False, False, False, False,
+                        True, True, True, True,
                         True, True, True, True, True, True, True, True, True, True, True, True,
                         False, False, False, False, False, False,
                         False, False, False, False, False, False,
