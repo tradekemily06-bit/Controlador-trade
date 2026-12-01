@@ -483,6 +483,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                 )
 
     statements.extend((
+        "REVOKE ALL ON public.controlador_economic_calendar_observations FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_tenant_worker",
         "GRANT SELECT ON public.controlador_economic_calendar_observations TO controlador_tenant_data",
         "GRANT INSERT ON public.controlador_economic_calendar_observations TO controlador_calendar_ingester",
         "REVOKE ALL ON public.controlador_tenant_directory, public.controlador_tenant_memberships, public.controlador_tenant_membership_audit FROM PUBLIC, controlador_app, controlador_tenant_data",
