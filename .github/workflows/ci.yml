@@ -220,6 +220,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Set up Python for Windows worker tests
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Windows worker test dependency
+        run: python -m pip install cryptography
+
+      - name: Test independent PostgreSQL backup worker lock on Windows
+        run: python -m unittest -v tests.test_postgres_backup_worker
 
       - name: Parse deployment PowerShell scripts
         shell: powershell
