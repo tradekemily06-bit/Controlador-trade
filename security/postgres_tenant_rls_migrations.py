@@ -337,7 +337,7 @@ BEGIN
         'CREATE POLICY %I ON %I.%I USING (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id()) WITH CHECK (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id())',
         '{policy}', target_schema, '{table}'
     );
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app, controlador_worker', target_schema, '{table}');
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app', target_schema, '{table}');
 END
 $rls$;
 """
@@ -496,6 +496,30 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         *[_rls_statement(table) for table in _ASSISTANT_TABLES],
         *[_rls_statement(table) for table in _FISCAL_TABLES],
         *[_rls_statement(table) for table in _LEASE_TABLES],
+        # Workers receive only the queues, leases and evidence tables their handlers need.
+        *[
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO controlador_worker"
+            for table in (
+                "controlador_tenant_notification_outbox",
+                "controlador_tenant_oauth_tokens",
+                "controlador_tenant_signal_evidence",
+                "controlador_tenant_signal_outcomes",
+                "controlador_tenant_connection_timeframe_watch",
+                "controlador_tenant_connection_timeframe_results",
+                "controlador_tenant_connection_timeframe_processing_lease",
+                "controlador_tenant_connection_notification_outbox",
+                "controlador_market_timeframe_watch_v2",
+                "controlador_market_timeframe_results_v2",
+                "controlador_market_timeframe_processing_lease",
+                "controlador_tenant_news_evidence",
+                "controlador_tenant_market_snapshots",
+                "controlador_tenant_strategy_experiment_locks",
+                "controlador_tenant_strategy_trials",
+                "controlador_tenant_strategy_robustness_assessments",
+                "controlador_tenant_operation_learning_locks",
+                "controlador_tenant_operation_learning",
+            )
+        ],
         # Control-plane membership is never available to ordinary app/worker sessions.
         "REVOKE ALL ON controlador_tenant_directory, controlador_tenant_memberships, controlador_tenant_membership_audit FROM PUBLIC, controlador_app, controlador_worker",
         "GRANT SELECT ON controlador_tenant_directory, controlador_tenant_memberships TO controlador_identity_reader",
