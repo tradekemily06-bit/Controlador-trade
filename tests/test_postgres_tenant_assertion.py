@@ -52,6 +52,11 @@ def test_signed_assertion_blocks_guc_tenant_spoofing():
             ).fetchall() == [("signed-rls-a",)]
 
         with app.transaction():
+            # Legacy GUC alone grants no visibility.
+            app.execute("SELECT set_config('app.tenant_id', 'tenant-b', true)")
+            assert app.execute("SELECT count(*) FROM public.ecosystem_records").fetchone()[0] == 0
+
+        with app.transaction():
             # Changing the legacy GUC has no authority under the signed policy.
             assertion_a = signer.issue(tenant_id="tenant-a", subject_id="user-a")
             set_postgres_tenant_assertion(app.cursor(), assertion_a)
@@ -59,6 +64,13 @@ def test_signed_assertion_blocks_guc_tenant_spoofing():
             assert app.execute(
                 "SELECT record_id FROM public.ecosystem_records ORDER BY record_id"
             ).fetchall() == [("signed-rls-a",)]
+            updated = app.execute(
+                "UPDATE public.ecosystem_records SET payload='{}'::jsonb "
+                "WHERE tenant_id='tenant-b' AND record_id='signed-rls-b'"
+            )
+            assert updated.rowcount == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                app.execute("SELECT secret FROM security.rls_signing_keys")
 
         with app.transaction():
             # A fabricated assertion cannot select tenant B.
