@@ -734,27 +734,54 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     for name, qual, _ in policies.get(table_name, [])
                 ):
                     policy_errors.append(table_name)
+            required_policies = {
+                "controlador_tenant_directory": "identity_reader_select",
+                "controlador_tenant_memberships": "identity_membership_reader_select",
+                "controlador_tenant_membership_audit": "membership_audit_admin_insert",
+                "controlador_economic_calendar_observations": "economic_calendar_read",
+            }
+            for table_name, required_policy in required_policies.items():
+                if not any(
+                    name == required_policy
+                    for name, _, _ in policies.get(table_name, [])
+                ):
+                    policy_errors.append(table_name + ":" + required_policy)
+
             cursor.execute(
                 """
                 SELECT
                     bool_or(rolsuper),
                     bool_or(rolbypassrls),
-                    pg_has_role(current_user, %s, 'USAGE')
+                    pg_has_role(current_user, 'controlador_app', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_membership_admin', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_audit_reader', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_calendar_ingester', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_tenant_provisioner', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_rls_verifier', 'USAGE')
                 FROM pg_roles
                 WHERE rolname IN ('controlador_app','controlador_rls_verifier')
-                """,
-                (expected_role,),
+                """
             )
             role_flags = cursor.fetchone()
+            expected_memberships = (
+                (True, False, False, False, False, False, False, False)
+                if expected_role == "controlador_app"
+                else (False, True, False, False, False, False, False, False)
+            )
             if (
                 missing or unsafe or functions != (True, True, True)
-                or policy_errors or role_flags != (False, False, True)
+                or policy_errors or role_flags is None
+                or role_flags[:2] != (False, False)
+                or role_flags[2:] != expected_memberships
             ):
                 raise RuntimeError(
                     "PostgreSQL tenant RLS schema is incomplete or unsafe: "
                     f"missing_tables={missing}, unsafe_tables={unsafe}, "
                     f"verified_claim_functions={functions}, policy_errors={policy_errors}, "
-                    f"restricted_role_flags={role_flags}, expected_role={expected_role}"
+                    f"restricted_role_flags={role_flags}, expected_role={expected_role}, "
+                    f"expected_role_memberships={expected_memberships}"
                 )
             cursor.execute(
                 """
