@@ -53,15 +53,21 @@ jobs:
           GRANT USAGE ON SCHEMA public TO controlador_app;
           GRANT SELECT, INSERT, UPDATE ON public.ecosystem_records TO controlador_app;
           SQL
-          psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 \\
+      - name: Reproduce and record the GUC tenant-spoofing weakness
+        run: python -m pytest -q tests/test_postgres_rls_adversarial.py
+
+      - name: Apply signed-assertion RLS hardening and provision CI-only key
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 \
             -f storage/migrations/0002_signed_tenant_assertion_rls.sql
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
           INSERT INTO security.rls_signing_keys(key_id, secret)
           VALUES ('ci-key', decode('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'hex'));
           SQL
 
-      - name: Reproduce and record the GUC tenant-spoofing weakness
-        run: python -m pytest -q tests/test_postgres_rls_adversarial.py
-
       - name: Verify signed assertion blocks tenant spoofing
-        run: python -m pip install -e . && python -m pytest -q tests/test_postgres_tenant_assertion.py
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q tests/test_postgres_tenant_assertion.py
