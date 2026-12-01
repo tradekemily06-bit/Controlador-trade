@@ -631,10 +631,50 @@ class PostgresTenantStorage(TenantStorageBoundary):
             "controlador_tenant_memberships",
             "controlador_tenant_membership_audit",
         }
+        table_classification = {
+            name: "tenant_subject"
+            for name in expected_tables
+        }
+        for name in {
+            "controlador_assistant_conversations",
+            "controlador_assistant_messages",
+            "controlador_fiscal_reserve_settings",
+            "controlador_fiscal_reserve_entries",
+            "controlador_fiscal_reserve_pending_foreign",
+            "controlador_fiscal_pending_reviews",
+            "controlador_fiscal_reserve_pending_domestic",
+            "controlador_fiscal_domestic_pending_reviews",
+        }:
+            table_classification[name] = "owner_bound"
+        for name in {
+            "controlador_tenant_directory",
+            "controlador_tenant_memberships",
+            "controlador_tenant_membership_audit",
+        }:
+            table_classification[name] = "identity_control"
+        table_classification["controlador_economic_calendar_observations"] = "shared_read_only"
+        # Migration history is the only explicitly allowed infrastructure table
+        # in this schema. Any other newly-created table must be classified before
+        # runtime readiness can pass.
+        table_classification["controlador_schema_migrations"] = "infrastructure"
+
         connection = factory()
         cursor = None
         try:
             cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT c.relname
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                WHERE n.nspname=current_schema()
+                  AND c.relkind IN ('r', 'p')
+                  AND NOT c.relispartition
+                ORDER BY c.relname
+                """
+            )
+            discovered_tables = {str(row[0]) for row in cursor.fetchall()}
+            unclassified_tables = sorted(discovered_tables - set(table_classification))
             cursor.execute(
                 """
                 SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, r.rolname
@@ -783,7 +823,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
             )
             current_user_owned_tables = sorted(str(row[0]) for row in cursor.fetchall())
             if (
-                missing or unsafe or functions != (True, True, True, True, True, True)
+                missing or unsafe or unclassified_tables
+                or functions != (True, True, True, True, True, True)
                 or policy_errors or role_flags is None
                 or role_flags[:4] != (False, False, False, False)
                 or role_flags[4:] != expected_memberships
@@ -792,6 +833,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 raise RuntimeError(
                     "PostgreSQL tenant RLS schema is incomplete or unsafe: "
                     f"missing_tables={missing}, unsafe_tables={unsafe}, "
+                    f"unclassified_tables={unclassified_tables}, "
                     f"verified_claim_functions={functions}, policy_errors={policy_errors}, "
                     f"restricted_role_flags={role_flags}, expected_role={expected_role}, "
                     f"expected_role_memberships={expected_memberships}, "
@@ -822,6 +864,10 @@ class PostgresTenantStorage(TenantStorageBoundary):
             return {
                 "schema_verified": True,
                 "table_count": len(expected_tables),
+                "discovered_schema_table_count": len(discovered_tables),
+                "classified_schema_table_count": len(table_classification),
+                "unclassified_schema_tables": [],
+                "table_classification": dict(sorted(table_classification.items())),
                 "forced_rls_table_count": len(catalog),
                 "verified_claim_functions": functions,
                 "tenant_subject_policies_verified": True,
