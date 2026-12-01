@@ -577,6 +577,121 @@ class PostgresTenantStorage(TenantStorageBoundary):
         )
         self._schema_initialized = True
 
+    def verify_schema(self, *, connection_factory: Callable[[], Any] | None = None) -> dict[str, Any]:
+        """Read-only readiness check for a pre-migrated, RLS-protected database.
+
+        Runtime logins must never run DDL migrations. A separate schema owner
+        applies migrations; request/identity logins only verify the resulting
+        catalog state here.
+        """
+        factory = connection_factory or self._connection_factory
+        if not callable(factory):
+            raise TypeError("schema verification connection factory is required")
+        expected_tables = {
+            "controlador_tenant_state",
+            "controlador_tenant_notification_outbox",
+            "controlador_tenant_oauth_states",
+            "controlador_tenant_oauth_tokens",
+            "controlador_tenant_mt5_relay_tokens",
+            "controlador_tenant_tradingview_webhook_secrets",
+            "controlador_tenant_tradingview_alert_events",
+            "controlador_tenant_signal_evidence",
+            "controlador_tenant_signal_outcomes",
+            "controlador_tenant_connection_timeframe_watch",
+            "controlador_tenant_connection_timeframe_results",
+            "controlador_tenant_connection_timeframe_processing_lease",
+            "controlador_tenant_connection_notification_outbox",
+            "controlador_market_timeframe_watch_v2",
+            "controlador_market_timeframe_results_v2",
+            "controlador_market_timeframe_processing_lease",
+            "controlador_tenant_news_evidence",
+            "controlador_assistant_conversations",
+            "controlador_assistant_messages",
+            "controlador_tenant_market_snapshots",
+            "controlador_tenant_strategy_experiment_locks",
+            "controlador_tenant_strategy_trials",
+            "controlador_tenant_strategy_robustness_assessments",
+            "controlador_tenant_operation_learning_locks",
+            "controlador_tenant_operation_learning",
+            "controlador_economic_calendar_observations",
+            "controlador_fiscal_reserve_settings",
+            "controlador_fiscal_reserve_entries",
+            "controlador_fiscal_reserve_pending_foreign",
+            "controlador_fiscal_pending_reviews",
+            "controlador_fiscal_reserve_pending_domestic",
+            "controlador_fiscal_domestic_pending_reviews",
+            "controlador_tenant_directory",
+            "controlador_tenant_memberships",
+            "controlador_tenant_membership_audit",
+        }
+        connection = factory()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relname = ANY(%s)
+                """,
+                (sorted(expected_tables),),
+            )
+            rows = cursor.fetchall()
+            catalog = {str(row[0]): (bool(row[1]), bool(row[2])) for row in rows}
+            missing = sorted(expected_tables - set(catalog))
+            unsafe = sorted(
+                name for name, flags in catalog.items()
+                if flags != (True, True)
+            )
+            cursor.execute(
+                """
+                SELECT
+                    to_regprocedure('security.current_tenant_id()') IS NOT NULL,
+                    to_regprocedure('security.current_subject_id()') IS NOT NULL,
+                    to_regprocedure('security.current_tenant_claims()') IS NOT NULL
+                """
+            )
+            functions = tuple(cursor.fetchone())
+            if missing or unsafe or functions != (True, True, True):
+                raise RuntimeError(
+                    "PostgreSQL tenant RLS schema is incomplete or unsafe: "
+                    f"missing_tables={missing}, tables_without_forced_rls={unsafe}, "
+                    f"verified_claim_functions={functions}"
+                )
+            cursor.execute(
+                """
+                SELECT
+                    has_table_privilege(current_user,
+                        'public.controlador_tenant_connection_timeframe_processing_lease', 'SELECT'),
+                    has_table_privilege(current_user,
+                        'public.controlador_market_timeframe_processing_lease', 'SELECT'),
+                    has_table_privilege(current_user,
+                        'security.rls_signing_keys', 'SELECT')
+                """
+            )
+            lease_select, market_lease_select, signing_key_select = cursor.fetchone()
+            if lease_select or market_lease_select or signing_key_select:
+                raise RuntimeError(
+                    "PostgreSQL restricted login has an unexpected lease or signing-key privilege"
+                )
+            connection.commit()
+            return {
+                "schema_verified": True,
+                "table_count": len(expected_tables),
+                "forced_rls_table_count": len(catalog),
+                "verified_claim_functions": functions,
+                "lease_tables_blocked_pending_scoped_worker_api": True,
+                "signing_keys_hidden_from_runtime_role": True,
+            }
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
     def get(self, context: TenantContext, key: str) -> Any | None:
         tenant_id, subject_id, normalized = self._scope(context, key)
         connection = self._connection_factory()
