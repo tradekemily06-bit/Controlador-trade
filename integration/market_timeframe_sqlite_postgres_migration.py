@@ -176,6 +176,10 @@ class MarketTimeframeSQLitePostgresMigrator:
         }
         if manifest.get("row_counts") != counts or any(value < 0 for value in counts.values()):
             raise ValueError("market timeframe snapshot row counts mismatch")
+        if manifest.get("legacy_rows_verified") != payload.get("legacy_rows_verified", {}):
+            raise ValueError("market timeframe legacy mapping manifest mismatch")
+        if manifest.get("processing_leases_omitted") != payload.get("processing_leases_omitted", 0):
+            raise ValueError("market timeframe processing lease manifest mismatch")
 
         connection = self.connection_factory()
         cursor = None
