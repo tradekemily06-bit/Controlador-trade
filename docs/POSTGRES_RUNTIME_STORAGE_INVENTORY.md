@@ -324,3 +324,16 @@ PostgreSQL tests are registered in
 controlled by `CONTROLADOR_ECOSYSTEM_STATE_POSTGRES_ENABLED`, which requires
 `CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED`. Both flags remain off by
 default, and the legacy SQLite file is not auto-migrated.
+
+
+## System-global notification outbox
+
+The legacy queue is no longer an unaddressed migration gap. It has a dedicated
+`NotificationOutboxSQLitePostgresMigrator` and
+`PostgresPersistentNotificationOutbox` adapter. It remains system-global
+because its source schema has no tenant/subject fields; the importer does not
+infer recipient ownership. In-flight old-process leases are requeued while
+preserving attempts and payloads. Runtime selection uses
+`CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED` and is mutually
+exclusive with the tenant-scoped outbox flag. Live PostgreSQL tests cover
+idempotency, lease fencing, delivery and conflict rollback.
