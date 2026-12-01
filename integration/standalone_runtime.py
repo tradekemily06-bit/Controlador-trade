@@ -299,6 +299,7 @@ class StandaloneRuntime:
             name: adapter for name, adapter in {
                 "tenant_state": tenant_state_storage,
                 "tenant_notification_outbox": tenant_notification_outbox,
+                "system_notification_outbox": notification_outbox,
                 "news_evidence": news_evidence_storage,
                 "assistant_conversations": assistant_conversation_storage,
                 "market_snapshots": tenant_market_snapshot_storage,
