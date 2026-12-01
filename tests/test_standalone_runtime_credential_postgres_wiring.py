@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch, sentinel
 
 from integration.standalone_runtime import StandaloneRuntime
+from security.tenant_scoped_ecosystem_state import TenantBoundEcosystemStateStore
 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
 from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
 from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
@@ -86,4 +87,23 @@ class StandaloneRuntimeCredentialPostgresWiringTests(unittest.TestCase):
         os.environ["CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED"] = "1"
         os.environ["CONTROLADOR_TENANT_NOTIFICATION_OUTBOX_POSTGRES_ENABLED"] = "1"
         with self.assertRaisesRegex(RuntimeError, "must not be enabled together"):
+            _CapturingRuntime.from_environment()
+
+    def test_ecosystem_state_flag_requires_and_uses_tenant_state_adapter(self):
+        os.environ["CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED"] = "1"
+        os.environ["CONTROLADOR_ECOSYSTEM_STATE_POSTGRES_ENABLED"] = "1"
+        factory = _Factory()
+        with patch(
+            "security.postgres_connection_factory.EnvironmentPostgresConnectionFactory.from_environment",
+            return_value=factory,
+        ):
+            runtime = _CapturingRuntime.from_environment()
+        store = runtime.kwargs["ecosystem_state_storage"]
+        self.assertIsInstance(store, TenantBoundEcosystemStateStore)
+        self.assertEqual(store.context.tenant_id, "local-single-user")
+        self.assertEqual(store.context.subject_id, "runtime-test-user")
+
+    def test_ecosystem_state_flag_requires_tenant_state_postgres(self):
+        os.environ["CONTROLADOR_ECOSYSTEM_STATE_POSTGRES_ENABLED"] = "1"
+        with self.assertRaisesRegex(RuntimeError, "requires tenant state"):
             _CapturingRuntime.from_environment()
