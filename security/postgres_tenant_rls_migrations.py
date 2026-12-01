@@ -773,7 +773,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         target_schema, 'controlador_market_timeframe_processing_lease'
                     );
                     EXECUTE format(
-                        'GRANT SELECT ON %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        'GRANT SELECT ON %I.%I, %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        target_schema, 'controlador_tenant_state',
                         target_schema, 'controlador_tenant_oauth_tokens',
                         target_schema, 'controlador_tenant_mt5_relay_tokens'
                     );
