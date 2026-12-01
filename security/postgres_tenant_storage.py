@@ -827,7 +827,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "assistant_fiscal_owner_policies_verified": True,
                 "application_and_verifier_roles_restricted": True,
                 "runtime_role_verified": expected_role,
-                "lease_tables_blocked_pending_scoped_worker_api": True,
+                "lease_tables_scoped_by_tenant_subject": True,
                 "signing_keys_hidden_from_runtime_role": True,
             }
         except Exception:
