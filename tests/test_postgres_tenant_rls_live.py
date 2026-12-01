@@ -230,7 +230,7 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 )
             cur.execute("ROLLBACK TO SAVEPOINT before_cross_tenant_insert")
             cur.execute(
-                "SELECT payload FROM public.controlador_economic_calendar_observations"
+                "SELECT payload_json FROM public.controlador_economic_calendar_observations"
             )
             assert len(cur.fetchall()) == 1
         app.rollback()
