@@ -751,7 +751,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
                     (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
                     (SELECT bool_or(rolsuper) FROM pg_roles
-                     WHERE rolname IN ('controlador_app','controlador_rls_verifier')),
+                     WHERE rolname IN ('controlador_app','controlador_rls_verifier','controlador_timeframe_worker_data')),
                     (SELECT bool_or(rolbypassrls) FROM pg_roles
                      WHERE rolname IN ('controlador_app','controlador_rls_verifier')),
                     pg_has_role(current_user, 'controlador_app', 'USAGE'),
@@ -761,14 +761,15 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     pg_has_role(current_user, 'controlador_calendar_ingester', 'USAGE'),
                     pg_has_role(current_user, 'controlador_tenant_provisioner', 'USAGE'),
                     pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
+                    pg_has_role(current_user, 'controlador_timeframe_worker_data', 'USAGE'),
                     pg_has_role(current_user, 'controlador_rls_verifier', 'USAGE')
                 """
             )
             role_flags = cursor.fetchone()
             expected_memberships = (
-                (True, False, False, False, False, False, False, False)
+                (True, False, False, False, False, False, False, False, False)
                 if expected_role == "controlador_app"
-                else (False, True, False, False, False, False, False, False)
+                else (False, True, False, False, False, False, False, False, False)
             )
             cursor.execute(
                 """
