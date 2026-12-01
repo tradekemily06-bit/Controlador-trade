@@ -448,3 +448,108 @@ def test_backup_refuses_to_snapshot_a_live_runtime_process(tmp_path: Path):
             process.stdin.write("\n")
             process.stdin.flush()
         process.wait(timeout=15)
+
+
+def test_subprocess_crash_during_rollback_recovers_on_next_process(tmp_path: Path):
+    import subprocess
+    import sys
+    import textwrap
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "operation-memory.json").write_text("new-memory", encoding="utf-8")
+    (source / "operational-safety.json").write_text("new-safety", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    create_backup(source, backup)
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / "operation-memory.json").write_text("old-memory", encoding="utf-8")
+    (runtime / "operational-safety.json").write_text("old-safety", encoding="utf-8")
+
+    crash_script = textwrap.dedent(
+        """
+        import os
+        import sys
+        from pathlib import Path
+        import core.runtime_portability as portability
+
+        real_replace = portability.os.replace
+
+        def fail_install_then_crash_rollback(source, destination):
+            source_path = Path(source)
+            if source_path.parent.name == "stage" and source_path.name == "operational-safety.json":
+                raise OSError("trigger rollback")
+            if source_path.parent.name == "rollback":
+                os._exit(74)
+            return real_replace(source, destination)
+
+        portability.os.replace = fail_install_then_crash_rollback
+        portability.restore_backup(sys.argv[1], sys.argv[2], replace=True)
+        """
+    )
+    process = subprocess.run(
+        [sys.executable, "-c", crash_script, str(backup), str(runtime)],
+        cwd=Path(__file__).resolve().parents[1],
+        check=False,
+        timeout=30,
+    )
+    assert process.returncode == 74
+
+    recovered = recover_runtime_restore(runtime)
+
+    assert recovered == [{"recovered": True, "action": "rolled-back"}]
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "old-memory"
+    assert (runtime / "operational-safety.json").read_text(encoding="utf-8") == "old-safety"
+    assert not list(tmp_path.glob(".controlador-restore-*"))
+
+
+def test_subprocess_crash_after_commit_finishes_transaction_cleanup(tmp_path: Path):
+    import subprocess
+    import sys
+    import textwrap
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "operation-memory.json").write_text("committed-memory", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    create_backup(source, backup)
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    transaction_prefix = ".controlador-restore-"
+    crash_script = textwrap.dedent(
+        """
+        import os
+        import sys
+        import shutil
+        from pathlib import Path
+        import core.runtime_portability as portability
+
+        real_rmtree = portability.shutil.rmtree
+
+        def crash_before_transaction_cleanup(path, *args, **kwargs):
+            if Path(path).name.startswith(".controlador-restore-"):
+                os._exit(75)
+            return real_rmtree(path, *args, **kwargs)
+
+        portability.shutil.rmtree = crash_before_transaction_cleanup
+        portability.restore_backup(sys.argv[1], sys.argv[2], replace=True)
+        """
+    )
+    process = subprocess.run(
+        [sys.executable, "-c", crash_script, str(backup), str(runtime)],
+        cwd=Path(__file__).resolve().parents[1],
+        check=False,
+        timeout=30,
+    )
+    assert process.returncode == 75
+    transactions = list(tmp_path.glob(f"{transaction_prefix}*"))
+    assert len(transactions) == 1
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "committed-memory"
+
+    recovered = recover_runtime_restore(runtime)
+
+    assert recovered == [{"recovered": True, "action": "finalized-committed"}]
+    assert not transactions[0].exists()
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "committed-memory"
