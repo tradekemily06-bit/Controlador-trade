@@ -530,6 +530,9 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with identity.transaction():
                 identity.execute("SELECT count(*) FROM controlador_tenant_memberships")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_directory")
         assert identity.execute(
             "SELECT security.is_active_membership(%s,%s,%s)",
             ("https://identity.example", "tenant-membership", "subject-membership"),
