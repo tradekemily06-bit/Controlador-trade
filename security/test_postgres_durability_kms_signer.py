@@ -44,11 +44,14 @@ def evidence():
     restore = {
         "backup_sha256": digest,
         "restore_target_database": "restore_drill",
+        "restore_target_host": "restore.db.example.test",
+        "status": "RESTORE_DRILL_PASSED",
     }
     offsite = {
         "backup_sha256": digest,
         "object_ref": "s3://controlador-backups/postgresql/drill/backup.dump?versionId=v1",
         "kms_key_ref": "arn:aws:kms:us-east-1:123456789012:key/data-key",
+        "status": "OFFSITE_BACKUP_VERIFIED",
     }
     return {
         "backup_sha256": digest,
