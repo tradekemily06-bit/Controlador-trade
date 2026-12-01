@@ -33,7 +33,11 @@ class PostgresAssistantConversationStore:
     def _owner(identity: Any) -> str:
         if not isinstance(identity, str):
             raise ValueError("identidade inválida")
-        value = identity.strip().casefold()
+        # TenantContext.key is already canonical and case-preserving. The
+        # PostgreSQL trigger derives the same owner hash from the verified
+        # tenant+subject assertion; case-folding here would make SQL and Python
+        # derive different ownership keys for non-ASCII identifiers.
+        value = identity.strip()
         if not value:
             raise ValueError("identidade inválida")
         return hashlib.sha256(value.encode()).hexdigest()
