@@ -90,6 +90,12 @@ class EnvironmentPostgresConnectionFactory:
         return self._durability_attestation is not None
 
     @property
+    def backup_restore_verified(self) -> bool:
+        # A verified schema-v2 durability manifest is accepted only after
+        # pg_dump, pg_restore, integrity and isolated-host restore evidence.
+        return self.production_durable
+
+    @property
     def durability_attestation(self) -> dict[str, Any] | None:
         self._refresh_durability_attestation()
         return self._durability_attestation
