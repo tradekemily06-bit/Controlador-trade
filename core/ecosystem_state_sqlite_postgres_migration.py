@@ -153,7 +153,7 @@ class EcosystemStateSQLitePostgresMigrator:
                 WHERE tenant_id=%s AND subject_id=%s AND key = ANY(%s)
                 FOR UPDATE
                 """,
-                (owner.tenant_id, owner.subject_id, list(values)),
+                (owner.tenant_id, owner.subject_id, list(_KEYS.values())),
             )
             existing = {}
             for key, value in cursor.fetchall():
