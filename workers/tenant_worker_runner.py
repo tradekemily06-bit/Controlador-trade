@@ -46,7 +46,7 @@ class TenantWorkerRunner:
         if (
             isinstance(heartbeat_interval_seconds, bool)
             or not isinstance(heartbeat_interval_seconds, int)
-            or not 1 <= heartbeat_interval_seconds < lease_seconds
+            or not 1 <= heartbeat_interval_seconds <= max(1, lease_seconds // 2)
         ):
             raise ValueError("heartbeat interval must be positive and shorter than the lease")
         self.queue = queue
@@ -123,12 +123,14 @@ class TenantWorkerRunner:
                 error_code = "NO_HANDLER" if isinstance(exc, LookupError) else type(exc).__name__[:128]
                 try:
                     with self._scope(context):
-                        self.queue.fail(
+                        failed = self.queue.fail(
                             context,
                             lease,
                             error_code=error_code,
                             retry_delay_seconds=5,
                         )
+                    if not failed:
+                        lease_lost.set()
                 except Exception:
                     lease_lost.set()
         finally:
