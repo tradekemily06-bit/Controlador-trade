@@ -354,8 +354,10 @@ class StandaloneRuntime:
             # context is established, so primary and tenant stores share one
             # owner-scoped contract when PostgreSQL is explicitly selected.
 
-            ecosystem_state_store = EcosystemStateStore(
-                self.runtime_dir / "ecosystem-state.sqlite3"
+            ecosystem_state_store = (
+                None
+                if ecosystem_state_storage is not None
+                else EcosystemStateStore(self.runtime_dir / "ecosystem-state.sqlite3")
             )
             tenant_storage = SQLiteTenantStorage(
                 self.runtime_dir / "tenant-state.sqlite3"
