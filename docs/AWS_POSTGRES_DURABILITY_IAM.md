@@ -97,6 +97,23 @@ Attach this policy only to the separate signer role. The signing key must be asy
       "Resource": "arn:aws:s3:::<BUCKET_NAME>/postgresql/*"
     },
     {
+      "Sid": "DecryptOnlyThroughS3ForEvidenceReadback",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "<DATA_KEY_ID>",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.<REGION>.amazonaws.com"
+        },
+        "StringLike": {
+          "kms:EncryptionContext:aws:s3:arn": [
+            "arn:aws:s3:::<BUCKET_NAME>/postgresql/*",
+            "arn:aws:s3:::<BUCKET_NAME>"
+          ]
+        }
+      }
+    },
+    {
       "Sid": "SignDurabilityEvidenceWithOneEd25519Key",
       "Effect": "Allow",
       "Action": [
@@ -115,7 +132,7 @@ Attach this policy only to the separate signer role. The signing key must be asy
 }
 ```
 
-The signer must use `MessageType=RAW` with `ED25519_SHA_512`. Before signing, it independently calls `HeadObject`, `GetObjectRetention`, and `GetObject` for the exact `VersionId`, hashes the downloaded bytes, and compares the actual KMS key ARN, COMPLIANCE retention, size and SHA-256 with the restore-tested archive. The role receives only `s3:GetObjectVersion` and `s3:GetObjectRetention` on `postgresql/*`; do not grant S3 write/delete, `kms:Decrypt`, `kms:GenerateDataKey`, or IAM administration. The restore-drill result is still supplied by the controlled operator pipeline and must be protected by that pipeline’s execution boundary.
+The signer must use `MessageType=RAW` with `ED25519_SHA_512`. Before signing, it independently calls `HeadObject`, `GetObjectRetention`, and `GetObject` for the exact `VersionId`, hashes the downloaded bytes, and compares the actual KMS key ARN, COMPLIANCE retention, size and SHA-256 with the restore-tested archive. The role receives only `s3:GetObjectVersion` and `s3:GetObjectRetention` on `postgresql/*`, plus `kms:Decrypt` on the one data key only through S3 and only with the bucket/prefix encryption context, because S3 must decrypt the exact version for read-back. Do not grant S3 write/delete, `kms:GenerateDataKey`, or IAM administration. Confirm the actual Bucket Key encryption context before deployment. The restore-drill result is still supplied by the controlled operator pipeline and must be protected by that pipeline’s execution boundary.
 
 ## Key policies and trust policies
 
