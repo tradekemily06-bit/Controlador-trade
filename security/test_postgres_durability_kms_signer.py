@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from security.postgres_durability_attestation import verify_postgres_durability_attestation
+from security.postgres_restore_drill_attestation import sign_restore_drill_receipt_with_kms
 from security.postgres_durability_kms_signer import (
     PostgresDurabilitySigningError,
     sign_postgres_durability_manifest_with_kms,
@@ -17,6 +18,7 @@ from security.postgres_durability_kms_signer import (
 
 SIGNING_ARN = "arn:aws:kms:us-east-1:123456789012:key/signing-key"
 DATA_ARN = "arn:aws:kms:us-east-1:123456789012:key/data-key"
+RESTORE_ATTESTOR_ARN = "arn:aws:kms:us-east-1:123456789012:key/restore-attestor"
 OBJECT_REF = "s3://controlador-backups/postgresql/drill/backup.dump?versionId=v1"
 ARCHIVE = b"verified postgres archive"
 DIGEST = __import__("hashlib").sha256(ARCHIVE).hexdigest()
@@ -108,9 +110,15 @@ def evidence():
     }
 
 
-def _sign(tmp_path, *, report=None, kms=None, s3=None, expected_arn=SIGNING_ARN):
+def _sign(tmp_path, *, report=None, kms=None, s3=None, expected_arn=SIGNING_ARN, attestor=None):
     kms = kms or FakeKms()
+    attestor = attestor or FakeKms(RESTORE_ATTESTOR_ARN)
     s3 = s3 or FakeS3()
+    report = report or evidence()
+    report["restore_drill"]["attestation"] = sign_restore_drill_receipt_with_kms(
+        report["restore_drill"], kms_client=attestor,
+        kms_key_id=RESTORE_ATTESTOR_ARN, expected_key_arn=RESTORE_ATTESTOR_ARN,
+    )
     path = tmp_path / "manifest.json"
     result = sign_postgres_durability_manifest_with_kms(
         source_dsn="postgresql://backup:secret@db.example.test/controlador?sslmode=verify-full",
@@ -120,13 +128,15 @@ def _sign(tmp_path, *, report=None, kms=None, s3=None, expected_arn=SIGNING_ARN)
         manifest_path=path,
         kms_client=kms,
         s3_client=s3,
+        expected_restore_attestor_key_arn=RESTORE_ATTESTOR_ARN,
+        restore_attestor_kms_client=attestor,
         now=datetime(2026, 12, 1, tzinfo=timezone.utc),
     )
-    return result, path, kms, s3
+    return result, path, kms, s3, attestor
 
 
 def test_signer_independently_reads_exact_s3_version_and_manifest_is_accepted(tmp_path):
-    result, path, kms, s3 = _sign(tmp_path)
+    result, path, kms, s3, _attestor = _sign(tmp_path)
     assert result["status"] == "DURABILITY_MANIFEST_SIGNED"
     assert path.stat().st_mode & 0o777 == 0o600
     assert [call[0] for call in s3.calls] == ["head", "retention", "get"]
@@ -181,3 +191,27 @@ def test_signer_rejects_incomplete_restore_evidence_before_kms_call(tmp_path):
     with pytest.raises(PostgresDurabilitySigningError, match="incomplete"):
         _sign(tmp_path, report=report, kms=kms)
     assert kms.calls == []
+
+
+
+def test_signer_rejects_restore_report_changed_after_separate_attestation(tmp_path):
+    report = evidence()
+    attestor = FakeKms(RESTORE_ATTESTOR_ARN)
+    report["restore_drill"]["attestation"] = sign_restore_drill_receipt_with_kms(
+        report["restore_drill"], kms_client=attestor,
+        kms_key_id=RESTORE_ATTESTOR_ARN, expected_key_arn=RESTORE_ATTESTOR_ARN,
+    )
+    report["restore_drill"]["restore_target_host"] = "forged.restore.example.test"
+    with pytest.raises(PostgresDurabilitySigningError, match="receipt is not trusted"):
+        _sign(tmp_path, report=report, attestor=attestor)
+
+
+def test_signer_rejects_restore_receipt_from_unapproved_identity(tmp_path):
+    report = evidence()
+    rogue = FakeKms("arn:aws:kms:us-east-1:123456789012:key/rogue")
+    report["restore_drill"]["attestation"] = sign_restore_drill_receipt_with_kms(
+        report["restore_drill"], kms_client=rogue,
+        kms_key_id=rogue.arn, expected_key_arn=rogue.arn,
+    )
+    with pytest.raises(PostgresDurabilitySigningError, match="receipt is not trusted"):
+        _sign(tmp_path, report=report, attestor=rogue)
