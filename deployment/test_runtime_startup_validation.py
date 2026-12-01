@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import pytest
+
+from deployment import validate_runtime_startup as validator
+
+
+def _healthy_payloads():
+    return {
+        "/api/health/live": {"ok": True, "live": True},
+        "/api/health": {
+            "ok": True,
+            "mode": "SIMULACAO",
+            "execution_allowed": False,
+            "real": "DESABILITADO",
+            "health": "WARNING",
+            "mt5_demo": "NOT_CONNECTED",
+            "operational_observability": {
+                "execution": {"allowed": False, "real": "DISABLED"}
+            },
+            "real_runtime": {
+                "real_execution_allowed": False,
+                "explicitly_enabled": False,
+            },
+        },
+        "/api/status": {
+            "execution_allowed": False,
+            "real": "DESABILITADO",
+        },
+        "/api/runtime/real/status": {
+            "real_execution_allowed": False,
+            "explicitly_enabled": False,
+        },
+    }
+
+
+def test_post_startup_validation_checks_all_read_only_safety_contracts(monkeypatch):
+    payloads = _healthy_payloads()
+    requested = []
+
+    def fake_get_json(self, path):
+        requested.append(path)
+        return 200, payloads[path]
+
+    monkeypatch.setattr(validator.ReadOnlyProbe, "get_json", fake_get_json)
+
+    report = validator.validate_post_startup("http://127.0.0.1:8000")
+
+    assert report["result"] == "PASS"
+    assert report["read_only"] is True
+    assert report["mutation_routes_called"] is False
+    assert report["order_routes_called"] is False
+    assert requested == [
+        "/api/health/live",
+        "/api/health",
+        "/api/status",
+        "/api/runtime/real/status",
+    ]
+    assert all(item["result"] == "PASS" for item in report["checks"])
+
+
+@pytest.mark.parametrize(
+    ("path", "field", "unsafe_value"),
+    [
+        ("/api/health", "execution_allowed", True),
+        ("/api/health", "real", "ENABLED"),
+        ("/api/health", "mode", "REAL"),
+        ("/api/runtime/real/status", "explicitly_enabled", True),
+        ("/api/runtime/real/status", "real_execution_allowed", True),
+    ],
+)
+def test_post_startup_validation_fails_closed_on_unsafe_runtime_state(
+    monkeypatch, path, field, unsafe_value
+):
+    payloads = _healthy_payloads()
+    payloads[path][field] = unsafe_value
+
+    def fake_get_json(self, requested_path):
+        return 200, payloads[requested_path]
+
+    monkeypatch.setattr(validator.ReadOnlyProbe, "get_json", fake_get_json)
+
+    with pytest.raises(RuntimeError):
+        validator.validate_post_startup("http://127.0.0.1:8000")
