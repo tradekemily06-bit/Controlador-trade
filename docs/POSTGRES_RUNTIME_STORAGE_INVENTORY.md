@@ -7,7 +7,7 @@ This inventory is based on the current `integration/standalone_runtime.py` compo
 | Domain / component | Runtime construction | Current default | Injection point | Status |
 |---|---|---|---|---|
 | Fiscal reserve + domestic/foreign pending queues | Primary repositories resolved through `TenantFiscalStoreFactory` when `tenant_fiscal_storage` is injected; legacy SQLite fallback otherwise | Legacy `fiscal-reserve.sqlite3` in local compatibility mode; shared PostgreSQL contract when `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED` is selected | Primary and tenant repositories now resolve through the same `TenantFiscalStoreFactory` and adapter in shared mode | Live PostgreSQL repository and migration integration coverage passed in CI run 46533939465; the controlled per-owner SQLite export/import tool creates a consistent snapshot + SHA-256 manifest, validates owner scope, imports idempotently, rejects conflicting rows, and reconciles the complete target owner slice in one transaction. Runtime auto-migration remains disabled; PostgreSQL pg_dump/pg_restore sandbox drill passed in CI run 46539916068, while AWS S3/KMS production restore remains unverified |
-| Ecosystem preferences | `EcosystemStateStore` | `ecosystem-state.sqlite3` | No constructor injection in current runtime | Preferences remain SQLite; notification history is now sourced from the tenant inbox when available |
+| Ecosystem preferences | `EcosystemStateStore` / `TenantBoundEcosystemStateStore` | `ecosystem-state.sqlite3` by default | `ecosystem_state_storage`; `CONTROLADOR_ECOSYSTEM_STATE_POSTGRES_ENABLED` (requires tenant-state flag) | Explicit single-user SQLite-to-tenant migration, tenant-bound runtime adapter and runbook added for preferences/notification history. Live PostgreSQL tests cover owner binding, idempotency, cross-tenant isolation and rollback; flags remain off pending provider attestation and cutover |
 | Tenant state | `SQLiteTenantStorage` or `PostgresTenantStorage` -> `TenantScopedEcosystemState` | `tenant-state.sqlite3` by default | `tenant_state_storage`; `CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED` | PostgreSQL adapter initializes its schema before use; tenant+subject-scoped SQLite export/import is implemented with SHA-256 manifest, source preservation, idempotent import, conflict detection, full owner-slice reconciliation, and transaction rollback. Live PostgreSQL integration tests passed in CI run 46533939465. Operator runbook: `docs/operations/tenant-state-sqlite-postgres-migration.md`. Shared durability still depends on a real attested provider; current environment factory is not production-durable |
 | Timeframe cycle state | `TenantTimeframeCycleStore` | Reuses tenant storage unless separate adapter supplied | `tenant_timeframe_cycle_storage` | Injectable; separate adapter contract not verified by runtime tests |
 | Provider connections | `TenantProviderConnectionRegistry` | Reuses tenant storage | `tenant_provider_connection_storage` | Injectable; requires atomic list contract |
@@ -25,8 +25,8 @@ This inventory is based on the current `integration/standalone_runtime.py` compo
 | Learning area state | `LearningStateStore(TenantEcosystemLearningStateStore)` | `tenant-state.sqlite3` through `SQLiteTenantStorage` by default; tenant/subject-scoped JSON key | Uses `tenant_state_storage` when injected | Tenant-scoped backend wired; domain schema validation remains in `LearningStateStore`; legacy global learning records are intentionally not auto-imported |
 | News evidence | `NewsEvidenceCorroborator` + `SQLiteNewsEvidenceStore` / `PostgresNewsEvidenceStore` | `news-evidence.sqlite3` by default | `news_evidence_storage`; `CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED` | Owner-scoped append-only migrator, payload identity validation, conflict/rollback tests and runtime flag wiring added; live PostgreSQL validation pending on current CI |
 | Economic calendar | `SQLiteEconomicCalendarStore` in environment factory | `economic-calendar.sqlite3` | `economic_calendar_store`; `CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED` | Global append-only SQLite-to-PostgreSQL migrator and runbook added; live migration tests are registered in CI; runtime still uses generic timeframe compatibility storage |
-| Generic market timeframe monitor | `MarketTimeframeMonitor` | `market-timeframe-monitor.sqlite3` | `market_timeframe_storage` | Injectable but still SQLite-backed by default; no explicit historical migration or dedicated runtime composition test yet |
-| Per-connection timeframe monitor | `TenantConnectionTimeframeMonitor` | `tenant-connection-timeframe-monitor.sqlite3` | `tenant_connection_timeframe_storage` | Injectable through generic DB-API wrapper; owner-scoped historical migration and restart/concurrency proof remain pending |
+| Generic market timeframe monitor | `MarketTimeframeMonitor` | `market-timeframe-monitor.sqlite3` | `market_timeframe_storage`; `CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED` | Owner-scoped migrator/runbook added for watches/results; live PostgreSQL tests are registered for idempotency, owner isolation, omitted ephemeral leases and transaction rollback. Runtime uses shared compatibility adapter; post-restart cycle composition remains a cutover gate |
+| Per-connection timeframe monitor | `TenantConnectionTimeframeMonitor` | `tenant-connection-timeframe-monitor.sqlite3` | `tenant_connection_timeframe_storage`; `CONTROLADOR_ACCOUNT_TIMEFRAME_POSTGRES_ENABLED` | Owner-scoped migration/runbook and live PostgreSQL test cover watches, candle results, delivery outbox, lease reset, idempotency, isolation and rollback. Runtime still uses shared compatibility adapter; deployed restart/concurrency proof remains a cutover gate |
 | Assistant conversations | `AssistantConversationStore` / `PostgresAssistantConversationStore` | `assistant-conversations.sqlite3` by default | `assistant_conversation_storage`; `CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED` | Runtime passes trusted TenantContext; both stores use the same tenant+subject owner digest; legacy and tenant-context SQLite histories have an explicit migrator and live PostgreSQL test |
 
 ## Composition blockers to resolve before enabling PostgreSQL
@@ -308,3 +308,19 @@ latest CI run before calling this migration validated.
   `docs/operations/market-timeframe-sqlite-postgres-migration.md`.
 - Runtime flag: `CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED`; it remains
   disabled pending latest CI and post-restart cycle validation.
+
+
+## Legacy ecosystem preferences and notification history
+
+`EcosystemStateSQLitePostgresMigrator` in
+`core/ecosystem_state_sqlite_postgres_migration.py` explicitly binds only the
+verified single-user legacy `preferences` and `notifications` keys to one
+trusted tenant+subject. The runtime adapter
+`TenantBoundEcosystemStateStore` delegates to
+`TenantScopedEcosystemState`. The operator procedure is
+`docs/operations/ecosystem-state-sqlite-postgres-migration.md`; live
+PostgreSQL tests are registered in
+`security.test_postgres_ecosystem_state_migration`. Runtime selection is
+controlled by `CONTROLADOR_ECOSYSTEM_STATE_POSTGRES_ENABLED`, which requires
+`CONTROLADOR_TENANT_STATE_POSTGRES_ENABLED`. Both flags remain off by
+default, and the legacy SQLite file is not auto-migrated.
