@@ -1044,8 +1044,29 @@ class StandaloneRuntime:
             from integration.postgres_tenant_connection_timeframe_storage import (
                 PostgresTenantConnectionTimeframeStorage,
             )
+            worker_connection_factory = None
+            assertion_signer = None
+            if selected["tenant_connection_timeframe_storage"] or selected["market_timeframe_storage"]:
+                worker_dsn = os.getenv("CONTROLADOR_POSTGRES_WORKER_DSN", "").strip()
+                if not worker_dsn:
+                    raise RuntimeError("CONTROLADOR_POSTGRES_WORKER_DSN is required for isolated timeframe workers")
+                worker_connection_factory = EnvironmentPostgresConnectionFactory(
+                    worker_dsn, shared_database=True, application_name="controlador-worker"
+                )
+                from security.postgres_tenant_assertion import (
+                    postgres_tenant_assertion_signer_from_environment,
+                )
+                try:
+                    assertion_signer = postgres_tenant_assertion_signer_from_environment(
+                        issuer=os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
+                    )
+                except Exception as exc:
+                    raise RuntimeError("PostgreSQL worker assertion signer is not configured") from exc
             shared_storage = PostgresTenantConnectionTimeframeStorage(
-                connection_factory, schema_connection_factory=schema_connection_factory
+                connection_factory,
+                schema_connection_factory=schema_connection_factory,
+                worker_connection_factory=worker_connection_factory,
+                tenant_assertion_signer=assertion_signer,
             )
             for key in (
                 "tenant_fiscal_storage",
