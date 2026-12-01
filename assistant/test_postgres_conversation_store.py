@@ -3,6 +3,9 @@ from __future__ import annotations
 import unittest
 
 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+from assistant.conversation_store import AssistantConversationStore
+import tempfile
+from pathlib import Path
 from security.tenant_context import TenantContext
 
 
@@ -26,6 +29,20 @@ class PostgresAssistantConversationStoreBoundaryTests(unittest.TestCase):
         self.assertEqual(len(owner_hash), 64)
         with self.assertRaises(TypeError):
             store._scope("tenant:tenant-a:subject:alice")
+
+
+    def test_local_sqlite_store_accepts_context_without_changing_owner_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = AssistantConversationStore(Path(directory) / "assistant.sqlite3")
+            alice = TenantContext(tenant_id="tenant-a", subject_id="alice")
+            bob = TenantContext(tenant_id="tenant-a", subject_id="bob")
+            conversation_id = store.append(alice, None, "user", "mensagem privada")
+            self.assertEqual(len(store.list(alice)), 1)
+            self.assertEqual(store.list(bob), [])
+            self.assertEqual(store.history(alice, conversation_id)[0]["content"], "mensagem privada")
+            with self.assertRaises(PermissionError):
+                store.history(bob, conversation_id)
+            self.assertTrue(store.delete(alice, conversation_id))
 
     def test_remote_history_connection_fails_closed_without_durability_attestation(self):
         store = PostgresAssistantConversationStore(_SharedFactory())
