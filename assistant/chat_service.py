@@ -231,7 +231,6 @@ class EcosystemAssistant:
     def ask_tenant(self, tenant_context, fiscal_store_factory, message, cid=None):
         """Answer using only the fiscal repositories owned by a trusted tenant.
 
-        This method is deliberately not wired to the remote HTTP route yet.
         The caller must obtain tenant_context from the trusted server boundary.
         Conversation ownership is derived from that immutable context; callers
         cannot provide a separate owner/fiscal identity or shared context.
@@ -244,7 +243,7 @@ class EcosystemAssistant:
         if not isinstance(message, str) or not message.strip() or len(message) > 4000:
             raise ValueError("Mensagem deve ter de 1 a 4.000 caracteres.")
 
-        identity = tenant_context.key
+        identity = tenant_context
         context = collect_tenant_fiscal_context(fiscal_store_factory, tenant_context)
         try:
             context_payload = json.dumps(context, ensure_ascii=False, allow_nan=False)
