@@ -11,6 +11,12 @@ Este é o desenho de uso diário do Controlador Trading: um único runtime Windo
 - Cloudflare Tunnel como transporte HTTPS sem porta inbound pública
 - Cloudflare Access como identidade na frente do hostname
 
+## Exclusividade do runtime e manutenção
+
+O diretório `CONTROLADOR_RUNTIME_DIR` pertence a **um único processo Controlador por vez**. O bloqueio de processo é adquirido antes da recuperação e da abertura dos serviços SQLite e permanece ativo durante toda a vida do processo. Não configure múltiplos workers WSGI/Gunicorn nem réplicas simultâneas apontando para o mesmo diretório; workers adicionais devem falhar ao iniciar, em vez de compartilhar estado sem coordenação.
+
+A restauração de backup é uma operação de manutenção offline. `deployment/restore_runtime.ps1` agora usa o mesmo bloqueio de processo: se o Controlador estiver ativo, a restauração é recusada. Pare o runtime de forma controlada, execute a restauração e só então reinicie. Não apague manualmente arquivos de lock para contornar uma recusa.
+
 ## Variáveis obrigatórias do runtime remoto
 
 CONTROLADOR_BIND_HOST=127.0.0.1
