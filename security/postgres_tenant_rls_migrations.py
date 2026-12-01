@@ -1,0 +1,675 @@
+from __future__ import annotations
+
+from security.postgres_schema_migrations import PostgresMigration
+
+
+def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
+    """Complete tenant + subject RLS boundary for the shared PostgreSQL schema.
+
+    Provisioning rows in the assistant/fiscal owner-binding tables is an
+    operator-controlled step. Shared lease tables intentionally remain closed
+    until the worker code uses the scoped lease API.
+    """
+    return (
+        PostgresMigration(
+            version=20,
+            name="verified_tenant_subject_rls_and_role_separation",
+            statements=(
+                """
+                CREATE SCHEMA IF NOT EXISTS security
+                """,
+                """
+                REVOKE CREATE ON SCHEMA security FROM PUBLIC
+                """,
+                """
+                DO $$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_app') THEN
+                        CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_rls_verifier') THEN
+                        CREATE ROLE controlador_rls_verifier NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_identity_reader') THEN
+                        CREATE ROLE controlador_identity_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_membership_admin') THEN
+                        CREATE ROLE controlador_membership_admin NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_audit_reader') THEN
+                        CREATE ROLE controlador_audit_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_calendar_ingester') THEN
+                        CREATE ROLE controlador_calendar_ingester NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_tenant_provisioner') THEN
+                        CREATE ROLE controlador_tenant_provisioner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_background_worker') THEN
+                        CREATE ROLE controlador_background_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                END
+                $$
+                """,
+                """
+                DO $$
+                DECLARE role_name TEXT;
+                DECLARE role_row RECORD;
+                BEGIN
+                    FOREACH role_name IN ARRAY ARRAY[
+                        'controlador_app',
+                        'controlador_rls_verifier',
+                        'controlador_identity_reader',
+                        'controlador_membership_admin',
+                        'controlador_audit_reader',
+                        'controlador_calendar_ingester',
+                        'controlador_tenant_provisioner',
+                        'controlador_background_worker'
+                    ] LOOP
+                        SELECT rolsuper, rolbypassrls INTO role_row
+                        FROM pg_roles WHERE rolname = role_name;
+                        IF role_row.rolsuper OR role_row.rolbypassrls THEN
+                            RAISE EXCEPTION 'unsafe PostgreSQL role attributes for %', role_name;
+                        END IF;
+                    END LOOP;
+                    IF current_user = 'controlador_app' THEN
+                        RAISE EXCEPTION 'tenant RLS migration must not run as the application role';
+                    END IF;
+                END
+                $$
+                """,
+                """
+                CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA security
+                """,
+                """
+                DO $$
+                DECLARE extension_schema TEXT;
+                BEGIN
+                    SELECT namespace.nspname INTO extension_schema
+                    FROM pg_extension AS extension
+                    JOIN pg_namespace AS namespace ON namespace.oid = extension.extnamespace
+                    WHERE extension.extname = 'pgcrypto';
+                    IF extension_schema IS DISTINCT FROM 'security' THEN
+                        RAISE EXCEPTION 'pgcrypto must be installed in the locked security schema';
+                    END IF;
+                END
+                $$
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS security.rls_signing_keys (
+                    key_id TEXT PRIMARY KEY CHECK (length(key_id) BETWEEN 1 AND 64),
+                    secret BYTEA NOT NULL CHECK (octet_length(secret) >= 32),
+                    issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 512),
+                    active BOOLEAN NOT NULL DEFAULT TRUE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """,
+                """
+                REVOKE ALL ON security.rls_signing_keys FROM PUBLIC, controlador_app
+                """,
+                """
+                GRANT USAGE ON SCHEMA security TO controlador_rls_verifier
+                """,
+                """
+                GRANT SELECT ON security.rls_signing_keys TO controlador_rls_verifier
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.bytea_equal_full_scan(left_value BYTEA, right_value BYTEA)
+                RETURNS BOOLEAN
+                LANGUAGE plpgsql
+                IMMUTABLE
+                STRICT
+                SET search_path = pg_catalog
+                AS $function$
+                DECLARE
+                    difference INTEGER := 0;
+                    index_value INTEGER;
+                BEGIN
+                    IF octet_length(left_value) <> octet_length(right_value) THEN
+                        RETURN FALSE;
+                    END IF;
+                    FOR index_value IN 0..octet_length(left_value) - 1 LOOP
+                        difference := difference | (get_byte(left_value, index_value) # get_byte(right_value, index_value));
+                    END LOOP;
+                    RETURN difference = 0;
+                END
+                $function$
+                """,
+                """
+                ALTER FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) TO controlador_rls_verifier
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.current_tenant_claims()
+                RETURNS JSONB
+                LANGUAGE plpgsql
+                STABLE
+                SECURITY DEFINER
+                SET search_path = pg_catalog, security
+                AS $function$
+                DECLARE
+                    assertion TEXT;
+                    payload_part TEXT;
+                    signature_part TEXT;
+                    payload_bytes BYTEA;
+                    expected_signature BYTEA;
+                    supplied_signature BYTEA;
+                    claims JSONB;
+                    signing_secret BYTEA;
+                    trusted_issuer TEXT;
+                    now_epoch BIGINT;
+                BEGIN
+                    assertion := current_setting('app.tenant_assertion', TRUE);
+                    IF assertion IS NULL OR length(assertion) > 8192
+                       OR length(assertion) - length(replace(assertion, '.', '')) <> 1 THEN
+                        RETURN NULL;
+                    END IF;
+                    payload_part := split_part(assertion, '.', 1);
+                    signature_part := split_part(assertion, '.', 2);
+                    IF payload_part = '' OR signature_part !~ '^[0-9a-f]{64}$' THEN
+                        RETURN NULL;
+                    END IF;
+                    payload_bytes := decode(
+                        translate(payload_part, '-_', '+/') ||
+                        repeat('=', (4 - length(payload_part) % 4) % 4),
+                        'base64'
+                    );
+                    claims := convert_from(payload_bytes, 'UTF8')::JSONB;
+                    IF jsonb_typeof(claims) IS DISTINCT FROM 'object' THEN
+                        RETURN NULL;
+                    END IF;
+                    SELECT secret, issuer INTO signing_secret, trusted_issuer
+                    FROM security.rls_signing_keys
+                    WHERE key_id = claims->>'kid' AND active = TRUE;
+                    IF signing_secret IS NULL THEN
+                        RETURN NULL;
+                    END IF;
+                    expected_signature := security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
+                    supplied_signature := decode(signature_part, 'hex');
+                    IF NOT security.bytea_equal_full_scan(expected_signature, supplied_signature) THEN
+                        RETURN NULL;
+                    END IF;
+                    now_epoch := extract(epoch FROM statement_timestamp())::BIGINT;
+                    IF claims->>'aud' IS DISTINCT FROM 'controlador-postgres-rls'
+                       OR claims->>'iss' IS DISTINCT FROM trusted_issuer
+                       OR claims->>'sub' IS NULL OR claims->>'sub' = ''
+                       OR length(claims->>'sub') > 512
+                       OR claims->>'tenant_id' IS NULL OR claims->>'tenant_id' = ''
+                       OR length(claims->>'tenant_id') > 255
+                       OR claims->>'exp' IS NULL OR (claims->>'exp') !~ '^[0-9]{1,12}$'
+                       OR claims->>'iat' IS NULL OR (claims->>'iat') !~ '^[0-9]{1,12}$'
+                       OR (claims->>'exp')::BIGINT <= now_epoch
+                       OR (claims->>'iat')::BIGINT > now_epoch + 5
+                       OR (claims->>'iat')::BIGINT < now_epoch - 300
+                       OR (claims->>'exp')::BIGINT <= (claims->>'iat')::BIGINT
+                       OR (claims->>'exp')::BIGINT - (claims->>'iat')::BIGINT > 300 THEN
+                        RETURN NULL;
+                    END IF;
+                    RETURN claims;
+                EXCEPTION WHEN OTHERS THEN
+                    RETURN NULL;
+                END
+                $function$
+                """,
+                """
+                ALTER FUNCTION security.current_tenant_claims() OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.current_tenant_claims() FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.current_tenant_claims() TO controlador_rls_verifier
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.current_tenant_id()
+                RETURNS TEXT
+                LANGUAGE SQL
+                STABLE
+                SECURITY DEFINER
+                SET search_path = pg_catalog, security
+                AS $function$ SELECT security.current_tenant_claims()->>'tenant_id' $function$
+                """,
+                """
+                ALTER FUNCTION security.current_tenant_id() OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.current_tenant_id() FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_app
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.current_subject_id()
+                RETURNS TEXT
+                LANGUAGE SQL
+                STABLE
+                SECURITY DEFINER
+                SET search_path = pg_catalog, security
+                AS $function$ SELECT security.current_tenant_claims()->>'sub' $function$
+                """,
+                """
+                ALTER FUNCTION security.current_subject_id() OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.current_subject_id() FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_app
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.current_issuer()
+                RETURNS TEXT
+                LANGUAGE SQL
+                STABLE
+                SECURITY DEFINER
+                SET search_path = pg_catalog, security
+                AS $function$ SELECT security.current_tenant_claims()->>'iss' $function$
+                """,
+                """
+                ALTER FUNCTION security.current_issuer() OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.current_issuer() FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_app
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS security.assistant_owner_bindings (
+                    owner TEXT PRIMARY KEY CHECK (length(owner) BETWEEN 1 AND 512),
+                    issuer TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    subject_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','REVOKED')),
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS security.fiscal_owner_bindings (
+                    owner_id TEXT PRIMARY KEY CHECK (length(owner_id) BETWEEN 1 AND 512),
+                    issuer TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    subject_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','REVOKED')),
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """,
+                """
+                REVOKE ALL ON security.assistant_owner_bindings, security.fiscal_owner_bindings FROM PUBLIC, controlador_app
+                """,
+                """
+                GRANT SELECT ON security.assistant_owner_bindings, security.fiscal_owner_bindings TO controlador_rls_verifier
+                """,
+                """
+                GRANT INSERT ON security.assistant_owner_bindings, security.fiscal_owner_bindings TO controlador_tenant_provisioner
+                """,
+                """
+                GRANT UPDATE (status) ON security.assistant_owner_bindings, security.fiscal_owner_bindings TO controlador_tenant_provisioner
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.reject_owner_binding_identity_change()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                SET search_path = pg_catalog
+                AS $function$
+                BEGIN
+                    IF NEW.owner IS DISTINCT FROM OLD.owner
+                       OR NEW.issuer IS DISTINCT FROM OLD.issuer
+                       OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                       OR NEW.subject_id IS DISTINCT FROM OLD.subject_id
+                       OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                        RAISE EXCEPTION 'owner binding identity is immutable; revoke and provision a new owner key';
+                    END IF;
+                    RETURN NEW;
+                END
+                $function$
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.reject_fiscal_binding_identity_change()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                SET search_path = pg_catalog
+                AS $function$
+                BEGIN
+                    IF NEW.owner_id IS DISTINCT FROM OLD.owner_id
+                       OR NEW.issuer IS DISTINCT FROM OLD.issuer
+                       OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                       OR NEW.subject_id IS DISTINCT FROM OLD.subject_id
+                       OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+                        RAISE EXCEPTION 'fiscal owner binding identity is immutable; revoke and provision a new owner key';
+                    END IF;
+                    RETURN NEW;
+                END
+                $function$
+                """,
+                """
+                DROP TRIGGER IF EXISTS trg_assistant_owner_binding_immutable ON security.assistant_owner_bindings
+                """,
+                """
+                CREATE TRIGGER trg_assistant_owner_binding_immutable
+                BEFORE UPDATE ON security.assistant_owner_bindings
+                FOR EACH ROW EXECUTE FUNCTION security.reject_owner_binding_identity_change()
+                """,
+                """
+                DROP TRIGGER IF EXISTS trg_fiscal_owner_binding_immutable ON security.fiscal_owner_bindings
+                """,
+                """
+                CREATE TRIGGER trg_fiscal_owner_binding_immutable
+                BEFORE UPDATE ON security.fiscal_owner_bindings
+                FOR EACH ROW EXECUTE FUNCTION security.reject_fiscal_binding_identity_change()
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.assistant_owner_is_current(owner_value TEXT)
+                RETURNS BOOLEAN
+                LANGUAGE SQL
+                STABLE
+                SECURITY DEFINER
+                SET search_path = pg_catalog, security
+                AS $function$
+                    SELECT EXISTS (
+                        SELECT 1 FROM security.assistant_owner_bindings AS binding
+                        WHERE binding.owner = owner_value
+                          AND binding.status = 'ACTIVE'
+                          AND binding.issuer = security.current_issuer()
+                          AND binding.tenant_id = security.current_tenant_id()
+                          AND binding.subject_id = security.current_subject_id()
+                    )
+                $function$
+                """,
+                """
+                ALTER FUNCTION security.assistant_owner_is_current(TEXT) OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.assistant_owner_is_current(TEXT) FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.assistant_owner_is_current(TEXT) TO controlador_app
+                """,
+                """
+                CREATE OR REPLACE FUNCTION security.fiscal_owner_is_current(owner_value TEXT)
+                RETURNS BOOLEAN
+                LANGUAGE SQL
+                STABLE
+                SECURITY DEFINER
+                SET search_path = pg_catalog, security
+                AS $function$
+                    SELECT EXISTS (
+                        SELECT 1 FROM security.fiscal_owner_bindings AS binding
+                        WHERE binding.owner_id = owner_value
+                          AND binding.status = 'ACTIVE'
+                          AND binding.issuer = security.current_issuer()
+                          AND binding.tenant_id = security.current_tenant_id()
+                          AND binding.subject_id = security.current_subject_id()
+                    )
+                $function$
+                """,
+                """
+                ALTER FUNCTION security.fiscal_owner_is_current(TEXT) OWNER TO controlador_rls_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.fiscal_owner_is_current(TEXT) FROM PUBLIC
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.fiscal_owner_is_current(TEXT) TO controlador_app
+                """,
+                """
+                DO $$
+                DECLARE table_name TEXT;
+                DECLARE tenant_tables TEXT[] := ARRAY[
+                    'controlador_tenant_state',
+                    'controlador_tenant_notification_outbox',
+                    'controlador_tenant_oauth_states',
+                    'controlador_tenant_oauth_tokens',
+                    'controlador_tenant_mt5_relay_tokens',
+                    'controlador_tenant_tradingview_webhook_secrets',
+                    'controlador_tenant_tradingview_alert_events',
+                    'controlador_tenant_signal_evidence',
+                    'controlador_tenant_signal_outcomes',
+                    'controlador_tenant_connection_timeframe_watch',
+                    'controlador_tenant_connection_timeframe_results',
+                    'controlador_tenant_connection_notification_outbox',
+                    'controlador_market_timeframe_watch_v2',
+                    'controlador_market_timeframe_results_v2',
+                    'controlador_tenant_news_evidence',
+                    'controlador_tenant_market_snapshots',
+                    'controlador_tenant_strategy_experiment_locks',
+                    'controlador_tenant_strategy_trials',
+                    'controlador_tenant_strategy_robustness_assessments',
+                    'controlador_tenant_operation_learning_locks',
+                    'controlador_tenant_operation_learning'
+                ];
+                BEGIN
+                    FOREACH table_name IN ARRAY tenant_tables LOOP
+                        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
+                        EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', table_name);
+                        EXECUTE format('DROP POLICY IF EXISTS tenant_subject_isolation ON public.%I', table_name);
+                        EXECUTE format(
+                            'CREATE POLICY tenant_subject_isolation ON public.%I USING (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id()) WITH CHECK (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id())',
+                            table_name
+                        );
+                        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
+                    END LOOP;
+                END
+                $$
+                """,
+                """
+                ALTER TABLE public.controlador_assistant_conversations ENABLE ROW LEVEL SECURITY
+                """,
+                """
+                ALTER TABLE public.controlador_assistant_conversations FORCE ROW LEVEL SECURITY
+                """,
+                """
+                DROP POLICY IF EXISTS assistant_owner_isolation ON public.controlador_assistant_conversations
+                """,
+                """
+                CREATE POLICY assistant_owner_isolation ON public.controlador_assistant_conversations
+                USING (security.assistant_owner_is_current(owner))
+                WITH CHECK (security.assistant_owner_is_current(owner))
+                """,
+                """
+                GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_assistant_conversations TO controlador_app
+                """,
+                """
+                ALTER TABLE public.controlador_assistant_messages ENABLE ROW LEVEL SECURITY
+                """,
+                """
+                ALTER TABLE public.controlador_assistant_messages FORCE ROW LEVEL SECURITY
+                """,
+                """
+                DROP POLICY IF EXISTS assistant_message_owner_isolation ON public.controlador_assistant_messages
+                """,
+                """
+                CREATE POLICY assistant_message_owner_isolation ON public.controlador_assistant_messages
+                USING (
+                    EXISTS (
+                        SELECT 1 FROM public.controlador_assistant_conversations AS conversation
+                        WHERE conversation.id = conversation_id
+                          AND security.assistant_owner_is_current(conversation.owner)
+                    )
+                )
+                WITH CHECK (
+                    EXISTS (
+                        SELECT 1 FROM public.controlador_assistant_conversations AS conversation
+                        WHERE conversation.id = conversation_id
+                          AND security.assistant_owner_is_current(conversation.owner)
+                    )
+                )
+                """,
+                """
+                GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_assistant_messages TO controlador_app
+                """,
+                """
+                GRANT USAGE, SELECT ON SEQUENCE public.controlador_assistant_messages_id_seq TO controlador_app
+                """,
+                """
+                DO $$
+                DECLARE table_name TEXT;
+                DECLARE fiscal_tables TEXT[] := ARRAY[
+                    'controlador_fiscal_reserve_settings',
+                    'controlador_fiscal_reserve_entries',
+                    'controlador_fiscal_reserve_pending_foreign',
+                    'controlador_fiscal_pending_reviews',
+                    'controlador_fiscal_reserve_pending_domestic',
+                    'controlador_fiscal_domestic_pending_reviews'
+                ];
+                BEGIN
+                    FOREACH table_name IN ARRAY fiscal_tables LOOP
+                        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
+                        EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', table_name);
+                        EXECUTE format('DROP POLICY IF EXISTS fiscal_owner_isolation ON public.%I', table_name);
+                        EXECUTE format(
+                            'CREATE POLICY fiscal_owner_isolation ON public.%I USING (security.fiscal_owner_is_current(owner_id)) WITH CHECK (security.fiscal_owner_is_current(owner_id))',
+                            table_name
+                        );
+                        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
+                    END LOOP;
+                END
+                $$
+                """,
+                """
+                DO $$
+                DECLARE table_name TEXT;
+                BEGIN
+                    FOREACH table_name IN ARRAY ARRAY[
+                        'controlador_tenant_connection_timeframe_processing_lease',
+                        'controlador_market_timeframe_processing_lease'
+                    ] LOOP
+                        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
+                        EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', table_name);
+                        EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, controlador_app, controlador_background_worker', table_name);
+                        -- No policy is intentional: deny every role until the worker uses scoped lease RPCs.
+                    END LOOP;
+                END
+                $$
+                """,
+                """
+                ALTER TABLE public.controlador_economic_calendar_observations ENABLE ROW LEVEL SECURITY
+                """,
+                """
+                ALTER TABLE public.controlador_economic_calendar_observations FORCE ROW LEVEL SECURITY
+                """,
+                """
+                DROP POLICY IF EXISTS economic_calendar_read ON public.controlador_economic_calendar_observations
+                """,
+                """
+                CREATE POLICY economic_calendar_read ON public.controlador_economic_calendar_observations
+                FOR SELECT TO controlador_app USING (TRUE)
+                """,
+                """
+                DROP POLICY IF EXISTS economic_calendar_ingest ON public.controlador_economic_calendar_observations
+                """,
+                """
+                CREATE POLICY economic_calendar_ingest ON public.controlador_economic_calendar_observations
+                FOR INSERT TO controlador_calendar_ingester WITH CHECK (TRUE)
+                """,
+                """
+                GRANT SELECT ON public.controlador_economic_calendar_observations TO controlador_app
+                """,
+                """
+                GRANT INSERT ON public.controlador_economic_calendar_observations TO controlador_calendar_ingester
+                """,
+                """
+                DO $$
+                BEGIN
+                    ALTER TABLE public.controlador_tenant_directory ENABLE ROW LEVEL SECURITY;
+                    ALTER TABLE public.controlador_tenant_directory FORCE ROW LEVEL SECURITY;
+                    ALTER TABLE public.controlador_tenant_memberships ENABLE ROW LEVEL SECURITY;
+                    ALTER TABLE public.controlador_tenant_memberships FORCE ROW LEVEL SECURITY;
+                    ALTER TABLE public.controlador_tenant_membership_audit ENABLE ROW LEVEL SECURITY;
+                    ALTER TABLE public.controlador_tenant_membership_audit FORCE ROW LEVEL SECURITY;
+                END
+                $$
+                """,
+                """
+                DROP POLICY IF EXISTS identity_reader_select ON public.controlador_tenant_directory
+                """,
+                """
+                CREATE POLICY identity_reader_select ON public.controlador_tenant_directory
+                FOR SELECT TO controlador_identity_reader USING (TRUE)
+                """,
+                """
+                DROP POLICY IF EXISTS membership_admin_manage ON public.controlador_tenant_directory
+                """,
+                """
+                CREATE POLICY membership_admin_manage ON public.controlador_tenant_directory
+                FOR ALL TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)
+                """,
+                """
+                DROP POLICY IF EXISTS identity_membership_reader_select ON public.controlador_tenant_memberships
+                """,
+                """
+                CREATE POLICY identity_membership_reader_select ON public.controlador_tenant_memberships
+                FOR SELECT TO controlador_identity_reader USING (TRUE)
+                """,
+                """
+                DROP POLICY IF EXISTS membership_admin_manage ON public.controlador_tenant_memberships
+                """,
+                """
+                CREATE POLICY membership_admin_manage ON public.controlador_tenant_memberships
+                FOR ALL TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)
+                """,
+                """
+                DROP POLICY IF EXISTS membership_audit_admin_insert ON public.controlador_tenant_membership_audit
+                """,
+                """
+                CREATE POLICY membership_audit_admin_insert ON public.controlador_tenant_membership_audit
+                FOR INSERT TO controlador_membership_admin WITH CHECK (TRUE)
+                """,
+                """
+                DROP POLICY IF EXISTS membership_audit_reader_select ON public.controlador_tenant_membership_audit
+                """,
+                """
+                CREATE POLICY membership_audit_reader_select ON public.controlador_tenant_membership_audit
+                FOR SELECT TO controlador_audit_reader USING (TRUE)
+                """,
+                """
+                REVOKE ALL ON public.controlador_tenant_directory, public.controlador_tenant_memberships, public.controlador_tenant_membership_audit FROM PUBLIC, controlador_app
+                """,
+                """
+                GRANT SELECT ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_identity_reader
+                """,
+                """
+                GRANT SELECT, INSERT, UPDATE ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_membership_admin
+                """,
+                """
+                GRANT INSERT ON public.controlador_tenant_membership_audit TO controlador_membership_admin
+                """,
+                """
+                GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_audit_reader
+                """,
+                """
+                GRANT USAGE, SELECT ON SEQUENCE public.controlador_tenant_membership_audit_audit_id_seq TO controlador_membership_admin
+                """,
+                """
+                GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner
+                """,
+                """
+                REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_rls_verifier, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker
+                """,
+                """
+                DO $$
+                DECLARE unsafe_owner TEXT;
+                BEGIN
+                    SELECT c.relname INTO unsafe_owner
+                    FROM pg_class AS c
+                    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                    JOIN pg_roles AS r ON r.oid = c.relowner
+                    WHERE n.nspname = 'public'
+                      AND c.relkind = 'r'
+                      AND r.rolname = 'controlador_app'
+                      AND c.relname LIKE 'controlador_%'
+                    LIMIT 1;
+                    IF unsafe_owner IS NOT NULL THEN
+                        RAISE EXCEPTION 'application role owns protected table %', unsafe_owner;
+                    END IF;
+                END
+                $$
+                """,
+            ),
+        ),
+    )
