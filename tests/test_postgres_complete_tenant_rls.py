@@ -662,11 +662,19 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                     "user-b": [("b",)],
                     "user-c": [],
                 }[subject_id]
+                for forbidden_table in (
+                    "controlador_assistant_conversations",
+                    "controlador_fiscal_reserve_entries",
+                    "controlador_tenant_memberships",
+                ):
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        with worker_connection._connection.transaction():
+                            worker_connection.execute(
+                                f"SELECT count(*) FROM {forbidden_table}"
+                            )
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     with worker_connection._connection.transaction():
-                        worker_connection.execute(
-                            "SELECT count(*) FROM controlador_assistant_conversations"
-                        )
+                        worker_connection.execute("SELECT secret FROM security.rls_signing_keys")
             finally:
                 worker_connection.close()
 
