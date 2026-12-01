@@ -528,9 +528,26 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
             "SELECT security.is_active_membership(%s,%s,%s)",
             ("https://identity.example", "tenant-membership", "subject-membership"),
         ).fetchone()[0]
+        function_facts = identity_probe.execute(
+            """
+            SELECT
+                pg_get_userbyid(p.proowner),
+                p.prosecdef,
+                p.prosrc,
+                has_table_privilege('controlador_identity_verifier',
+                    'public.controlador_tenant_directory', 'SELECT'),
+                has_table_privilege('controlador_identity_verifier',
+                    'public.controlador_tenant_memberships', 'SELECT')
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid=p.pronamespace
+            WHERE n.nspname='security'
+              AND p.proname='is_active_membership'
+            """
+        ).fetchone()
         assert direct_membership is True, (
             "identity SECURITY DEFINER membership lookup returned false "
-            "for a verified active membership"
+            "for a verified active membership; "
+            f"function_facts={function_facts!r}"
         )
 
     from security.postgres_tenant_membership import PostgresTenantMembershipStore
