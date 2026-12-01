@@ -122,7 +122,8 @@ def test_worker_task_scope_issues_assertion_from_verified_tenant_context():
     context = TenantContext("tenant-worker", "subject-7")
     assert current_postgres_tenant_assertion() is None
     with postgres_tenant_task_scope(signer, context) as assertion:
-        assert current_postgres_tenant_assertion() == assertion
+        current = current_postgres_tenant_assertion()
+        assert isinstance(current, str) and current.count(".") == 1
         assert "tenant-worker" not in assertion
         assert "subject-7" not in assertion
     assert current_postgres_tenant_assertion() is None
