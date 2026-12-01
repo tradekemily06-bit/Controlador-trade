@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -29,6 +30,10 @@ class FakeS3:
 
     def upload_file(self, filename, bucket, key, ExtraArgs):
         self.upload = (filename, bucket, key, ExtraArgs)
+
+    def get_object(self, **kwargs):
+        assert kwargs["VersionId"] == "version-123"
+        return {"Body": io.BytesIO(self.overrides.get("readback", self.archive))}
 
     def head_object(self, **kwargs):
         args = self.upload[3]
@@ -79,7 +84,7 @@ def test_publisher_verifies_kms_checksum_version_and_compliance_retention(tmp_pa
         ({"ServerSideEncryption": "AES256"}, "not encrypted"),
         ({"SSEKMSKeyId": "arn:aws:kms:us-east-1:123456789012:key/wrong"}, "unexpected KMS"),
         ({"ObjectLockMode": "GOVERNANCE"}, "COMPLIANCE"),
-        ({"ChecksumSHA256": "wrong"}, "checksum"),
+        ({"readback": b"tampered"}, "read-back SHA-256"),
         ({"VersionId": "null"}, "immutable object version"),
     ],
 )
