@@ -331,7 +331,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
     ]
     return (
         PostgresMigration(
-            version=20,
+            version=21,
             name="verified_tenant_subject_rls_and_deny_unmodelled",
             statements=tuple(statements),
         ),
