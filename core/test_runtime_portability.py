@@ -11,7 +11,10 @@ def test_backup_round_trip(tmp_path:Path):
     assert "decision-memory.sqlite" in [x["path"] for x in manifest["files"]]
     verify_backup(backup); restored=tmp_path/"restored"; assert restore_backup(backup,restored)["restored"]
     assert (restored/"operation-memory.json").read_text(encoding="utf-8")=='{"x":1}'
-    with sqlite3.connect(restored/"decision-memory.sqlite") as con: assert con.execute("select id from decisions").fetchone()==("d1",)
+    with sqlite3.connect(restored/"decision-memory.sqlite") as con:
+        assert con.execute("select id from decisions").fetchone() == ("d1",)
+        assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert restored["crash_atomicity"] is False
 def test_restore_refuses_overwrite(tmp_path:Path):
     runtime=tmp_path/"runtime"; runtime.mkdir(); (runtime/"operation-memory.json").write_text("1")
     backup=tmp_path/"state.zip"; create_backup(runtime,backup); (runtime/"operation-memory.json").write_text("2")
@@ -571,3 +574,24 @@ def test_recovery_fails_closed_on_orphaned_transaction_directory(tmp_path: Path)
     assert target.read_text(encoding="utf-8") == "keep"
     assert orphan.exists()
     assert (orphan / "stage" / "operation-memory.json").read_text(encoding="utf-8") == "staged"
+
+
+def test_restore_rejects_corrupt_backup_before_touching_runtime_state(tmp_path: Path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    target = runtime / "operation-memory.json"
+    target.write_text("must-survive", encoding="utf-8")
+    corrupt = tmp_path / "corrupt.zip"
+    manifest = (
+        '{"format":"controlador-runtime-portable","version":1,"files":['
+        '{"path":"operation-memory.json","sha256":"' + "0" * 64 + '","size":7}]}'
+    )
+    with zipfile.ZipFile(corrupt, "w") as archive:
+        archive.writestr("manifest.json", manifest)
+        archive.writestr("operation-memory.json", "tampered")
+
+    with pytest.raises(ValueError, match="integrity failure"):
+        restore_backup(corrupt, runtime, replace=True)
+
+    assert target.read_text(encoding="utf-8") == "must-survive"
+    assert not list(tmp_path.glob(".controlador-restore-*"))
