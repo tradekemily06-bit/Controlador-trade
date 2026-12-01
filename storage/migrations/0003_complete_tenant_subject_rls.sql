@@ -20,6 +20,10 @@ BEGIN
         CREATE ROLE controlador_worker NOLOGIN NOSUPERUSER NOCREATEDB
             NOCREATEROLE NOINHERIT NOBYPASSRLS;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_membership_admin') THEN
+        CREATE ROLE controlador_membership_admin NOLOGIN NOSUPERUSER NOCREATEDB
+            NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    END IF;
 END
 $$;
 
@@ -432,6 +436,12 @@ REVOKE ALL ON public.controlador_tenant_directory,
 REVOKE ALL ON public.controlador_tenant_directory,
     public.controlador_tenant_memberships,
     public.controlador_tenant_membership_audit FROM controlador_identity_reader;
+GRANT SELECT, INSERT, UPDATE ON public.controlador_tenant_directory,
+    public.controlador_tenant_memberships TO controlador_membership_admin;
+GRANT INSERT ON public.controlador_tenant_membership_audit TO controlador_membership_admin;
+GRANT USAGE, SELECT ON SEQUENCE public.controlador_tenant_membership_audit_audit_id_seq
+    TO controlador_membership_admin;
+REVOKE controlador_membership_admin FROM controlador_app, controlador_worker, controlador_identity_reader;
 
 -- Shared calendar observations are intentionally global and read-only to app;
 -- a separately provisioned ingestion principal owns the write path.
