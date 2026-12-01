@@ -715,7 +715,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     to_regprocedure('security.current_tenant_id()') IS NOT NULL,
                     to_regprocedure('security.current_subject_id()') IS NOT NULL,
                     to_regprocedure('security.current_tenant_claims()') IS NOT NULL,
-                    to_regprocedure('security.is_active_membership(text,text,text)') IS NOT NULL,
+                    to_regprocedure(format('%I.is_active_membership(text,text,text)', current_schema())) IS NOT NULL,
                     to_regprocedure(format('%I.controlador_claim_tenant_connection_timeframe_work(integer)', current_schema())) IS NOT NULL,
                     to_regprocedure(format('%I.controlador_claim_market_timeframe_work(integer)', current_schema())) IS NOT NULL,
                     to_regprocedure(format('%I.controlador_claim_tenant_notification_owners(integer)', current_schema())) IS NOT NULL
@@ -883,7 +883,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     has_table_privilege(current_user,
                         format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'SELECT'),
                     has_function_privilege(current_user,
-                        'security.is_active_membership(text,text,text)', 'EXECUTE'),
+                        format('%I.is_active_membership(text,text,text)', current_schema()), 'EXECUTE'),
                     pg_has_role(current_user, 'controlador_identity_verifier', 'USAGE')
                 """
             )
