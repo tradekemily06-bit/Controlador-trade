@@ -635,7 +635,9 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
         worker_data_connection_factory=WorkerDataFactory(),
     )
     storage.initialize_schema()
-    assert storage.worker_lease_isolation_verified is True
+    assert storage.worker_lease_isolation_verified is True, (
+        f"worker readiness failed with {storage.worker_readiness_error!r}"
+    )
     account_jobs = storage.claim_tenant_connection_timeframe_work(limit=20)
     market_jobs = storage.claim_market_timeframe_work(limit=20)
     notification_owners = storage.claim_tenant_notification_owners(limit=20)
