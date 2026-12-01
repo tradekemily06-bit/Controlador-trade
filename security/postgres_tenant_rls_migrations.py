@@ -624,4 +624,101 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 """,
             ),
         ),
+        PostgresMigration(
+            version=21,
+            name="narrow_identity_membership_lookup",
+            statements=(
+                """
+                DO $$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_roles WHERE rolname='controlador_identity_verifier'
+                    ) THEN
+                        CREATE ROLE controlador_identity_verifier
+                            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    END IF;
+                    IF EXISTS (
+                        SELECT 1 FROM pg_roles
+                        WHERE rolname='controlador_identity_verifier'
+                          AND (rolsuper OR rolbypassrls OR rolcanlogin)
+                    ) THEN
+                        RAISE EXCEPTION 'identity verifier must be NOLOGIN, non-superuser and non-BYPASSRLS';
+                    END IF;
+                END
+                $$
+                """,
+                """
+                GRANT USAGE, CREATE ON SCHEMA security TO controlador_identity_verifier
+                """,
+                """
+                DO $$
+                DECLARE target_schema TEXT := current_schema();
+                BEGIN
+                    EXECUTE format(
+                        'GRANT USAGE ON SCHEMA %I TO controlador_identity_verifier',
+                        target_schema
+                    );
+                    EXECUTE format(
+                        'GRANT SELECT ON %I.%I, %I.%I TO controlador_identity_verifier',
+                        target_schema, 'controlador_tenant_directory',
+                        target_schema, 'controlador_tenant_memberships'
+                    );
+                    EXECUTE format(
+                        'REVOKE SELECT ON %I.%I, %I.%I FROM controlador_identity_reader',
+                        target_schema, 'controlador_tenant_directory',
+                        target_schema, 'controlador_tenant_memberships'
+                    );
+                    EXECUTE format(
+                        'DROP POLICY IF EXISTS identity_reader_select ON %I.%I',
+                        target_schema, 'controlador_tenant_directory'
+                    );
+                    EXECUTE format(
+                        'DROP POLICY IF EXISTS identity_membership_reader_select ON %I.%I',
+                        target_schema, 'controlador_tenant_memberships'
+                    );
+                    EXECUTE format(
+                        'DROP POLICY IF EXISTS identity_verifier_select ON %I.%I',
+                        target_schema, 'controlador_tenant_directory'
+                    );
+                    EXECUTE format(
+                        'CREATE POLICY identity_verifier_select ON %I.%I FOR SELECT TO controlador_identity_verifier USING (TRUE)',
+                        target_schema, 'controlador_tenant_directory'
+                    );
+                    EXECUTE format(
+                        'DROP POLICY IF EXISTS identity_verifier_select ON %I.%I',
+                        target_schema, 'controlador_tenant_memberships'
+                    );
+                    EXECUTE format(
+                        'CREATE POLICY identity_verifier_select ON %I.%I FOR SELECT TO controlador_identity_verifier USING (TRUE)',
+                        target_schema, 'controlador_tenant_memberships'
+                    );
+                    EXECUTE format(
+                        'CREATE OR REPLACE FUNCTION security.is_active_membership(requested_issuer TEXT, requested_tenant TEXT, requested_subject TEXT) RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = pg_catalog, security AS $function$ SELECT EXISTS (SELECT 1 FROM %I.controlador_tenant_directory AS tenant JOIN %I.controlador_tenant_memberships AS member ON member.issuer=tenant.issuer AND member.tenant_id=tenant.tenant_id WHERE tenant.issuer=requested_issuer AND tenant.tenant_id=requested_tenant AND tenant.status=''ACTIVE'' AND member.subject_id=requested_subject AND member.status=''ACTIVE'') $function$',
+                        target_schema, target_schema
+                    );
+                END
+                $$
+                """,
+                """
+                ALTER FUNCTION security.is_active_membership(TEXT, TEXT, TEXT)
+                    OWNER TO controlador_identity_verifier
+                """,
+                """
+                REVOKE CREATE ON SCHEMA security FROM controlador_identity_verifier
+                """,
+                """
+                REVOKE ALL ON FUNCTION security.is_active_membership(TEXT, TEXT, TEXT) FROM PUBLIC
+                """,
+                """
+                GRANT USAGE ON SCHEMA security TO controlador_identity_reader
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION security.is_active_membership(TEXT, TEXT, TEXT)
+                    TO controlador_identity_reader
+                """,
+                """
+                REVOKE controlador_identity_verifier FROM controlador_identity_reader
+                """,
+            ),
+        ),
     )

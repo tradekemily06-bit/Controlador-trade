@@ -308,73 +308,6 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
             assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
 
 
-def test_migration_and_runtime_verification_respect_non_public_search_path():
-    _prepare_schema()
-    schema_name = "rls_schema_isolation_test"
-    with psycopg.connect(OWNER_DSN) as owner:
-        owner.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"')
-        owner.execute(f'GRANT USAGE ON SCHEMA "{schema_name}" TO controlador_app')
-
-    class SchemaOwnerFactory:
-        shared_database = True
-        production_durable = True
-
-        def __call__(self):
-            return psycopg.connect(
-                OWNER_DSN,
-                options=f"-c search_path={schema_name}",
-            )
-
-    class SchemaAppFactory:
-        shared_database = True
-        production_durable = False
-
-        def __call__(self):
-            return psycopg.connect(
-                APP_DSN,
-                options=f"-c search_path={schema_name}",
-            )
-
-    PostgresTenantStorage(SchemaOwnerFactory()).initialize_schema()
-    report = PostgresTenantStorage(SchemaAppFactory()).verify_schema()
-    assert report["schema_verified"] is True
-    assert report["table_count"] == 35
-
-    with psycopg.connect(
-        OWNER_DSN,
-        options=f"-c search_path={schema_name}",
-    ) as owner:
-        owner.execute(
-            """
-            INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
-            VALUES ('schema-tenant', 'schema-user', 'schema-proof', '{"ok":true}')
-            ON CONFLICT (tenant_id, subject_id, key) DO UPDATE
-            SET value_json=EXCLUDED.value_json
-            """
-        )
-
-    class ScopedSchemaFactory:
-        shared_database = True
-        production_durable = False
-
-        def __call__(self):
-            return psycopg.connect(
-                APP_DSN,
-                options=f"-c search_path={schema_name}",
-            )
-
-    with postgres_tenant_assertion_scope(
-        _signer().issue(tenant_id="schema-tenant", subject_id="schema-user")
-    ):
-        connection = PostgresTenantAssertionConnectionFactory(ScopedSchemaFactory())()
-        try:
-            assert connection.execute(
-                "SELECT key FROM controlador_tenant_state WHERE key='schema-proof'"
-            ).fetchone() == ("schema-proof",)
-        finally:
-            connection.close()
-
-
 def test_request_scoped_connection_factory_enforces_signed_identity_against_real_rls():
     _prepare_schema()
 
@@ -501,6 +434,55 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
             """
         )
 
+    # Verify the SECURITY DEFINER owner can see the exact rows under forced RLS.
+    # This separates a policy/grant defect from a function-definition defect.
+    with psycopg.connect(OWNER_DSN) as verifier_probe:
+        verifier_probe.execute("SET ROLE controlador_identity_verifier")
+        visible = verifier_probe.execute(
+            "SELECT count(*) FROM public.controlador_tenant_directory "
+            "WHERE issuer=%s AND tenant_id=%s AND status='ACTIVE'",
+            ("https://identity.example", "tenant-membership"),
+        ).fetchone()[0]
+        visible_members = verifier_probe.execute(
+            "SELECT count(*) FROM public.controlador_tenant_memberships "
+            "WHERE issuer=%s AND tenant_id=%s AND subject_id=%s AND status='ACTIVE'",
+            ("https://identity.example", "tenant-membership", "subject-membership"),
+        ).fetchone()[0]
+        assert (visible, visible_members) == (1, 1), (
+            "identity verifier cannot see active membership rows under forced RLS: "
+            f"directory={visible}, memberships={visible_members}"
+        )
+
+    # Exercise the SQL SECURITY DEFINER function directly before the Python
+    # store path. This distinguishes a function/ACL defect from a store or
+    # connection-factory defect when the restricted login is used.
+    with psycopg.connect(IDENTITY_DSN) as identity_probe:
+        direct_membership = identity_probe.execute(
+            "SELECT security.is_active_membership(%s,%s,%s)",
+            ("https://identity.example", "tenant-membership", "subject-membership"),
+        ).fetchone()[0]
+        function_facts = identity_probe.execute(
+            """
+            SELECT
+                pg_get_userbyid(p.proowner),
+                p.prosecdef,
+                p.prosrc,
+                has_table_privilege('controlador_identity_verifier',
+                    'public.controlador_tenant_directory', 'SELECT'),
+                has_table_privilege('controlador_identity_verifier',
+                    'public.controlador_tenant_memberships', 'SELECT')
+            FROM pg_proc AS p
+            JOIN pg_namespace AS n ON n.oid=p.pronamespace
+            WHERE n.nspname='security'
+              AND p.proname='is_active_membership'
+            """
+        ).fetchone()
+        assert direct_membership is True, (
+            "identity SECURITY DEFINER membership lookup returned false "
+            "for a verified active membership; "
+            f"function_facts={function_facts!r}"
+        )
+
     from security.postgres_tenant_membership import PostgresTenantMembershipStore
 
     class IdentityFactory:
@@ -527,20 +509,100 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with identity.transaction():
                 identity.execute("SELECT count(*) FROM controlador_tenant_state")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_memberships")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_directory")
 
 
 def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identity_role():
     _prepare_schema()
-    with psycopg.connect(OWNER_DSN) as owner:
-        owner.execute("SET ROLE controlador_identity_reader")
-        assert owner.execute(
-            "SELECT count(*) FROM controlador_tenant_memberships"
-        ).fetchone()[0] >= 0
+    # Exercise the actual restricted login. An owner/superuser can SET ROLE
+    # to almost anything and therefore cannot prove that the runtime login
+    # is prevented from assuming the internal verifier role.
+    with psycopg.connect(IDENTITY_DSN) as identity:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            with owner.transaction():
-                owner.execute("SELECT count(*) FROM controlador_tenant_state")
-        owner.execute("RESET ROLE")
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_memberships")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_directory")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SET ROLE controlador_identity_verifier")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_state")
     with psycopg.connect(APP_DSN) as app:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with app.transaction():
                 app.execute("SET ROLE controlador_identity_reader")
+
+
+def test_migration_and_runtime_verification_respect_non_public_search_path():
+    _prepare_schema()
+    schema_name = "rls_schema_isolation_test"
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"')
+        owner.execute(f'GRANT USAGE ON SCHEMA "{schema_name}" TO controlador_app')
+
+    class SchemaOwnerFactory:
+        shared_database = True
+        production_durable = True
+
+        def __call__(self):
+            return psycopg.connect(
+                OWNER_DSN,
+                options=f"-c search_path={schema_name}",
+            )
+
+    class SchemaAppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(
+                APP_DSN,
+                options=f"-c search_path={schema_name}",
+            )
+
+    PostgresTenantStorage(SchemaOwnerFactory()).initialize_schema()
+    report = PostgresTenantStorage(SchemaAppFactory()).verify_schema()
+    assert report["schema_verified"] is True
+    assert report["table_count"] == 35
+
+    with psycopg.connect(
+        OWNER_DSN,
+        options=f"-c search_path={schema_name}",
+    ) as owner:
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
+            VALUES ('schema-tenant', 'schema-user', 'schema-proof', '{"ok":true}')
+            ON CONFLICT (tenant_id, subject_id, key) DO UPDATE
+            SET value_json=EXCLUDED.value_json
+            """
+        )
+
+    class ScopedSchemaFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(
+                APP_DSN,
+                options=f"-c search_path={schema_name}",
+            )
+
+    with postgres_tenant_assertion_scope(
+        _signer().issue(tenant_id="schema-tenant", subject_id="schema-user")
+    ):
+        connection = PostgresTenantAssertionConnectionFactory(ScopedSchemaFactory())()
+        try:
+            assert connection.execute(
+                "SELECT key FROM controlador_tenant_state WHERE key='schema-proof'"
+            ).fetchone() == ("schema-proof",)
+        finally:
+            connection.close()
