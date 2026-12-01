@@ -218,6 +218,14 @@ class PostgresTenantConnectionTimeframeStorage:
             cursor.execute(f"SELECT * FROM {function_name}(%s)", (limit,))
             names = [getattr(column, "name", column[0]) for column in (cursor.description or ())]
             rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+            for row in rows:
+                if (
+                    not isinstance(row.get("tenant_id"), str) or not row["tenant_id"]
+                    or not isinstance(row.get("subject_id"), str) or not row["subject_id"]
+                    or not isinstance(row.get("tenant_assertion"), str)
+                    or row["tenant_assertion"].count(".") != 1
+                ):
+                    raise RuntimeError("worker claim returned an invalid tenant assertion scope")
             connection.commit()
             return rows
         except Exception:
