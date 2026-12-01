@@ -643,7 +643,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
 
                     GRANT USAGE ON SCHEMA security TO controlador_rls_verifier, controlador_timeframe_worker_data;
                     EXECUTE format(
-                        'GRANT USAGE ON SCHEMA %I TO controlador_app, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker, controlador_rls_verifier',
+                        'GRANT USAGE ON SCHEMA %I TO controlador_app, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker, controlador_timeframe_worker_data, controlador_rls_verifier',
                         target_schema
                     );
                     EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO controlador_rls_verifier', target_schema);
@@ -853,7 +853,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner, controlador_identity_reader
+                GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner, controlador_identity_reader, controlador_timeframe_worker_data
                 """,
                 """
                 REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_rls_verifier, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker
