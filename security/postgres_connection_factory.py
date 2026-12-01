@@ -192,7 +192,6 @@ class EnvironmentPostgresConnectionFactory:
                 "tls_session_active": ssl_active is True,
                 "tenant_isolation_verified": False,
                 "atomicity_verified": True,
-                "backup_restore_verified": False,
                 "production_durable": self.production_durable,
                 "backup_restore_verified": self.production_durable,
                 "durability_attestation": self.durability_attestation,
