@@ -19,11 +19,9 @@ class PostgresBackupRestoreDrillError(RuntimeError):
 
 
 def _pgpass_escape(value: str) -> str:
-    if "\\n" in value or "\\r" in value:
+    if "\n" in value or "\r" in value:
         raise ValueError("PostgreSQL pgpass fields must not contain line breaks")
-    return value.replace("\\\\", "\\\\\\\\").replace(":", "\\\\:")
-
-
+    return value.replace("\\", "\\\\").replace(":", "\\:")
 def _connection_environment(dsn: str, passfile: Path) -> dict[str, str]:
     if not isinstance(dsn, str) or not dsn.strip():
         raise ValueError("PostgreSQL DSN is required")
