@@ -199,6 +199,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         "REVOKE ALL ON FUNCTION security.current_tenant_claims() FROM PUBLIC",
         "GRANT USAGE ON SCHEMA security TO PUBLIC",
         "GRANT EXECUTE ON FUNCTION security.current_tenant_claims() TO PUBLIC",
+        "GRANT EXECUTE ON FUNCTION security.bytea_equal_full_scan(BYTEA,BYTEA) TO controlador_rls_verifier",
         "REVOKE ALL ON FUNCTION security.bytea_equal_full_scan(BYTEA,BYTEA) FROM PUBLIC",
     ]
     for table in _TENANT_SUBJECT_TABLES:
