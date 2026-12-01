@@ -321,7 +321,7 @@ _MODULE_STORAGE_BINDINGS = (
     ("tradingview_webhook_secrets", "tradingview_webhook_secrets", "tradingview_webhook_secrets"),
     ("tradingview_alerts", "tradingview_alerts", "tenant_tradingview_alerts"),
     ("economic_calendar", "economic_calendar", "economic_calendar"),
-    ("fiscal_reserve", "tenant_fiscal", "fiscal"),
+    ("tenant_fiscal_owner_repository", "tenant_fiscal", "fiscal"),
 )
 
 
@@ -389,12 +389,6 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
     injected_by_id = {item["id"]: item for item in injected}
     local_store_adapter = {
         "tenant_state": "tenant_state",
-        # These repositories share the same tenant-state database when no
-        # PostgreSQL adapter is injected; map them to the active shared adapter
-        # so a healthy but unused SQLite file cannot mask the selected store.
-        "provider_connections": "tenant_state",
-        "decision_memory": "tenant_state",
-        "timeframe_cycles": "tenant_state",
         "assistant_conversations": "assistant_conversations",
         "tenant_market_data": "tenant_market_data",
         "market_timeframe_monitor": "market_timeframe",
