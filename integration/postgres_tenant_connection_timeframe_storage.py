@@ -175,6 +175,7 @@ class PostgresTenantConnectionTimeframeStorage:
         # Worker readiness is granted only after the separate worker login
         # successfully executes every bounded claim function with its DB-held key.
         self.worker_lease_isolation_verified = False
+        self.worker_readiness_error: str | None = None
 
     @property
     def ready_for_production(self) -> bool:
@@ -196,6 +197,7 @@ class PostgresTenantConnectionTimeframeStorage:
             storage.verify_schema(connection_factory=self._schema_factory)
         self._ready = True
         self.worker_lease_isolation_verified = False
+        self.worker_readiness_error = None
         if self._worker_factory is not None and self._worker_data_raw_factory is not None:
             try:
                 # Readiness must be side-effect free: calling a claim function
@@ -334,11 +336,12 @@ class PostgresTenantConnectionTimeframeStorage:
                         worker_data_cursor.close()
                     worker_data_connection.close()
                 self.worker_lease_isolation_verified = True
-            except Exception:
-                # A missing worker key, incorrect role, or unavailable claim
-                # function keeps the worker path closed; never fall back to a
-                # cross-tenant table scan.
+            except Exception as exc:
+                # Keep the worker path closed on every failure. Expose only the
+                # exception class for diagnostics; never log credentials,
+                # assertion contents, SQL parameters, or tenant data.
                 self.worker_lease_isolation_verified = False
+                self.worker_readiness_error = type(exc).__name__
 
     def _claim_worker_rows(self, function_name: str, limit: int) -> list[dict[str, Any]]:
         if not self._ready or not self.worker_lease_isolation_verified or self._worker_factory is None:
