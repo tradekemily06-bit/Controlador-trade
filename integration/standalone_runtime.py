@@ -1058,12 +1058,19 @@ class StandaloneRuntime:
             if os.getenv("CONTROLADOR_POSTGRES_WORKER_DSN", "").strip():
                 worker_connection_factory = EnvironmentPostgresConnectionFactory.from_environment(
                     dsn_variable="CONTROLADOR_POSTGRES_WORKER_DSN",
-                    application_name="controlador-timeframe-worker",
+                    application_name="controlador-timeframe-claim-worker",
+                )
+            worker_data_connection_factory = None
+            if os.getenv("CONTROLADOR_POSTGRES_WORKER_DATA_DSN", "").strip():
+                worker_data_connection_factory = EnvironmentPostgresConnectionFactory.from_environment(
+                    dsn_variable="CONTROLADOR_POSTGRES_WORKER_DATA_DSN",
+                    application_name="controlador-timeframe-data-worker",
                 )
             shared_storage = PostgresTenantConnectionTimeframeStorage(
                 scoped_connection_factory,
                 schema_connection_factory=connection_factory,
                 worker_connection_factory=worker_connection_factory,
+                worker_data_connection_factory=worker_data_connection_factory,
             )
             # The app role performs catalog/policy verification only. DDL is
             # reserved for the separately controlled schema migration identity.
