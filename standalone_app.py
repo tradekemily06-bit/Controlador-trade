@@ -1852,7 +1852,7 @@ class StandaloneWSGIApplication:
                     {"error": "Assistente não configurado", "execution_authorized": False},
                     request_id,
                 )
-            owner_key = tenant_context.key
+            owner_key = tenant_context
             if method == "GET" and path == "/api/assistant/conversations":
                 return _json_response(
                     start_response, HTTPStatus.OK,
