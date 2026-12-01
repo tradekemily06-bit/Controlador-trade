@@ -336,6 +336,13 @@ def test_identity_reader_login_can_only_read_control_plane_membership(migrated_p
         assert row == [("tenant-a","user-a","ACTIVE")]
         with identity.transaction():
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                identity.execute(
+                    "UPDATE controlador_tenant_memberships SET status='REVOKED' "
+                    "WHERE issuer='https://identity.example' AND tenant_id='tenant-a' "
+                    "AND subject_id='user-a'"
+                )
+        with identity.transaction():
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 identity.execute("SELECT key FROM controlador_tenant_state")
         with identity.transaction():
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
