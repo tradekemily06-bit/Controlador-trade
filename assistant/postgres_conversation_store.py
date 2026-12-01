@@ -5,7 +5,7 @@ import uuid
 from typing import Any, Callable
 
 from security.postgres_tenant_storage import PostgresTenantStorage
-from security.tenant_context import TenantContext, require_tenant_context
+from security.tenant_context import TenantContext
 
 
 class PostgresAssistantConversationStore:
@@ -55,8 +55,9 @@ class PostgresAssistantConversationStore:
 
     @staticmethod
     def _scope(context: TenantContext) -> tuple[str, str, str]:
-        owner = require_tenant_context(context)
-        tenant_id, subject_id = owner.tenant_id, owner.subject_id
+        if not isinstance(context, TenantContext):
+            raise TypeError("TenantContext verificado é obrigatório")
+        tenant_id, subject_id = context.tenant_id, context.subject_id
         canonical = f"{len(tenant_id)}:{tenant_id}{len(subject_id)}:{subject_id}"
         owner_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         return tenant_id, subject_id, owner_hash
