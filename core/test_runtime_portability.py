@@ -1,6 +1,6 @@
 from pathlib import Path
 import sqlite3, zipfile, pytest
-from core.runtime_portability import create_backup, restore_backup, verify_backup
+from core.runtime_portability import create_backup, recover_runtime_restore, restore_backup, verify_backup
 def test_backup_round_trip(tmp_path:Path):
     runtime=tmp_path/"runtime"; runtime.mkdir()
     (runtime/"operation-memory.json").write_text('{"x":1}',encoding="utf-8")
@@ -105,12 +105,10 @@ def test_restore_rolls_back_every_file_when_install_fails(
     (target / "operational-safety.json").write_text("old-safety", encoding="utf-8")
 
     real_replace = portability.os.replace
-    calls = 0
 
     def fail_during_second_install(src, dst):
-        nonlocal calls
-        calls += 1
-        if calls == 4:
+        source = Path(src)
+        if source.parent.name == "stage" and source.name == "operational-safety.json":
             raise OSError("simulated install failure")
         return real_replace(src, dst)
 
@@ -137,3 +135,125 @@ def test_restore_rejects_directory_as_file_target(tmp_path: Path):
 
     with pytest.raises(ValueError, match="not a regular file"):
         restore_backup(backup, target, replace=True)
+
+
+
+def _write_interrupted_restore(
+    tmp_path: Path, *, original: dict[str, str], restored: dict[str, str]
+) -> tuple[Path, Path]:
+    import hashlib
+    import json
+    import shutil
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(exist_ok=True)
+    transaction = tmp_path / ".controlador-restore-interrupted"
+    (transaction / "rollback").mkdir(parents=True)
+    (transaction / "stage").mkdir()
+    files = []
+    for name, new_content in restored.items():
+        target = runtime / name
+        old_content = original.get(name)
+        if old_content is not None:
+            target.write_text(old_content, encoding="utf-8")
+            backup = transaction / "rollback" / name
+            shutil.copy2(target, backup)
+            old_hash = hashlib.sha256(old_content.encode()).hexdigest()
+        else:
+            old_hash = None
+        target.write_text(new_content, encoding="utf-8")
+        files.append({
+            "path": name,
+            "existed": old_content is not None,
+            "original_sha256": old_hash,
+            "restored_sha256": hashlib.sha256(new_content.encode()).hexdigest(),
+            "state": "INSTALLED",
+        })
+    journal = {
+        "format": "controlador-runtime-restore-journal",
+        "version": 1,
+        "transaction_id": transaction.name,
+        "runtime_dir": str(runtime.resolve()),
+        "state": "APPLYING",
+        "files": files,
+    }
+    (transaction / "journal.json").write_text(json.dumps(journal), encoding="utf-8")
+    return runtime, transaction
+
+
+def test_recovery_rolls_back_interrupted_restore_after_restart(tmp_path: Path):
+    runtime, transaction = _write_interrupted_restore(
+        tmp_path,
+        original={"operation-memory.json": "old"},
+        restored={"operation-memory.json": "new"},
+    )
+
+    result = recover_runtime_restore(runtime)
+
+    assert result == [{"recovered": True, "action": "rolled-back"}]
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "old"
+    assert not transaction.exists()
+
+
+def test_recovery_removes_file_created_by_interrupted_restore(tmp_path: Path):
+    runtime, transaction = _write_interrupted_restore(
+        tmp_path,
+        original={},
+        restored={"operation-memory.json": "new"},
+    )
+
+    recover_runtime_restore(runtime)
+
+    assert not (runtime / "operation-memory.json").exists()
+    assert not transaction.exists()
+
+
+def test_recovery_stops_on_external_modification_and_preserves_journal(tmp_path: Path):
+    runtime, transaction = _write_interrupted_restore(
+        tmp_path,
+        original={"operation-memory.json": "old"},
+        restored={"operation-memory.json": "new"},
+    )
+    (runtime / "operation-memory.json").write_text("external", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="changed externally"):
+        recover_runtime_restore(runtime)
+
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "external"
+    assert (transaction / "journal.json").exists()
+    assert (transaction / "rollback" / "operation-memory.json").read_text(encoding="utf-8") == "old"
+
+
+def test_recovery_rejects_corrupted_journal_without_touching_target(tmp_path: Path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    target = runtime / "operation-memory.json"
+    target.write_text("keep", encoding="utf-8")
+    transaction = tmp_path / ".controlador-restore-corrupt"
+    transaction.mkdir()
+    (transaction / "journal.json").write_text("{broken", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="journal is unreadable"):
+        recover_runtime_restore(runtime)
+
+    assert target.read_text(encoding="utf-8") == "keep"
+    assert transaction.exists()
+
+
+def test_restore_recovers_previous_transaction_before_new_restore(tmp_path: Path):
+    runtime, transaction = _write_interrupted_restore(
+        tmp_path,
+        original={"operation-memory.json": "old"},
+        restored={"operation-memory.json": "interrupted"},
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "operation-memory.json").write_text("new-backup", encoding="utf-8")
+    backup = tmp_path / "state.zip"
+    create_backup(source, backup)
+
+    result = restore_backup(backup, runtime, replace=True)
+
+    assert result["persistent_recovery_journal"] is True
+    assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "new-backup"
+    assert not transaction.exists()
