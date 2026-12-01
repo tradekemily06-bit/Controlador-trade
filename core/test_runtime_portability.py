@@ -9,12 +9,13 @@ def test_backup_round_trip(tmp_path:Path):
         con.execute("create table decisions(id text primary key)"); con.execute("insert into decisions values ('d1')")
     backup=tmp_path/"state.zip"; manifest=create_backup(runtime,backup)
     assert "decision-memory.sqlite" in [x["path"] for x in manifest["files"]]
-    verify_backup(backup); restored=tmp_path/"restored"; assert restore_backup(backup,restored)["restored"]
+    verify_backup(backup); restored=tmp_path/"restored"; restore_result=restore_backup(backup,restored)
+    assert restore_result["restored"] is True
     assert (restored/"operation-memory.json").read_text(encoding="utf-8")=='{"x":1}'
     with sqlite3.connect(restored/"decision-memory.sqlite") as con:
         assert con.execute("select id from decisions").fetchone() == ("d1",)
         assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-    assert restored["crash_atomicity"] is False
+    assert restore_result["crash_atomicity"] is False
 def test_restore_refuses_overwrite(tmp_path:Path):
     runtime=tmp_path/"runtime"; runtime.mkdir(); (runtime/"operation-memory.json").write_text("1")
     backup=tmp_path/"state.zip"; create_backup(runtime,backup); (runtime/"operation-memory.json").write_text("2")
