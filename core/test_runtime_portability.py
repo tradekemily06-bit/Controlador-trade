@@ -553,3 +553,21 @@ def test_subprocess_crash_after_commit_finishes_transaction_cleanup(tmp_path: Pa
     assert recovered == [{"recovered": True, "action": "finalized-committed"}]
     assert not transactions[0].exists()
     assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "committed-memory"
+
+
+def test_recovery_fails_closed_on_orphaned_transaction_directory(tmp_path: Path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    target = runtime / "operation-memory.json"
+    target.write_text("keep", encoding="utf-8")
+    orphan = tmp_path / ".controlador-restore-orphan"
+    (orphan / "stage").mkdir(parents=True)
+    (orphan / "rollback").mkdir()
+    (orphan / "stage" / "operation-memory.json").write_text("staged", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="orphaned restore transaction"):
+        recover_runtime_restore(runtime)
+
+    assert target.read_text(encoding="utf-8") == "keep"
+    assert orphan.exists()
+    assert (orphan / "stage" / "operation-memory.json").read_text(encoding="utf-8") == "staged"
