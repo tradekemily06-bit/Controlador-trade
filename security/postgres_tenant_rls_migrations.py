@@ -540,7 +540,9 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         "GRANT INSERT ON controlador_economic_calendar_observations TO controlador_calendar_ingester",
         "REVOKE UPDATE, DELETE, TRUNCATE ON controlador_economic_calendar_observations FROM controlador_app, controlador_worker, controlador_calendar_ingester",
         # App and worker roles cannot administer role membership or access verifier secrets.
-        "REVOKE controlador_tenant_admin, controlador_rls_verifier FROM controlador_app, controlador_worker, controlador_identity_reader",
+        "REVOKE controlador_identity_reader, controlador_tenant_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_rls_verifier FROM controlador_app, controlador_worker",
+        "REVOKE controlador_tenant_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_rls_verifier FROM controlador_identity_reader",
+        "REVOKE ALL ON SEQUENCE controlador_tenant_membership_audit_audit_id_seq FROM PUBLIC, controlador_app, controlador_worker, controlador_identity_reader",
         "GRANT USAGE, SELECT ON SEQUENCE controlador_assistant_messages_id_seq TO controlador_app, controlador_worker",
         """
         DO $guard$
