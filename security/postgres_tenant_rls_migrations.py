@@ -289,7 +289,7 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 'controlador_fiscal_reserve_pending_foreign',
                 'controlador_fiscal_pending_reviews',
                 'controlador_fiscal_reserve_pending_domestic',
-                'controlador_fiscal_domestic_pending_reviews',
+                'controlador_fiscal_domestic_pending_reviews'
             ] LOOP
                 IF to_regclass(format('%I.%I',target_schema,table_name)) IS NULL THEN
                     RAISE EXCEPTION 'required fiscal table %.% is missing', target_schema, table_name;
