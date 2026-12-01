@@ -238,7 +238,7 @@ def test_runtime_schema_verification_is_read_only_and_requires_restricted_role()
     assert report["signing_keys_hidden_from_runtime_role"] is True
 
     # A superuser is not an acceptable runtime identity for this verifier.
-    with pytest.raises(RuntimeError, match="unexpected lease or signing-key privilege"):
+    with pytest.raises(RuntimeError, match="PostgreSQL tenant RLS schema is incomplete or unsafe"):
         PostgresTenantStorage(_AttestedTestFactory()).verify_schema()
 
 
