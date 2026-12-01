@@ -28,6 +28,10 @@ class PostgresTenantMembershipStore:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
         if schema_connection_factory is not None and not callable(schema_connection_factory):
             raise ValueError("schema_connection_factory must be callable")
+        if schema_connection_factory is not None and getattr(
+            schema_connection_factory, "shared_database", False
+        ) is not True:
+            raise RuntimeError("schema factory must target the attested shared PostgreSQL database")
         if admin_connection_factory is not None and not callable(admin_connection_factory):
             raise ValueError("admin_connection_factory must be callable")
         if admin_connection_factory is not None and getattr(
