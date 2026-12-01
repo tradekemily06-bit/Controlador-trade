@@ -112,6 +112,8 @@ class TenantWorkerRunner:
                 raise LookupError("NO_HANDLER")
             with self._scope(context):
                 result = handler(lease, lease_lost)
+            stop_heartbeat.set()
+            heartbeat.join(timeout=max(1, self.heartbeat_interval_seconds + 1))
             if lease_lost.is_set():
                 return
             with self._scope(context):
@@ -119,6 +121,8 @@ class TenantWorkerRunner:
             if not completed:
                 lease_lost.set()
         except Exception as exc:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=max(1, self.heartbeat_interval_seconds + 1))
             if not lease_lost.is_set():
                 error_code = "NO_HANDLER" if isinstance(exc, LookupError) else type(exc).__name__[:128]
                 try:
