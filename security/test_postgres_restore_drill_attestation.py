@@ -40,6 +40,7 @@ def report():
         "source_host": "db.example.test", "source_database": "controlador",
         "backup_id": "drill-1", "backup_sha256": "a" * 64, "backup_size": 1024,
         "source_table_count": 3, "source_row_count": 25, "restored_table_count": 3, "restored_row_count": 25,
+        "source_inventory_sha256": "b" * 64, "restored_inventory_sha256": "b" * 64,
         "restore_target_database": "restore_db", "restore_target_host": "restore.example.test",
         "restore_target_isolated": True,
     }
@@ -71,5 +72,27 @@ def test_receipt_rejects_unapproved_signing_key():
     with pytest.raises(PostgresRestoreAttestationError, match="not authorized"):
         sign_restore_drill_receipt_with_kms(
             report(), kms_client=kms, kms_key_id=kms.arn, expected_key_arn=ARN,
+        )
+    assert kms.sign_calls == 0
+
+
+def test_receipt_rejects_inventory_digest_mismatch_before_signing():
+    kms = FakeKms()
+    item = report()
+    item["restored_inventory_sha256"] = "c" * 64
+    with pytest.raises(PostgresRestoreAttestationError, match="inventory"):
+        sign_restore_drill_receipt_with_kms(
+            item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
+        )
+    assert kms.sign_calls == 0
+
+
+def test_receipt_rejects_boolean_source_row_count():
+    kms = FakeKms()
+    item = report()
+    item["source_row_count"] = True
+    with pytest.raises(PostgresRestoreAttestationError, match="inventory"):
+        sign_restore_drill_receipt_with_kms(
+            item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
         )
     assert kms.sign_calls == 0
