@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import os
 import time
 
@@ -320,6 +324,23 @@ def test_forged_expired_missing_or_spoofed_assertion_fails_closed(migrated_postg
             assertion = signer.issue(tenant_id="tenant-a",subject_id="user-a")
             forged = assertion.rsplit(".",1)[0] + "." + ("0"*64)
             set_postgres_tenant_assertion(app.cursor(),forged)
+            assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
+
+        with app.transaction():
+            assertion = signer.issue(tenant_id="tenant-a",subject_id="user-a")
+            payload_part = assertion.split(".",1)[0]
+            claims = json.loads(base64.urlsafe_b64decode(
+                payload_part + "=" * ((4-len(payload_part)%4)%4)
+            ))
+            claims.pop("aud",None)
+            payload = base64.urlsafe_b64encode(
+                json.dumps(claims,sort_keys=True,separators=(",",":")).encode()
+            ).rstrip(b"=").decode("ascii")
+            signature = hmac.new(
+                bytes.fromhex(os.environ["CONTROLADOR_RLS_SECRET_HEX"]),
+                payload.encode("ascii"),hashlib.sha256
+            ).hexdigest()
+            set_postgres_tenant_assertion(app.cursor(),payload+"."+signature)
             assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
 
         with app.transaction():
