@@ -1,0 +1,60 @@
+name: PostgreSQL 16 tenant-subject RLS
+
+on:
+  pull_request:
+    paths:
+      - "security/postgres_tenant_rls_migrations.py"
+      - "security/postgres_tenant_assertion.py"
+      - "security/postgres_tenant_context.py"
+      - "security/postgres_tenant_storage.py"
+      - "security/oidc_postgres_boundary.py"
+      - "tests/test_postgres_tenant_subject_rls.py"
+      - "security/test_postgres_tenant_context.py"
+      - "security/test_oidc_postgres_boundary.py"
+      - ".github/workflows/postgres-tenant-subject-rls.yml"
+  push:
+    branches:
+      - "security/postgres-complete-tenant-subject-rls-20261201"
+
+jobs:
+  restricted-role-rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: controlador_rls_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d controlador_rls_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CONTROLADOR_RLS_OWNER_DSN: postgresql://postgres:postgres@localhost:5432/controlador_rls_test
+      CONTROLADOR_RLS_APP_DSN: postgresql://rls_app:ci-only-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_RLS_SECRET_HEX: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip pytest "psycopg[binary]"
+      - name: Provision restricted login
+        run: |
+          psql "$CONTROLADOR_RLS_OWNER_DSN" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE rls_app LOGIN INHERIT PASSWORD 'ci-only-password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+          GRANT controlador_app TO rls_app;
+          SQL
+      - name: Run PostgreSQL 16 adversarial tests
+        run: |
+          pytest -q \
+            tests/test_postgres_tenant_subject_rls.py \
+            security/test_postgres_tenant_context.py \
+            security/test_oidc_postgres_boundary.py
