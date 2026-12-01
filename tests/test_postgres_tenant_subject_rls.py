@@ -346,5 +346,7 @@ def test_forged_expired_missing_or_spoofed_assertion_fails_closed(migrated_postg
         with app.transaction():
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 app.execute("SELECT secret FROM security.rls_signing_keys")
+
+        with app.transaction():
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 app.execute("SELECT * FROM controlador_tenant_memberships")
