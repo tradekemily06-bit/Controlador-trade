@@ -6,7 +6,13 @@ on:
       - "security/postgres_tenant_assertion.py"
       - "security/postgres_tenant_rls_migrations.py"
       - "security/postgres_tenant_storage.py"
+      - "security/postgres_tenant_membership.py"
+      - "security/oidc_wsgi.py"
+      - "security/postgres_tenant_context.py"
+      - "security/postgres_tenant_assertion_connection.py"
       - "tests/test_postgres_tenant_rls_live.py"
+      - "tests/test_postgres_tenant_assertion_context.py"
+      - "tests/test_postgres_membership_role_split.py"
       - ".github/workflows/postgres-tenant-subject-rls.yml"
   push:
     branches: ["feat/postgres-complete-tenant-rls-20261201"]
@@ -41,4 +47,4 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install --upgrade pip pytest "psycopg[binary]"
       - name: Prove tenant and subject isolation with restricted login
-        run: python -m pytest -q tests/test_postgres_tenant_rls_live.py
+        run: python -m pytest -q tests/test_postgres_tenant_rls_live.py tests/test_postgres_tenant_assertion_context.py tests/test_postgres_membership_role_split.py
