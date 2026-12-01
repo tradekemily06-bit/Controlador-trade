@@ -22,6 +22,7 @@ def _signed_manifest(private_key, **overrides):
         "database_host": "db.example.test",
         "database_name": "controlador",
         "restore_target_database": "controlador_restore_drill_20261201",
+        "restore_target_host": "restore.db.example.test",
         "pg_dump_verified": True,
         "pg_restore_verified": True,
         "integrity_verified": True,
@@ -75,6 +76,7 @@ def test_valid_signed_backup_and_restore_evidence_is_accepted(tmp_path):
         ({"pg_restore_verified": False}, "evidence is incomplete"),
         ({"database_name": "another_database"}, "another database"),
         ({"restore_target_database": "controlador"}, "separate database"),
+        ({"restore_target_host": "db.example.test"}, "separate PostgreSQL host"),
         ({"expires_at": "2000-01-01T00:00:00+00:00"}, "expired"),
     ],
 )
