@@ -576,7 +576,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
             )
         if include_tenant_subject_rls:
             migrations = (*migrations, tenant_subject_rls_migration())
-        apply_postgres_migrations(self._schema_connection_factory, migrations)
+        apply_postgres_migrations(
+            self._schema_connection_factory,
+            migrations,
+            allow_newer_schema=not include_tenant_subject_rls,
+        )
         self._schema_initialized = True
 
     def get(self, context: TenantContext, key: str) -> Any | None:
