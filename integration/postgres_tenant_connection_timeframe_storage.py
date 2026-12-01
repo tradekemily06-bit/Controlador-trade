@@ -222,7 +222,12 @@ class PostgresTenantConnectionTimeframeStorage:
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_notification_outbox'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_processing_lease'), 'SELECT'),
-                            has_table_privilege(current_user, 'security.rls_signing_keys', 'SELECT')
+                            COALESCE((
+                                SELECT has_table_privilege(current_user, c.oid, 'SELECT')
+                                FROM pg_class AS c
+                                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                                WHERE n.nspname = 'security' AND c.relname = 'rls_signing_keys'
+                            ), FALSE)
                         """
                     )
                     worker_flags = worker_cursor.fetchone()
