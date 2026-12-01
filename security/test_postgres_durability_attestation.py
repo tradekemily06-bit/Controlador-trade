@@ -111,6 +111,7 @@ def test_tampered_manifest_signature_is_rejected(tmp_path):
             _public_key(private_key),
             expected_host="db.example.test",
             expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
         )
 
 
@@ -174,6 +175,7 @@ def test_environment_factory_keeps_durability_false_for_invalid_evidence(tmp_pat
         "CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY",
         _public_key(private_key),
     )
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DURABILITY_SIGNING_KEY_ARN", "arn:aws:kms:sa-east-1:111122223333:key/signing-key")
 
     factory = EnvironmentPostgresConnectionFactory.from_environment()
 
@@ -203,6 +205,7 @@ def test_environment_factory_rechecks_expiration_after_startup(tmp_path, monkeyp
         "CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY",
         _public_key(private_key),
     )
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DURABILITY_SIGNING_KEY_ARN", "arn:aws:kms:sa-east-1:111122223333:key/signing-key")
 
     factory = EnvironmentPostgresConnectionFactory.from_environment()
     assert factory.production_durable is True
