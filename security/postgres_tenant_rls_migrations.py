@@ -41,9 +41,6 @@ _DENY_UNTIL_MODELLED_TABLES = (
     "controlador_fiscal_pending_reviews",
     "controlador_fiscal_reserve_pending_domestic",
     "controlador_fiscal_domestic_pending_reviews",
-    "controlador_tenant_directory",
-    "controlador_tenant_memberships",
-    "controlador_tenant_membership_audit",
 )
 
 
@@ -82,6 +79,32 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             END IF;
         END
         $$
+        """,
+        """
+        DO $
+        DECLARE role_name TEXT;
+        BEGIN
+            FOREACH role_name IN ARRAY ARRAY[
+                'controlador_identity_reader',
+                'controlador_membership_admin',
+                'controlador_audit_reader'
+            ] LOOP
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
+                    EXECUTE format(
+                        'CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS',
+                        role_name
+                    );
+                END IF;
+                IF EXISTS (
+                    SELECT 1 FROM pg_roles
+                    WHERE rolname=role_name
+                      AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole)
+                ) THEN
+                    RAISE EXCEPTION 'security role % has unsafe attributes', role_name;
+                END IF;
+            END LOOP;
+        END
+        $
         """,
         """
         CREATE TABLE IF NOT EXISTS security.rls_signing_keys (
@@ -202,6 +225,73 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             f"REVOKE ALL ON TABLE public.{table} FROM PUBLIC",
             # Deliberately no policy: default deny until ownership is modelled.
         ))
+    statements.extend((
+        "ALTER TABLE public.controlador_tenant_directory ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE public.controlador_tenant_directory FORCE ROW LEVEL SECURITY",
+        "ALTER TABLE public.controlador_tenant_memberships ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE public.controlador_tenant_memberships FORCE ROW LEVEL SECURITY",
+        "ALTER TABLE public.controlador_tenant_membership_audit ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE public.controlador_tenant_membership_audit FORCE ROW LEVEL SECURITY",
+        "REVOKE ALL ON TABLE public.controlador_tenant_directory FROM PUBLIC",
+        "REVOKE ALL ON TABLE public.controlador_tenant_memberships FROM PUBLIC",
+        "REVOKE ALL ON TABLE public.controlador_tenant_membership_audit FROM PUBLIC",
+        "GRANT SELECT ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_identity_reader",
+        "GRANT SELECT, INSERT, UPDATE ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_membership_admin",
+        "GRANT INSERT ON public.controlador_tenant_membership_audit TO controlador_membership_admin",
+        "GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_audit_reader",
+        "GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_membership_admin",
+        "DROP POLICY IF EXISTS controlador_tenant_directory_identity_read ON public.controlador_tenant_directory",
+        """
+        CREATE POLICY controlador_tenant_directory_identity_read
+        ON public.controlador_tenant_directory FOR SELECT
+        TO controlador_identity_reader, controlador_membership_admin
+        USING (TRUE)
+        """,
+        "DROP POLICY IF EXISTS controlador_tenant_directory_admin_insert ON public.controlador_tenant_directory",
+        """
+        CREATE POLICY controlador_tenant_directory_admin_insert
+        ON public.controlador_tenant_directory FOR INSERT
+        TO controlador_membership_admin WITH CHECK (TRUE)
+        """,
+        "DROP POLICY IF EXISTS controlador_tenant_directory_admin_update ON public.controlador_tenant_directory",
+        """
+        CREATE POLICY controlador_tenant_directory_admin_update
+        ON public.controlador_tenant_directory FOR UPDATE
+        TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)
+        """,
+        "DROP POLICY IF EXISTS controlador_tenant_memberships_identity_read ON public.controlador_tenant_memberships",
+        """
+        CREATE POLICY controlador_tenant_memberships_identity_read
+        ON public.controlador_tenant_memberships FOR SELECT
+        TO controlador_identity_reader, controlador_membership_admin
+        USING (TRUE)
+        """,
+        "DROP POLICY IF EXISTS controlador_tenant_memberships_admin_insert ON public.controlador_tenant_memberships",
+        """
+        CREATE POLICY controlador_tenant_memberships_admin_insert
+        ON public.controlador_tenant_memberships FOR INSERT
+        TO controlador_membership_admin WITH CHECK (TRUE)
+        """,
+        "DROP POLICY IF EXISTS controlador_tenant_memberships_admin_update ON public.controlador_tenant_memberships",
+        """
+        CREATE POLICY controlador_tenant_memberships_admin_update
+        ON public.controlador_tenant_memberships FOR UPDATE
+        TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)
+        """,
+        "DROP POLICY IF EXISTS controlador_tenant_membership_audit_admin_insert ON public.controlador_tenant_membership_audit",
+        """
+        CREATE POLICY controlador_tenant_membership_audit_admin_insert
+        ON public.controlador_tenant_membership_audit FOR INSERT
+        TO controlador_membership_admin WITH CHECK (TRUE)
+        """,
+        "DROP POLICY IF EXISTS controlador_tenant_membership_audit_reader_select ON public.controlador_tenant_membership_audit",
+        """
+        CREATE POLICY controlador_tenant_membership_audit_reader_select
+        ON public.controlador_tenant_membership_audit FOR SELECT
+        TO controlador_audit_reader, controlador_membership_admin
+        USING (TRUE)
+        """,
+    ))
     statements.extend((
         "ALTER TABLE public.controlador_economic_calendar_observations ENABLE ROW LEVEL SECURITY",
         "ALTER TABLE public.controlador_economic_calendar_observations FORCE ROW LEVEL SECURITY",
