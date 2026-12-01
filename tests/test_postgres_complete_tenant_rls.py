@@ -652,7 +652,7 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
             try:
                 visible = worker_connection.execute(
                     "SELECT connection_id FROM controlador_tenant_connection_timeframe_watch "
-                    "WHERE connection_id LIKE 'conn-%' ORDER BY connection_id"
+                    "WHERE connection_id LIKE 'conn-%%' ORDER BY connection_id"
                 ).fetchall()
                 assert [row["connection_id"] for row in visible] == [connection_id]
                 identity_row = worker_connection.execute(
