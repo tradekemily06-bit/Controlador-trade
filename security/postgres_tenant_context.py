@@ -84,9 +84,12 @@ class _ScopedCursor:
         return self._cursor.execute(query, params)
 
     def executemany(self, query: str, params_seq: Any) -> Any:
+        assertion = self._connection._assertion_provider()
+        if not isinstance(assertion, str) or not assertion:
+            raise RuntimeError("tenant assertion context is no longer active")
         self._cursor.execute(
             "SELECT set_config('app.tenant_assertion', %s, true)",
-            (self._connection.assertion,),
+            (assertion,),
         )
         return self._cursor.executemany(query, params_seq)
 
