@@ -36,6 +36,7 @@ jobs:
     env:
       CONTROLADOR_RLS_OWNER_DSN: postgresql://postgres:postgres@localhost:5432/controlador_rls_test
       CONTROLADOR_RLS_APP_DSN: postgresql://rls_app:ci-only-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_RLS_WORKER_DSN: postgresql://rls_worker:ci-worker-password@localhost:5432/controlador_rls_test
       CONTROLADOR_RLS_SECRET_HEX: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +52,8 @@ jobs:
           CREATE ROLE rls_app LOGIN INHERIT PASSWORD 'ci-only-password'
             NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
           GRANT controlador_app TO rls_app;
+          CREATE ROLE rls_worker LOGIN INHERIT PASSWORD 'ci-worker-password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
           SQL
       - name: Run PostgreSQL 16 adversarial tests
         run: |
