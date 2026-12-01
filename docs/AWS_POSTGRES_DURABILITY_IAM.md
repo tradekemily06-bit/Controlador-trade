@@ -155,7 +155,13 @@ Attach this policy only to the isolated restore runner after it has completed th
     {
       "Sid": "SignOnlyRestoreDrillReceipts",
       "Effect": "Allow",
-      "Action": ["kms:DescribeKey", "kms:GetPublicKey", "kms:Sign"],
+      "Action": ["kms:DescribeKey", "kms:GetPublicKey"],
+      "Resource": "<RESTORE_ATTESTOR_KEY_ID>"
+    },
+    {
+      "Sid": "SignOnlyRestoreDrillReceiptsWithEd25519",
+      "Effect": "Allow",
+      "Action": "kms:Sign",
       "Resource": "<RESTORE_ATTESTOR_KEY_ID>",
       "Condition": {"StringEquals": {"kms:SigningAlgorithm": "ED25519_SHA_512"}}
     }
