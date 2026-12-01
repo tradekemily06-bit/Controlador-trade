@@ -157,6 +157,8 @@ class TenantConnectionTimeframeSQLitePostgresMigrator:
                 for item in tables[source_table]:
                     if not isinstance(item, dict) or set(item) != set(columns):
                         raise ValueError(f"invalid timeframe row shape: {source_table}")
+                    if (item["tenant_id"], item["subject_id"]) != owner:
+                        raise PermissionError("timeframe row owner mismatch")
                     key = tuple(item[column] for column in keys)
                     if key in expected:
                         raise ValueError(f"duplicate timeframe key: {source_table}")
