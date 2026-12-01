@@ -47,11 +47,20 @@ def validate_post_startup(base_url: str, timeout: float = 5.0, runtime_dir: str 
     probe = ReadOnlyProbe(base_url, timeout)
     checks: list[dict[str, str]] = []
 
-    status, live = probe.get_json("/api/health/live")
-    _require(status == 200 and live.get("ok") is True and live.get("live") is True,
-             "liveness HTTP 200 e contrato live=true", checks)
+    health: dict[str, Any] | None = None
+    try:
+        status, live = probe.get_json("/api/health/live")
+        _require(status == 200 and live.get("ok") is True and live.get("live") is True,
+                 "liveness HTTP 200 e contrato live=true", checks)
+    except RuntimeError as exc:
+        if "HTTP 404" not in str(exc):
+            raise
+        status, health = probe.get_json("/api/health")
+        _require(status == 200 and health.get("ok") is True,
+                 "health HTTP 200 aceito como alternativa de liveness (rota live indisponível)", checks)
 
-    status, health = probe.get_json("/api/health")
+    if health is None:
+        status, health = probe.get_json("/api/health")
     _require(status == 200 and health.get("ok") is True, "health detalhado HTTP 200 e ok=true", checks)
     _require(health.get("mode") == "SIMULACAO", "modo SIMULACAO", checks)
     _require(health.get("execution_allowed") is False, "execution_allowed=false", checks)
