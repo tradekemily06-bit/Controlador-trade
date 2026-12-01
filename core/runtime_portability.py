@@ -7,11 +7,13 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Iterator
 
 PORTABILITY_VERSION = 1
+RESTORE_JOURNAL_VERSION = 1
 PORTABLE_FILES = (
     "operation-memory.json",
     "operational-safety.json",
@@ -31,6 +33,55 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _fsync_directory(directory: Path) -> None:
+    if os.name == "nt":
+        return
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
+    temporary = path.with_name(path.name + ".tmp")
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+    with temporary.open("wb") as handle:
+        handle.write(encoded)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+    _fsync_directory(path.parent)
+
+
+@contextmanager
+def _restore_lock(runtime: Path) -> Iterator[None]:
+    lock_path = runtime.parent / ".controlador-runtime-restore.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            if handle.read(1) == b"":
+                handle.seek(0)
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _sqlite_snapshot(source: Path, target: Path) -> None:
@@ -64,6 +115,8 @@ def create_backup(runtime_dir: str | Path, output_file: str | Path) -> dict[str,
         staged = []
         for name in PORTABLE_FILES:
             source = runtime / name
+            if source.is_symlink():
+                raise ValueError(f"runtime state must not be a symlink: {name}")
             if source.is_file():
                 dest = stage / name
                 _copy_state(source, dest)
@@ -90,7 +143,10 @@ def create_backup(runtime_dir: str | Path, output_file: str | Path) -> dict[str,
                 archive.write(stage / "manifest.json", "manifest.json")
                 for name, path in staged:
                     archive.write(path, name)
+            with temporary.open("rb") as handle:
+                os.fsync(handle.fileno())
             os.replace(temporary, output)
+            _fsync_directory(output.parent)
         finally:
             if temporary.exists():
                 temporary.unlink()
@@ -157,6 +213,91 @@ def verify_backup(backup_file: str | Path) -> dict[str, Any]:
     return manifest
 
 
+def _read_journal(path: Path) -> dict[str, Any]:
+    try:
+        journal = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"restore journal is unreadable; manual inspection required: {path}") from exc
+    if (
+        not isinstance(journal, dict)
+        or journal.get("format") != "controlador-runtime-restore-journal"
+        or journal.get("version") != RESTORE_JOURNAL_VERSION
+        or not isinstance(journal.get("runtime_dir"), str)
+        or not isinstance(journal.get("files"), list)
+        or journal.get("state") not in {"PREPARED", "APPLYING", "ROLLING_BACK", "COMMITTED"}
+    ):
+        raise RuntimeError(f"restore journal is invalid; manual inspection required: {path}")
+    return journal
+
+
+def _recover_transaction(transaction_dir: Path, runtime: Path) -> dict[str, Any]:
+    journal_path = transaction_dir / "journal.json"
+    journal = _read_journal(journal_path)
+    if Path(journal["runtime_dir"]) != runtime:
+        raise RuntimeError(f"restore journal runtime mismatch: {journal_path}")
+    if journal["state"] == "COMMITTED":
+        shutil.rmtree(transaction_dir)
+        return {"recovered": True, "action": "finalized-committed"}
+    journal["state"] = "ROLLING_BACK"
+    _atomic_json(journal_path, journal)
+    conflicts = []
+    for item in reversed(journal["files"]):
+        name = _safe_member(item["path"])
+        target = runtime / name
+        backup = transaction_dir / "rollback" / name
+        expected_old = item["original_sha256"]
+        expected_new = item["restored_sha256"]
+        existed = item["existed"]
+        if target.is_symlink():
+            conflicts.append(f"{name}: target became a symlink")
+            continue
+        current = _sha256(target) if target.is_file() else None
+        backup_hash = _sha256(backup) if backup.is_file() else None
+        if existed:
+            if current == expected_old:
+                continue
+            if backup_hash != expected_old:
+                conflicts.append(f"{name}: original backup missing or changed")
+                continue
+            if current not in (None, expected_new):
+                conflicts.append(f"{name}: target changed externally")
+                continue
+            os.replace(backup, target)
+            _fsync_directory(runtime)
+        else:
+            if current is None:
+                continue
+            if current != expected_new:
+                conflicts.append(f"{name}: target changed externally")
+                continue
+            target.unlink()
+            _fsync_directory(runtime)
+    if conflicts:
+        raise RuntimeError(
+            "restore recovery stopped safely; external changes or damaged recovery data detected: "
+            + "; ".join(conflicts)
+        )
+    shutil.rmtree(transaction_dir)
+    return {"recovered": True, "action": "rolled-back"}
+
+
+def recover_runtime_restore(runtime_dir: str | Path) -> list[dict[str, Any]]:
+    requested = Path(runtime_dir).expanduser()
+    if requested.is_symlink():
+        raise ValueError("restore target directory must not be a symlink")
+    runtime = requested.resolve()
+    runtime.mkdir(parents=True, exist_ok=True)
+    results = []
+    with _restore_lock(runtime):
+        for transaction_dir in sorted(runtime.parent.glob(".controlador-restore-*")):
+            if not transaction_dir.is_dir() or not (transaction_dir / "journal.json").exists():
+                continue
+            journal = _read_journal(transaction_dir / "journal.json")
+            if Path(journal["runtime_dir"]) == runtime:
+                results.append(_recover_transaction(transaction_dir, runtime))
+    return results
+
+
 def restore_backup(
     backup_file: str | Path,
     runtime_dir: str | Path,
@@ -169,77 +310,99 @@ def restore_backup(
         raise ValueError("restore target directory must not be a symlink")
     runtime = requested_runtime.resolve()
     runtime.mkdir(parents=True, exist_ok=True)
-
     entries = [_safe_member(item["path"]) for item in manifest.get("files", [])]
-    conflicts = []
-    for name in entries:
-        destination = runtime / name
-        if destination.is_symlink():
-            raise ValueError(f"restore target must not be a symlink: {name}")
-        if destination.exists():
-            if not destination.is_file():
-                raise ValueError(f"restore target is not a regular file: {name}")
-            conflicts.append(name)
-    if not replace and conflicts:
-        raise FileExistsError(
-            f"restore would overwrite existing state: {', '.join(conflicts)}"
-        )
 
-    # Stage and rollback files beside the destination so os.replace stays on
-    # the same filesystem. Existing files are moved, not copied, preserving
-    # their exact bytes and metadata for rollback.
-    transaction_dir = Path(
-        tempfile.mkdtemp(prefix=".controlador-restore-", dir=runtime.parent)
-    )
-    stage_dir = transaction_dir / "stage"
-    rollback_dir = transaction_dir / "rollback"
-    stage_dir.mkdir()
-    rollback_dir.mkdir()
-    installed: set[str] = set()
-    backed_up: set[str] = set()
-    rollback_incomplete = False
+    with _restore_lock(runtime):
+        # A previous interrupted restore must be reconciled before a new one.
+        for transaction_dir in sorted(runtime.parent.glob(".controlador-restore-*")):
+            if transaction_dir.is_dir() and (transaction_dir / "journal.json").exists():
+                journal = _read_journal(transaction_dir / "journal.json")
+                if Path(journal["runtime_dir"]) == runtime:
+                    _recover_transaction(transaction_dir, runtime)
 
-    try:
-        with zipfile.ZipFile(backup_file, "r") as archive:
-            for name in entries:
-                (stage_dir / name).write_bytes(archive.read(name))
+        conflicts = []
+        for name in entries:
+            destination = runtime / name
+            if destination.is_symlink():
+                raise ValueError(f"restore target must not be a symlink: {name}")
+            if destination.exists():
+                if not destination.is_file():
+                    raise ValueError(f"restore target is not a regular file: {name}")
+                conflicts.append(name)
+        if not replace and conflicts:
+            raise FileExistsError(
+                f"restore would overwrite existing state: {', '.join(conflicts)}"
+            )
 
+        transaction_dir = Path(tempfile.mkdtemp(prefix=".controlador-restore-", dir=runtime.parent))
+        stage_dir = transaction_dir / "stage"
+        rollback_dir = transaction_dir / "rollback"
+        stage_dir.mkdir()
+        rollback_dir.mkdir()
+        journal_files = []
         try:
-            for name in entries:
-                destination = runtime / name
-                previous = rollback_dir / name
-                if destination.exists():
-                    os.replace(destination, previous)
-                    backed_up.add(name)
-                os.replace(stage_dir / name, destination)
-                installed.add(name)
+            with zipfile.ZipFile(backup_file, "r") as archive:
+                for name in entries:
+                    staged = stage_dir / name
+                    with staged.open("wb") as handle:
+                        handle.write(archive.read(name))
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    target = runtime / name
+                    existed = target.is_file()
+                    original_hash = _sha256(target) if existed else None
+                    backup = rollback_dir / name
+                    if existed:
+                        shutil.copy2(target, backup)
+                        with backup.open("rb") as handle:
+                            os.fsync(handle.fileno())
+                    journal_files.append({
+                        "path": name,
+                        "existed": existed,
+                        "original_sha256": original_hash,
+                        "restored_sha256": _sha256(staged),
+                        "state": "STAGED",
+                    })
+            _fsync_directory(stage_dir)
+            _fsync_directory(rollback_dir)
+            journal = {
+                "format": "controlador-runtime-restore-journal",
+                "version": RESTORE_JOURNAL_VERSION,
+                "transaction_id": transaction_dir.name,
+                "runtime_dir": str(runtime),
+                "state": "PREPARED",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "files": journal_files,
+            }
+            _atomic_json(transaction_dir / "journal.json", journal)
+            journal["state"] = "APPLYING"
+            _atomic_json(transaction_dir / "journal.json", journal)
+
+            for item in journal_files:
+                name = item["path"]
+                target = runtime / name
+                current = _sha256(target) if target.is_file() else None
+                if current != item["original_sha256"]:
+                    raise RuntimeError(f"restore target changed after preparation: {name}")
+                os.replace(stage_dir / name, target)
+                _fsync_directory(runtime)
+                item["state"] = "INSTALLED"
+                _atomic_json(transaction_dir / "journal.json", journal)
+
+            journal["state"] = "COMMITTED"
+            _atomic_json(transaction_dir / "journal.json", journal)
+            shutil.rmtree(transaction_dir)
         except Exception as install_error:
-            rollback_errors = []
-            for name in reversed(entries):
-                destination = runtime / name
-                previous = rollback_dir / name
+            if (transaction_dir / "journal.json").exists():
                 try:
-                    if name in installed and destination.exists():
-                        destination.unlink()
-                    if name in backed_up and previous.exists():
-                        os.replace(previous, destination)
-                except Exception as rollback_error:
-                    rollback_errors.append(f"{name}: {rollback_error}")
-            if rollback_errors:
-                rollback_incomplete = True
-                raise RuntimeError(
-                    "restore failed and rollback was incomplete; "
-                    f"recovery files preserved at {transaction_dir}; "
-                    + "; ".join(rollback_errors)
-                ) from install_error
+                    _recover_transaction(transaction_dir, runtime)
+                except Exception as recovery_error:
+                    raise RuntimeError(
+                        f"restore failed and recovery remains pending at {transaction_dir}: {recovery_error}"
+                    ) from install_error
+            else:
+                shutil.rmtree(transaction_dir, ignore_errors=True)
             raise
-    except Exception:
-        # Keep recovery material only when rollback itself failed.
-        if not rollback_incomplete:
-            shutil.rmtree(transaction_dir, ignore_errors=True)
-        raise
-    else:
-        shutil.rmtree(transaction_dir)
 
     return {
         "restored": True,
@@ -248,5 +411,7 @@ def restore_backup(
         "machine_specific_configuration": "deployment-owned",
         "secrets": "deployment-owned",
         "rollback_on_install_error": True,
+        "persistent_recovery_journal": True,
+        "crash_recovery": "rollback-on-next-start",
         "crash_atomicity": False,
     }
