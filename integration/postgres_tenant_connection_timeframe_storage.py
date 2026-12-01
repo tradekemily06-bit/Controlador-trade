@@ -136,6 +136,7 @@ class PostgresTenantConnectionTimeframeStorage:
         connection_factory: Callable[[], Any],
         *,
         schema_connection_factory: Callable[[], Any] | None = None,
+        worker_connection_factory: Callable[[], Any] | None = None,
     ):
         if not callable(connection_factory):
             raise ValueError("connection_factory must be callable")
@@ -143,8 +144,14 @@ class PostgresTenantConnectionTimeframeStorage:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
         if schema_connection_factory is not None and not callable(schema_connection_factory):
             raise ValueError("schema_connection_factory must be callable")
+        if worker_connection_factory is not None:
+            if not callable(worker_connection_factory):
+                raise ValueError("worker_connection_factory must be callable")
+            if getattr(worker_connection_factory, "shared_database", False) is not True:
+                raise RuntimeError("shared PostgreSQL worker provider attestation is required")
         self._factory = connection_factory
         self._schema_factory = schema_connection_factory or connection_factory
+        self._worker_factory = worker_connection_factory
         self.shared_database = True
         self.production_durable = (
             getattr(connection_factory, "production_durable", False) is True
@@ -172,7 +179,64 @@ class PostgresTenantConnectionTimeframeStorage:
         else:
             # Runtime logins verify schema state; they never execute DDL.
             storage.verify_schema(connection_factory=self._schema_factory)
-        self._ready=True
+        self._ready = True
+        self.worker_lease_isolation_verified = False
+        if self._worker_factory is not None:
+            try:
+                for function_name in (
+                    "controlador_claim_tenant_connection_timeframe_work",
+                    "controlador_claim_market_timeframe_work",
+                    "controlador_claim_tenant_notification_owners",
+                ):
+                    connection = self._worker_factory()
+                    cursor = None
+                    try:
+                        cursor = connection.cursor()
+                        cursor.execute(f"SELECT * FROM {function_name}(%s)", (1,))
+                        cursor.fetchall()
+                        connection.commit()
+                    finally:
+                        if cursor is not None:
+                            cursor.close()
+                        connection.close()
+                self.worker_lease_isolation_verified = True
+            except Exception:
+                # A missing worker key, incorrect role, or unavailable claim
+                # function keeps the worker path closed; never fall back to a
+                # cross-tenant table scan.
+                self.worker_lease_isolation_verified = False
+
+    def _claim_worker_rows(self, function_name: str, limit: int) -> list[dict[str, Any]]:
+        if not self._ready or not self.worker_lease_isolation_verified or self._worker_factory is None:
+            raise RuntimeError("scoped PostgreSQL worker identity and lease API are not verified")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("worker claim limit must be between 1 and 500")
+        connection = self._worker_factory()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(f"SELECT * FROM {function_name}(%s)", (limit,))
+            names = [getattr(column, "name", column[0]) for column in (cursor.description or ())]
+            rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+            connection.commit()
+            return rows
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
+    def claim_tenant_connection_timeframe_work(self, limit: int = 200) -> list[dict[str, Any]]:
+        return self._claim_worker_rows("controlador_claim_tenant_connection_timeframe_work", limit)
+
+    def claim_market_timeframe_work(self, limit: int = 200) -> list[dict[str, Any]]:
+        return self._claim_worker_rows("controlador_claim_market_timeframe_work", limit)
+
+    def claim_tenant_notification_owners(self, limit: int = 200) -> list[dict[str, Any]]:
+        return self._claim_worker_rows("controlador_claim_tenant_notification_owners", limit)
+
     def connect(self):
         if not self._ready: raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")
         return _Connection(self._factory())
