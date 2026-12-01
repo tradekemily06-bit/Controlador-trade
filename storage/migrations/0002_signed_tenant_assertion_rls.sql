@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS security.rls_signing_keys (
 
 REVOKE ALL ON security.rls_signing_keys FROM PUBLIC;
 REVOKE ALL ON security.rls_signing_keys FROM controlador_app;
-GRANT USAGE ON SCHEMA security TO controlador_rls_verifier;
+GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier;
 GRANT SELECT ON security.rls_signing_keys TO controlador_rls_verifier;
 
 CREATE OR REPLACE FUNCTION security.current_tenant_id()
@@ -102,6 +102,7 @@ END
 $function$;
 
 ALTER FUNCTION security.current_tenant_id() OWNER TO controlador_rls_verifier;
+REVOKE CREATE ON SCHEMA security FROM controlador_rls_verifier;
 REVOKE ALL ON FUNCTION security.current_tenant_id() FROM PUBLIC;
 GRANT USAGE ON SCHEMA security TO controlador_app;
 GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_app;
