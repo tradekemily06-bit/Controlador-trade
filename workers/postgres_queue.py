@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from security.tenant_context import TenantContext
+from saas.contracts import TenantContext
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,11 @@ class PostgresTenantJobQueue:
     @staticmethod
     def _tenant(context: TenantContext) -> str:
         if not isinstance(context, TenantContext):
-            raise PermissionError("trusted TenantContext is required")
+            raise PermissionError("trusted SaaS TenantContext is required")
+        try:
+            context.validate()
+        except ValueError as exc:
+            raise PermissionError("valid trusted SaaS TenantContext is required") from exc
         return context.tenant_id
 
     @staticmethod
