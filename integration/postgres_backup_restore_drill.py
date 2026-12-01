@@ -256,6 +256,8 @@ class PostgresBackupRestoreDrill:
             report = {
                 "status": "RESTORE_DRILL_PASSED",
                 "provider": "POSTGRESQL",
+                "source_host": urlsplit(self.source_dsn).hostname,
+                "source_database": unquote(urlsplit(self.source_dsn).path.lstrip("/")),
                 "backup_file": str(archive),
                 "backup_id": selected_id,
                 "backup_size": archive.stat().st_size,
