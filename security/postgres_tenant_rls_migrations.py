@@ -87,7 +87,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         $$
         """,
         """
-        DO $
+        DO $roles$
         BEGIN
             IF EXISTS (
                 SELECT 1 FROM pg_roles
@@ -111,7 +111,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                 RAISE EXCEPTION 'application role must not inherit verifier, worker, identity, admin, ingester or audit roles';
             END IF;
         END
-        $
+        $roles$
         """,
         "CREATE SCHEMA IF NOT EXISTS security",
         "REVOKE CREATE ON SCHEMA security FROM PUBLIC",
