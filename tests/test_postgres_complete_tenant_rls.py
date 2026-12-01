@@ -23,6 +23,7 @@ OWNER_DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN")
 APP_DSN = os.getenv("CONTROLADOR_TEST_APP_DSN")
 IDENTITY_DSN = os.getenv("CONTROLADOR_TEST_IDENTITY_DSN")
 WORKER_DSN = os.getenv("CONTROLADOR_TEST_WORKER_DSN")
+WORKER_DATA_DSN = os.getenv("CONTROLADOR_TEST_WORKER_DATA_DSN")
 WORKER_SECRET_HEX = os.getenv("CONTROLADOR_TEST_WORKER_SECRET_HEX")
 SECRET_HEX = os.getenv("CONTROLADOR_TEST_RLS_SECRET_HEX")
 
@@ -38,7 +39,7 @@ class _AttestedTestFactory:
 
 
 pytestmark = pytest.mark.skipif(
-    not OWNER_DSN or not APP_DSN or not IDENTITY_DSN or not WORKER_DSN or not WORKER_SECRET_HEX or not SECRET_HEX,
+    not OWNER_DSN or not APP_DSN or not IDENTITY_DSN or not WORKER_DSN or not WORKER_DATA_DSN or not WORKER_SECRET_HEX or not SECRET_HEX,
     reason="requires isolated PostgreSQL owner/app DSNs and CI-only HMAC key",
 )
 
@@ -604,15 +605,24 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
         def __call__(self):
             return psycopg.connect(WORKER_DSN)
 
+    class WorkerDataFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(WORKER_DATA_DSN)
+
     from integration.postgres_tenant_connection_timeframe_storage import (
         PostgresTenantConnectionTimeframeStorage,
     )
+    from security.postgres_tenant_context import postgres_worker_data_connection_scope
 
     scoped_factory = PostgresTenantAssertionConnectionFactory(AppFactory())
     storage = PostgresTenantConnectionTimeframeStorage(
         scoped_factory,
         schema_connection_factory=AppFactory(),
         worker_connection_factory=WorkerFactory(),
+        worker_data_connection_factory=WorkerDataFactory(),
     )
     storage.initialize_schema()
     assert storage.worker_lease_isolation_verified is True
@@ -624,19 +634,24 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
     assert len(notification_owners) == 1
     for job in account_jobs:
         tenant_id, subject_id, connection_id, symbol, timeframe, last_candle, last_signal, assertion = job
-        with postgres_tenant_assertion_scope(assertion):
-            app_connection = scoped_factory()
+        with postgres_tenant_assertion_scope(assertion), postgres_worker_data_connection_scope():
+            worker_connection = storage.connect()
             try:
-                visible = app_connection.execute(
+                visible = worker_connection.execute(
                     "SELECT connection_id FROM controlador_tenant_connection_timeframe_watch "
                     "WHERE connection_id LIKE 'conn-%' ORDER BY connection_id"
                 ).fetchall()
                 assert visible == [(connection_id,)]
-                assert app_connection.execute(
+                assert worker_connection.execute(
                     "SELECT security.current_tenant_id(), security.current_subject_id()"
                 ).fetchone() == (tenant_id, subject_id)
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    with worker_connection._connection.transaction():
+                        worker_connection.execute(
+                            "SELECT count(*) FROM controlador_assistant_conversations"
+                        )
             finally:
-                app_connection.close()
+                worker_connection.close()
 
     with psycopg.connect(APP_DSN) as app:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
