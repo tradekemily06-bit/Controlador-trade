@@ -61,7 +61,7 @@ class PostgreSQLEcosystemStateMigrationTests(unittest.TestCase):
                 {"notification_id": "n-1", "kind": "SYSTEM", "title": "First"},
                 {"notification_id": "n-2", "kind": "MARKET", "title": "Second"},
             ])
-            migrator = EcosystemStateSQLitePostgresMigrator(path, self.factory)
+            migrator = EcosystemStateSQLitePostgresMigrator(path, self.factory, legacy_single_user_confirmed=True)
             snapshot = os.path.join(directory, "ecosystem-state.snapshot.json")
             manifest = migrator.export_snapshot(context, snapshot)
             self.assertEqual(manifest["keys"], ["ecosystem:notifications", "ecosystem:preferences"])
