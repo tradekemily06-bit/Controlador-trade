@@ -17,6 +17,7 @@ $$;
 CREATE TABLE IF NOT EXISTS security.rls_signing_keys (
     key_id TEXT PRIMARY KEY CHECK (length(key_id) BETWEEN 1 AND 64),
     secret BYTEA NOT NULL CHECK (octet_length(secret) >= 32),
+    issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 512),
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -42,6 +43,7 @@ DECLARE
     supplied_signature BYTEA;
     claims JSONB;
     signing_secret BYTEA;
+    trusted_issuer TEXT;
     token_tenant TEXT;
 BEGIN
     assertion := current_setting('app.tenant_assertion', TRUE);
@@ -63,7 +65,7 @@ BEGIN
     );
     claims := convert_from(payload_bytes, 'UTF8')::JSONB;
 
-    SELECT secret INTO signing_secret
+    SELECT secret, issuer INTO signing_secret, trusted_issuer
     FROM security.rls_signing_keys
     WHERE key_id = claims->>'kid' AND active = TRUE;
 
@@ -78,13 +80,16 @@ BEGIN
     END IF;
 
     IF claims->>'aud' <> 'controlador-postgres-rls'
-       OR claims->>'iss' IS NULL OR claims->>'iss' = ''
+       OR claims->>'iss' IS DISTINCT FROM trusted_issuer
        OR claims->>'sub' IS NULL OR claims->>'sub' = ''
        OR claims->>'tenant_id' IS NULL OR claims->>'tenant_id' = ''
        OR (claims->>'exp') !~ '^[0-9]{1,12}$'
        OR (claims->>'exp')::BIGINT <= extract(epoch FROM statement_timestamp())::BIGINT
        OR (claims->>'iat') !~ '^[0-9]{1,12}$'
-       OR (claims->>'iat')::BIGINT > extract(epoch FROM statement_timestamp())::BIGINT + 5 THEN
+       OR (claims->>'iat')::BIGINT > extract(epoch FROM statement_timestamp())::BIGINT + 5
+       OR (claims->>'iat')::BIGINT < extract(epoch FROM statement_timestamp())::BIGINT - 300
+       OR (claims->>'exp')::BIGINT <= (claims->>'iat')::BIGINT
+       OR (claims->>'exp')::BIGINT - (claims->>'iat')::BIGINT > 300 THEN
         RETURN NULL;
     END IF;
 
