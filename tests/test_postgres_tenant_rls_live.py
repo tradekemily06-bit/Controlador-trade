@@ -498,6 +498,18 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
         def __call__(self):
             return _worker_connection()
 
+    with _worker_connection() as worker:
+        with worker.cursor() as cur:
+            cur.execute(
+                "SELECT r.rolsuper,r.rolbypassrls,"
+                "pg_has_role(current_user,'controlador_tenant_worker','member'),"
+                "pg_has_role(current_user,'controlador_identity_reader','member'),"
+                "pg_has_role(current_user,'controlador_membership_admin','member') "
+                "FROM pg_roles r WHERE r.rolname=current_user"
+            )
+            worker_role = cur.fetchone()
+            assert worker_role == (False, False, True, False, False)
+        worker.rollback()
     worker_factory = PostgresTenantAssertionConnectionFactory(WorkerFactory())
     queue = PostgresTenantJobQueue(worker_factory)
     queue._ready = True  # Schema was created by the migration owner above.
