@@ -541,18 +541,22 @@ def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership(
 
 def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identity_role():
     _prepare_schema()
-    with psycopg.connect(OWNER_DSN) as owner:
-        owner.execute("SET ROLE controlador_identity_reader")
+    # Exercise the actual restricted login. An owner/superuser can SET ROLE
+    # to almost anything and therefore cannot prove that the runtime login
+    # is prevented from assuming the internal verifier role.
+    with psycopg.connect(IDENTITY_DSN) as identity:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            with owner.transaction():
-                owner.execute("SELECT count(*) FROM controlador_tenant_memberships")
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_memberships")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            with owner.transaction():
-                owner.execute("SET ROLE controlador_identity_verifier")
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_directory")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            with owner.transaction():
-                owner.execute("SELECT count(*) FROM controlador_tenant_state")
-        owner.execute("RESET ROLE")
+            with identity.transaction():
+                identity.execute("SET ROLE controlador_identity_verifier")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_state")
     with psycopg.connect(APP_DSN) as app:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with app.transaction():
