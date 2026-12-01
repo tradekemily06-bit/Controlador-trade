@@ -20,7 +20,7 @@ This inventory is based on the current `integration/standalone_runtime.py` compo
 | Market snapshots | `TenantMarketSnapshotStore` | Shares signal-evidence SQLite file | `tenant_market_snapshot_storage` | Owner-scoped migration and live PostgreSQL test passed; runtime still uses generic compatibility storage |
 | Tenant fiscal repositories | `TenantFiscalStoreFactory` | Per-owner sharded SQLite when no adapter is supplied | `tenant_fiscal_storage`; `CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED` | In shared mode the primary fiscal reserve and tenant repositories use the same adapter instance and opaque tenant/subject owner key |
 | Tenant notification outbox | `TenantNotificationDispatcher` + worker; ecosystem notifications are routed into this boundary | SQLite-backed by default | `tenant_notification_outbox`; `CONTROLADOR_TENANT_NOTIFICATION_OUTBOX_POSTGRES_ENABLED` | PostgreSQL implementation has tenant/subject scope, idempotency, leases and `SKIP LOCKED`; worker wiring is enabled only through explicit flag |
-| Legacy general notification outbox | `PersistentNotificationOutbox` | `notification-outbox.sqlite3` in local compatibility mode | Disabled when tenant-aware outbox is injected | Not migrated: global queue has no tenant/subject columns. Preserve it until recipient ownership and a separate system-level destination are established; do not assign rows to a tenant by inference |
+| Legacy general notification outbox | `PersistentNotificationOutbox` / `PostgresPersistentNotificationOutbox` | `notification-outbox.sqlite3` in local compatibility mode | `notification_outbox`; `CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED` | System-global PostgreSQL schema, adapter, complete SQLite migrator and runbook added without tenant reassignment. Live PostgreSQL tests cover in-flight lease reset, idempotency, delivery fencing and conflict rollback; flag remains off pending provider attestation and delivery cutover |
 | Decision memory | `TenantScopedDecisionMemory` via `EcosystemService` | `tenant-state.sqlite3` by default; tenant/subject-scoped indexed records | `tenant_decision_memory_storage`; `CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED` | Atomic indexed insert plus atomic compare-and-swap for manual outcomes; PostgreSQL live integration tests passed in CI run 46533939465, including duplicate concurrency, recovery, and execution-authority denial; tenant-state migration runbook covers the indexed state slice; legacy global SQLite history remains separate and is not migrated |
 | Learning area state | `LearningStateStore(TenantEcosystemLearningStateStore)` | `tenant-state.sqlite3` through `SQLiteTenantStorage` by default; tenant/subject-scoped JSON key | Uses `tenant_state_storage` when injected | Tenant-scoped backend wired; domain schema validation remains in `LearningStateStore`; legacy global learning records are intentionally not auto-imported |
 | News evidence | `NewsEvidenceCorroborator` + `SQLiteNewsEvidenceStore` / `PostgresNewsEvidenceStore` | `news-evidence.sqlite3` by default | `news_evidence_storage`; `CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED` | Owner-scoped append-only migrator, payload identity validation, conflict/rollback tests and runtime flag wiring added; live PostgreSQL validation pending on current CI |
@@ -276,3 +276,19 @@ provider, identity, backup/restore and cutover gates are satisfied.
   before this migration is considered validated.
 - Runbook:
   `docs/operations/tenant-news-evidence-sqlite-postgres-migration.md`.
+
+
+## System-global notification outbox migration
+
+The legacy `notification-outbox.sqlite3` queue is now preserved as a separate
+system-global resource, not assigned to any tenant. Its PostgreSQL schema is
+`controlador_system_notification_outbox`; implementation is
+`core/postgres_notification_outbox.py`, migration is
+`core/notification_outbox_sqlite_postgres_migration.py`, and operator
+procedure is `docs/operations/system-notification-outbox-sqlite-postgres-migration.md`.
+The runtime flag
+`CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED` is off by default
+and cannot be combined with the tenant notification outbox flag. Live
+PostgreSQL tests are registered in
+`security.test_postgres_system_notification_outbox_migration`; confirm the
+latest CI run before calling this migration validated.
