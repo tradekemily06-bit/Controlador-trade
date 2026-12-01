@@ -74,9 +74,12 @@ class OIDCIdentityProvider:
     def _https_url(cls, value: str, field: str) -> str:
         normalized = cls._required(value, field)
         parsed = urlparse(normalized)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError(f"{field} must be an absolute HTTPS URL without embedded credentials")
-        return normalized.rstrip("/")
+        if (
+            parsed.scheme != "https" or not parsed.hostname
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+        ):
+            raise ValueError(f"{field} must be an absolute HTTPS URL without credentials, query, or fragment")
+        return normalized
 
     @staticmethod
     def _required_callable(value, field: str):
@@ -89,6 +92,8 @@ class OIDCIdentityProvider:
         if token is None or not str(token).strip():
             return None
         token = str(token).strip()
+        if len(token) > 65536:
+            raise IdentityRequiredError("OIDC access token exceeds the accepted size")
         if token.lower().startswith("bearer "):
             token = token[7:].strip()
         if not token:
@@ -124,9 +129,14 @@ class OIDCIdentityProvider:
 
         # The revocation source and membership resolver are mandatory deployment
         # controls. A JWT signature alone does not prove current tenant membership.
-        if self.revocation_checker(self.issuer, jti.strip()):
+        try:
+            revoked = self.revocation_checker(self.issuer, jti.strip())
+            active_member = self.membership_resolver(subject.strip(), tenant.strip(), role)
+        except Exception as exc:
+            raise IdentityRequiredError("OIDC revocation or tenant membership service is unavailable") from exc
+        if revoked:
             raise IdentityRequiredError("OIDC access token has been revoked")
-        if not self.membership_resolver(subject.strip(), tenant.strip(), role):
+        if not active_member:
             raise IdentityRequiredError("subject is not an active member of the requested tenant")
 
         return TrustedIdentity(
