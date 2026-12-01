@@ -4,6 +4,8 @@ from security.postgres_schema_migrations import PostgresMigration
 
 
 _TENANT_SUBJECT_TABLES = (
+    "controlador_assistant_conversations",
+    "controlador_assistant_messages",
     "controlador_tenant_state",
     "controlador_tenant_notification_outbox",
     "controlador_tenant_oauth_states",
@@ -32,8 +34,6 @@ _TENANT_SUBJECT_TABLES = (
 _DENY_UNTIL_MODELLED_TABLES = (
     "controlador_tenant_connection_timeframe_processing_lease",
     "controlador_market_timeframe_processing_lease",
-    "controlador_assistant_conversations",
-    "controlador_assistant_messages",
     "controlador_fiscal_reserve_settings",
     "controlador_fiscal_reserve_entries",
     "controlador_fiscal_reserve_pending_foreign",
