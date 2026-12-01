@@ -374,7 +374,7 @@ $function$;
 REVOKE ALL ON FUNCTION security.fiscal_owner_matches(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION security.fiscal_owner_matches(TEXT) TO controlador_app;
 
-DO $
+DO $$
 DECLARE table_name TEXT;
     fiscal_tables TEXT[] := ARRAY[
         'controlador_fiscal_reserve_settings',
