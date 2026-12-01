@@ -509,23 +509,33 @@ class MarketTimeframeMonitor:
                     # expiry; a stale owner must never delete a successor's lease.
                     pass
 
+    def _process_with_tenant_scope(self, item: dict[str, Any], now: datetime):
+        if self.storage is not None and callable(getattr(self.storage, "task_scope", None)):
+            context = TenantContext(tenant_id=item["tenant_id"], subject_id=item["subject_id"])
+            with self.storage.task_scope(context):
+                return self._process(item, now)
+        return self._process(item, now)
+
     def run_once(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             raise ValueError("now must be timezone-aware")
-        with self._lock, self._connect() as db:
-            active = [
-                dict(row) for row in db.execute(
-                    """
-                    SELECT tenant_id, subject_id, symbol, timeframe, last_processed_candle, last_signal
-                    FROM market_timeframe_watch_v2 WHERE enabled=1
-                    ORDER BY tenant_id, subject_id, symbol, timeframe
-                    """
-                ).fetchall()
-            ]
+        if self.storage is not None and callable(getattr(self.storage, "list_active_watches", None)):
+            active = self.storage.list_active_watches("market")
+        else:
+            with self._lock, self._connect() as db:
+                active = [
+                    dict(row) for row in db.execute(
+                        """
+                        SELECT tenant_id, subject_id, symbol, timeframe, last_processed_candle, last_signal
+                        FROM market_timeframe_watch_v2 WHERE enabled=1
+                        ORDER BY tenant_id, subject_id, symbol, timeframe
+                        """
+                    ).fetchall()
+                ]
         processed = []
         for item in active:
-            result = self._process(item, current.astimezone(timezone.utc))
+            result = self._process_with_tenant_scope(item, current.astimezone(timezone.utc))
             if result is not None:
                 processed.append(result)
         return processed
