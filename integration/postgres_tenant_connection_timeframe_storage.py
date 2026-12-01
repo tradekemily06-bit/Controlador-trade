@@ -245,10 +245,10 @@ class PostgresTenantConnectionTimeframeStorage:
                         worker_cursor.execute(
                             """
                             SELECT
-                                to_regprocedure(format('%I.%I(integer)', current_schema(), %s)) IS NOT NULL,
+                                to_regprocedure(format('%%I.%%I(integer)', current_schema(), %s)) IS NOT NULL,
                                 has_function_privilege(
                                     current_user,
-                                    format('%I.%I(integer)', current_schema(), %s),
+                                    format('%%I.%%I(integer)', current_schema(), %s),
                                     'EXECUTE'
                                 )
                             """,
