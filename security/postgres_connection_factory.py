@@ -73,10 +73,14 @@ class EnvironmentPostgresConnectionFactory:
                 "PostgreSQL database and user are required"
             )
         self._dsn = dsn.strip()
+        self.database_host = parsed.get("host") or parsed.get("hostaddr")
+        self.database_name = parsed.get("dbname") or parsed.get("database")
         self.connect_timeout = connect_timeout
         self.application_name = application_name
         self.shared_database = True
         self.production_durable = False
+        self.durability_attestation: dict[str, Any] | None = None
+        self.durability_attestation_error: str | None = None
 
     @classmethod
     def from_environment(
@@ -101,12 +105,33 @@ class EnvironmentPostgresConnectionFactory:
             if application_name is not None
             else os.getenv("CONTROLADOR_POSTGRES_APPLICATION_NAME", "controlador-trade").strip()
         )
-        return cls(
+        factory = cls(
             dsn,
             shared_database=shared,
             connect_timeout=timeout,
             application_name=app_name,
         )
+        manifest_path = os.getenv("CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE", "").strip()
+        public_key = os.getenv("CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY", "").strip()
+        if manifest_path or public_key:
+            try:
+                if not manifest_path or not public_key:
+                    raise RuntimeError("signed PostgreSQL durability evidence requires both manifest and public key")
+                from security.postgres_durability_attestation import (
+                    verify_postgres_durability_attestation,
+                )
+                factory.durability_attestation = verify_postgres_durability_attestation(
+                    manifest_path,
+                    public_key,
+                    expected_host=factory.database_host,
+                    expected_database=factory.database_name,
+                )
+                factory.production_durable = True
+            except Exception as exc:
+                # Invalid or stale evidence never upgrades durability. Keep only
+                # a sanitized error class; never expose DSNs or manifest contents.
+                factory.durability_attestation_error = type(exc).__name__
+        return factory
 
     def __call__(self):
         try:
@@ -149,7 +174,10 @@ class EnvironmentPostgresConnectionFactory:
                 "tenant_isolation_verified": False,
                 "atomicity_verified": True,
                 "backup_restore_verified": False,
-                "production_durable": False,
+                "production_durable": self.production_durable,
+                "backup_restore_verified": self.durability_attestation is not None,
+                "durability_attestation": self.durability_attestation,
+                "durability_attestation_error": self.durability_attestation_error,
                 "database": database,
                 "database_user": user,
                 "application_name": self.application_name,
