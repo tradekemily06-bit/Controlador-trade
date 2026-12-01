@@ -206,9 +206,9 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY",
             f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY",
             f"REVOKE ALL ON TABLE public.{table} FROM PUBLIC",
-            f"DROP POLICY IF EXISTS {table}_tenant_subject_rls ON public.{table}",
+            f"DROP POLICY IF EXISTS controlador_tenant_subject_rls ON public.{table}",
             f"""
-            CREATE POLICY {table}_tenant_subject_rls ON public.{table}
+            CREATE POLICY controlador_tenant_subject_rls ON public.{table}
             FOR ALL
             USING ((tenant_id,subject_id) = (
                 SELECT c.tenant_id,c.subject_id FROM security.current_tenant_claims() AS c
