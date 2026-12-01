@@ -226,11 +226,13 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 "WHERE tenant_id='tenant-b' AND subject_id='alice'"
             )
             assert cur.rowcount == 0
+            cur.execute("SAVEPOINT before_cross_tenant_insert")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 cur.execute(
                     "INSERT INTO public.controlador_tenant_state(tenant_id,subject_id,payload) "
                     "VALUES ('tenant-b','alice','cross-tenant-write')"
                 )
+            cur.execute("ROLLBACK TO SAVEPOINT before_cross_tenant_insert")
             cur.execute(
                 "SELECT payload FROM public.controlador_economic_calendar_observations"
             )
