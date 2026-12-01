@@ -34,6 +34,48 @@ def _healthy_payloads():
     }
 
 
+def test_post_startup_validation_uses_health_when_liveness_route_is_missing(monkeypatch, tmp_path):
+    payloads = _healthy_payloads()
+    requested = []
+
+    def fake_get_json(self, path):
+        requested.append(path)
+        if path == "/api/health/live":
+            raise RuntimeError("/api/health/live: HTTP 404: Not Found")
+        return 200, payloads[path]
+
+    monkeypatch.setattr(validator.ReadOnlyProbe, "get_json", fake_get_json)
+    (tmp_path / "controlador-supervisor-status.json").write_text(
+        '{"state":"HEALTHY"}', encoding="utf-8"
+    )
+
+    report = validator.validate_post_startup(
+        "http://127.0.0.1:8000", runtime_dir=tmp_path
+    )
+
+    assert report["result"] == "PASS"
+    assert requested == [
+        "/api/health/live",
+        "/api/health",
+        "/api/status",
+        "/api/runtime/real/status",
+    ]
+    assert any(
+        "alternativa de liveness" in item["check"] and item["result"] == "PASS"
+        for item in report["checks"]
+    )
+
+
+def test_post_startup_validation_does_not_hide_non_404_liveness_errors(monkeypatch):
+    def fake_get_json(self, path):
+        raise RuntimeError(f"{path}: HTTP 503: unavailable")
+
+    monkeypatch.setattr(validator.ReadOnlyProbe, "get_json", fake_get_json)
+
+    with pytest.raises(RuntimeError, match="HTTP 503"):
+        validator.validate_post_startup("http://127.0.0.1:8000")
+
+
 def test_post_startup_validation_checks_all_read_only_safety_contracts(monkeypatch, tmp_path):
     payloads = _healthy_payloads()
     requested = []
