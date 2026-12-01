@@ -269,7 +269,7 @@ WITH CHECK (
     )
 );
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_assistant_conversations,
-    public.controlador_assistant_messages TO controlador_app, controlador_worker;
+    public.controlador_assistant_messages TO controlador_app;
 GRANT USAGE, SELECT ON SEQUENCE public.controlador_assistant_messages_id_seq TO controlador_app;
 
 -- Fiscal owner_id values are not assumed to equal OIDC subjects. An explicit,
@@ -320,7 +320,7 @@ BEGIN
             'WITH CHECK (security.fiscal_owner_matches(owner_id))',
             table_name
         );
-        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app, controlador_worker', table_name);
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
     END LOOP;
 END
 $$;
