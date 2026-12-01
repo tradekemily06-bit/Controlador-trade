@@ -66,7 +66,7 @@ A successful `pg_dump` alone, a successful upload alone, or `pg_restore --list` 
 
 ## Operator-run PostgreSQL restore drill
 
-`integration/postgres_backup_restore_drill.py` provides an operator-invoked drill using the PostgreSQL client tools. It requires source and restore PostgreSQL URI DSNs with `sslmode=verify-full`, plus `pg_dump`, `pg_restore`, and psycopg. The restore database must be pre-created on the same explicitly configured host, have a different database name, and contain no user tables, views, materialized views, sequences, or foreign tables.
+`integration/postgres_backup_restore_drill.py` provides an operator-invoked drill using the PostgreSQL client tools. It requires source and restore PostgreSQL URI DSNs with `sslmode=verify-full`, plus `pg_dump`, `pg_restore`, and psycopg. The restore database must be pre-created on a different PostgreSQL host/cluster from the source, have a different database name, and contain no user tables, views, materialized views, sequences, foreign tables, user-defined functions, custom types, or non-default user schemas.
 
 The drill:
 
