@@ -72,6 +72,7 @@ class PostgresTenantAssertionConnectionFactory:
         if not callable(connection_factory):
             raise TypeError("connection_factory must be callable")
         self._connection_factory = connection_factory
+        self.request_scoped = True
         self.shared_database = getattr(connection_factory, "shared_database", False)
         self.production_durable = getattr(connection_factory, "production_durable", False)
 
