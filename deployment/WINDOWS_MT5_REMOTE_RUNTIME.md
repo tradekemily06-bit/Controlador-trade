@@ -178,6 +178,7 @@ Com o Controlador iniciado pelo supervisor, execute na raiz do repositório:
 ```powershell
 python -m deployment.validate_runtime_startup `
   --base-url "http://127.0.0.1:8000" `
+  --runtime-dir ".runtime" `
   --report ".runtime\post-startup-validation.json"
 ```
 
@@ -187,7 +188,7 @@ O validador consulta exclusivamente GET em:
 - `/api/status`
 - `/api/runtime/real/status`
 
-Ele exige SIMULAÇÃO, `execution_allowed=false`, REAL desabilitado e bloqueio confirmado tanto pela observabilidade operacional quanto pelo controlador REAL independente. Não chama rotas POST, não prepara confirmação e não envia ordens. Um resultado `PASS` comprova somente o contrato de segurança e a resposta HTTP observados naquele instante; não comprova a conta MT5 DEMO, Cloudflare Access, notificações, ciclo de mercado ou estabilidade após reboot. `mt5_demo=NOT_CONNECTED` deve ser tratado como pendência de conectividade, não como prova de que o MT5 está saudável.
+Ele exige SIMULAÇÃO, `execution_allowed=false`, REAL desabilitado, bloqueio confirmado tanto pela observabilidade operacional quanto pelo controlador REAL independente, supervisor em `HEALTHY` e ausência do marcador `maintenance.lock`. Não chama rotas POST, não prepara confirmação e não envia ordens. Um resultado `PASS` comprova somente o contrato de segurança e a resposta HTTP observados naquele instante; não comprova a conta MT5 DEMO, Cloudflare Access, notificações, ciclo de mercado ou estabilidade após reboot. `mt5_demo=NOT_CONNECTED` deve ser tratado como pendência de conectividade, não como prova de que o MT5 está saudável.
 
 ## Sequência operacional do ensaio no Windows
 
