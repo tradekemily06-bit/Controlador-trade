@@ -196,14 +196,9 @@ GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_app, contr
 GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_app, controlador_worker;
 GRANT USAGE ON SCHEMA security TO controlador_app, controlador_worker, controlador_identity_reader;
 
--- The generic ecosystem record store is tenant-shared, while the application
--- data below is private to a specific subject inside that tenant.
-ALTER TABLE public.ecosystem_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.ecosystem_records FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS ecosystem_records_tenant_isolation ON public.ecosystem_records;
-CREATE POLICY ecosystem_records_tenant_isolation ON public.ecosystem_records
-    USING (tenant_id = security.current_tenant_id())
-    WITH CHECK (tenant_id = security.current_tenant_id());
+-- The migration is scoped to the 35 tenant, assistant, fiscal, identity,
+-- and worker tables owned by this storage lineage. The separate ecosystem_records
+-- store from the PR #588 branch retains its independent migration chain.
 
 DO $$
 DECLARE
