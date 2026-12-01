@@ -596,3 +596,41 @@ def test_restore_rejects_corrupt_backup_before_touching_runtime_state(tmp_path: 
 
     assert target.read_text(encoding="utf-8") == "must-survive"
     assert not list(tmp_path.glob(".controlador-restore-*"))
+
+
+def test_orphaned_scoped_transaction_in_sibling_runtime_does_not_block_recovery(
+    tmp_path: Path,
+):
+    from core.runtime_portability import _runtime_restore_transaction_prefix
+
+    runtime_a = tmp_path / "runtime-a"
+    runtime_b = tmp_path / "runtime-b"
+    runtime_a.mkdir()
+    runtime_b.mkdir()
+
+    sibling_orphan = tmp_path / (
+        _runtime_restore_transaction_prefix(runtime_b) + "orphan"
+    )
+    (sibling_orphan / "stage").mkdir(parents=True)
+    (sibling_orphan / "rollback").mkdir()
+
+    assert recover_runtime_restore(runtime_a) == []
+    assert sibling_orphan.exists()
+    assert (sibling_orphan / "stage").is_dir()
+
+
+def test_orphaned_scoped_transaction_for_own_runtime_fails_closed(tmp_path: Path):
+    from core.runtime_portability import _runtime_restore_transaction_prefix
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    orphan = tmp_path / (
+        _runtime_restore_transaction_prefix(runtime.resolve()) + "orphan"
+    )
+    (orphan / "stage").mkdir(parents=True)
+    (orphan / "rollback").mkdir()
+
+    with pytest.raises(RuntimeError, match="orphaned restore transaction"):
+        recover_runtime_restore(runtime)
+
+    assert orphan.exists()
