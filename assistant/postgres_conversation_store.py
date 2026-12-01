@@ -53,7 +53,7 @@ class PostgresAssistantConversationStore:
         if not self._ready:
             raise RuntimeError("PostgreSQL assistant conversation schema has not been initialized")
         if not self.ready_for_production:
-            raise RuntimeError("durable PostgreSQL backup/restore attestation is required for remote assistant history")
+            raise RuntimeError("PostgreSQL durability attestation is required for remote assistant history")
         return self.connection_factory()
 
     @staticmethod
