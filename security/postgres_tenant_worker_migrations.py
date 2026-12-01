@@ -51,7 +51,7 @@ def tenant_worker_migrations() -> tuple[PostgresMigration, ...]:
                 "DROP POLICY IF EXISTS worker_jobs_tenant_subject_isolation ON worker_jobs",
                 """
                 CREATE POLICY worker_jobs_tenant_subject_isolation ON worker_jobs
-                FOR ALL
+                FOR ALL TO controlador_tenant_worker
                 USING ((tenant_id,subject_id) = (
                     SELECT claims.tenant_id,claims.subject_id
                     FROM security.current_tenant_claims() AS claims
