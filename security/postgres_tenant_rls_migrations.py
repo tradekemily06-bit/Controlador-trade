@@ -585,7 +585,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE table_name TEXT;
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
@@ -605,10 +605,10 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app', target_schema, table_name);
                     END LOOP;
                 END
-                $
+                $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE
                     target_schema TEXT := current_schema();
                     table_name TEXT;
@@ -741,10 +741,10 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
 
                     EXECUTE format('REVOKE CREATE ON SCHEMA %I FROM PUBLIC, controlador_app, controlador_background_worker, controlador_rls_verifier', target_schema);
                 END
-                $
+                $$
                 """,
                 """
-                DO $
+                DO $$
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_economic_calendar_observations');
