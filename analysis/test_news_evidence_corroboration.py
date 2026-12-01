@@ -44,10 +44,9 @@ def test_source_id_for_url_rejects_unknown_or_ambiguous_publisher_hosts():
 
 def test_news_evidence_uses_trusted_policy_not_provider_source_label():
     result = _engine().ingest(
-        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed",
-              published_at=published_at.isoformat()),
+        _item("Federal Reserve announces interest rate decision", "https://www.reuters.com/markets/fed"),
         source_id="wire-a",
-        ingested_at=observed_at,
+        ingested_at=NOW,
     )
 
     assert result["source_id"] == "wire-a"
