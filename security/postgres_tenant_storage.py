@@ -734,6 +734,9 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "controlador_tenant_memberships": "identity_membership_reader_select",
                 "controlador_tenant_membership_audit": "membership_audit_admin_insert",
                 "controlador_economic_calendar_observations": "economic_calendar_read",
+                "controlador_tenant_connection_timeframe_watch": "worker_claim_read",
+                "controlador_market_timeframe_watch_v2": "worker_claim_read",
+                "controlador_tenant_connection_notification_outbox": "worker_claim_read",
             }
             for table_name, required_policy in required_policies.items():
                 if not any(
