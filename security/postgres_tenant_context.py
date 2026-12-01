@@ -28,6 +28,28 @@ def postgres_tenant_assertion_scope(assertion: str) -> Iterator[None]:
         _current_assertion.reset(token)
 
 
+@contextmanager
+def postgres_tenant_task_scope(assertion_signer: Any, tenant_context: Any) -> Iterator[str]:
+    """Bind a signed tenant+subject assertion for one already-authorized worker task.
+
+    The context must come from a trusted, leased task record whose tenant and
+    subject ownership was verified before this function is called. Never build
+    it from a user-supplied job payload or an unscoped queue scan.
+    """
+    from security.tenant_context import TenantContext
+
+    if not callable(getattr(assertion_signer, "issue", None)):
+        raise TypeError("a trusted PostgreSQL assertion signer is required")
+    if not isinstance(tenant_context, TenantContext):
+        raise TypeError("a verified TenantContext is required for worker tasks")
+    assertion = assertion_signer.issue(
+        tenant_id=tenant_context.tenant_id,
+        subject_id=tenant_context.subject_id,
+    )
+    with postgres_tenant_assertion_scope(assertion):
+        yield assertion
+
+
 class _ScopedCursor:
     def __init__(self, connection: "_ScopedConnection", cursor: Any) -> None:
         self._connection = connection
