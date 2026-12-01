@@ -578,8 +578,8 @@ class StandaloneRuntime:
                     initialize_memberships()
             self.tenant_membership_resolver = tenant_membership_resolver
             membership_connection_factory = getattr(
-                tenant_membership_resolver, "connection_factory", None
-            )
+                tenant_membership_resolver, "tenant_data_connection_factory", None
+            ) or getattr(tenant_membership_resolver, "connection_factory", None)
             if membership_connection_factory is None:
                 membership_connection_factory = next(
                     (
