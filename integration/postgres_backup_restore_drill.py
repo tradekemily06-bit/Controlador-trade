@@ -19,7 +19,9 @@ class PostgresBackupRestoreDrillError(RuntimeError):
 
 
 def _pgpass_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace(":", "\\:")
+    if "\\n" in value or "\\r" in value:
+        raise ValueError("PostgreSQL pgpass fields must not contain line breaks")
+    return value.replace("\\\\", "\\\\\\\\").replace(":", "\\\\:")
 
 
 def _connection_environment(dsn: str, passfile: Path) -> dict[str, str]:
@@ -83,7 +85,7 @@ class PostgresBackupRestoreDrill:
     ) -> None:
         self.source_dsn = source_dsn
         self.restore_dsn = restore_dsn
-        self.backup_directory = Path(backup_directory).expanduser().resolve()
+        self.backup_directory = Path(backup_directory).expanduser()
         self.command_runner = command_runner
         self.database_probe = database_probe or self._probe_database
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 7200:
@@ -171,9 +173,12 @@ class PostgresBackupRestoreDrill:
         selected_id = backup_id or stamp
         if not isinstance(selected_id, str) or not _SAFE_ID.fullmatch(selected_id):
             raise ValueError("backup_id must be a safe 1-63 character identifier")
+        if self.backup_directory.is_symlink():
+            raise PostgresBackupRestoreDrillError("backup directory must not be a symlink")
         self.backup_directory.mkdir(parents=True, exist_ok=True)
         if self.backup_directory.is_symlink():
             raise PostgresBackupRestoreDrillError("backup directory must not be a symlink")
+        self.backup_directory = self.backup_directory.resolve()
         os.chmod(self.backup_directory, 0o700)
         archive = self.backup_directory / f"postgres-{selected_id}.dump"
         if archive.exists() or archive.is_symlink():
