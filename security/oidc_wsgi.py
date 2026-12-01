@@ -126,7 +126,7 @@ class OIDCIdentityMiddleware:
                     secret=secret,
                     audience=_POSTGRES_RLS_AUDIENCE,
                     issuer=issuer,
-                    ttl_seconds=60,
+                    ttl_seconds=300,
                 )
             except (ValueError, binascii.Error) as exc:
                 raise OIDCConfigurationError("PostgreSQL RLS signing key configuration is invalid") from exc
