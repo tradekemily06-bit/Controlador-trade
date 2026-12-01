@@ -85,7 +85,9 @@ BEGIN
         RAISE EXCEPTION 'security privilege groups must be NOLOGIN; use separate LOGIN principals';
     END IF;
 
-    IF pg_has_role('controlador_app', 'controlador_tenant_admin', 'MEMBER')
+    IF pg_has_role('controlador_app', 'controlador_worker', 'MEMBER')
+       OR pg_has_role('controlador_worker', 'controlador_app', 'MEMBER')
+       OR pg_has_role('controlador_app', 'controlador_tenant_admin', 'MEMBER')
        OR pg_has_role('controlador_app', 'controlador_identity_reader', 'MEMBER')
        OR pg_has_role('controlador_app', 'controlador_audit_reader', 'MEMBER')
        OR pg_has_role('controlador_app', 'controlador_calendar_ingester', 'MEMBER')
@@ -349,6 +351,7 @@ BEGIN
     IF owner_name IN ('controlador_app', 'controlador_worker') THEN
         RAISE EXCEPTION 'application or worker role must not own %.%', target_schema, '{table}';
     END IF;
+    EXECUTE format('REVOKE ALL ON %I.%I FROM PUBLIC, controlador_app, controlador_worker', target_schema, '{table}');
     EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, '{table}');
     EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, '{table}');
     EXECUTE format('DROP POLICY IF EXISTS %I ON %I.%I', '{policy}', target_schema, '{table}');
