@@ -189,9 +189,9 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             assert cur.fetchone() == (False, False, False)
             cur.execute(
                 "SELECT count(*) FROM pg_policies WHERE schemaname='public' "
-                "AND policyname LIKE 'controlador_tenant_%_tenant_subject_rls'"
+                "AND policyname LIKE '%_tenant_subject_rls'"
             )
-            assert cur.fetchone()[0] >= 1
+            assert cur.fetchone()[0] == len(_TENANT_SUBJECT_TABLES)
             cur.execute(
                 "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                 "WHERE n.nspname='public' AND c.relname = ANY(%s) "
@@ -209,6 +209,10 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             assert current_user == "controlador_app_test"
             assert is_superuser is False
             assert bypass is False
+            cur.execute(
+                "SELECT pg_has_role(current_user,'controlador_identity_reader','member')"
+            )
+            assert cur.fetchone()[0] is False
             cur.execute("SELECT set_config('app.tenant_assertion', %s, true)", (assertion,))
             cur.execute("SELECT payload FROM public.controlador_tenant_state ORDER BY payload")
             assert [row[0] for row in cur.fetchall()] == ["a-alice"]
@@ -222,6 +226,11 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 "WHERE tenant_id='tenant-b' AND subject_id='alice'"
             )
             assert cur.rowcount == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                cur.execute(
+                    "INSERT INTO public.controlador_tenant_state(tenant_id,subject_id,payload) "
+                    "VALUES ('tenant-b','alice','cross-tenant-write')"
+                )
             cur.execute(
                 "SELECT payload FROM public.controlador_economic_calendar_observations"
             )
@@ -241,7 +250,7 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
 
     # Invalid/forged and absent assertions reveal no tenant rows.
     forged = assertion[:-1] + ("0" if assertion[-1] != "0" else "1")
-    for supplied in (forged, ""):
+    for supplied in (forged, "", signer.issue(tenant_id="tenant-a", subject_id="alice", now=1), _signer(audience="wrong-audience").issue(tenant_id="tenant-a", subject_id="alice")):
         with _app_connection() as app:
             with app.cursor() as cur:
                 cur.execute("SELECT set_config('app.tenant_assertion', %s, true)", (supplied,))
