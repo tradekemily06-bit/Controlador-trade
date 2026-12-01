@@ -100,3 +100,65 @@ def test_request_context_is_reset_after_exception():
             assert current_postgres_tenant_assertion() == "signed.payload"
             raise ValueError("request failed")
     assert current_postgres_tenant_assertion() is None
+
+
+def test_oidc_middleware_keeps_signed_assertion_bound_until_wsgi_body_is_consumed(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from security.oidc_wsgi import OIDCIdentityMiddleware
+    from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+
+    class Jwks:
+        def get_signing_key_from_jwt(self, token):
+            return SimpleNamespace(key="test-public-key")
+
+    class Membership:
+        separate_identity_role_configured = True
+
+        def is_active(self, *, issuer, tenant_id, subject_id):
+            return issuer == "https://issuer.example" and tenant_id == "tenant-a" and subject_id == "alice"
+
+    fake_jwt = SimpleNamespace(
+        decode=lambda *args, **kwargs: {
+            "exp": 2_000_000_000,
+            "iat": 1_900_000_000,
+            "iss": "https://issuer.example",
+            "aud": "controlador-api",
+            "sub": "alice",
+            "tenant_id": "tenant-a",
+        }
+    )
+    monkeypatch.setitem(sys.modules, "jwt", fake_jwt)
+    signer = PostgresTenantAssertionSigner(
+        key_id="test-key",
+        secret=b"0123456789abcdef0123456789abcdef",
+        audience="controlador-postgres-rls",
+        issuer="https://issuer.example",
+    )
+
+    def app(environ, start_response):
+        assert current_postgres_tenant_assertion() is not None
+
+        def body():
+            assert current_postgres_tenant_assertion() is not None
+            yield b"ok"
+
+        return body()
+
+    middleware = OIDCIdentityMiddleware(
+        app,
+        issuer="https://issuer.example",
+        audience="controlador-api",
+        jwks_url="https://issuer.example/.well-known/jwks.json",
+        jwks_client=Jwks(),
+        membership_resolver=Membership(),
+        postgres_assertion_signer=signer,
+    )
+    response = middleware(
+        {"REQUEST_METHOD": "GET", "HTTP_AUTHORIZATION": "Bearer test-token"},
+        lambda status, headers: None,
+    )
+    assert current_postgres_tenant_assertion() is not None
+    assert list(response) == [b"ok"]
+    assert current_postgres_tenant_assertion() is None
