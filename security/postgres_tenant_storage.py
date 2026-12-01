@@ -577,13 +577,20 @@ class PostgresTenantStorage(TenantStorageBoundary):
         )
         self._schema_initialized = True
 
-    def verify_schema(self, *, connection_factory: Callable[[], Any] | None = None) -> dict[str, Any]:
+    def verify_schema(
+        self,
+        *,
+        connection_factory: Callable[[], Any] | None = None,
+        expected_role: str = "controlador_app",
+    ) -> dict[str, Any]:
         """Read-only readiness check for a pre-migrated, RLS-protected database.
 
         Runtime logins must never run DDL migrations. A separate schema owner
         applies migrations; request/identity logins only verify the resulting
         catalog state here.
         """
+        if expected_role not in {"controlador_app", "controlador_identity_reader"}:
+            raise ValueError("expected_role must be a designated restricted runtime role")
         factory = connection_factory or self._connection_factory
         if not callable(factory):
             raise TypeError("schema verification connection factory is required")
@@ -729,17 +736,25 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     policy_errors.append(table_name)
             cursor.execute(
                 """
-                SELECT bool_or(rolsuper), bool_or(rolbypassrls)
-                FROM pg_roles WHERE rolname IN ('controlador_app','controlador_rls_verifier')
-                """
+                SELECT
+                    bool_or(rolsuper),
+                    bool_or(rolbypassrls),
+                    pg_has_role(current_user, %s, 'USAGE')
+                FROM pg_roles
+                WHERE rolname IN ('controlador_app','controlador_rls_verifier')
+                """,
+                (expected_role,),
             )
             role_flags = cursor.fetchone()
-            if missing or unsafe or functions != (True, True, True) or policy_errors or role_flags != (False, False):
+            if (
+                missing or unsafe or functions != (True, True, True)
+                or policy_errors or role_flags != (False, False, True)
+            ):
                 raise RuntimeError(
                     "PostgreSQL tenant RLS schema is incomplete or unsafe: "
                     f"missing_tables={missing}, unsafe_tables={unsafe}, "
                     f"verified_claim_functions={functions}, policy_errors={policy_errors}, "
-                    f"unsafe_role_flags={role_flags}"
+                    f"restricted_role_flags={role_flags}, expected_role={expected_role}"
                 )
             cursor.execute(
                 """
@@ -766,6 +781,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "tenant_subject_policies_verified": True,
                 "assistant_fiscal_owner_policies_verified": True,
                 "application_and_verifier_roles_restricted": True,
+                "runtime_role_verified": expected_role,
                 "lease_tables_blocked_pending_scoped_worker_api": True,
                 "signing_keys_hidden_from_runtime_role": True,
             }
