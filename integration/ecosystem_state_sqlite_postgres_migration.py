@@ -138,17 +138,14 @@ class EcosystemStateSQLitePostgresMigrator:
         inserted = unchanged = 0
         try:
             cursor = connection.cursor()
-            target_keys = [_TARGET_KEYS[key] for key in values]
-            if target_keys:
-                cursor.execute(
-                    "SELECT key,value_json,updated_at FROM controlador_tenant_state "
-                    "WHERE tenant_id=%s AND subject_id=%s AND key = ANY(%s) ORDER BY key FOR UPDATE",
-                    (trusted.tenant_id, trusted.subject_id, target_keys),
-                )
-            else:
-                cursor.execute("SELECT key,value_json,updated_at FROM controlador_tenant_state WHERE 1=0")
+            expected_keys = {_TARGET_KEYS[key] for key in values}
+            all_target_keys = list(_TARGET_KEYS.values())
+            cursor.execute(
+                "SELECT key,value_json,updated_at FROM controlador_tenant_state "
+                "WHERE tenant_id=%s AND subject_id=%s AND key = ANY(%s) ORDER BY key FOR UPDATE",
+                (trusted.tenant_id, trusted.subject_id, all_target_keys),
+            )
             existing = {row[0]: (row[1], row[2]) for row in cursor.fetchall()}
-            expected_keys = set(target_keys)
             exported_at = payload["exported_at"]
             for key, value in values.items():
                 target_key = _TARGET_KEYS[key]
