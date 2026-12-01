@@ -45,6 +45,11 @@ jobs:
       - name: Run full test suite
         run: python -m pytest -q
 
+      - name: Provision least-privilege PostgreSQL role groups for integration tests
+        run: |
+          psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 \
+            -f storage/roles/0001_tenant_rls_roles.sql
+
       - name: Run live PostgreSQL integration tests
         run: |
           python -m pip install "psycopg[binary]>=3.2,<4"
