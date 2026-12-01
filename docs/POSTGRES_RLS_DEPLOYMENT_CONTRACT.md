@@ -1,6 +1,6 @@
 # PostgreSQL tenant RLS deployment contract
 
-Status: implementation contract for PR #600 (depends on PR #599). Not a production deployment approval.
+Status: implementation contract for PR #601 (depends on PR #599). Not a production deployment approval.
 
 ## Required order
 
