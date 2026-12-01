@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 
-import psycopg
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
 
 
 DSN = os.environ["CONTROLADOR_TEST_POSTGRES_DSN"]
