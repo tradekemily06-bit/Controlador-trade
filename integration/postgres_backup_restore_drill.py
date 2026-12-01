@@ -114,6 +114,9 @@ class PostgresBackupRestoreDrill:
                     WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
                       AND n.nspname NOT LIKE 'pg_toast%%'
                       AND c.relkind IN ('r', 'p')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid
+                      )
                     ORDER BY n.nspname, c.relname
                 """)
                 tables = cursor.fetchall()
