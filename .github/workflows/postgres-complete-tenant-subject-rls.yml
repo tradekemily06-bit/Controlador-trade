@@ -87,7 +87,7 @@ jobs:
           PostgresTenantStorage(CIOnlySchemaFactory()).initialize_schema()
           PY
 
-      - name: Grant identity login only the read-only identity role
+      - name: Grant restricted identity and worker logins their separate roles
         run: |
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
           GRANT controlador_identity_reader TO controlador_identity_login;
