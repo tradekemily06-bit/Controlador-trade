@@ -48,7 +48,7 @@ jobs:
       - name: Provision restricted login
         run: |
           psql "$CONTROLADOR_RLS_OWNER_DSN" -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
           CREATE ROLE rls_app LOGIN INHERIT PASSWORD 'ci-only-password'
             NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
           GRANT controlador_app TO rls_app;
