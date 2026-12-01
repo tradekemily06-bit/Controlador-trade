@@ -157,8 +157,8 @@ class PostgresTenantConnectionTimeframeStorage:
             getattr(connection_factory, "production_durable", False) is True
         )
         self._ready = False
-        # Lease tables remain deliberately inaccessible until the timeframe
-        # worker uses tenant+subject-scoped lease operations.
+        # Worker readiness is granted only after the separate worker login
+        # successfully executes every bounded claim function with its DB-held key.
         self.worker_lease_isolation_verified = False
 
     @property
