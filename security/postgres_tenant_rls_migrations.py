@@ -61,11 +61,11 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_identity_reader') THEN
                 CREATE ROLE controlador_identity_reader NOLOGIN NOSUPERUSER NOCREATEDB
-                    NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    NOCREATEROLE INHERIT NOBYPASSRLS;
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_calendar_ingester') THEN
                 CREATE ROLE controlador_calendar_ingester NOLOGIN NOSUPERUSER NOCREATEDB
-                    NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    NOCREATEROLE INHERIT NOBYPASSRLS;
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_tenant_worker') THEN
                 CREATE ROLE controlador_tenant_worker NOLOGIN NOSUPERUSER NOCREATEDB
@@ -73,7 +73,15 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_fiscal_owner_admin') THEN
                 CREATE ROLE controlador_fiscal_owner_admin NOLOGIN NOSUPERUSER NOCREATEDB
-                    NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                    NOCREATEROLE INHERIT NOBYPASSRLS;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_membership_admin') THEN
+                CREATE ROLE controlador_membership_admin NOLOGIN NOSUPERUSER NOCREATEDB
+                    NOCREATEROLE INHERIT NOBYPASSRLS;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_audit_reader') THEN
+                CREATE ROLE controlador_audit_reader NOLOGIN NOSUPERUSER NOCREATEDB
+                    NOCREATEROLE INHERIT NOBYPASSRLS;
             END IF;
         END
         $$
@@ -105,7 +113,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """,
-        "REVOKE ALL ON security.rls_signing_keys FROM PUBLIC, controlador_app, controlador_tenant_data",
+        "REVOKE ALL ON security.rls_signing_keys FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_tenant_worker",
         "GRANT USAGE ON SCHEMA security TO controlador_rls_verifier",
         "GRANT SELECT ON security.rls_signing_keys TO controlador_rls_verifier",
         """
@@ -350,7 +358,9 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         "GRANT INSERT ON public.controlador_economic_calendar_observations TO controlador_calendar_ingester",
         "REVOKE ALL ON public.controlador_tenant_directory, public.controlador_tenant_memberships, public.controlador_tenant_membership_audit FROM PUBLIC, controlador_app, controlador_tenant_data",
         "GRANT SELECT ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_identity_reader",
-        "GRANT SELECT, INSERT ON public.controlador_tenant_membership_audit TO controlador_identity_reader",
+        "GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_audit_reader",
+        "GRANT SELECT, INSERT, UPDATE ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_membership_admin",
+        "GRANT INSERT ON public.controlador_tenant_membership_audit TO controlador_membership_admin",
         "REVOKE ALL ON public.controlador_fiscal_owner_bindings FROM PUBLIC, controlador_app, controlador_tenant_data",
         "REVOKE CREATE ON SCHEMA security FROM controlador_tenant_worker, controlador_fiscal_owner_admin",
         "REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_rls_verifier",
