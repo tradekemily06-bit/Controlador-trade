@@ -112,7 +112,7 @@ class PostgreSQLTenantNewsEvidenceMigrationTests(unittest.TestCase):
             source = SQLiteNewsEvidenceStore(path, tenant_id=owner[0], subject_id=owner[1])
             source.initialize_schema()
             source.append(self._record("evidence-a"))
-            source.append(self._record("evidence-b"))
+            source.append(self._record("evidence-b", title="US CPI revised"))
             migrator = TenantNewsEvidenceSQLitePostgresMigrator(path, self.factory)
             context = __import__("security.tenant_context", fromlist=["TenantContext"]).TenantContext(*owner)
             snapshot = os.path.join(directory, "news.snapshot.json")
