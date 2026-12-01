@@ -100,6 +100,12 @@ Attach this policy only to the separate signer role. The signing key must be asy
       "Resource": "arn:aws:s3:::<BUCKET_NAME>/postgresql/*"
     },
     {
+      "Sid": "VerifySeparateRestoreDrillReceipts",
+      "Effect": "Allow",
+      "Action": ["kms:DescribeKey", "kms:GetPublicKey"],
+      "Resource": "<RESTORE_ATTESTOR_KEY_ID>"
+    },
+    {
       "Sid": "DecryptOnlyThroughS3ForEvidenceReadback",
       "Effect": "Allow",
       "Action": "kms:Decrypt",
@@ -159,7 +165,7 @@ Attach this policy only to the isolated restore runner after it has completed th
 
 The restore runner invokes `sign_restore_drill_receipt_with_kms` only after a successful drill. The receipt signs a canonical, bounded set of fields: backup ID, SHA-256, archive size, source/restored table counts, restored row count, restore target database/host, provider and success status. The final signer independently checks the receipt signature against the separately configured restore-attestor key ARN and its KMS public key. The restore-attestor role has no S3 permissions and cannot sign the final durability manifest.
 
-The final signer role also needs `kms:DescribeKey` and `kms:GetPublicKey` on the exact restore-attestor key ARN so it can verify receipts, but it must not have `kms:Sign` on that key. Keep its existing final-manifest `kms:Sign` permission scoped only to `<SIGNING_KEY_ID>`.
+The final signer role also receives `kms:DescribeKey` and `kms:GetPublicKey` on the exact restore-attestor key ARN so it can verify receipts, but it must not have `kms:Sign` on that key. Keep its existing final-manifest `kms:Sign` permission scoped only to `<SIGNING_KEY_ID>`.
 
 ## Key policies and trust policies
 
