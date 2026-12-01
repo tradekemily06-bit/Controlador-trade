@@ -16,6 +16,7 @@ from analysis.decision_store import DecisionStore
 from core.operational_runtime import build_operational_runtime
 from core.real_runtime_controller import RealRuntimeController
 from core.runtime_process_lock import RuntimeProcessLock
+from core.runtime_portability import recover_runtime_restore
 from integration.ecosystem_configuration_runtime import ConfiguredEcosystemService
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
@@ -27,6 +28,8 @@ RUNTIME_DIR = Path(os.environ.get("CONTROLADOR_RUNTIME_DIR", str(ROOT / ".runtim
 EXECUTION_PROVIDER = os.environ.get("CONTROLADOR_EXECUTION_PROVIDER", "paper")
 EXECUTION_SYMBOL = os.environ.get("CONTROLADOR_EXECUTION_SYMBOL") or None
 DECISION_DB = Path(os.environ.get("CONTROLADOR_DECISION_DB", str(RUNTIME_DIR / "decision-memory.sqlite")))
+# Reconcile an interrupted state restore before opening runtime stores or services.
+RESTORE_RECOVERY = recover_runtime_restore(RUNTIME_DIR)
 EXECUTOR = build_demo_execution_port(EXECUTION_PROVIDER, symbol=EXECUTION_SYMBOL)
 OPERATIONAL_RUNTIME = build_operational_runtime(RUNTIME_DIR, executor=EXECUTOR)
 SERVICE = ConfiguredEcosystemService(
