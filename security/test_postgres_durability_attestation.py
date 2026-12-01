@@ -31,7 +31,8 @@ def _signed_manifest(private_key, **overrides):
         "kms_encryption_verified": True,
         "isolated_restore_verified": True,
         "backup_sha256": "a" * 64,
-        "offsite_object_ref": "s3://private-backups/controlador/postgres/backup.dump.ctbackup",
+        "offsite_object_ref": "s3://private-backups/controlador/postgres/backup.dump.ctbackup?versionId=version-1",
+        "backup_size": 128,
         "kms_key_ref": "arn:aws:kms:sa-east-1:111122223333:key/example",
         "signing_key_ref": "arn:aws:kms:sa-east-1:111122223333:key/signing-key",
         "issued_at": now.isoformat(),
@@ -112,6 +113,19 @@ def test_tampered_manifest_signature_is_rejected(tmp_path):
             expected_host="db.example.test",
             expected_database="controlador",
             expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+        )
+
+
+def test_verifier_rejects_manifest_signed_by_unexpected_key_identity(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    manifest = _signed_manifest(private_key)
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(PostgresDurabilityAttestationError, match="trusted key"):
+        verify_postgres_durability_attestation(
+            path, _public_key(private_key), expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/another-key",
         )
 
 
