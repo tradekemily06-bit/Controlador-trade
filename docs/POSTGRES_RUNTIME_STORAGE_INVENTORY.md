@@ -292,3 +292,19 @@ and cannot be combined with the tenant notification outbox flag. Live
 PostgreSQL tests are registered in
 `security.test_postgres_system_notification_outbox_migration`; confirm the
 latest CI run before calling this migration validated.
+
+
+## Generic market timeframe history
+
+- Added `MarketTimeframeSQLitePostgresMigrator` for owner-scoped v2 watches and
+  candle results. The migrator verifies any legacy pre-tenant watch/result rows
+  were first mapped exactly into v2 for the trusted local single-user context;
+  it refuses export if any legacy row is missing or conflicts.
+- Processing leases are excluded as ephemeral worker state. Import is
+  transactional, idempotent, conflict detecting and tenant+subject scoped.
+- Live PostgreSQL tests are registered in
+  `security.test_postgres_market_timeframe_migration`.
+- Runbook:
+  `docs/operations/market-timeframe-sqlite-postgres-migration.md`.
+- Runtime flag: `CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED`; it remains
+  disabled pending latest CI and post-restart cycle validation.
