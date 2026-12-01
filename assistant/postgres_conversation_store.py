@@ -25,10 +25,13 @@ class PostgresAssistantConversationStore:
             raise ValueError("schema_connection_factory must be callable")
         self.connection_factory = connection_factory
         self.schema_connection_factory = schema_connection_factory or connection_factory
-        self.production_durable = (
-            getattr(connection_factory, "production_durable", False) is True
-        )
         self._ready = False
+
+    @property
+    def production_durable(self) -> bool:
+        # Re-read the signed attestation on each operation; expiry must revoke
+        # remote conversation access without requiring a process restart.
+        return getattr(self.connection_factory, "production_durable", False) is True
 
     @property
     def ready_for_production(self) -> bool:
