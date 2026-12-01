@@ -67,6 +67,14 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                 CREATE ROLE controlador_calendar_ingester NOLOGIN NOSUPERUSER NOCREATEDB
                     NOCREATEROLE NOINHERIT NOBYPASSRLS;
             END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_tenant_worker') THEN
+                CREATE ROLE controlador_tenant_worker NOLOGIN NOSUPERUSER NOCREATEDB
+                    NOCREATEROLE INHERIT NOBYPASSRLS;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_fiscal_owner_admin') THEN
+                CREATE ROLE controlador_fiscal_owner_admin NOLOGIN NOSUPERUSER NOCREATEDB
+                    NOCREATEROLE NOINHERIT NOBYPASSRLS;
+            END IF;
         END
         $$
         """,
@@ -197,6 +205,10 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_tenant_data",
         "GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_rls_verifier",
         "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_rls_verifier",
+        "GRANT USAGE ON SCHEMA security TO controlador_tenant_worker",
+        "GRANT EXECUTE ON FUNCTION security.current_tenant_claims() TO controlador_tenant_worker",
+        "GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_tenant_worker",
+        "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_tenant_worker",
         """
         CREATE TABLE IF NOT EXISTS controlador_fiscal_owner_bindings (
             tenant_id TEXT NOT NULL,
@@ -208,6 +220,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         """,
         "REVOKE ALL ON controlador_fiscal_owner_bindings FROM PUBLIC, controlador_app, controlador_tenant_data",
         "GRANT SELECT ON controlador_fiscal_owner_bindings TO controlador_rls_verifier",
+        "GRANT SELECT, INSERT, UPDATE ON controlador_fiscal_owner_bindings TO controlador_fiscal_owner_admin",
         """
         CREATE OR REPLACE FUNCTION security.current_fiscal_owner_id()
         RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER
@@ -313,8 +326,24 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             f"DROP POLICY IF EXISTS tenant_subject_isolation ON public.{table}",
             f"CREATE POLICY tenant_subject_isolation ON public.{table} "
             f"USING ({predicate}) WITH CHECK ({predicate})",
-            f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO controlador_tenant_data",
         ))
+        if table.endswith("_processing_lease"):
+            statements.append(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO controlador_tenant_worker"
+            )
+        elif table.endswith("_notification_outbox"):
+            statements.extend((
+                f"GRANT SELECT, INSERT ON public.{table} TO controlador_tenant_data",
+                f"GRANT SELECT, UPDATE, DELETE ON public.{table} TO controlador_tenant_worker",
+            ))
+        else:
+            statements.append(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO controlador_tenant_data"
+            )
+            if "timeframe_" in table:
+                statements.append(
+                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO controlador_tenant_worker"
+                )
 
     statements.extend((
         "GRANT SELECT ON public.controlador_economic_calendar_observations TO controlador_tenant_data",
@@ -323,6 +352,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         "GRANT SELECT ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_identity_reader",
         "GRANT SELECT, INSERT ON public.controlador_tenant_membership_audit TO controlador_identity_reader",
         "REVOKE ALL ON public.controlador_fiscal_owner_bindings FROM PUBLIC, controlador_app, controlador_tenant_data",
+        "REVOKE CREATE ON SCHEMA security FROM controlador_tenant_worker, controlador_fiscal_owner_admin",
         "REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_rls_verifier",
     ))
     return PostgresMigration(
