@@ -641,7 +641,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 FROM pg_class AS c
                 JOIN pg_namespace AS n ON n.oid=c.relnamespace
                 JOIN pg_roles AS r ON r.oid=c.relowner
-                WHERE n.nspname='public' AND c.relname = ANY(%s)
+                WHERE n.nspname=current_schema() AND c.relname = ANY(%s)
                 """,
                 (sorted(expected_tables),),
             )
@@ -667,7 +667,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             cursor.execute(
                 """
                 SELECT tablename, policyname, qual, with_check
-                FROM pg_policies WHERE schemaname='public'
+                FROM pg_policies WHERE schemaname=current_schema()
                 """
             )
             policy_rows = cursor.fetchall()
@@ -777,7 +777,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 SELECT c.relname
                 FROM pg_class AS c
                 JOIN pg_namespace AS n ON n.oid=c.relnamespace
-                WHERE n.nspname='public' AND c.relname = ANY(%s)
+                WHERE n.nspname=current_schema() AND c.relname = ANY(%s)
                   AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname=current_user)
                 """,
                 (sorted(expected_tables),),
@@ -802,9 +802,9 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
                 SELECT
                     has_table_privilege(current_user,
-                        'public.controlador_tenant_connection_timeframe_processing_lease', 'SELECT'),
+                        format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
                     has_table_privilege(current_user,
-                        'public.controlador_market_timeframe_processing_lease', 'SELECT'),
+                        format('%I.%I', current_schema(), 'controlador_market_timeframe_processing_lease'), 'SELECT'),
                     has_table_privilege(current_user,
                         'security.rls_signing_keys', 'SELECT')
                 """
