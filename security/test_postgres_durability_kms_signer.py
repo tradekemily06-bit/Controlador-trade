@@ -84,6 +84,7 @@ def evidence():
         "backup_size": len(ARCHIVE),
         "provider": "POSTGRESQL",
         "source_table_count": 3,
+        "source_row_count": 12,
         "restored_table_count": 3,
         "restored_row_count": 12,
         "restore_target_database": "restore_drill",
