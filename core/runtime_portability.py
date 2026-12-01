@@ -106,7 +106,7 @@ def _copy_state(source: Path, target: Path) -> None:
         shutil.copy2(source, target)
 
 
-def create_backup(runtime_dir: str | Path, output_file: str | Path) -> dict[str, Any]:
+def _create_backup_unlocked(runtime_dir: str | Path, output_file: str | Path) -> dict[str, Any]:
     runtime = Path(runtime_dir).resolve()
     output = Path(output_file).resolve()
     if not runtime.is_dir():
@@ -153,6 +153,20 @@ def create_backup(runtime_dir: str | Path, output_file: str | Path) -> dict[str,
             if temporary.exists():
                 temporary.unlink()
     return manifest | {"backup": str(output)}
+
+
+
+def create_backup(runtime_dir: str | Path, output_file: str | Path) -> dict[str, Any]:
+    """Create a consistent runtime snapshot while excluding the live application."""
+    runtime = Path(runtime_dir).expanduser()
+    if runtime.is_symlink():
+        raise ValueError("runtime directory must not be a symlink")
+    runtime = runtime.resolve()
+    # JSON state and SQLite files must belong to one quiescent point in time.
+    # SQLite's online backup API alone cannot make the other runtime files
+    # mutually consistent with it, so backup is deliberately offline.
+    with RuntimeProcessLock(runtime / "controlador-runtime.lock"):
+        return _create_backup_unlocked(runtime, output_file)
 
 
 def _safe_member(name: str) -> str:
