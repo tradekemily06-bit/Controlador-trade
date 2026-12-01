@@ -545,6 +545,12 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 job_type="TEST_PRIVATE",
                 payload={"asset": "GBPUSD"},
             )
+    with _app_connection() as app:
+        with app.cursor() as cur:
+            cur.execute("SELECT count(*) FROM public.worker_jobs")
+            assert cur.fetchone()[0] == 0
+        app.rollback()
+
     with postgres_tenant_assertion_scope(
         signer.issue(tenant_id="tenant-a", subject_id="alice")
     ):
