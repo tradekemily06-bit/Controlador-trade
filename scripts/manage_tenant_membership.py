@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 
 from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
 from security.postgres_tenant_membership import PostgresTenantMembershipStore
@@ -41,8 +42,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
-    store = PostgresTenantMembershipStore(connection_factory)
+    admin_dsn = os.getenv("CONTROLADOR_POSTGRES_MEMBERSHIP_ADMIN_DSN", "").strip()
+    if not admin_dsn:
+        raise RuntimeError("CONTROLADOR_POSTGRES_MEMBERSHIP_ADMIN_DSN is required")
+    schema_connection_factory = (
+        EnvironmentPostgresConnectionFactory.for_schema_migrations_from_environment()
+    )
+    admin_connection_factory = EnvironmentPostgresConnectionFactory(
+        admin_dsn,
+        shared_database=True,
+        application_name="controlador-membership-admin",
+    )
+    store = PostgresTenantMembershipStore(
+        admin_connection_factory,
+        schema_connection_factory=schema_connection_factory,
+        admin_connection_factory=admin_connection_factory,
+    )
     store.initialize_schema()
 
     if args.command == "provision-tenant":

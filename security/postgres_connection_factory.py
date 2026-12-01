@@ -28,6 +28,7 @@ class EnvironmentPostgresConnectionFactory:
         shared_database: bool,
         connect_timeout: int = 5,
         application_name: str = "controlador-trade",
+        migration_authorized: bool = False,
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise PostgresConnectionConfigurationError("PostgreSQL DSN is required")
@@ -77,6 +78,21 @@ class EnvironmentPostgresConnectionFactory:
         self.application_name = application_name
         self.shared_database = True
         self.production_durable = False
+        self.migration_authorized = migration_authorized is True
+
+    @classmethod
+    def for_schema_migrations_from_environment(cls) -> "EnvironmentPostgresConnectionFactory":
+        dsn = os.getenv("CONTROLADOR_POSTGRES_SCHEMA_DSN", "").strip()
+        if not dsn:
+            raise PostgresConnectionConfigurationError(
+                "CONTROLADOR_POSTGRES_SCHEMA_DSN is required for trusted schema migrations"
+            )
+        return cls(
+            dsn,
+            shared_database=True,
+            application_name="controlador-schema-migrations",
+            migration_authorized=True,
+        )
 
     @classmethod
     def from_environment(cls) -> "EnvironmentPostgresConnectionFactory":

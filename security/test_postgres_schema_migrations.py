@@ -119,6 +119,21 @@ class PostgresSchemaMigrationTests(unittest.TestCase):
             apply_postgres_migrations(Factory(connection), self.migrations)
         self.assertEqual(connection.rollbacks, 1)
 
+    def test_allows_matching_prefix_when_caller_only_bootstraps_identity(self):
+        connection = Connection(migration_rows=(
+            (1, self.migrations[0].name, self.migrations[0].checksum),
+            (2, self.migrations[1].name, self.migrations[1].checksum),
+            (3, "future", "a" * 64),
+        ))
+        result = apply_postgres_migrations(
+            Factory(connection), self.migrations, allow_newer_schema=True
+        )
+        self.assertEqual(result, 3)
+        self.assertEqual(connection.commits, 1)
+        self.assertEqual(connection.rollbacks, 0)
+        self.assertFalse(any(sql == self.migrations[0].statements[0]
+                             for sql, _ in connection.statements))
+
     def test_rejects_version_gaps_before_connecting(self):
         connection = Connection()
         with self.assertRaises(PostgresMigrationError):

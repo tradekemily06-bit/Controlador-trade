@@ -44,6 +44,8 @@ def _validate(migrations: Iterable[PostgresMigration]) -> tuple[PostgresMigratio
 def apply_postgres_migrations(
     connection_factory: Callable[[], Any],
     migrations: Iterable[PostgresMigration],
+    *,
+    allow_newer_schema: bool = False,
 ) -> int:
     """Apply checksum-verified PostgreSQL migrations under one transaction lock.
 
@@ -53,10 +55,15 @@ def apply_postgres_migrations(
     """
     if not callable(connection_factory):
         raise TypeError("connection_factory must be callable")
+    if not isinstance(allow_newer_schema, bool):
+        raise TypeError("allow_newer_schema must be boolean")
     if getattr(connection_factory, "shared_database", False) is not True:
         raise RuntimeError("shared PostgreSQL provider attestation is required")
-    if getattr(connection_factory, "production_durable", False) is not True:
-        raise RuntimeError("production durability attestation is required")
+    if not (
+        getattr(connection_factory, "migration_authorized", False) is True
+        or getattr(connection_factory, "production_durable", False) is True
+    ):
+        raise RuntimeError("trusted schema migration connection factory is required")
     items = _validate(migrations)
     connection = connection_factory()
     cursor = None
@@ -82,7 +89,16 @@ def apply_postgres_migrations(
         if sorted(applied) != list(range(1, len(applied) + 1)):
             raise PostgresMigrationError("stored migration history contains a version gap")
         if applied and max(applied) > len(items):
-            raise PostgresMigrationError("database schema is newer than supplied migration history")
+            if not allow_newer_schema:
+                raise PostgresMigrationError("database schema is newer than supplied migration history")
+            for migration in items:
+                expected = (migration.name, migration.checksum)
+                if applied.get(migration.version) != expected:
+                    raise PostgresMigrationError(
+                        f"migration history mismatch at version {migration.version}"
+                    )
+            connection.commit()
+            return max(applied)
         for migration in items:
             expected = (migration.name, migration.checksum)
             stored = applied.get(migration.version)
