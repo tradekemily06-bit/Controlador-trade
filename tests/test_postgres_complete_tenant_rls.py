@@ -643,7 +643,10 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
     assert len(market_jobs) == 2
     assert len(notification_owners) == 1
     for job in account_jobs:
-        tenant_id, subject_id, connection_id, symbol, timeframe, last_candle, last_signal, assertion = job
+        tenant_id = job["tenant_id"]
+        subject_id = job["subject_id"]
+        connection_id = job["connection_id"]
+        assertion = job["tenant_assertion"]
         with postgres_tenant_assertion_scope(assertion), postgres_worker_data_connection_scope():
             worker_connection = storage.connect()
             try:
