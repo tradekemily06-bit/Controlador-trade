@@ -1021,6 +1021,7 @@ class StandaloneRuntime:
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         storage_flags = {
             "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
+            "assistant_conversation_storage": "CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED",
             "tenant_market_snapshot_storage": "CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED",
             "tenant_strategy_trial_storage": "CONTROLADOR_STRATEGY_TRIAL_POSTGRES_ENABLED",
             "tenant_operation_learning_storage": "CONTROLADOR_OPERATION_LEARNING_POSTGRES_ENABLED",
@@ -1033,6 +1034,11 @@ class StandaloneRuntime:
             "tenant_timeframe_cycle_storage": "CONTROLADOR_TIMEFRAME_CYCLES_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
+        if remote_required and not selected["assistant_conversation_storage"]:
+            raise RuntimeError(
+                "remote access requires tenant-scoped durable PostgreSQL assistant history; "
+                "SQLite fallback is forbidden"
+            )
         provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
         if not remote_required and not any(selected.values()) and not provider_ids:
             return cls()
@@ -1101,6 +1107,12 @@ class StandaloneRuntime:
             # The app role performs catalog/policy verification only. DDL is
             # reserved for the separately controlled schema migration identity.
             shared_storage.initialize_schema()
+            if selected["assistant_conversation_storage"]:
+                from assistant.postgres_conversation_store import PostgresAssistantConversationStore
+                kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                )
             if selected["economic_calendar_store"]:
                 raise RuntimeError(
                     "PostgreSQL economic calendar ingestion requires the separate "
