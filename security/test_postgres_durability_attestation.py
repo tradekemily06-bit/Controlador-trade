@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import base64
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from security.postgres_durability_attestation import (
+    PostgresDurabilityAttestationError,
+    verify_postgres_durability_attestation,
+)
+
+
+def _signed_manifest(private_key, **overrides):
+    now = datetime.now(timezone.utc)
+    payload = {
+        "schema_version": 1,
+        "provider": "POSTGRESQL",
+        "database_host": "db.example.test",
+        "database_name": "controlador",
+        "restore_target_database": "controlador_restore_drill_20261201",
+        "pg_dump_verified": True,
+        "pg_restore_verified": True,
+        "integrity_verified": True,
+        "offsite_verified": True,
+        "immutable_retention_verified": True,
+        "kms_encryption_verified": True,
+        "isolated_restore_verified": True,
+        "backup_sha256": "a" * 64,
+        "offsite_object_ref": "s3://private-backups/controlador/postgres/backup.dump.ctbackup",
+        "kms_key_ref": "arn:aws:kms:sa-east-1:111122223333:key/example",
+        "issued_at": now.isoformat(),
+        "expires_at": (now + timedelta(days=7)).isoformat(),
+    }
+    payload.update(overrides)
+    canonical = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
+    payload["signature"] = base64.b64encode(private_key.sign(canonical)).decode("ascii")
+    return payload
+
+
+def _public_key(private_key):
+    raw = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    return base64.b64encode(raw).decode("ascii")
+
+
+def test_valid_signed_backup_and_restore_evidence_is_accepted(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    manifest = _signed_manifest(private_key)
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    report = verify_postgres_durability_attestation(
+        path,
+        _public_key(private_key),
+        expected_host="db.example.test",
+        expected_database="controlador",
+    )
+
+    assert report["verified"] is True
+    assert report["production_durable_claim_trusted"] is True
+    assert report["database_name"] == "controlador"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"pg_restore_verified": False}, "evidence is incomplete"),
+        ({"database_name": "another_database"}, "another database"),
+        ({"restore_target_database": "controlador"}, "separate database"),
+        ({"expires_at": "2000-01-01T00:00:00+00:00"}, "expired"),
+    ],
+)
+def test_incomplete_or_mismatched_evidence_is_rejected(tmp_path, overrides, message):
+    private_key = Ed25519PrivateKey.generate()
+    manifest = _signed_manifest(private_key, **overrides)
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(PostgresDurabilityAttestationError, match=message):
+        verify_postgres_durability_attestation(
+            path,
+            _public_key(private_key),
+            expected_host="db.example.test",
+            expected_database="controlador",
+        )
+
+
+def test_tampered_manifest_signature_is_rejected(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    manifest = _signed_manifest(private_key)
+    manifest["offsite_object_ref"] = "s3://attacker/replaced.dump"
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(PostgresDurabilityAttestationError, match="signature is invalid"):
+        verify_postgres_durability_attestation(
+            path,
+            _public_key(private_key),
+            expected_host="db.example.test",
+            expected_database="controlador",
+        )
+
+
+def test_environment_factory_does_not_claim_durability_without_signed_evidence(monkeypatch):
+    from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+
+    monkeypatch.setenv(
+        "CONTROLADOR_POSTGRES_DSN",
+        "postgresql://app:secret@db.example.test/controlador?sslmode=verify-full",
+    )
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
+    monkeypatch.delenv("CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE", raising=False)
+    monkeypatch.delenv("CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY", raising=False)
+
+    factory = EnvironmentPostgresConnectionFactory.from_environment()
+
+    assert factory.shared_database is True
+    assert factory.production_durable is False
+    assert factory.durability_attestation is None
+
+
+def test_environment_factory_accepts_only_matching_signed_evidence(tmp_path, monkeypatch):
+    from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+
+    private_key = Ed25519PrivateKey.generate()
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(_signed_manifest(private_key)), encoding="utf-8")
+    monkeypatch.setenv(
+        "CONTROLADOR_POSTGRES_DSN",
+        "postgresql://app:secret@db.example.test/controlador?sslmode=verify-full",
+    )
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE", str(path))
+    monkeypatch.setenv(
+        "CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY",
+        _public_key(private_key),
+    )
+
+    factory = EnvironmentPostgresConnectionFactory.from_environment()
+
+    assert factory.production_durable is True
+    assert factory.durability_attestation["verified"] is True
+
+
+def test_environment_factory_keeps_durability_false_for_invalid_evidence(tmp_path, monkeypatch):
+    from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
+
+    private_key = Ed25519PrivateKey.generate()
+    manifest = _signed_manifest(private_key, database_name="different")
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv(
+        "CONTROLADOR_POSTGRES_DSN",
+        "postgresql://app:secret@db.example.test/controlador?sslmode=verify-full",
+    )
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE", str(path))
+    monkeypatch.setenv(
+        "CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY",
+        _public_key(private_key),
+    )
+
+    factory = EnvironmentPostgresConnectionFactory.from_environment()
+
+    assert factory.production_durable is False
+    assert factory.durability_attestation is None
+    assert factory.durability_attestation_error == "PostgresDurabilityAttestationError"
