@@ -2,7 +2,7 @@
 
 ## Contract
 
-`PostgresTenantJobQueue` is an optional durable queue for background work. Every operation requires an immutable `TenantContext`, not a tenant ID supplied directly by an HTTP request. The caller must construct that context only after authentication and tenant membership/authorization checks.
+`PostgresTenantJobQueue` is an optional durable queue for background work. Every operation requires an immutable `saas.contracts.TenantContext`, not a tenant ID supplied directly by an HTTP request. The caller must construct that context only after authentication and tenant membership/authorization checks.
 
 Jobs are deduplicated by `(tenant_id, idempotency_key)`. Reusing a key with a different job type or payload is rejected. Claiming uses PostgreSQL row locks with `SKIP LOCKED`; a claim increments a monotonic fencing token and installs a time-limited lease. Heartbeat, completion, and failure updates require the same tenant, worker ID, fencing token, running state, and unexpired lease. A stale worker therefore cannot commit queue state after a newer claim has taken ownership.
 
