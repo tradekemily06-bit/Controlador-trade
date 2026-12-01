@@ -12,6 +12,11 @@ from security.postgres_tenant_assertion import (
     set_postgres_tenant_assertion,
 )
 from security.postgres_tenant_storage import PostgresTenantStorage
+from security.postgres_tenant_context import (
+    PostgresTenantAssertionConnectionFactory,
+    current_postgres_tenant_assertion,
+    postgres_tenant_assertion_scope,
+)
 
 
 OWNER_DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN")
@@ -300,6 +305,41 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
             )
             set_postgres_tenant_assertion(app.cursor(), expired)
             assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
+
+
+def test_request_scoped_connection_factory_enforces_signed_identity_against_real_rls():
+    _prepare_schema()
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    scoped_factory = PostgresTenantAssertionConnectionFactory(AppFactory())
+    assert current_postgres_tenant_assertion() is None
+    with pytest.raises(RuntimeError, match="outside an authenticated tenant request"):
+        scoped_factory()
+
+    assertion = _signer().issue(tenant_id="tenant-a", subject_id="user-a")
+    with postgres_tenant_assertion_scope(assertion):
+        connection = scoped_factory()
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                "SELECT key FROM controlador_tenant_state WHERE key LIKE 'rls-proof-%' ORDER BY key"
+            )
+            assert cursor.fetchall() == [("rls-proof-a",)]
+            connection.commit()
+            cursor.execute(
+                "SELECT key FROM controlador_tenant_state WHERE key LIKE 'rls-proof-%' ORDER BY key"
+            )
+            assert cursor.fetchall() == [("rls-proof-a",)]
+            connection.rollback()
+        finally:
+            connection.close()
+    assert current_postgres_tenant_assertion() is None
 
 
 def test_assistant_and_fiscal_ownership_bindings_enforce_same_tenant_subject():
