@@ -4,29 +4,52 @@
 -- been provisioned. Never run it as controlador_app.
 
 DO $$
+DECLARE
+    role_record RECORD;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_app') THEN
-        RAISE EXCEPTION 'provision restricted role controlador_app before applying RLS hardening';
+    FOREACH role_record IN ARRAY ARRAY[
+        ROW('controlador_app', TRUE, FALSE)::RECORD,
+        ROW('controlador_rls_verifier', FALSE, FALSE)::RECORD,
+        ROW('controlador_identity_reader', FALSE, FALSE)::RECORD,
+        ROW('controlador_worker', FALSE, FALSE)::RECORD,
+        ROW('controlador_membership_admin', FALSE, FALSE)::RECORD,
+        ROW('controlador_worker_broker', FALSE, TRUE)::RECORD
+    ] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_record.f1) THEN
+            RAISE EXCEPTION 'required PostgreSQL role % must be provisioned by DBA before migration', role_record.f1;
+        END IF;
+    END LOOP;
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname IN ('controlador_app','controlador_rls_verifier',
+            'controlador_identity_reader','controlador_worker',
+            'controlador_membership_admin','controlador_worker_broker')
+          AND rolsuper
+    ) THEN
+        RAISE EXCEPTION 'RLS roles must never be superusers';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_rls_verifier') THEN
-        CREATE ROLE controlador_rls_verifier NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname IN ('controlador_app','controlador_rls_verifier',
+            'controlador_identity_reader','controlador_worker',
+            'controlador_membership_admin')
+          AND rolbypassrls
+    ) THEN
+        RAISE EXCEPTION 'only the locked no-login scheduler broker may have BYPASSRLS';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_identity_reader') THEN
-        CREATE ROLE controlador_identity_reader NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname IN ('controlador_rls_verifier','controlador_identity_reader',
+            'controlador_worker','controlador_membership_admin','controlador_worker_broker')
+          AND rolcanlogin
+    ) THEN
+        RAISE EXCEPTION 'privileged PostgreSQL capability roles must be NOLOGIN';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_worker') THEN
-        CREATE ROLE controlador_worker NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT NOBYPASSRLS;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_membership_admin') THEN
-        CREATE ROLE controlador_membership_admin NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT NOBYPASSRLS;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'controlador_worker_broker') THEN
-        CREATE ROLE controlador_worker_broker NOLOGIN NOSUPERUSER NOCREATEDB
-            NOCREATEROLE NOINHERIT BYPASSRLS;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname='controlador_worker_broker' AND rolbypassrls AND NOT rolcanlogin AND NOT rolsuper
+    ) THEN
+        RAISE EXCEPTION 'controlador_worker_broker must be NOLOGIN, non-superuser, BYPASSRLS';
     END IF;
 END
 $$;
