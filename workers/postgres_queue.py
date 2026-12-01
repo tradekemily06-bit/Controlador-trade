@@ -132,6 +132,18 @@ class PostgresTenantJobQueue:
             raise ValueError("lease_seconds must be between 5 and 3600")
         with self._connect() as connection:
             with self._set_tenant(connection, tenant) as cursor:
+                # A worker may crash on its final allowed attempt. Expire that
+                # lease into DEAD before looking for claimable work.
+                cursor.execute(
+                    """
+                    UPDATE public.worker_jobs
+                    SET status = 'DEAD', lease_owner = NULL,
+                        lease_expires_at = NULL, updated_at = now()
+                    WHERE tenant_id = %s AND status = 'RUNNING'
+                      AND lease_expires_at <= now() AND attempts >= max_attempts
+                    """,
+                    (tenant,),
+                )
                 cursor.execute(
                     """
                     WITH candidate AS (
