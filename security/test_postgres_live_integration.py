@@ -522,13 +522,14 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             """,
             (key_id, secret, issuer),
         )
-        self.admin.executemany(
-            """
-            INSERT INTO security.assistant_owner_bindings(owner, issuer, tenant_id, subject_id)
-            VALUES (%s, %s, %s, %s)
-            """,
-            bindings,
-        )
+        with self.admin.cursor() as admin_cursor:
+            admin_cursor.executemany(
+                """
+                INSERT INTO security.assistant_owner_bindings(owner, issuer, tenant_id, subject_id)
+                VALUES (%s, %s, %s, %s)
+                """,
+                bindings,
+            )
 
         def cleanup_test_identity():
             self.admin.execute(
