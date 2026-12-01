@@ -227,6 +227,32 @@ def _read_journal(path: Path) -> dict[str, Any]:
         or journal.get("state") not in {"PREPARED", "APPLYING", "ROLLING_BACK", "COMMITTED"}
     ):
         raise RuntimeError(f"restore journal is invalid; manual inspection required: {path}")
+    for item in journal["files"]:
+        if not isinstance(item, dict) or set(item) != {
+            "path", "existed", "original_sha256", "restored_sha256", "state"
+        }:
+            raise RuntimeError(f"restore journal entry is invalid; manual inspection required: {path}")
+        try:
+            _safe_member(item["path"])
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"restore journal entry is invalid; manual inspection required: {path}") from exc
+        if (
+            not isinstance(item["existed"], bool)
+            or item["state"] not in {"STAGED", "INSTALLED"}
+            or not isinstance(item["restored_sha256"], str)
+            or len(item["restored_sha256"]) != 64
+            or any(ch not in "0123456789abcdefABCDEF" for ch in item["restored_sha256"])
+            or (
+                item["original_sha256"] is not None
+                and (
+                    not isinstance(item["original_sha256"], str)
+                    or len(item["original_sha256"]) != 64
+                    or any(ch not in "0123456789abcdefABCDEF" for ch in item["original_sha256"])
+                )
+            )
+            or (item["existed"] != (item["original_sha256"] is not None))
+        ):
+            raise RuntimeError(f"restore journal entry is invalid; manual inspection required: {path}")
     return journal
 
 
@@ -356,6 +382,8 @@ def restore_backup(
                         shutil.copy2(target, backup)
                         with backup.open("rb") as handle:
                             os.fsync(handle.fileno())
+                        if _sha256(backup) != original_hash:
+                            raise RuntimeError(f"could not preserve a stable original copy: {name}")
                     journal_files.append({
                         "path": name,
                         "existed": existed,
