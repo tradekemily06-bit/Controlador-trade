@@ -33,6 +33,8 @@ class TenantWorkerRunner:
     ) -> None:
         if not isinstance(queue, PostgresTenantJobQueue):
             raise TypeError("queue must be a PostgresTenantJobQueue")
+        if getattr(queue, "ready_for_production", False) is not True:
+            raise RuntimeError("tenant worker queue is not production-ready")
         if not isinstance(signer, PostgresTenantAssertionSigner):
             raise TypeError("signer must be a PostgresTenantAssertionSigner")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 128:
