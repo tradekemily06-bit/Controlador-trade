@@ -128,6 +128,47 @@ def test_worker_task_scope_issues_assertion_from_verified_tenant_context():
     assert current_postgres_tenant_assertion() is None
 
 
+def test_worker_scope_refreshes_signed_assertion_before_each_statement():
+    from security.postgres_tenant_context import postgres_tenant_task_scope
+    from security.tenant_context import TenantContext
+
+    class CountingSigner:
+        def __init__(self):
+            self.calls = 0
+
+        def issue(self, *, tenant_id, subject_id):
+            self.calls += 1
+            return f"assertion-{self.calls}.deadbeef"
+
+    raw_connections = []
+
+    def connect():
+        connection = FakeConnection()
+        raw_connections.append(connection)
+        return connection
+
+    signer = CountingSigner()
+    factory = PostgresTenantAssertionConnectionFactory(connect)
+    with postgres_tenant_task_scope(signer, TenantContext("tenant-worker", "subject-1")):
+        connection = factory()
+        cursor = connection.cursor()
+        cursor.execute("SELECT 1")
+        cursor.execute("SELECT 2")
+        cursor.executemany("INSERT INTO example VALUES (%s)", [(1,), (2,)])
+
+    injections = [
+        params[0]
+        for query, params in raw_connections[0].statements
+        if query.startswith("SELECT set_config")
+    ]
+    assert injections == [
+        "assertion-2.deadbeef",
+        "assertion-3.deadbeef",
+        "assertion-4.deadbeef",
+    ]
+    assert signer.calls == 4
+
+
 def test_worker_task_scope_rejects_unverified_context_shapes():
     from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
 
