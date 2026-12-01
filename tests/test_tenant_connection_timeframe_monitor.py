@@ -887,7 +887,7 @@ def test_processing_lease_renewal_requires_current_owner_and_unexpired_lease(tmp
     lease = monitor._acquire_processing_lease(row, lease_seconds=30)
     assert lease is not None
     assert monitor._renew_processing_lease(lease, lease_seconds=60) is True
-    assert monitor._renew_processing_lease(("wrong-key", "wrong-token")) is False
+    assert monitor._renew_processing_lease((owner.tenant_id, owner.subject_id, "wrong-key", "wrong-token")) is False
     monitor._release_processing_lease(lease)
     assert monitor._renew_processing_lease(lease) is False
 
@@ -920,8 +920,8 @@ def test_expired_or_replaced_processing_lease_cannot_persist_analysis(tmp_path):
         db.execute("""
             UPDATE tenant_connection_timeframe_processing_lease
             SET owner_token=?, expires_at=?
-            WHERE lease_key=?
-        """, ("new-owner-token", time.time() + 300, stale_lease[0]))
+            WHERE tenant_id=? AND subject_id=? AND lease_key=?
+        """, ("new-owner-token", time.time() + 300, stale_lease[0], stale_lease[1], stale_lease[2]))
 
     result = monitor._process_claimed(
         row, now, processing_lease=stale_lease,
@@ -978,12 +978,12 @@ def test_worker_losing_lease_during_analysis_is_fenced_before_persistence(tmp_pa
     with first._connect() as db:
         db.execute("""
             UPDATE tenant_connection_timeframe_processing_lease
-            SET expires_at=0 WHERE lease_key=?
-        """, (first_lease_key,))
+            SET expires_at=0 WHERE tenant_id=? AND subject_id=? AND lease_key=?
+        """, (owner.tenant_id, owner.subject_id, first_lease_key))
 
     replacement_lease = second._acquire_processing_lease(row, lease_seconds=300)
     assert replacement_lease is not None
-    assert replacement_lease[0] == first_lease_key
+    assert replacement_lease[2] == first_lease_key
 
     # The old worker finishes after ownership has changed. Its final DB fence
     # must reject both the analysis result and its notification event.
@@ -997,10 +997,10 @@ def test_worker_losing_lease_during_analysis_is_fenced_before_persistence(tmp_pa
     with first._connect() as db:
         current = db.execute("""
             SELECT owner_token FROM tenant_connection_timeframe_processing_lease
-            WHERE lease_key=?
-        """, (first_lease_key,)).fetchone()
+            WHERE tenant_id=? AND subject_id=? AND lease_key=?
+        """, (owner.tenant_id, owner.subject_id, first_lease_key)).fetchone()
     assert current is not None
-    assert current["owner_token"] == replacement_lease[1]
+    assert current["owner_token"] == replacement_lease[3]
     second._release_processing_lease(replacement_lease)
 
 def test_expired_notification_worker_cannot_ack_after_outbox_reclaim(tmp_path):
