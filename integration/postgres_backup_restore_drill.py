@@ -208,6 +208,15 @@ class PostgresBackupRestoreDrill:
             with archive.open("rb") as backup_file:
                 while chunk := backup_file.read(8 * 1024 * 1024):
                     digest.update(chunk)
+            source_state_after_dump = self.database_probe(self.source_dsn)
+            if (
+                not isinstance(source_state_after_dump, dict)
+                or source_state_after_dump.get("table_count") != source_state.get("table_count")
+                or source_state_after_dump.get("row_count") != source_state.get("row_count")
+            ):
+                raise PostgresBackupRestoreDrillError(
+                    "source database changed during backup; refusing an unverified restore comparison"
+                )
             self._run(
                 [
                     "pg_restore", "--exit-on-error", "--single-transaction",
