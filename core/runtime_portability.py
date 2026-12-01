@@ -161,6 +161,8 @@ def create_backup(runtime_dir: str | Path, output_file: str | Path) -> dict[str,
     runtime = Path(runtime_dir).expanduser()
     if runtime.is_symlink():
         raise ValueError("runtime directory must not be a symlink")
+    if not runtime.is_dir():
+        raise FileNotFoundError(f"runtime directory not found: {runtime}")
     runtime = runtime.resolve()
     # JSON state and SQLite files must belong to one quiescent point in time.
     # SQLite's online backup API alone cannot make the other runtime files
