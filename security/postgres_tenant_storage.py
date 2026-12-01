@@ -761,11 +761,17 @@ class PostgresTenantStorage(TenantStorageBoundary):
             missing = sorted(expected_tables - set(catalog))
             cursor.execute(
                 """
-                SELECT table_name, column_name
-                FROM information_schema.columns
-                WHERE table_schema=current_schema()
-                  AND table_name = ANY(%s)
-                  AND column_name IN ('tenant_id','subject_id')
+                SELECT relation.relname, attribute.attname
+                FROM pg_catalog.pg_attribute AS attribute
+                JOIN pg_catalog.pg_class AS relation
+                  ON relation.oid = attribute.attrelid
+                JOIN pg_catalog.pg_namespace AS namespace
+                  ON namespace.oid = relation.relnamespace
+                WHERE namespace.nspname = current_schema()
+                  AND relation.relname = ANY(%s)
+                  AND attribute.attname IN ('tenant_id','subject_id')
+                  AND attribute.attnum > 0
+                  AND NOT attribute.attisdropped
                 """,
                 (["controlador_assistant_conversations", "controlador_assistant_messages"],),
             )
