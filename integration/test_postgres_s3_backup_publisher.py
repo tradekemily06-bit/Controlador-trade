@@ -86,7 +86,7 @@ def test_publisher_verifies_kms_checksum_version_and_compliance_retention(tmp_pa
         ({"ServerSideEncryption": "AES256"}, "not encrypted"),
         ({"SSEKMSKeyId": "arn:aws:kms:us-east-1:123456789012:key/wrong"}, "unexpected KMS"),
         ({"ObjectLockMode": "GOVERNANCE"}, "COMPLIANCE"),
-        ({"readback": b"tampered"}, "read-back SHA-256"),
+        ({"readback": b"tamper"}, "read-back SHA-256"),
         ({"VersionId": "null"}, "immutable object version"),
     ],
 )
