@@ -1012,15 +1012,41 @@ class StandaloneRuntime:
         connection_factory = None
         if remote_required or any(selected.values()):
             from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
-            connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
+            from security.postgres_tenant_context import PostgresTenantAssertionConnectionFactory
+
+            # Separate schema, identity, and tenant-data database principals.
+            data_connection_factory = EnvironmentPostgresConnectionFactory.from_environment()
+            schema_dsn = os.getenv("CONTROLADOR_POSTGRES_SCHEMA_DSN", "").strip()
+            if not schema_dsn:
+                raise RuntimeError("CONTROLADOR_POSTGRES_SCHEMA_DSN is required for schema migrations")
+            schema_connection_factory = EnvironmentPostgresConnectionFactory(
+                schema_dsn, shared_database=True, application_name="controlador-schema"
+            )
+            connection_factory = PostgresTenantAssertionConnectionFactory(data_connection_factory)
+
+        if any(selected.values()) and not remote_required:
+            raise RuntimeError("PostgreSQL tenant storage requires remote OIDC assertion mode; local-only mode remains on local storage")
+
         if remote_required:
+            identity_dsn = os.getenv("CONTROLADOR_POSTGRES_IDENTITY_DSN", "").strip()
+            if not identity_dsn:
+                raise RuntimeError("CONTROLADOR_POSTGRES_IDENTITY_DSN is required for isolated membership lookup")
+            identity_connection_factory = EnvironmentPostgresConnectionFactory(
+                identity_dsn, shared_database=True, application_name="controlador-identity"
+            )
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
-            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(connection_factory)
+            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(
+                identity_connection_factory,
+                schema_connection_factory=schema_connection_factory,
+                tenant_data_connection_factory=connection_factory,
+            )
         if any(selected.values()):
             from integration.postgres_tenant_connection_timeframe_storage import (
                 PostgresTenantConnectionTimeframeStorage,
             )
-            shared_storage = PostgresTenantConnectionTimeframeStorage(connection_factory)
+            shared_storage = PostgresTenantConnectionTimeframeStorage(
+                connection_factory, schema_connection_factory=schema_connection_factory
+            )
             for key in (
                 "tenant_fiscal_storage",
                 "tenant_market_snapshot_storage",
