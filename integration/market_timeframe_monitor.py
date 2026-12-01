@@ -14,7 +14,10 @@ from typing import Any, Callable
 from data.timeframes import get_timeframe_interval, normalize_timeframe
 from data.provider_clock import expected_last_closed_candle as provider_expected_last_closed_candle
 from security.tenant_context import TenantContext
-from security.postgres_tenant_context import postgres_tenant_assertion_scope
+from security.postgres_tenant_context import (
+    postgres_tenant_assertion_scope,
+    postgres_worker_data_connection_scope,
+)
 
 
 _SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9._-]{0,31}$")
@@ -553,7 +556,7 @@ class MarketTimeframeMonitor:
         for item, assertion in active:
             if assertion is not None:
                 item.pop("tenant_assertion", None)
-                with postgres_tenant_assertion_scope(assertion):
+                with postgres_tenant_assertion_scope(assertion), postgres_worker_data_connection_scope():
                     result = self._process(item, current.astimezone(timezone.utc))
             else:
                 result = self._process(item, current.astimezone(timezone.utc))
