@@ -71,7 +71,10 @@ class S3ImmutableBackupStore:
         return content
 
     def put_backup(self, *, key: str, content: bytes, retention_days: int = 90) -> ImmutableBackupReceipt:
-        if not isinstance(key, str) or not key.strip() or key.startswith("/"):
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("key must be a non-empty relative object key")
+        normalized_key = key.strip()
+        if normalized_key.startswith("/"):
             raise ValueError("key must be a non-empty relative object key")
         if not isinstance(retention_days, int) or isinstance(retention_days, bool) or not 1 <= retention_days <= 3650:
             raise ValueError("retention_days must be between 1 and 3650")
@@ -82,7 +85,7 @@ class S3ImmutableBackupStore:
 
         response = self.s3.put_object(
             Bucket=self.bucket,
-            Key=key.strip(),
+            Key=normalized_key,
             Body=data,
             ContentType="application/zip",
             Metadata={"sha256": digest},
@@ -110,7 +113,7 @@ class S3ImmutableBackupStore:
 
         return ImmutableBackupReceipt(
             bucket=self.bucket,
-            key=key.strip(),
+            key=normalized_key,
             version_id=version_id,
             sha256=digest,
             retain_until=actual_retain,
