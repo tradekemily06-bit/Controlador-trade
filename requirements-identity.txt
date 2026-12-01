@@ -1,0 +1,2 @@
+# Optional OIDC/JWKS verification dependency.
+PyJWT[crypto]>=2.10,<3
