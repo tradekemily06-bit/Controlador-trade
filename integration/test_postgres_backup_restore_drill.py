@@ -13,7 +13,7 @@ from integration.postgres_backup_restore_drill import (
 
 
 SOURCE_DSN = "postgresql://backup:source-secret@db.example.test/controlador?sslmode=verify-full"
-RESTORE_DSN = "postgresql://restore:restore-secret@db.example.test/controlador_restore_drill?sslmode=verify-full"
+RESTORE_DSN = "postgresql://restore:restore-secret@restore.db.example.test/controlador_restore_drill?sslmode=verify-full"
 
 
 def test_pg_dump_and_actual_pg_restore_run_against_separate_empty_database(tmp_path):
@@ -21,6 +21,7 @@ def test_pg_dump_and_actual_pg_restore_run_against_separate_empty_database(tmp_p
     probes = iter([
         {"table_count": 3, "object_count": 8, "row_count": 8},
         {"table_count": 0, "object_count": 0, "row_count": 0},
+        {"table_count": 3, "object_count": 8, "row_count": 8},
         {"table_count": 3, "object_count": 8, "row_count": 8},
     ])
 
@@ -95,6 +96,7 @@ def test_restore_drill_fails_closed_when_pg_restore_fails(tmp_path):
     probes = iter([
         {"table_count": 1, "object_count": 2, "row_count": 2},
         {"table_count": 0, "object_count": 0, "row_count": 0},
+        {"table_count": 1, "object_count": 2, "row_count": 2},
     ])
     drill = PostgresBackupRestoreDrill(
         SOURCE_DSN,
@@ -117,3 +119,37 @@ def test_restore_drill_rejects_invalid_backup_identifier(tmp_path):
     )
     with pytest.raises(ValueError, match="backup_id"):
         drill.run(backup_id="../unsafe")
+
+
+def test_restore_drill_rejects_same_host_even_with_different_database(tmp_path):
+    same_host_restore = "postgresql://restore:secret@db.example.test/isolated?sslmode=verify-full"
+    with pytest.raises(ValueError, match="different PostgreSQL host"):
+        PostgresBackupRestoreDrill(
+            SOURCE_DSN,
+            same_host_restore,
+            backup_directory=tmp_path,
+        )
+
+
+def test_restore_drill_rejects_row_count_mismatch_after_restore(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 10},
+        {"table_count": 0, "object_count": 0, "row_count": 0},
+        {"table_count": 1, "object_count": 2, "row_count": 10},
+        {"table_count": 1, "object_count": 2, "row_count": 9},
+    ])
+
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        command_runner=runner,
+        database_probe=lambda dsn: next(probes),
+    )
+    with pytest.raises(PostgresBackupRestoreDrillError, match="row count"):
+        drill.run(backup_id="drill-row-mismatch")
