@@ -1023,6 +1023,15 @@ class StandaloneRuntime:
                 schema_dsn, shared_database=True, application_name="controlador-schema"
             )
             connection_factory = PostgresTenantAssertionConnectionFactory(data_connection_factory)
+            from security.postgres_tenant_assertion import (
+                postgres_tenant_assertion_signer_from_environment,
+            )
+            try:
+                assertion_signer = postgres_tenant_assertion_signer_from_environment(
+                    issuer=os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
+                )
+            except Exception as exc:
+                raise RuntimeError("PostgreSQL tenant assertion signer is required for remote storage") from exc
 
         if any(selected.values()) and not remote_required:
             raise RuntimeError("PostgreSQL tenant storage requires remote OIDC assertion mode; local-only mode remains on local storage")
@@ -1042,8 +1051,15 @@ class StandaloneRuntime:
                 identity_dsn, shared_database=True, application_name="controlador-identity"
             )
             from security.postgres_tenant_membership import PostgresTenantMembershipStore
+            membership_admin_factory = None
+            membership_admin_dsn = os.getenv("CONTROLADOR_POSTGRES_MEMBERSHIP_ADMIN_DSN", "").strip()
+            if membership_admin_dsn:
+                membership_admin_factory = EnvironmentPostgresConnectionFactory(
+                    membership_admin_dsn, shared_database=True, application_name="controlador-membership-admin"
+                )
             kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(
                 identity_connection_factory,
+                admin_connection_factory=membership_admin_factory,
                 schema_connection_factory=schema_connection_factory,
                 tenant_data_connection_factory=connection_factory,
             )
@@ -1052,7 +1068,6 @@ class StandaloneRuntime:
                 PostgresTenantConnectionTimeframeStorage,
             )
             worker_connection_factory = None
-            assertion_signer = None
             if selected["tenant_connection_timeframe_storage"] or selected["market_timeframe_storage"]:
                 worker_dsn = os.getenv("CONTROLADOR_POSTGRES_WORKER_DSN", "").strip()
                 if not worker_dsn:
@@ -1060,15 +1075,6 @@ class StandaloneRuntime:
                 worker_connection_factory = EnvironmentPostgresConnectionFactory(
                     worker_dsn, shared_database=True, application_name="controlador-worker"
                 )
-                from security.postgres_tenant_assertion import (
-                    postgres_tenant_assertion_signer_from_environment,
-                )
-                try:
-                    assertion_signer = postgres_tenant_assertion_signer_from_environment(
-                        issuer=os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
-                    )
-                except Exception as exc:
-                    raise RuntimeError("PostgreSQL worker assertion signer is not configured") from exc
             shared_storage = PostgresTenantConnectionTimeframeStorage(
                 connection_factory,
                 schema_connection_factory=schema_connection_factory,
