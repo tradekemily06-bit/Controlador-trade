@@ -86,6 +86,33 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         END
         $$
         """,
+        """
+        DO $
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_roles
+                WHERE rolname IN (
+                    'controlador_rls_verifier','controlador_tenant_data',
+                    'controlador_identity_reader','controlador_calendar_ingester',
+                    'controlador_tenant_worker','controlador_fiscal_owner_admin',
+                    'controlador_membership_admin','controlador_audit_reader'
+                )
+                AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)
+            ) THEN
+                RAISE EXCEPTION 'security helper roles must not have superuser, BYPASSRLS, CREATEDB or CREATEROLE';
+            END IF;
+            IF pg_has_role('controlador_app','controlador_rls_verifier','MEMBER')
+               OR pg_has_role('controlador_app','controlador_tenant_worker','MEMBER')
+               OR pg_has_role('controlador_app','controlador_identity_reader','MEMBER')
+               OR pg_has_role('controlador_app','controlador_membership_admin','MEMBER')
+               OR pg_has_role('controlador_app','controlador_fiscal_owner_admin','MEMBER')
+               OR pg_has_role('controlador_app','controlador_calendar_ingester','MEMBER')
+               OR pg_has_role('controlador_app','controlador_audit_reader','MEMBER') THEN
+                RAISE EXCEPTION 'application role must not inherit verifier, worker, identity, admin, ingester or audit roles';
+            END IF;
+        END
+        $
+        """,
         "CREATE SCHEMA IF NOT EXISTS security",
         "REVOKE CREATE ON SCHEMA security FROM PUBLIC",
         """
