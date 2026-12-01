@@ -95,8 +95,8 @@ class PostgresBackupRestoreDrill:
             raise ValueError("restore target must be a different database from the source")
         if source.scheme not in {"postgres", "postgresql"} or restore.scheme not in {"postgres", "postgresql"}:
             raise ValueError("source and restore DSNs must be PostgreSQL URIs")
-        if source.hostname != restore.hostname:
-            raise ValueError("restore target must be on the explicitly configured PostgreSQL host")
+        if source.hostname == restore.hostname:
+            raise ValueError("restore target must use a different PostgreSQL host for isolated recovery")
 
     @staticmethod
     def _probe_database(dsn: str) -> dict[str, Any]:
@@ -220,8 +220,9 @@ class PostgresBackupRestoreDrill:
             if (
                 not isinstance(restored_state, dict)
                 or restored_state.get("table_count", 0) != source_state.get("table_count")
+                or restored_state.get("row_count", -1) != source_state.get("row_count")
             ):
-                raise PostgresBackupRestoreDrillError("restored database table inventory does not match source")
+                raise PostgresBackupRestoreDrillError("restored database table inventory or row count does not match source")
             return {
                 "status": "RESTORE_DRILL_PASSED",
                 "provider": "POSTGRESQL",
@@ -233,6 +234,7 @@ class PostgresBackupRestoreDrill:
                 "restored_table_count": restored_state["table_count"],
                 "restored_row_count": restored_state["row_count"],
                 "restore_target_database": unquote(urlsplit(self.restore_dsn).path.lstrip("/")),
+                "restore_target_host": urlsplit(self.restore_dsn).hostname,
                 "restore_target_isolated": True,
                 "offsite_verified": False,
                 "kms_encryption_verified": False,
