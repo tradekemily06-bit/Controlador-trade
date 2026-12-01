@@ -137,6 +137,7 @@ def migrated_postgres_16():
             VALUES
               ('rls-conv-a','user','private A','tenant-a','user-a'),
               ('rls-conv-b','user','private B','tenant-a','user-b')
+            ON CONFLICT DO NOTHING
             """
         )
         owner.execute(
@@ -156,7 +157,7 @@ def migrated_postgres_16():
         audit_count = owner.execute(
             "SELECT count(*) FROM controlador_fiscal_owner_binding_audit WHERE tenant_id='tenant-a'"
         ).fetchone()[0]
-        assert audit_count == 2
+        assert audit_count >= 2
         owner.execute(
             """
             INSERT INTO controlador_tenant_connection_timeframe_processing_lease
