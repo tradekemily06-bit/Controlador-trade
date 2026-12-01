@@ -15,6 +15,7 @@ from security.postgres_tenant_rls_migrations import (
 )
 from security.postgres_tenant_assistant_migrations import tenant_assistant_migrations
 from security.postgres_tenant_fiscal_migrations import tenant_fiscal_migrations
+from security.postgres_tenant_worker_migrations import tenant_worker_migrations
 from finance.tenant_fiscal_store import TenantFiscalStoreFactory
 from security.tenant_context import TenantContext
 
@@ -276,6 +277,11 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 "AND policyname='controlador_fiscal_owner_rls'"
             )
             assert cur.fetchone()[0] == len(_FISCAL_OWNER_TABLES)
+            cur.execute(
+                "SELECT count(*) FROM pg_policies WHERE schemaname='public' "
+                "AND policyname='worker_jobs_tenant_subject_isolation'"
+            )
+            assert cur.fetchone()[0] == 1
             cur.execute(
                 "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                 "WHERE n.nspname='public' AND c.relname = ANY(%s) "
