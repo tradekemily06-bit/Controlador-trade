@@ -420,6 +420,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 """
                 DO $$
                 DECLARE table_name TEXT;
+                DECLARE target_schema TEXT := current_schema();
                 DECLARE tenant_tables TEXT[] := ARRAY[
                     'controlador_tenant_state',
                     'controlador_tenant_notification_outbox',
@@ -445,70 +446,55 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 ];
                 BEGIN
                     FOREACH table_name IN ARRAY tenant_tables LOOP
-                        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
-                        EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', table_name);
-                        EXECUTE format('DROP POLICY IF EXISTS tenant_subject_isolation ON public.%I', table_name);
+                        EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, table_name);
+                        EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, table_name);
+                        EXECUTE format('DROP POLICY IF EXISTS tenant_subject_isolation ON %I.%I', target_schema, table_name);
                         EXECUTE format(
-                            'CREATE POLICY tenant_subject_isolation ON public.%I USING (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id()) WITH CHECK (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id())',
-                            table_name
+                            'CREATE POLICY tenant_subject_isolation ON %I.%I USING (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id()) WITH CHECK (tenant_id = security.current_tenant_id() AND subject_id = security.current_subject_id())',
+                            target_schema, table_name
                         );
-                        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
+                        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app', target_schema, table_name);
                     END LOOP;
                 END
                 $$
                 """,
                 """
-                ALTER TABLE public.controlador_assistant_conversations ENABLE ROW LEVEL SECURITY
+                DO $
+                DECLARE target_schema TEXT := current_schema();
+                DECLARE message_sequence TEXT;
+                BEGIN
+                    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_assistant_conversations');
+                    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, 'controlador_assistant_conversations');
+                    EXECUTE format('DROP POLICY IF EXISTS assistant_owner_isolation ON %I.%I', target_schema, 'controlador_assistant_conversations');
+                    EXECUTE format(
+                        'CREATE POLICY assistant_owner_isolation ON %I.%I USING (security.assistant_owner_is_current(owner)) WITH CHECK (security.assistant_owner_is_current(owner))',
+                        target_schema, 'controlador_assistant_conversations'
+                    );
+                    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app', target_schema, 'controlador_assistant_conversations');
+
+                    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_assistant_messages');
+                    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, 'controlador_assistant_messages');
+                    EXECUTE format('DROP POLICY IF EXISTS assistant_message_owner_isolation ON %I.%I', target_schema, 'controlador_assistant_messages');
+                    EXECUTE format(
+                        'CREATE POLICY assistant_message_owner_isolation ON %I.%I USING (EXISTS (SELECT 1 FROM %I.%I AS conversation WHERE conversation.id = conversation_id AND security.assistant_owner_is_current(conversation.owner))) WITH CHECK (EXISTS (SELECT 1 FROM %I.%I AS conversation WHERE conversation.id = conversation_id AND security.assistant_owner_is_current(conversation.owner)))',
+                        target_schema, 'controlador_assistant_messages',
+                        target_schema, 'controlador_assistant_conversations',
+                        target_schema, 'controlador_assistant_conversations'
+                    );
+                    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app', target_schema, 'controlador_assistant_messages');
+                    message_sequence := pg_get_serial_sequence(
+                        format('%I.%I', target_schema, 'controlador_assistant_messages'), 'id'
+                    );
+                    IF message_sequence IS NOT NULL THEN
+                        EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO controlador_app', message_sequence);
+                    END IF;
+                END
+                $
                 """,
                 """
-                ALTER TABLE public.controlador_assistant_conversations FORCE ROW LEVEL SECURITY
-                """,
-                """
-                DROP POLICY IF EXISTS assistant_owner_isolation ON public.controlador_assistant_conversations
-                """,
-                """
-                CREATE POLICY assistant_owner_isolation ON public.controlador_assistant_conversations
-                USING (security.assistant_owner_is_current(owner))
-                WITH CHECK (security.assistant_owner_is_current(owner))
-                """,
-                """
-                GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_assistant_conversations TO controlador_app
-                """,
-                """
-                ALTER TABLE public.controlador_assistant_messages ENABLE ROW LEVEL SECURITY
-                """,
-                """
-                ALTER TABLE public.controlador_assistant_messages FORCE ROW LEVEL SECURITY
-                """,
-                """
-                DROP POLICY IF EXISTS assistant_message_owner_isolation ON public.controlador_assistant_messages
-                """,
-                """
-                CREATE POLICY assistant_message_owner_isolation ON public.controlador_assistant_messages
-                USING (
-                    EXISTS (
-                        SELECT 1 FROM public.controlador_assistant_conversations AS conversation
-                        WHERE conversation.id = conversation_id
-                          AND security.assistant_owner_is_current(conversation.owner)
-                    )
-                )
-                WITH CHECK (
-                    EXISTS (
-                        SELECT 1 FROM public.controlador_assistant_conversations AS conversation
-                        WHERE conversation.id = conversation_id
-                          AND security.assistant_owner_is_current(conversation.owner)
-                    )
-                )
-                """,
-                """
-                GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_assistant_messages TO controlador_app
-                """,
-                """
-                GRANT USAGE, SELECT ON SEQUENCE public.controlador_assistant_messages_id_seq TO controlador_app
-                """,
-                """
-                DO $$
+                DO $
                 DECLARE table_name TEXT;
+                DECLARE target_schema TEXT := current_schema();
                 DECLARE fiscal_tables TEXT[] := ARRAY[
                     'controlador_fiscal_reserve_settings',
                     'controlador_fiscal_reserve_entries',
@@ -519,131 +505,97 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 ];
                 BEGIN
                     FOREACH table_name IN ARRAY fiscal_tables LOOP
-                        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
-                        EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', table_name);
-                        EXECUTE format('DROP POLICY IF EXISTS fiscal_owner_isolation ON public.%I', table_name);
+                        EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, table_name);
+                        EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, table_name);
+                        EXECUTE format('DROP POLICY IF EXISTS fiscal_owner_isolation ON %I.%I', target_schema, table_name);
                         EXECUTE format(
-                            'CREATE POLICY fiscal_owner_isolation ON public.%I USING (security.fiscal_owner_is_current(owner_id)) WITH CHECK (security.fiscal_owner_is_current(owner_id))',
-                            table_name
+                            'CREATE POLICY fiscal_owner_isolation ON %I.%I USING (security.fiscal_owner_is_current(owner_id)) WITH CHECK (security.fiscal_owner_is_current(owner_id))',
+                            target_schema, table_name
                         );
-                        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
+                        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I TO controlador_app', target_schema, table_name);
                     END LOOP;
                 END
                 $$
                 """,
                 """
-                DO $$
+                DO $
                 DECLARE table_name TEXT;
+                DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     FOREACH table_name IN ARRAY ARRAY[
                         'controlador_tenant_connection_timeframe_processing_lease',
                         'controlador_market_timeframe_processing_lease'
                     ] LOOP
-                        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
-                        EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', table_name);
-                        EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, controlador_app, controlador_background_worker', table_name);
+                        EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, table_name);
+                        EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, table_name);
+                        EXECUTE format('REVOKE ALL ON %I.%I FROM PUBLIC, controlador_app, controlador_background_worker', target_schema, table_name);
                         -- No policy is intentional: deny every role until the worker uses scoped lease RPCs.
                     END LOOP;
                 END
                 $$
                 """,
                 """
-                ALTER TABLE public.controlador_economic_calendar_observations ENABLE ROW LEVEL SECURITY
-                """,
-                """
-                ALTER TABLE public.controlador_economic_calendar_observations FORCE ROW LEVEL SECURITY
-                """,
-                """
-                DROP POLICY IF EXISTS economic_calendar_read ON public.controlador_economic_calendar_observations
-                """,
-                """
-                CREATE POLICY economic_calendar_read ON public.controlador_economic_calendar_observations
-                FOR SELECT TO controlador_app USING (TRUE)
-                """,
-                """
-                DROP POLICY IF EXISTS economic_calendar_ingest ON public.controlador_economic_calendar_observations
-                """,
-                """
-                CREATE POLICY economic_calendar_ingest ON public.controlador_economic_calendar_observations
-                FOR INSERT TO controlador_calendar_ingester WITH CHECK (TRUE)
-                """,
-                """
-                GRANT SELECT ON public.controlador_economic_calendar_observations TO controlador_app
-                """,
-                """
-                GRANT INSERT ON public.controlador_economic_calendar_observations TO controlador_calendar_ingester
-                """,
-                """
-                DO $$
+                DO $
+                DECLARE target_schema TEXT := current_schema();
                 BEGIN
-                    ALTER TABLE public.controlador_tenant_directory ENABLE ROW LEVEL SECURITY;
-                    ALTER TABLE public.controlador_tenant_directory FORCE ROW LEVEL SECURITY;
-                    ALTER TABLE public.controlador_tenant_memberships ENABLE ROW LEVEL SECURITY;
-                    ALTER TABLE public.controlador_tenant_memberships FORCE ROW LEVEL SECURITY;
-                    ALTER TABLE public.controlador_tenant_membership_audit ENABLE ROW LEVEL SECURITY;
-                    ALTER TABLE public.controlador_tenant_membership_audit FORCE ROW LEVEL SECURITY;
+                    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_economic_calendar_observations');
+                    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, 'controlador_economic_calendar_observations');
+                    EXECUTE format('DROP POLICY IF EXISTS economic_calendar_read ON %I.%I', target_schema, 'controlador_economic_calendar_observations');
+                    EXECUTE format('CREATE POLICY economic_calendar_read ON %I.%I FOR SELECT TO controlador_app USING (TRUE)', target_schema, 'controlador_economic_calendar_observations');
+                    EXECUTE format('DROP POLICY IF EXISTS economic_calendar_ingest ON %I.%I', target_schema, 'controlador_economic_calendar_observations');
+                    EXECUTE format('CREATE POLICY economic_calendar_ingest ON %I.%I FOR INSERT TO controlador_calendar_ingester WITH CHECK (TRUE)', target_schema, 'controlador_economic_calendar_observations');
+                    EXECUTE format('GRANT SELECT ON %I.%I TO controlador_app', target_schema, 'controlador_economic_calendar_observations');
+                    EXECUTE format('GRANT INSERT ON %I.%I TO controlador_calendar_ingester', target_schema, 'controlador_economic_calendar_observations');
                 END
-                $$
+                $
                 """,
                 """
-                DROP POLICY IF EXISTS identity_reader_select ON public.controlador_tenant_directory
-                """,
-                """
-                CREATE POLICY identity_reader_select ON public.controlador_tenant_directory
-                FOR SELECT TO controlador_identity_reader USING (TRUE)
-                """,
-                """
-                DROP POLICY IF EXISTS membership_admin_manage ON public.controlador_tenant_directory
-                """,
-                """
-                CREATE POLICY membership_admin_manage ON public.controlador_tenant_directory
-                FOR ALL TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)
-                """,
-                """
-                DROP POLICY IF EXISTS identity_membership_reader_select ON public.controlador_tenant_memberships
-                """,
-                """
-                CREATE POLICY identity_membership_reader_select ON public.controlador_tenant_memberships
-                FOR SELECT TO controlador_identity_reader USING (TRUE)
-                """,
-                """
-                DROP POLICY IF EXISTS membership_admin_manage ON public.controlador_tenant_memberships
-                """,
-                """
-                CREATE POLICY membership_admin_manage ON public.controlador_tenant_memberships
-                FOR ALL TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)
-                """,
-                """
-                DROP POLICY IF EXISTS membership_audit_admin_insert ON public.controlador_tenant_membership_audit
-                """,
-                """
-                CREATE POLICY membership_audit_admin_insert ON public.controlador_tenant_membership_audit
-                FOR INSERT TO controlador_membership_admin WITH CHECK (TRUE)
-                """,
-                """
-                DROP POLICY IF EXISTS membership_audit_reader_select ON public.controlador_tenant_membership_audit
-                """,
-                """
-                CREATE POLICY membership_audit_reader_select ON public.controlador_tenant_membership_audit
-                FOR SELECT TO controlador_audit_reader USING (TRUE)
-                """,
-                """
-                REVOKE ALL ON public.controlador_tenant_directory, public.controlador_tenant_memberships, public.controlador_tenant_membership_audit FROM PUBLIC, controlador_app
-                """,
-                """
-                GRANT SELECT ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_identity_reader
-                """,
-                """
-                GRANT SELECT, INSERT, UPDATE ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_membership_admin
-                """,
-                """
-                GRANT INSERT ON public.controlador_tenant_membership_audit TO controlador_membership_admin
-                """,
-                """
-                GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_audit_reader
-                """,
-                """
-                GRANT USAGE, SELECT ON SEQUENCE public.controlador_tenant_membership_audit_audit_id_seq TO controlador_membership_admin
+                DO $
+                DECLARE target_schema TEXT := current_schema();
+                DECLARE audit_sequence TEXT;
+                BEGIN
+                    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_tenant_directory');
+                    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, 'controlador_tenant_directory');
+                    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_tenant_memberships');
+                    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, 'controlador_tenant_memberships');
+                    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_tenant_membership_audit');
+                    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', target_schema, 'controlador_tenant_membership_audit');
+
+                    EXECUTE format('DROP POLICY IF EXISTS identity_reader_select ON %I.%I', target_schema, 'controlador_tenant_directory');
+                    EXECUTE format('CREATE POLICY identity_reader_select ON %I.%I FOR SELECT TO controlador_identity_reader USING (TRUE)', target_schema, 'controlador_tenant_directory');
+                    EXECUTE format('DROP POLICY IF EXISTS membership_admin_manage ON %I.%I', target_schema, 'controlador_tenant_directory');
+                    EXECUTE format('CREATE POLICY membership_admin_manage ON %I.%I FOR ALL TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)', target_schema, 'controlador_tenant_directory');
+
+                    EXECUTE format('DROP POLICY IF EXISTS identity_membership_reader_select ON %I.%I', target_schema, 'controlador_tenant_memberships');
+                    EXECUTE format('CREATE POLICY identity_membership_reader_select ON %I.%I FOR SELECT TO controlador_identity_reader USING (TRUE)', target_schema, 'controlador_tenant_memberships');
+                    EXECUTE format('DROP POLICY IF EXISTS membership_admin_manage ON %I.%I', target_schema, 'controlador_tenant_memberships');
+                    EXECUTE format('CREATE POLICY membership_admin_manage ON %I.%I FOR ALL TO controlador_membership_admin USING (TRUE) WITH CHECK (TRUE)', target_schema, 'controlador_tenant_memberships');
+
+                    EXECUTE format('DROP POLICY IF EXISTS membership_audit_admin_insert ON %I.%I', target_schema, 'controlador_tenant_membership_audit');
+                    EXECUTE format('CREATE POLICY membership_audit_admin_insert ON %I.%I FOR INSERT TO controlador_membership_admin WITH CHECK (TRUE)', target_schema, 'controlador_tenant_membership_audit');
+                    EXECUTE format('DROP POLICY IF EXISTS membership_audit_reader_select ON %I.%I', target_schema, 'controlador_tenant_membership_audit');
+                    EXECUTE format('CREATE POLICY membership_audit_reader_select ON %I.%I FOR SELECT TO controlador_audit_reader USING (TRUE)', target_schema, 'controlador_tenant_membership_audit');
+
+                    EXECUTE format('REVOKE ALL ON %I.%I, %I.%I, %I.%I FROM PUBLIC, controlador_app',
+                        target_schema, 'controlador_tenant_directory',
+                        target_schema, 'controlador_tenant_memberships',
+                        target_schema, 'controlador_tenant_membership_audit');
+                    EXECUTE format('GRANT SELECT ON %I.%I, %I.%I TO controlador_identity_reader',
+                        target_schema, 'controlador_tenant_directory',
+                        target_schema, 'controlador_tenant_memberships');
+                    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON %I.%I, %I.%I TO controlador_membership_admin',
+                        target_schema, 'controlador_tenant_directory',
+                        target_schema, 'controlador_tenant_memberships');
+                    EXECUTE format('GRANT INSERT ON %I.%I TO controlador_membership_admin', target_schema, 'controlador_tenant_membership_audit');
+                    EXECUTE format('GRANT SELECT ON %I.%I TO controlador_audit_reader', target_schema, 'controlador_tenant_membership_audit');
+                    audit_sequence := pg_get_serial_sequence(
+                        format('%I.%I', target_schema, 'controlador_tenant_membership_audit'), 'audit_id'
+                    );
+                    IF audit_sequence IS NOT NULL THEN
+                        EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO controlador_membership_admin', audit_sequence);
+                    END IF;
+                END
+                $
                 """,
                 """
                 GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner, controlador_identity_reader
@@ -659,7 +611,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     FROM pg_class AS c
                     JOIN pg_namespace AS n ON n.oid = c.relnamespace
                     JOIN pg_roles AS r ON r.oid = c.relowner
-                    WHERE n.nspname = 'public'
+                    WHERE n.nspname = current_schema()
                       AND c.relkind = 'r'
                       AND r.rolname = 'controlador_app'
                       AND c.relname LIKE 'controlador_%'
