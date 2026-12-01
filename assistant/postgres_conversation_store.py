@@ -5,6 +5,7 @@ import uuid
 from typing import Any, Callable
 
 from security.postgres_tenant_storage import PostgresTenantStorage
+from security.tenant_context import TenantContext
 
 
 class PostgresAssistantConversationStore:
@@ -30,13 +31,11 @@ class PostgresAssistantConversationStore:
         return self.connection_factory()
 
     @staticmethod
-    def _owner(identity: Any) -> str:
-        if not isinstance(identity, str):
-            raise ValueError("identidade inválida")
-        value = identity.strip().casefold()
-        if not value:
-            raise ValueError("identidade inválida")
-        return hashlib.sha256(value.encode()).hexdigest()
+    def _scope(identity: Any) -> tuple[str, str, str]:
+        if not isinstance(identity, TenantContext):
+            raise ValueError("TenantContext verificado é obrigatório para conversas PostgreSQL")
+        owner = hashlib.sha256(identity.key.casefold().encode()).hexdigest()
+        return owner, identity.tenant_id, identity.subject_id
 
     @staticmethod
     def _conversation_id(value: Any, *, optional: bool = False) -> str | None:
@@ -66,7 +65,7 @@ class PostgresAssistantConversationStore:
         return role, content.strip()
 
     def list(self, identity: str) -> list[dict[str, Any]]:
-        owner = self._owner(identity)
+        owner, tenant_id, subject_id = self._scope(identity)
         connection = self._connect()
         cursor = None
         try:
@@ -75,9 +74,9 @@ class PostgresAssistantConversationStore:
                 """
                 SELECT id AS conversation_id, title, updated_at
                 FROM controlador_assistant_conversations
-                WHERE owner=%s ORDER BY updated_at DESC LIMIT 30
+                WHERE tenant_id=%s AND subject_id=%s ORDER BY updated_at DESC LIMIT 30
                 """,
-                (owner,),
+                (tenant_id, subject_id),
             )
             rows = cursor.fetchall()
             return [
@@ -100,9 +99,9 @@ class PostgresAssistantConversationStore:
             cursor.execute(
                 """
                 SELECT 1 FROM controlador_assistant_conversations
-                WHERE id=%s AND owner=%s
+                WHERE id=%s AND tenant_id=%s AND subject_id=%s
                 """,
-                (conversation_id, owner),
+                (conversation_id, tenant_id, subject_id),
             )
             if cursor.fetchone() is None:
                 raise PermissionError("conversa não encontrada")
@@ -110,9 +109,9 @@ class PostgresAssistantConversationStore:
                 """
                 SELECT role, content, created_at
                 FROM controlador_assistant_messages
-                WHERE conversation_id=%s ORDER BY id DESC LIMIT %s
+                WHERE conversation_id=%s AND tenant_id=%s AND subject_id=%s ORDER BY id DESC LIMIT %s
                 """,
-                (conversation_id, history_limit),
+                (conversation_id, tenant_id, subject_id, history_limit),
             )
             rows = cursor.fetchall()
             return [
@@ -147,24 +146,24 @@ class PostgresAssistantConversationStore:
                 title = message_content.replace("\n", " ")[:72] or "Nova conversa"
                 cursor.execute(
                     """
-                    INSERT INTO controlador_assistant_conversations(id, owner, title)
-                    VALUES (%s, %s, %s)
+                    INSERT INTO controlador_assistant_conversations(id, owner, title, tenant_id, subject_id)
+                    VALUES (%s, %s, %s, %s, %s)
                     """,
-                    (conversation_id, owner, title),
+                    (conversation_id, owner, title, tenant_id, subject_id),
                 )
             cursor.execute(
                 """
-                INSERT INTO controlador_assistant_messages(conversation_id, role, content)
-                VALUES (%s, %s, %s)
+                INSERT INTO controlador_assistant_messages(conversation_id, role, content, tenant_id, subject_id)
+                VALUES (%s, %s, %s, %s, %s)
                 """,
-                (conversation_id, message_role, message_content),
+                (conversation_id, message_role, message_content, tenant_id, subject_id),
             )
             cursor.execute(
                 """
                 UPDATE controlador_assistant_conversations
-                SET updated_at=CURRENT_TIMESTAMP WHERE id=%s
+                SET updated_at=CURRENT_TIMESTAMP WHERE id=%s AND tenant_id=%s AND subject_id=%s
                 """,
-                (conversation_id,),
+                (conversation_id, tenant_id, subject_id),
             )
             connection.commit()
             return conversation_id
@@ -193,12 +192,12 @@ class PostgresAssistantConversationStore:
             if cursor.fetchone() is None:
                 raise PermissionError("conversa não encontrada")
             cursor.execute(
-                "DELETE FROM controlador_assistant_messages WHERE conversation_id=%s",
-                (conversation_id,),
+                "DELETE FROM controlador_assistant_messages WHERE conversation_id=%s AND tenant_id=%s AND subject_id=%s",
+                (conversation_id, tenant_id, subject_id),
             )
             cursor.execute(
-                "DELETE FROM controlador_assistant_conversations WHERE id=%s AND owner=%s",
-                (conversation_id, owner),
+                "DELETE FROM controlador_assistant_conversations WHERE id=%s AND tenant_id=%s AND subject_id=%s",
+                (conversation_id, tenant_id, subject_id),
             )
             connection.commit()
             return True
