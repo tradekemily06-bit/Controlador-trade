@@ -16,8 +16,10 @@ SQLite file is preserved.
 The monitor's pre-tenant tables (`market_timeframe_watch` and
 `market_timeframe_results`) are only eligible for the explicitly configured
 local single-user owner. Initialize the legacy monitor with that trusted local
-context first so its existing compatibility import runs; never map those rows
-to a remote tenant or infer a tenant from payload fields.
+context first so its existing compatibility import runs. Before export, the
+migrator verifies that every legacy watch/result row has an exact matching v2
+row for that owner; missing or conflicting mappings stop the export. Never map
+those rows to a remote tenant or infer a tenant from payload fields.
 
 ## Preconditions
 
