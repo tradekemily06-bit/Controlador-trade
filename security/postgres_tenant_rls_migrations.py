@@ -32,17 +32,17 @@ _TENANT_SUBJECT_TABLES = (
 # These tables deliberately remain inaccessible to tenant-data sessions until
 # their ownership/lease model is migrated and independently tested.
 _FISCAL_OWNER_TABLES = (
-)
-
-_DENY_UNTIL_MODELLED_TABLES = (
-    "controlador_tenant_connection_timeframe_processing_lease",
-    "controlador_market_timeframe_processing_lease",
     "controlador_fiscal_reserve_settings",
     "controlador_fiscal_reserve_entries",
     "controlador_fiscal_reserve_pending_foreign",
     "controlador_fiscal_pending_reviews",
     "controlador_fiscal_reserve_pending_domestic",
     "controlador_fiscal_domestic_pending_reviews",
+)
+
+_DENY_UNTIL_MODELLED_TABLES = (
+    "controlador_tenant_connection_timeframe_processing_lease",
+    "controlador_market_timeframe_processing_lease",
 )
 
 
