@@ -784,6 +784,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         target_schema, 'controlador_tenant_signal_outcomes',
                         target_schema, 'controlador_tenant_market_snapshots'
                     );
+                    GRANT USAGE ON SCHEMA security TO controlador_timeframe_worker_data;
                     GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_timeframe_worker_data;
                     GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_timeframe_worker_data;
                     GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_timeframe_worker_data;
