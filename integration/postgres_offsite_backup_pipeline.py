@@ -26,6 +26,9 @@ def run_postgres_offsite_backup_pipeline(
     drill_report = drill.run(backup_id=backup_id)
     if drill_report.get("status") != "RESTORE_DRILL_PASSED":
         raise PostgresOffsiteBackupPipelineError("isolated PostgreSQL restore drill did not pass")
+    receipt = drill_report.get("attestation")
+    if not isinstance(receipt, dict) or not receipt.get("key_arn") or not receipt.get("signature_b64") or not receipt.get("payload_sha256"):
+        raise PostgresOffsiteBackupPipelineError("restore drill has no authenticated receipt from its separate KMS identity")
     if drill_report.get("production_durable_claim_trusted") is not False:
         raise PostgresOffsiteBackupPipelineError("restore drill returned an unexpected durability claim")
     if not drill_report.get("restore_target_isolated") or drill_report.get("restore_target_host") == source_host:
