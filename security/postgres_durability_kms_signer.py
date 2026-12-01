@@ -70,6 +70,14 @@ def _verified_s3_object(offsite: dict[str, Any], s3: Any) -> tuple[str, str, str
     return bucket, key, version_id, size, digest.hexdigest()
 
 
+def _verified_s3_object_kms_ref(s3: Any, bucket: str, key: str, version_id: str) -> str:
+    head = s3.head_object(Bucket=bucket, Key=key, VersionId=version_id, ChecksumMode="ENABLED")
+    value = head.get("SSEKMSKeyId")
+    if not isinstance(value, str) or not value.startswith("arn:"):
+        raise PostgresDurabilitySigningError("S3 object KMS key identity is unavailable")
+    return value
+
+
 def sign_postgres_durability_manifest_with_kms(
     *,
     source_dsn: str,
@@ -131,8 +139,8 @@ def sign_postgres_durability_manifest_with_kms(
     bucket, object_key, version_id, size, s3_digest = _verified_s3_object(offsite_report, s3_client)
     if s3_digest != digest:
         raise PostgresDurabilitySigningError("independently downloaded S3 version checksum differs from restore-tested archive")
-    if offsite_report.get("kms_key_ref") is None:
-        raise PostgresDurabilitySigningError("S3 KMS key reference is missing")
+    if offsite_report.get("kms_key_ref") != _verified_s3_object_kms_ref(s3_client, bucket, object_key, version_id):
+        raise PostgresDurabilitySigningError("S3 object KMS key differs from the reported data-encryption key")
 
     if not isinstance(validity_days, int) or isinstance(validity_days, bool) or not 1 <= validity_days <= 31:
         raise ValueError("validity_days must be between 1 and 31")
