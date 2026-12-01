@@ -2,10 +2,22 @@
 -- provisioning a matching HMAC key in a secret manager and this protected table.
 -- Run as a dedicated migration owner, never as the application role.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE SCHEMA IF NOT EXISTS security;
 REVOKE CREATE ON SCHEMA security FROM PUBLIC;
 REVOKE CREATE ON SCHEMA security FROM controlador_app;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA security;
+DO $$
+DECLARE extension_schema TEXT;
+BEGIN
+    SELECT namespace.nspname INTO extension_schema
+    FROM pg_extension AS extension
+    JOIN pg_namespace AS namespace ON namespace.oid = extension.extnamespace
+    WHERE extension.extname = 'pgcrypto';
+    IF extension_schema IS DISTINCT FROM 'security' THEN
+        RAISE EXCEPTION 'pgcrypto must be installed in the locked security schema; relocate it only after DBA review';
+    END IF;
+END
+$$;
 
 DO $$
 BEGIN
@@ -28,6 +40,32 @@ REVOKE ALL ON security.rls_signing_keys FROM PUBLIC;
 REVOKE ALL ON security.rls_signing_keys FROM controlador_app;
 GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier;
 GRANT SELECT ON security.rls_signing_keys TO controlador_rls_verifier;
+
+-- Full-scan XOR comparison reduces data-dependent early exits; PostgreSQL/PLpgSQL
+-- does not provide a formal constant-time execution guarantee. Treat this as
+-- defense-in-depth, not as a substitute for a reviewed cryptographic primitive.
+CREATE OR REPLACE FUNCTION security.bytea_equal_full_scan(left_value BYTEA, right_value BYTEA)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+IMMUTABLE
+STRICT
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+    difference INTEGER := 0;
+    index_value INTEGER;
+BEGIN
+    IF octet_length(left_value) <> octet_length(right_value) THEN
+        RETURN FALSE;
+    END IF;
+    FOR index_value IN 0..octet_length(left_value) - 1 LOOP
+        difference := difference | (get_byte(left_value, index_value) # get_byte(right_value, index_value));
+    END LOOP;
+    RETURN difference = 0;
+END
+$function$;
+REVOKE ALL ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) TO controlador_rls_verifier;
 
 CREATE OR REPLACE FUNCTION security.current_tenant_id()
 RETURNS TEXT
@@ -75,9 +113,9 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    expected_signature := public.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
+    expected_signature := security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
     supplied_signature := decode(signature_part, 'hex');
-    IF expected_signature <> supplied_signature THEN
+    IF NOT security.bytea_equal_full_scan(expected_signature, supplied_signature) THEN
         RETURN NULL;
     END IF;
 

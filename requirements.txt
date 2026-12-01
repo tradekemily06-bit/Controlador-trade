@@ -1,2 +1,3 @@
 pytest
 tzdata
+PyJWT[crypto]>=2.8,<3

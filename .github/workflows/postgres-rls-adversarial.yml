@@ -71,3 +71,8 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest -q tests/test_postgres_tenant_assertion.py
+
+      - name: Verify OIDC membership and request-scoped tenant context
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q security/test_postgres_tenant_context.py security/test_oidc_postgres_boundary.py
