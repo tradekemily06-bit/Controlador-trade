@@ -2,9 +2,13 @@
 
 ## Contract
 
-`PostgresTenantJobQueue` is an optional durable queue for background work. Every operation requires an immutable `saas.contracts.TenantContext`, not a tenant ID supplied directly by an HTTP request. The caller must construct that context only after authentication and tenant membership/authorization checks.
+`PostgresTenantJobQueue` is an optional durable queue for background work. Every operation requires the canonical `saas.contracts.TenantContext` returned by the SaaS identity boundary. The caller must construct that context only after authentication and tenant membership/authorization checks.
 
 Jobs are deduplicated by `(tenant_id, idempotency_key)`. Reusing a key with a different job type or payload is rejected. Claiming uses PostgreSQL row locks with `SKIP LOCKED`; a claim increments a monotonic fencing token and installs a time-limited lease. Heartbeat, completion, and failure updates require the same tenant, worker ID, fencing token, running state, and unexpired lease. A stale worker therefore cannot commit queue state after a newer claim has taken ownership.
+
+## Worker runner
+
+`WorkerRunner` processes one job at a time and can be run as an independent service process. Multiple replicas can share the queue; PostgreSQL claim locks coordinate them. The runner obtains tenant contexts from a trusted service-side provider, routes jobs to registered handlers, renews leases in a heartbeat thread, and requests graceful shutdown through `stop()`. A handler receives a lease-lost event and must stop before starting additional external side effects when ownership is lost. Heartbeat outages fail closed.
 
 ## Delivery and side effects
 
@@ -18,6 +22,6 @@ The worker pool must process one tenant context at a time. Do not give a worker 
 
 ## Validation boundary
 
-Unit tests use a fake DB-API connection. They validate SQL shape, tenant-context requirements, idempotency conflict behavior, lease token propagation, stale completion rejection, and input validation. They do not prove actual PostgreSQL locking, concurrent worker races, RLS, failover, clock behavior, or external side-effect idempotency.
+Unit tests use fake queue/DB-API objects. They validate runner lifecycle, tenant context requirements, SQL shape, idempotency conflict behavior, lease token propagation, stale completion rejection, and input validation. They do not prove actual PostgreSQL locking, concurrent worker races, RLS, failover, clock behavior, or external side-effect idempotency.
 
-Before production use, add real PostgreSQL integration tests for two concurrent claimers, lease expiry/reclaim, fencing-token monotonicity, stale heartbeat/complete/fail rejection, duplicate enqueue races, transaction rollback, tenant RLS isolation, database restart, and worker process termination. Until then this queue is an implementation candidate, not a production-enabled worker service.
+Before production use, add real PostgreSQL integration tests for two concurrent claimers, lease expiry/reclaim, fencing-token monotonicity, stale heartbeat/complete/fail rejection, duplicate enqueue races, transaction rollback, tenant RLS isolation, database restart, and worker process termination. Until then this is an implementation candidate, not a production-enabled worker service.
