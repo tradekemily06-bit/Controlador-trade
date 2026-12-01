@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from security.postgres_tenant_assertion import (
+    PostgresTenantAssertionSigner,
+    set_postgres_tenant_assertion,
+)
+from security.postgres_tenant_storage import PostgresTenantStorage
+
+
+class _MigrationFactory:
+    shared_database = True
+    production_durable = True
+
+    def __call__(self):
+        return psycopg.connect(os.environ["CONTROLADOR_RLS_OWNER_DSN"])
+
+
+@pytest.fixture(scope="module", autouse=True)
+def migrated_postgres_16():
+    owner_dsn = os.getenv("CONTROLADOR_RLS_OWNER_DSN")
+    app_dsn = os.getenv("CONTROLADOR_RLS_APP_DSN")
+    secret_hex = os.getenv("CONTROLADOR_RLS_SECRET_HEX")
+    if not owner_dsn or not app_dsn or not secret_hex:
+        pytest.skip("requires isolated PostgreSQL 16 owner/app DSNs and CI signing key")
+
+    with psycopg.connect(owner_dsn) as owner:
+        owner.execute(
+            """
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='controlador_app') THEN
+                    CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOBYPASSRLS;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_app') THEN
+                    CREATE ROLE rls_app LOGIN PASSWORD 'ci-only-password'
+                        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                END IF;
+            END
+            $$
+            """
+        )
+        owner.execute("GRANT controlador_app TO rls_app")
+        owner.commit()
+
+    PostgresTenantStorage(_MigrationFactory()).initialize_schema()
+
+    secret = bytes.fromhex(secret_hex)
+    with psycopg.connect(owner_dsn) as owner:
+        owner.execute(
+            """
+            INSERT INTO security.rls_signing_keys(key_id,secret,issuer,active)
+            VALUES ('ci-subject-key',%s,'https://identity.example',TRUE)
+            ON CONFLICT (key_id) DO UPDATE
+            SET secret=EXCLUDED.secret,issuer=EXCLUDED.issuer,active=TRUE
+            """,
+            (secret,),
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_state(tenant_id,subject_id,key,value_json)
+            VALUES
+              ('tenant-a','user-a','rls-a','{"owner":"a"}'::jsonb),
+              ('tenant-a','user-b','rls-b','{"owner":"b"}'::jsonb),
+              ('tenant-b','user-c','rls-c','{"owner":"c"}'::jsonb)
+            ON CONFLICT (tenant_id,subject_id,key) DO UPDATE
+            SET value_json=EXCLUDED.value_json
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_assistant_conversations(id,owner,title,tenant_id,subject_id)
+            VALUES
+              ('rls-conv-a','legacy-a','A','tenant-a','user-a'),
+              ('rls-conv-b','legacy-b','B','tenant-a','user-b')
+            ON CONFLICT (id) DO UPDATE
+            SET tenant_id=EXCLUDED.tenant_id,subject_id=EXCLUDED.subject_id
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_assistant_messages(conversation_id,role,content,tenant_id,subject_id)
+            VALUES
+              ('rls-conv-a','user','private A','tenant-a','user-a'),
+              ('rls-conv-b','user','private B','tenant-a','user-b')
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_fiscal_owner_bindings(tenant_id,subject_id,owner_id)
+            VALUES ('tenant-a','user-a','fiscal-owner-a'),('tenant-a','user-b','fiscal-owner-b')
+            ON CONFLICT (tenant_id,subject_id) DO UPDATE SET owner_id=EXCLUDED.owner_id
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_fiscal_reserve_settings(owner_id,category,rate)
+            VALUES ('fiscal-owner-a','stocks',15),('fiscal-owner-b','stocks',20)
+            ON CONFLICT (owner_id,category) DO UPDATE SET rate=EXCLUDED.rate
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_connection_timeframe_processing_lease
+                (lease_key,owner_token,expires_at,tenant_id,subject_id)
+            VALUES ('rls-lease-a','token-a',9999999999,'tenant-a','user-a'),
+                   ('rls-lease-b','token-b',9999999999,'tenant-a','user-b')
+            ON CONFLICT (lease_key) DO UPDATE
+            SET tenant_id=EXCLUDED.tenant_id,subject_id=EXCLUDED.subject_id
+            """
+        )
+        owner.commit()
+    yield
+    with psycopg.connect(owner_dsn) as owner:
+        owner.execute("DELETE FROM controlador_tenant_state WHERE key LIKE 'rls-%'")
+        owner.execute("DELETE FROM controlador_assistant_messages WHERE conversation_id LIKE 'rls-conv-%'")
+        owner.execute("DELETE FROM controlador_assistant_conversations WHERE id LIKE 'rls-conv-%'")
+        owner.execute("DELETE FROM controlador_fiscal_reserve_settings WHERE owner_id LIKE 'fiscal-owner-%'")
+        owner.execute("DELETE FROM controlador_fiscal_owner_bindings WHERE owner_id LIKE 'fiscal-owner-%'")
+        owner.execute("DELETE FROM controlador_tenant_connection_timeframe_processing_lease WHERE lease_key LIKE 'rls-lease-%'")
+        owner.execute("DELETE FROM security.rls_signing_keys WHERE key_id='ci-subject-key'")
+        owner.commit()
+
+
+def _signer():
+    return PostgresTenantAssertionSigner(
+        key_id="ci-subject-key",
+        secret=bytes.fromhex(os.environ["CONTROLADOR_RLS_SECRET_HEX"]),
+        audience="controlador-postgres-rls",
+        issuer="https://identity.example",
+        ttl_seconds=60,
+    )
+
+
+def _scoped_app(tenant="tenant-a", subject="user-a", *, now=None):
+    connection = psycopg.connect(os.environ["CONTROLADOR_RLS_APP_DSN"])
+    cursor = connection.cursor()
+    assertion = _signer().issue(tenant_id=tenant, subject_id=subject, now=now)
+    set_postgres_tenant_assertion(cursor, assertion)
+    return connection, cursor
+
+
+def test_postgresql_16_forces_rls_for_every_tenant_owned_table(migrated_postgres_16):
+    expected = [
+        "controlador_tenant_state",
+        "controlador_tenant_notification_outbox",
+        "controlador_tenant_oauth_states",
+        "controlador_tenant_oauth_tokens",
+        "controlador_tenant_mt5_relay_tokens",
+        "controlador_tenant_tradingview_webhook_secrets",
+        "controlador_tenant_tradingview_alert_events",
+        "controlador_tenant_signal_evidence",
+        "controlador_tenant_signal_outcomes",
+        "controlador_tenant_connection_timeframe_watch",
+        "controlador_tenant_connection_timeframe_results",
+        "controlador_tenant_connection_notification_outbox",
+        "controlador_market_timeframe_watch_v2",
+        "controlador_market_timeframe_results_v2",
+        "controlador_tenant_news_evidence",
+        "controlador_tenant_market_snapshots",
+        "controlador_tenant_strategy_experiment_locks",
+        "controlador_tenant_strategy_trials",
+        "controlador_tenant_strategy_robustness_assessments",
+        "controlador_tenant_operation_learning_locks",
+        "controlador_tenant_operation_learning",
+        "controlador_tenant_connection_timeframe_processing_lease",
+        "controlador_market_timeframe_processing_lease",
+        "controlador_assistant_conversations",
+        "controlador_assistant_messages",
+        "controlador_fiscal_reserve_settings",
+        "controlador_fiscal_reserve_entries",
+        "controlador_fiscal_reserve_pending_foreign",
+        "controlador_fiscal_pending_reviews",
+        "controlador_fiscal_reserve_pending_domestic",
+        "controlador_fiscal_domestic_pending_reviews",
+    ]
+    with psycopg.connect(os.environ["CONTROLADOR_RLS_OWNER_DSN"]) as owner:
+        rows = owner.execute(
+            """
+            SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relname = ANY(%s)
+            """,
+            (expected,),
+        ).fetchall()
+        found = {row[0]: (row[1], row[2]) for row in rows}
+        assert set(found) == set(expected)
+        assert all(enabled and forced for enabled, forced in found.values())
+        role = owner.execute(
+            "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname='rls_app'"
+        ).fetchone()
+        assert role == (False, False)
+        owned = owner.execute(
+            """
+            SELECT c.relname FROM pg_class c
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            JOIN pg_roles r ON r.oid=c.relowner
+            WHERE n.nspname='public' AND r.rolname IN ('rls_app','controlador_app')
+              AND c.relname = ANY(%s)
+            """,
+            (expected,),
+        ).fetchall()
+        assert owned == []
+
+
+def test_restricted_role_cannot_read_or_mutate_other_subject_or_tenant(migrated_postgres_16):
+    connection, cursor = _scoped_app()
+    try:
+        assert cursor.execute(
+            "SELECT key FROM controlador_tenant_state ORDER BY key"
+        ).fetchall() == [("rls-a",)]
+        assert cursor.execute(
+            "UPDATE controlador_tenant_state SET value_json='{}'::jsonb WHERE key='rls-b'"
+        ).rowcount == 0
+        assert cursor.execute(
+            "UPDATE controlador_tenant_state SET value_json='{}'::jsonb WHERE key='rls-c'"
+        ).rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cursor.execute(
+                """
+                INSERT INTO controlador_tenant_state(tenant_id,subject_id,key,value_json)
+                VALUES ('tenant-a','user-b','rls-forged','{}'::jsonb)
+                """
+            )
+        connection.rollback()
+    finally:
+        connection.close()
+
+
+def test_assistant_and_fiscal_records_are_owned_by_verified_subject(migrated_postgres_16):
+    connection, cursor = _scoped_app()
+    try:
+        assert cursor.execute(
+            "SELECT id FROM controlador_assistant_conversations ORDER BY id"
+        ).fetchall() == [("rls-conv-a",)]
+        assert cursor.execute(
+            "SELECT content FROM controlador_assistant_messages"
+        ).fetchall() == [("private A",)]
+        assert cursor.execute(
+            "SELECT owner_id,category FROM controlador_fiscal_reserve_settings"
+        ).fetchall() == [("fiscal-owner-a","stocks")]
+        assert cursor.execute(
+            "SELECT lease_key FROM controlador_tenant_connection_timeframe_processing_lease"
+        ).fetchall() == [("rls-lease-a",)]
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cursor.execute("SELECT owner_id FROM controlador_fiscal_owner_bindings")
+        connection.rollback()
+    finally:
+        connection.close()
+
+
+def test_forged_expired_missing_or_spoofed_assertion_fails_closed(migrated_postgres_16):
+    app_dsn = os.environ["CONTROLADOR_RLS_APP_DSN"]
+    signer = _signer()
+    with psycopg.connect(app_dsn) as app:
+        app.execute("SELECT set_config('app.tenant_id','tenant-b',true)")
+        assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
+
+        with app.transaction():
+            assertion = signer.issue(tenant_id="tenant-a",subject_id="user-a")
+            set_postgres_tenant_assertion(app.cursor(),assertion)
+            app.execute("SELECT set_config('app.tenant_id','tenant-b',true)")
+            assert app.execute(
+                "SELECT key FROM controlador_tenant_state ORDER BY key"
+            ).fetchall() == [("rls-a",)]
+
+        with app.transaction():
+            expired = signer.issue(
+                tenant_id="tenant-a",subject_id="user-a",now=int(time.time())-120
+            )
+            set_postgres_tenant_assertion(app.cursor(),expired)
+            assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
+
+        with app.transaction():
+            assertion = signer.issue(tenant_id="tenant-a",subject_id="user-a")
+            forged = assertion.rsplit(".",1)[0] + "." + ("0"*64)
+            set_postgres_tenant_assertion(app.cursor(),forged)
+            assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
+
+        with app.transaction():
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                app.execute("SELECT secret FROM security.rls_signing_keys")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                app.execute("SELECT * FROM controlador_tenant_memberships")
