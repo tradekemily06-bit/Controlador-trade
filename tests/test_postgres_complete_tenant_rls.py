@@ -213,12 +213,21 @@ def test_all_35_tables_have_an_explicit_security_classification():
             WHERE schemaname='public'
             """
         ).fetchall()
-        policy_by_table = {row[0]: row[1:] for row in policies}
+        policy_by_table = {}
+        for table_name, policy_name, qual, with_check in policies:
+            policy_by_table.setdefault(table_name, []).append(
+                (policy_name, qual or "", with_check or "")
+            )
         for table in DIRECT_TABLES + LEASE_TABLES:
             assert table in policy_by_table
-            policy = " ".join(str(value or "") for value in policy_by_table[table])
-            assert "current_tenant_id" in policy
-            assert "current_subject_id" in policy
+            assert any(
+                policy_name == "tenant_subject_isolation"
+                and "current_tenant_id" in qual
+                and "current_subject_id" in qual
+                and "current_tenant_id" in with_check
+                and "current_subject_id" in with_check
+                for policy_name, qual, with_check in policy_by_table[table]
+            )
 
 
 def test_runtime_schema_verification_is_read_only_and_requires_restricted_role():
