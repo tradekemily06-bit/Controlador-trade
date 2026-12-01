@@ -6,7 +6,9 @@ from assistant.postgres_conversation_store import PostgresAssistantConversationS
 from assistant.conversation_store import AssistantConversationStore
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 from security.tenant_context import TenantContext
+from integration.standalone_runtime import StandaloneRuntime
 
 
 class _SharedFactory:
@@ -44,6 +46,14 @@ class PostgresAssistantConversationStoreBoundaryTests(unittest.TestCase):
                 store.history(bob, conversation_id)
             self.assertTrue(store.delete(alice, conversation_id))
 
+    def test_remote_runtime_refuses_silent_sqlite_assistant_fallback(self):
+        with patch.dict(
+            "os.environ",
+            {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1"},
+            clear=True,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "SQLite fallback is forbidden"):
+                StandaloneRuntime.from_environment()
     def test_remote_history_connection_fails_closed_without_durability_attestation(self):
         store = PostgresAssistantConversationStore(_SharedFactory())
         store._ready = True
