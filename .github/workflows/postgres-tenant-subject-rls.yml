@@ -57,7 +57,7 @@ jobs:
           SQL
       - name: Run PostgreSQL 16 adversarial tests
         run: |
-          pytest -q \
+          python -m pytest -q \
             tests/test_postgres_tenant_subject_rls.py \
             security/test_postgres_tenant_context.py \
             security/test_oidc_postgres_boundary.py
