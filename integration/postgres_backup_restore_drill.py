@@ -79,6 +79,7 @@ class PostgresBackupRestoreDrill:
         backup_directory: str | Path,
         command_runner: Callable[..., Any] = subprocess.run,
         database_probe: Callable[[str], dict[str, Any]] | None = None,
+        restore_attestor: Callable[[dict[str, Any]], dict[str, str]] | None = None,
         timeout_seconds: int = 1800,
     ) -> None:
         self.source_dsn = source_dsn
@@ -86,6 +87,7 @@ class PostgresBackupRestoreDrill:
         self.backup_directory = Path(backup_directory).expanduser()
         self.command_runner = command_runner
         self.database_probe = database_probe or self._probe_database
+        self.restore_attestor = restore_attestor
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 7200:
             raise ValueError("backup drill timeout must be between 30 and 7200 seconds")
         self.timeout_seconds = timeout_seconds
@@ -251,7 +253,7 @@ class PostgresBackupRestoreDrill:
                 or restored_state.get("row_count", -1) != source_state.get("row_count")
             ):
                 raise PostgresBackupRestoreDrillError("restored database table inventory or row count does not match source")
-            return {
+            report = {
                 "status": "RESTORE_DRILL_PASSED",
                 "provider": "POSTGRESQL",
                 "backup_file": str(archive),
@@ -269,3 +271,6 @@ class PostgresBackupRestoreDrill:
                 "production_durable_claim_trusted": False,
                 "execution_authorized": False,
             }
+            if self.restore_attestor is not None:
+                report["attestation"] = self.restore_attestor(report)
+            return report
