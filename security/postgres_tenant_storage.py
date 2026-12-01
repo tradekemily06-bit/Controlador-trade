@@ -783,7 +783,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             )
             current_user_owned_tables = sorted(str(row[0]) for row in cursor.fetchall())
             if (
-                missing or unsafe or functions != (True, True, True)
+                missing or unsafe or functions != (True, True, True, True, True, True)
                 or policy_errors or role_flags is None
                 or role_flags[:4] != (False, False, False, False)
                 or role_flags[4:] != expected_memberships
