@@ -468,25 +468,54 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             connection.close()
 
     def test_postgres_assistant_conversation_store_is_owner_scoped_and_transactional(self):
-        store = PostgresAssistantConversationStore(self.factory)
+        class ApplicationRoleFactory:
+            shared_database = True
+            production_durable = True
+
+            def __call__(_self):
+                connection = self.factory()
+                try:
+                    with connection.cursor() as cursor:
+                        # Exercise the same restricted role used by the runtime.
+                        # The fixture login is privileged only to create isolated
+                        # schemas and grant test roles; the store must not inherit
+                        # those broader memberships.
+                        cursor.execute("SET ROLE controlador_app")
+                except Exception:
+                    connection.close()
+                    raise
+                return connection
+
+        app_factory = ApplicationRoleFactory()
+        store = PostgresAssistantConversationStore(app_factory)
         store.initialize_schema()
+
+        owner = TenantContext("tenant-assistant", "subject-alice")
+        other_subject = TenantContext("tenant-assistant", "subject-bob")
+        other_tenant = TenantContext("tenant-assistant-other", "subject-alice")
+
         conversation_id = store.append(
-            "Alice@example.com", None, "user", "Como está o EURUSD?"
+            owner, None, "user", "Como está o EURUSD?"
         )
         self.assertTrue(conversation_id)
-        self.assertEqual(len(store.list("alice@example.com")), 1)
-        self.assertEqual(store.list("bob@example.com"), [])
+        self.assertEqual(len(store.list(owner)), 1)
+        self.assertEqual(store.list(other_subject), [])
+        self.assertEqual(store.list(other_tenant), [])
+
         store.append(
-            "Alice@example.com", conversation_id, "assistant", "Dados atuais ainda precisam ser verificados."
+            owner, conversation_id, "assistant",
+            "Dados atuais ainda precisam ser verificados."
         )
-        history = store.history("Alice@example.com", conversation_id, limit=10)
+        history = store.history(owner, conversation_id, limit=10)
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
         with self.assertRaises(PermissionError):
-            store.history("bob@example.com", conversation_id)
+            store.history(other_subject, conversation_id)
         with self.assertRaises(PermissionError):
-            store.delete("bob@example.com", conversation_id)
-        self.assertTrue(store.delete("Alice@example.com", conversation_id))
-        self.assertEqual(store.list("alice@example.com"), [])
+            store.history(other_tenant, conversation_id)
+        with self.assertRaises(PermissionError):
+            store.delete(other_subject, conversation_id)
+        self.assertTrue(store.delete(owner, conversation_id))
+        self.assertEqual(store.list(owner), [])
 
     def test_postgres_news_evidence_store_is_append_only_and_owner_scoped(self):
         owner_store = PostgresNewsEvidenceStore(
