@@ -130,16 +130,37 @@ class _Connection:
         return False
 
 class PostgresTenantConnectionTimeframeStorage:
-    """Shared PostgreSQL adapter for the existing tenant timeframe monitor."""
-    def __init__(self,connection_factory:Callable[[],Any]):
-        if not callable(connection_factory): raise ValueError("connection_factory must be callable")
-        if getattr(connection_factory,"shared_database",False) is not True: raise RuntimeError("shared PostgreSQL provider attestation is required")
-        if getattr(connection_factory,"production_durable",False) is not True: raise RuntimeError("production durability attestation is required")
-        self._factory=connection_factory
-        self._ready=False
+    """Shared PostgreSQL adapter; schema migrations use a separate trusted factory."""
+    def __init__(
+        self,
+        connection_factory: Callable[[], Any],
+        *,
+        schema_connection_factory: Callable[[], Any] | None = None,
+    ):
+        if not callable(connection_factory):
+            raise ValueError("connection_factory must be callable")
+        if getattr(connection_factory, "shared_database", False) is not True:
+            raise RuntimeError("shared PostgreSQL provider attestation is required")
+        if schema_connection_factory is not None and not callable(schema_connection_factory):
+            raise ValueError("schema_connection_factory must be callable")
+        self._factory = connection_factory
+        self._schema_factory = schema_connection_factory or connection_factory
+        self.shared_database = True
+        self.production_durable = getattr(connection_factory, "production_durable", False) is True
+        self._ready = False
+
+    @property
+    def ready_for_production(self) -> bool:
+        return self._ready and self.production_durable
+
     def initialize_schema(self):
-        PostgresTenantStorage(self._factory).initialize_schema()
-        self._ready=True
+        PostgresTenantStorage(
+            self._factory,
+            schema_connection_factory=self._schema_factory,
+        ).initialize_schema()
+        self._ready = True
+
     def connect(self):
-        if not self._ready: raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")
+        if not self._ready:
+            raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")
         return _Connection(self._factory())
