@@ -48,7 +48,7 @@ The application role cannot read or mutate these mappings. Identity fields are i
 
 ## Membership and identity administration
 
-The request runtime uses only the identity-reader connection for `is_active()`. Membership provisioning/revocation must run through a separate operator process using a login granted `controlador_membership_admin`. Do not give that credential to the HTTP runtime. The identity-reader role cannot access tenant data; the app role cannot access identity or audit tables.
+The request runtime uses only the identity-reader connection for `is_active()`. The identity login has no direct `SELECT` privilege on the tenant directory or membership tables; it can call only `security.is_active_membership(issuer, tenant, subject)`, which returns a boolean. A separate NOLOGIN `controlador_identity_verifier` role owns that SECURITY DEFINER function and has narrowly scoped read access under its own RLS policy. Membership provisioning/revocation must run through a separate operator process using a login granted `controlador_membership_admin`. Do not give that credential to the HTTP runtime. The identity-reader role cannot enumerate membership records or access tenant data; the app role cannot access identity or audit tables.
 
 ## Timeframe leases and background workers — intentionally blocked
 
@@ -58,6 +58,6 @@ This also means the existing PostgreSQL timeframe worker lease path is not ready
 
 ## What the CI proves — and does not prove
 
-The PostgreSQL 16 CI service uses a restricted app login and tests tenant + subject isolation, invalid/expired signatures, mutable legacy GUC spoofing, assistant/fiscal owner binding, role separation, lease denial, catalog coverage and request-scoped connection injection.
+The PostgreSQL 16 CI service uses restricted app and identity logins and tests tenant + subject isolation, invalid/expired signatures, mutable legacy GUC spoofing, assistant/fiscal owner binding, role separation, identity membership decisions without directory enumeration, lease denial, catalog coverage and request-scoped connection injection.
 
 It does not prove live OIDC provider behavior, production key lifecycle, deployment IAM, backup/restore durability, pooler configuration, worker task identity, owner-binding completeness, or a production database deployment. Keep `production_durable` and production readiness false until those are independently verified.
