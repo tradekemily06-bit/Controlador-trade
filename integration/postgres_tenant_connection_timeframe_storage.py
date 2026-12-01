@@ -231,6 +231,7 @@ class PostgresTenantConnectionTimeframeStorage:
                             pg_has_role(current_user, 'controlador_tenant_provisioner', 'USAGE'),
                             pg_has_role(current_user, 'controlador_audit_reader', 'USAGE'),
                             pg_has_role(current_user, 'controlador_calendar_ingester', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_rls_verifier', 'USAGE'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_state'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_watch'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_results'), 'SELECT'),
@@ -253,11 +254,22 @@ class PostgresTenantConnectionTimeframeStorage:
                     )
                     worker_data_flags = worker_data_cursor.fetchone()
                     if worker_data_flags != (
-                        False, False, True, False, False, False, False, False, False, False,
+                        False, False, True, False, False, False, False, False, False, False, False,
                         True, True, True, True, True, True, True, True, True, True, True, True,
                         False, False, False, False, False, False,
                     ):
                         raise RuntimeError("timeframe worker-data login has unexpected privileges")
+                    worker_data_cursor.execute(
+                        """
+                        SELECT count(*)
+                        FROM pg_class AS c
+                        JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                        WHERE n.nspname=current_schema()
+                          AND c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)
+                        """
+                    )
+                    if int(worker_data_cursor.fetchone()[0]) != 0:
+                        raise RuntimeError("timeframe worker-data login must not own protected tables")
                     worker_data_connection.commit()
                 finally:
                     if worker_data_cursor is not None:
