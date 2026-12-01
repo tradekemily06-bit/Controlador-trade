@@ -411,28 +411,29 @@ class PostgreSQLRestrictedRLSIntegrationTests(unittest.TestCase):
         with self.admin.cursor() as cursor:
             cursor.execute(
                 """
-                INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
-                VALUES ('tenant-worker','subject-1','worker-private','{"v":1}'::jsonb)
+                INSERT INTO controlador_tenant_connection_timeframe_watch
+                    (tenant_id, subject_id, connection_id, symbol, timeframe, enabled, created_at)
+                VALUES ('tenant-worker','subject-1','connection-1','EURUSD','M5',1,1.0)
                 """
             )
         worker = self._connect_as(self.worker_login, self.worker_password)
         try:
             with worker.cursor() as cursor:
-                cursor.execute("SELECT count(*) FROM controlador_tenant_state")
+                cursor.execute("SELECT count(*) FROM controlador_tenant_connection_timeframe_watch")
                 self.assertEqual(cursor.fetchone(), (0,))
                 cursor.execute(
                     "SELECT set_config('app.tenant_assertion', %s, TRUE)",
                     (self._assertion("tenant-worker", "subject-1"),),
                 )
                 cursor.execute(
-                    "SELECT tenant_id, subject_id FROM controlador_tenant_state"
+                    "SELECT tenant_id, subject_id FROM controlador_tenant_connection_timeframe_watch"
                 )
                 self.assertEqual(cursor.fetchall(), [("tenant-worker", "subject-1")])
                 cursor.execute(
                     "SELECT set_config('app.tenant_assertion', %s, TRUE)",
                     (self._assertion("tenant-worker", "subject-2"),),
                 )
-                cursor.execute("SELECT count(*) FROM controlador_tenant_state")
+                cursor.execute("SELECT count(*) FROM controlador_tenant_connection_timeframe_watch")
                 self.assertEqual(cursor.fetchone(), (0,))
         finally:
             worker.close()
