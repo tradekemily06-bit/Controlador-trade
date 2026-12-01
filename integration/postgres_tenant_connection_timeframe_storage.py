@@ -227,19 +227,34 @@ class PostgresTenantConnectionTimeframeStorage:
                             pg_has_role(current_user, 'controlador_app', 'USAGE'),
                             pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
                             pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_membership_admin', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_tenant_provisioner', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_audit_reader', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_calendar_ingester', 'USAGE'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_watch'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_results'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_watch_v2'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_market_timeframe_results_v2'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_notification_outbox'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_oauth_tokens'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_mt5_relay_tokens'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_signal_evidence'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_signal_outcomes'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_market_snapshots'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_messages'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'SELECT'),
                             has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_tradingview_webhook_secrets'), 'SELECT'),
                             has_table_privilege(current_user, 'security.rls_signing_keys', 'SELECT')
                         """
                     )
                     worker_data_flags = worker_data_cursor.fetchone()
                     if worker_data_flags != (
-                        False, False, True, False, False, False,
-                        True, True, True, False, False, False, False,
+                        False, False, True, False, False, False, False, False, False, False,
+                        True, True, True, True, True, True, True, True, True, True, True,
+                        False, False, False, False, False, False,
                     ):
                         raise RuntimeError("timeframe worker-data login has unexpected privileges")
                     worker_data_connection.commit()
