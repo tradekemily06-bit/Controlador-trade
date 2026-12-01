@@ -308,6 +308,73 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
             assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
 
 
+def test_migration_and_runtime_verification_respect_non_public_search_path():
+    _prepare_schema()
+    schema_name = "rls_schema_isolation_test"
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"')
+        owner.execute(f'GRANT USAGE ON SCHEMA "{schema_name}" TO controlador_app')
+
+    class SchemaOwnerFactory:
+        shared_database = True
+        production_durable = True
+
+        def __call__(self):
+            return psycopg.connect(
+                OWNER_DSN,
+                options=f"-c search_path={schema_name}",
+            )
+
+    class SchemaAppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(
+                APP_DSN,
+                options=f"-c search_path={schema_name}",
+            )
+
+    PostgresTenantStorage(SchemaOwnerFactory()).initialize_schema()
+    report = PostgresTenantStorage(SchemaAppFactory()).verify_schema()
+    assert report["schema_verified"] is True
+    assert report["table_count"] == 35
+
+    with psycopg.connect(
+        OWNER_DSN,
+        options=f"-c search_path={schema_name}",
+    ) as owner:
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_state(tenant_id, subject_id, key, value_json)
+            VALUES ('schema-tenant', 'schema-user', 'schema-proof', '{"ok":true}')
+            ON CONFLICT (tenant_id, subject_id, key) DO UPDATE
+            SET value_json=EXCLUDED.value_json
+            """
+        )
+
+    class ScopedSchemaFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(
+                APP_DSN,
+                options=f"-c search_path={schema_name}",
+            )
+
+    with postgres_tenant_assertion_scope(
+        _signer().issue(tenant_id="schema-tenant", subject_id="schema-user")
+    ):
+        connection = PostgresTenantAssertionConnectionFactory(ScopedSchemaFactory())()
+        try:
+            assert connection.execute(
+                "SELECT key FROM controlador_tenant_state WHERE key='schema-proof'"
+            ).fetchone() == ("schema-proof",)
+        finally:
+            connection.close()
+
+
 def test_request_scoped_connection_factory_enforces_signed_identity_against_real_rls():
     _prepare_schema()
 
