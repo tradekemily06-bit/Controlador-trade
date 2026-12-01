@@ -63,6 +63,16 @@ class TenantFiscalStoreFactory:
         digest = self._owner_digest(context)
         owner_id = f"tenant:{digest}"
         with self._lock:
+            if self.storage is not None:
+                if not self.remote_storage_ready():
+                    raise RuntimeError(
+                        "remote fiscal storage requires verified PostgreSQL durability and backup/restore attestation"
+                    )
+                owner_check = getattr(self.storage, "is_fiscal_owner_current", None)
+                if not callable(owner_check) or owner_check(owner_id) is not True:
+                    raise PermissionError(
+                        "verified tenant/subject has no active fiscal owner binding"
+                    )
             cached = self._stores.get(digest)
             if cached is not None:
                 return cached
@@ -107,8 +117,29 @@ class TenantFiscalStoreFactory:
             return repositories
 
 
+    def remote_storage_ready(self) -> bool:
+        if self.storage is None:
+            return False
+        return (
+            getattr(self.storage, "fiscal_ready_for_production", False) is True
+            and getattr(self.storage, "backup_restore_verified", False) is True
+            and callable(getattr(self.storage, "is_fiscal_owner_current", None))
+        )
+
     def readiness(self) -> dict[str, object]:
-        """Describe the selected tenant fiscal store without overstating readiness."""
+        """Report technical capability separately from per-owner authorization."""
+        durable = (
+            getattr(self.storage, "fiscal_ready_for_production", False) is True
+            if self.storage is not None else False
+        )
+        restored = (
+            getattr(self.storage, "backup_restore_verified", False) is True
+            if self.storage is not None else False
+        )
+        remote_capable = (
+            self.storage is not None
+            and callable(getattr(self.storage, "is_fiscal_owner_current", None))
+        )
         return {
             "status": (
                 "SHARED_POSTGRESQL_TENANT_FISCAL_STORAGE_INJECTED"
@@ -118,10 +149,13 @@ class TenantFiscalStoreFactory:
             "storage_provider": "POSTGRESQL" if self.storage is not None else "SQLITE",
             "tenant_context_required": True,
             "separate_database_per_tenant_and_subject": self.storage is None,
-            "shared_database_owner_scope": "OPAQUE_TENANT_AND_SUBJECT_DIGEST" if self.storage is not None else None,
-            "remote_request_wiring": "NOT_ENABLED",
-            "production_durable": False,
-            "backup_restore": "NOT_VERIFIED",
-            "production_ready": False,
+            "shared_database_owner_scope": "VERIFIED_ISSUER_TENANT_SUBJECT_BINDING" if self.storage is not None else None,
+            "remote_request_wiring": (
+                "ENABLED_FAIL_CLOSED"
+                if remote_capable else "NOT_ENABLED"
+            ),
+            "production_durable": durable,
+            "backup_restore": "VERIFIED" if restored else "NOT_VERIFIED",
+            "production_ready": bool(durable and restored and remote_capable),
             "execution_authorized": False,
         }
