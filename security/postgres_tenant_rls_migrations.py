@@ -48,7 +48,8 @@ _ROLE_SETUP = r"""
 DO $roles$
 DECLARE
     role_name TEXT;
-    role_names TEXT[] := ARRAY[
+BEGIN
+    FOREACH role_name IN ARRAY ARRAY[
         'controlador_app',
         'controlador_worker',
         'controlador_identity_reader',
@@ -56,30 +57,26 @@ DECLARE
         'controlador_audit_reader',
         'controlador_calendar_ingester',
         'controlador_rls_verifier'
-    ];
-    role_row RECORD;
-BEGIN
-    FOREACH role_name IN ARRAY role_names LOOP
+    ] LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
-            EXECUTE format(
-                'CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
-                role_name
-            );
+            RAISE EXCEPTION 'required database role % must be provisioned by the DBA before migrations', role_name;
         END IF;
     END LOOP;
 
-    FOR role_row IN
-        SELECT rolname, rolsuper, rolbypassrls
-        FROM pg_roles
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
         WHERE rolname IN ('controlador_app', 'controlador_worker',
                           'controlador_identity_reader', 'controlador_tenant_admin',
                           'controlador_audit_reader', 'controlador_calendar_ingester',
                           'controlador_rls_verifier')
-    LOOP
-        IF role_row.rolsuper OR role_row.rolbypassrls THEN
-            RAISE EXCEPTION 'role % must not be SUPERUSER or BYPASSRLS', role_row.rolname;
-        END IF;
-    END LOOP;
+          AND (rolsuper OR rolbypassrls)
+    ) THEN
+        RAISE EXCEPTION 'application, worker, identity, admin, audit, ingester and verifier roles must not be SUPERUSER or BYPASSRLS';
+    END IF;
+
+    IF (SELECT rolcanlogin FROM pg_roles WHERE rolname='controlador_rls_verifier') THEN
+        RAISE EXCEPTION 'controlador_rls_verifier must be NOLOGIN';
+    END IF;
 END
 $roles$;
 """
