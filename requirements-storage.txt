@@ -1,0 +1,2 @@
+# Optional production persistence adapter; not required for the SQLite runtime.
+psycopg[binary]>=3.2,<4
