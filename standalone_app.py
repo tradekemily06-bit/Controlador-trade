@@ -22,6 +22,7 @@ from integration.standalone_foundation_status import standalone_storage_status
 from security.identity_boundary import IdentityPolicy
 from security.wsgi_identity import trusted_tenant_context_from_wsgi
 from security.tenant_context import TenantContext
+from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
 from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI
 from data.timeframes import list_supported_timeframes
 from analysis.tenant_decision_analytics import summarize_tenant_decisions, build_tenant_decision_report
@@ -2064,8 +2065,45 @@ def create_application(runtime: StandaloneRuntime | None = None):
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
     ).strip().lower() in {"1", "true", "yes"}
     if remote_required:
-        from security.oidc_wsgi import OIDCIdentityMiddleware
         resolver = getattr(owned_runtime, "tenant_membership_resolver", None)
+        rls_required = os.getenv(
+            "CONTROLADOR_POSTGRES_TENANT_RLS_REQUIRED", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        if rls_required:
+            # A custom runtime factory is mandatory so every tenant-owned
+            # PostgreSQL repository can receive a PostgresTenantAssertionConnectionFactory.
+            # The raw identity resolver remains separate and must use the
+            # read-only controlador_identity_reader database role.
+            if not os.getenv("CONTROLADOR_STANDALONE_RUNTIME_FACTORY", "").strip():
+                raise RuntimeError(
+                    "PostgreSQL RLS remoto exige CONTROLADOR_STANDALONE_RUNTIME_FACTORY "
+                    "com conexão de dados escopada por PostgresTenantAssertionConnectionFactory"
+                )
+            issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
+            key_id = os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
+            secret_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_SIGNING_KEY_HEX", "").strip()
+            if not issuer or not key_id or not secret_hex:
+                raise RuntimeError(
+                    "PostgreSQL RLS remoto exige issuer OIDC, key id e chave HMAC no gerenciador de segredos"
+                )
+            try:
+                secret = bytes.fromhex(secret_hex)
+            except ValueError as exc:
+                raise RuntimeError("chave HMAC PostgreSQL deve estar em hexadecimal") from exc
+            signer = PostgresTenantAssertionSigner(
+                key_id=key_id,
+                secret=secret,
+                audience="controlador-postgres-rls",
+                issuer=issuer,
+                ttl_seconds=60,
+            )
+            from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
+            return OIDCPostgresTenantBoundary.from_environment(
+                application,
+                membership_resolver=resolver,
+                assertion_signer=signer,
+            )
+        from security.oidc_wsgi import OIDCIdentityMiddleware
         return OIDCIdentityMiddleware.from_environment(
             application, membership_resolver=resolver
         )
