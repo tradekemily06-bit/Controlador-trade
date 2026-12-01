@@ -24,8 +24,9 @@ APP_DSN = os.getenv("CONTROLADOR_PG_RLS_APP_DSN", "")
 IDENTITY_DSN = os.getenv("CONTROLADOR_PG_RLS_IDENTITY_DSN", "")
 ADMIN_DSN = os.getenv("CONTROLADOR_PG_RLS_ADMIN_DSN", "")
 AUDIT_DSN = os.getenv("CONTROLADOR_PG_RLS_AUDIT_DSN", "")
+WORKER_DSN = os.getenv("CONTROLADOR_PG_RLS_WORKER_DSN", "")
 pytestmark = pytest.mark.skipif(
-    not all((OWNER_DSN, APP_DSN, IDENTITY_DSN, ADMIN_DSN, AUDIT_DSN)),
+    not all((OWNER_DSN, APP_DSN, IDENTITY_DSN, ADMIN_DSN, AUDIT_DSN, WORKER_DSN)),
     reason="set owner, app, identity and admin DSNs for live PostgreSQL 16 proof",
 )
 
@@ -41,6 +42,7 @@ def _all_tables():
         "controlador_tenant_memberships",
         "controlador_tenant_membership_audit",
         "controlador_economic_calendar_observations",
+        "worker_jobs",
     )
 
 
@@ -56,6 +58,7 @@ def _reset_database():
             cur.execute("DROP ROLE IF EXISTS controlador_identity_test")
             cur.execute("DROP ROLE IF EXISTS controlador_admin_test")
             cur.execute("DROP ROLE IF EXISTS controlador_audit_test")
+            cur.execute("DROP ROLE IF EXISTS controlador_worker_test")
             cur.execute(
                 "CREATE ROLE controlador_app_test LOGIN PASSWORD 'ci-only-password' "
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
@@ -122,7 +125,7 @@ def _reset_database():
 def _apply_migration_and_key():
     with psycopg.connect(OWNER_DSN) as conn:
         with conn.cursor() as cur:
-            for migration in tenant_fiscal_migrations() + tenant_assistant_migrations() + tenant_rls_migrations():
+            for migration in tenant_fiscal_migrations() + tenant_assistant_migrations() + tenant_rls_migrations() + tenant_worker_migrations():
                 for statement in migration.statements:
                     cur.execute(statement)
             for table in _FISCAL_OWNER_TABLES:
@@ -144,6 +147,11 @@ def _apply_migration_and_key():
                 "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
             )
             cur.execute("GRANT controlador_audit_reader TO controlador_audit_test")
+            cur.execute(
+                "CREATE ROLE controlador_worker_test LOGIN PASSWORD 'ci-worker-password' "
+                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+            )
+            cur.execute("GRANT controlador_tenant_worker TO controlador_worker_test")
             cur.execute(
                 "INSERT INTO security.rls_signing_keys(key_id,secret,issuer,active) "
                 "VALUES (%s,%s,%s,TRUE)",
@@ -172,6 +180,10 @@ def _admin_connection():
 
 def _audit_connection():
     return psycopg.connect(AUDIT_DSN)
+
+
+def _worker_connection():
+    return psycopg.connect(WORKER_DSN)
 
 
 def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_tables():
@@ -467,6 +479,61 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                     (ISSUER,),
                 )
         audit.rollback()
+
+    # A dedicated worker login can see and mutate only jobs for its signed tenant+subject.
+    from security.postgres_tenant_assertion_connection import PostgresTenantAssertionConnectionFactory
+    from security.postgres_tenant_context import postgres_tenant_assertion_scope
+    from workers.postgres_tenant_queue import PostgresTenantJobQueue
+
+    class WorkerFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return _worker_connection()
+
+    worker_factory = PostgresTenantAssertionConnectionFactory(WorkerFactory())
+    queue = PostgresTenantJobQueue(worker_factory)
+    queue._ready = True  # Schema was created by the migration owner above.
+    signer = _signer()
+    alice_context = TenantContext("tenant-a", "alice")
+    bob_context = TenantContext("tenant-a", "bob")
+    with postgres_tenant_assertion_scope(
+        signer.issue(tenant_id="tenant-a", subject_id="alice")
+    ):
+        job_id = queue.enqueue(
+            alice_context,
+            idempotency_key="alice-private-job",
+            job_type="TEST_PRIVATE",
+            payload={"asset": "EURUSD"},
+        )
+        assert job_id
+    with postgres_tenant_assertion_scope(
+        signer.issue(tenant_id="tenant-a", subject_id="bob")
+    ):
+        with _worker_connection() as worker:
+            with worker.cursor() as cur:
+                cur.execute("SELECT count(*) FROM public.worker_jobs")
+                assert cur.fetchone()[0] == 0
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cur.execute("SELECT * FROM public.controlador_tenant_state")
+            worker.rollback()
+        assert queue.claim(bob_context, worker_id="worker-bob") is None
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            queue.enqueue(
+                alice_context,
+                idempotency_key="spoofed-job",
+                job_type="TEST_PRIVATE",
+                payload={"asset": "GBPUSD"},
+            )
+    with postgres_tenant_assertion_scope(
+        signer.issue(tenant_id="tenant-a", subject_id="alice")
+    ):
+        lease = queue.claim(alice_context, worker_id="worker-alice")
+        assert lease is not None and lease.job_id == job_id
+        assert lease.tenant_id == "tenant-a" and lease.subject_id == "alice"
+        assert queue.heartbeat(alice_context, lease, lease_seconds=30) is True
+        assert queue.complete(alice_context, lease, result={"processed": True}) is True
 
     # App cannot read signing material, even when it knows the schema/table names.
     with _app_connection() as app:
