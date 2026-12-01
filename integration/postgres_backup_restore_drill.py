@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -159,10 +160,15 @@ class PostgresBackupRestoreDrill:
                         )
                     )
                     total_rows += int(cursor.fetchone()[0])
+            inventory = [f"{schema_name}.{table_name}" for schema_name, table_name in tables]
+            inventory_sha256 = hashlib.sha256(
+                json.dumps(inventory, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
             return {
                 "table_count": len(tables),
                 "object_count": object_count,
                 "row_count": total_rows,
+                "inventory_sha256": inventory_sha256,
             }
         finally:
             connection.close()
@@ -234,6 +240,8 @@ class PostgresBackupRestoreDrill:
                 not isinstance(source_state_after_dump, dict)
                 or source_state_after_dump.get("table_count") != source_state.get("table_count")
                 or source_state_after_dump.get("row_count") != source_state.get("row_count")
+                or source_state_after_dump.get("object_count") != source_state.get("object_count")
+                or source_state_after_dump.get("inventory_sha256") != source_state.get("inventory_sha256")
             ):
                 raise PostgresBackupRestoreDrillError(
                     "source database changed during backup; refusing an unverified restore comparison"
@@ -251,6 +259,8 @@ class PostgresBackupRestoreDrill:
                 not isinstance(restored_state, dict)
                 or restored_state.get("table_count", 0) != source_state.get("table_count")
                 or restored_state.get("row_count", -1) != source_state.get("row_count")
+                or restored_state.get("object_count") != source_state.get("object_count")
+                or restored_state.get("inventory_sha256") != source_state.get("inventory_sha256")
             ):
                 raise PostgresBackupRestoreDrillError("restored database table inventory or row count does not match source")
             report = {
@@ -266,6 +276,8 @@ class PostgresBackupRestoreDrill:
                 "source_row_count": source_state["row_count"],
                 "restored_table_count": restored_state["table_count"],
                 "restored_row_count": restored_state["row_count"],
+                "source_inventory_sha256": source_state["inventory_sha256"],
+                "restored_inventory_sha256": restored_state["inventory_sha256"],
                 "restore_target_database": unquote(urlsplit(self.restore_dsn).path.lstrip("/")),
                 "restore_target_host": urlsplit(self.restore_dsn).hostname,
                 "restore_target_isolated": True,
