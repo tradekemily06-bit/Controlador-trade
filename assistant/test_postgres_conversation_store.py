@@ -19,6 +19,20 @@ class _SharedFactory:
         raise AssertionError("connection must not be opened without durability attestation")
 
 
+class _MutableDurabilityFactory:
+    shared_database = True
+
+    def __init__(self):
+        self.durable = False
+
+    @property
+    def production_durable(self):
+        return self.durable
+
+    def __call__(self):
+        raise AssertionError("test must not open a database connection")
+
+
 class PostgresAssistantConversationStoreBoundaryTests(unittest.TestCase):
     def test_scope_requires_verified_tenant_context_not_identity_string(self):
         store = PostgresAssistantConversationStore(_SharedFactory())
@@ -45,6 +59,15 @@ class PostgresAssistantConversationStoreBoundaryTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 store.history(bob, conversation_id)
             self.assertTrue(store.delete(alice, conversation_id))
+
+    def test_durability_attestation_is_rechecked_after_store_initialization(self):
+        factory = _MutableDurabilityFactory()
+        store = PostgresAssistantConversationStore(factory)
+        self.assertFalse(store.production_durable)
+        factory.durable = True
+        self.assertTrue(store.production_durable)
+        factory.durable = False
+        self.assertFalse(store.ready_for_production)
 
     def test_remote_runtime_refuses_silent_sqlite_assistant_fallback(self):
         with patch.dict(
