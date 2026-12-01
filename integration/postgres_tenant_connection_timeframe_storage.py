@@ -199,6 +199,7 @@ class PostgresTenantConnectionTimeframeStorage:
         self.worker_lease_isolation_verified = False
         self.worker_readiness_error = None
         if self._worker_factory is not None and self._worker_data_raw_factory is not None:
+            readiness_stage = "claim_login"
             try:
                 # Readiness must be side-effect free: calling a claim function
                 # here would reserve a real task and discard its lease/assertion.
@@ -260,6 +261,7 @@ class PostgresTenantConnectionTimeframeStorage:
                     if worker_cursor is not None:
                         worker_cursor.close()
                     worker_connection.close()
+                readiness_stage = "worker_data_login"
                 worker_data_connection = self._worker_data_raw_factory()
                 worker_data_cursor = None
                 try:
@@ -346,7 +348,13 @@ class PostgresTenantConnectionTimeframeStorage:
                 # exception class for diagnostics; never log credentials,
                 # assertion contents, SQL parameters, or tenant data.
                 self.worker_lease_isolation_verified = False
-                self.worker_readiness_error = type(exc).__name__
+                diagnostic = getattr(getattr(exc, "diag", None), "message_primary", None)
+                sqlstate = getattr(exc, "sqlstate", None)
+                safe_message = re.sub(r"[\\r\\n]+", " ", str(diagnostic or ""))[:180]
+                self.worker_readiness_error = (
+                    f"{readiness_stage}:{type(exc).__name__}:"
+                    f"{sqlstate or 'no-sqlstate'}:{safe_message}"
+                )
 
     def _claim_worker_rows(self, function_name: str, limit: int) -> list[dict[str, Any]]:
         if not self._ready or not self.worker_lease_isolation_verified or self._worker_factory is None:
