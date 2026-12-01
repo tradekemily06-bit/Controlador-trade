@@ -44,7 +44,7 @@ def migrated_postgres_16():
                         NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
                 END IF;
             END
-            $
+            $setup$
             """
         )
         owner.execute("GRANT controlador_app TO rls_app")
