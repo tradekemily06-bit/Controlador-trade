@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -45,6 +46,27 @@ class PostgresTenantAssertionSigner:
             raise TenantAssertionError("tenant assertion TTL must be an integer")
         if not 1 <= self.ttl_seconds <= 300:
             raise TenantAssertionError("tenant assertion TTL must be between 1 and 300 seconds")
+
+    @classmethod
+    def from_environment(cls) -> "PostgresTenantAssertionSigner":
+        key_id = os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
+        secret_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
+        issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
+        if not key_id or not secret_hex or not issuer:
+            raise TenantAssertionError(
+                "PostgreSQL RLS key id, secret and OIDC issuer environment are required"
+            )
+        try:
+            secret = bytes.fromhex(secret_hex)
+        except ValueError as exc:
+            raise TenantAssertionError("PostgreSQL RLS secret must be hexadecimal") from exc
+        return cls(
+            key_id=key_id,
+            secret=secret,
+            audience="controlador-postgres-rls",
+            issuer=issuer,
+            ttl_seconds=60,
+        )
 
     @staticmethod
     def _b64url(value: bytes) -> str:
