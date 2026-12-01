@@ -57,8 +57,9 @@ def test_claim_returns_lease_with_fencing_token():
     cursor = Cursor(row=("job-1", "tenant-a", "event-1", "refresh", '{"x":1}', 2, "worker-1", 9, expiry))
     lease = make_queue(cursor).claim(context(), worker_id="worker-1")
     assert lease == JobLease("job-1", "tenant-a", "event-1", "refresh", {"x": 1}, 2, "worker-1", 9, expiry)
-    assert "FOR UPDATE SKIP LOCKED" in cursor.calls[1][0]
-    assert "fencing_token = fencing_token + 1" in cursor.calls[1][0]
+    assert "attempts >= max_attempts" in cursor.calls[1][0]
+    assert "FOR UPDATE SKIP LOCKED" in cursor.calls[2][0]
+    assert "fencing_token = fencing_token + 1" in cursor.calls[2][0]
 
 
 def test_heartbeat_requires_current_unexpired_fence():
