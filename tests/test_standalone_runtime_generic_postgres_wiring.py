@@ -55,7 +55,7 @@ class StandaloneRuntimeGenericPostgresWiringTests(unittest.TestCase):
         self.assertIs(kwargs["market_timeframe_storage"], shared)
         self.assertIsInstance(kwargs["tenant_state_storage"], PostgresTenantStorage)
         self.assertIsInstance(kwargs["ecosystem_state_storage"], TenantBoundEcosystemStateStore)
-        self.assertIs(kwargs["ecosystem_state_storage"].state.storage, shared)
+        self.assertIs(kwargs["ecosystem_state_storage"].state.storage, kwargs["tenant_state_storage"])
         self.assertIs(kwargs["economic_calendar_store"].storage, shared)
         self.assertIsInstance(kwargs["news_evidence_storage"], PostgresNewsEvidenceStore)
         self.assertEqual(kwargs["news_evidence_storage"].tenant_id, "local-single-user")
