@@ -98,3 +98,12 @@ AWS permissions must be scoped to the designated bucket and KMS key. The runtime
 `integration/postgres_offsite_backup_pipeline.py` composes the two operator steps in the required order: it first runs the complete local `pg_dump` plus actual isolated `pg_restore` drill, then uploads that exact archive to S3, and finally requires the S3-reported SHA-256 to match the restore-tested archive. It refuses to upload if restore fails and refuses to return combined success if the off-site checksum, KMS encryption or immutable retention checks fail.
 
 The combined report records which evidence checks passed but still explicitly sets `production_durable_claim_trusted=false` and `manifest_signed=false`. A trusted external signer remains a separate required control. These components have automated mock tests only until an operator provisions AWS and a disposable PostgreSQL restore target and runs the sequence against real infrastructure.
+
+
+### External AWS KMS Ed25519 signing boundary
+
+`security/postgres_durability_kms_signer.py` adds the controlled-pipeline signing adapter. It accepts only a combined report where the actual restore drill, integrity checks, S3 upload, KMS encryption and COMPLIANCE retention are all explicitly true and where the restore-tested and uploaded SHA-256 values match. It derives the source host/database from a TLS `verify-full` DSN and refuses a restore target equal to the source database.
+
+The signer requires an enabled AWS KMS asymmetric key with `KeySpec=ECC_NIST_EDWARDS25519` and `KeyUsage=SIGN_VERIFY`. It calls KMS `Sign` with `ED25519_SHA_512` and `MessageType=RAW`, verifies the returned signature locally against the KMS public key, and writes a short-lived manifest with mode 0600 using create-only semantics. The app receives only the raw public key and manifest; the KMS private key never leaves KMS. The signing role must be separate from the application role and restricted to the dedicated signing key.
+
+The manifest signer is implemented and has mocked cryptographic integration tests, but it has not been run against an actual AWS KMS key. Creating/configuring the KMS key and IAM role, executing the real PostgreSQL + S3 + restore sequence, and independently verifying the issued manifest remain operational acceptance steps. Do not set `production_durable=true` merely because the signer code exists.
