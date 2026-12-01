@@ -423,6 +423,17 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         "GRANT EXECUTE ON FUNCTION security.assign_fiscal_scope() TO controlador_app, controlador_worker",
         "GRANT EXECUTE ON FUNCTION security.assign_processing_lease_scope() TO controlador_app, controlador_worker",
         "REVOKE CREATE ON SCHEMA security FROM controlador_rls_verifier",
+        """
+        DO $schema_grants$
+        DECLARE target_schema TEXT := current_schema();
+        BEGIN
+            EXECUTE format(
+                'GRANT USAGE ON SCHEMA %I TO controlador_app, controlador_worker, controlador_identity_reader, controlador_tenant_admin, controlador_audit_reader, controlador_calendar_ingester',
+                target_schema
+            );
+        END
+        $schema_grants$;
+        """,
         "GRANT USAGE ON SCHEMA security TO controlador_app, controlador_worker",
         # Assistant ownership becomes a database-enforced tenant+subject relation.
         "ALTER TABLE controlador_assistant_conversations ADD COLUMN IF NOT EXISTS tenant_id TEXT",
