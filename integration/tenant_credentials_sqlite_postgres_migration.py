@@ -218,6 +218,8 @@ class TenantCredentialsSQLitePostgresMigrator:
                 for item in rows:
                     if not isinstance(item, dict) or set(item) != set(columns):
                         raise ValueError(f"invalid credential row shape: {source_table}")
+                    if (item["tenant_id"], item["subject_id"]) != owner:
+                        raise PermissionError("credential row owner mismatch")
                     key = tuple(item[column] for column in keys)
                     if key in expected:
                         raise ValueError(f"duplicate credential key: {source_table}")
