@@ -26,8 +26,9 @@ class _MigrationFactory:
 def migrated_postgres_16():
     owner_dsn = os.getenv("CONTROLADOR_RLS_OWNER_DSN")
     app_dsn = os.getenv("CONTROLADOR_RLS_APP_DSN")
+    worker_dsn = os.getenv("CONTROLADOR_RLS_WORKER_DSN")
     secret_hex = os.getenv("CONTROLADOR_RLS_SECRET_HEX")
-    if not owner_dsn or not app_dsn or not secret_hex:
+    if not owner_dsn or not app_dsn or not worker_dsn or not secret_hex:
         pytest.skip("requires isolated PostgreSQL 16 owner/app DSNs and CI signing key")
 
     with psycopg.connect(owner_dsn) as owner:
@@ -245,11 +246,33 @@ def test_assistant_and_fiscal_records_are_owned_by_verified_subject(migrated_pos
         assert cursor.execute(
             "SELECT owner_id,category FROM controlador_fiscal_reserve_settings"
         ).fetchall() == [("fiscal-owner-a","stocks")]
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cursor.execute("SELECT lease_key FROM controlador_tenant_connection_timeframe_processing_lease")
+        connection.rollback()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cursor.execute("SELECT owner_id FROM controlador_fiscal_owner_bindings")
+        connection.rollback()
+    finally:
+        connection.close()
+
+
+
+def test_worker_role_has_only_assertion_scoped_lease_access(migrated_postgres_16):
+    connection = psycopg.connect(os.environ["CONTROLADOR_RLS_WORKER_DSN"])
+    try:
+        cursor = connection.cursor()
+        set_postgres_tenant_assertion(
+            cursor, _signer().issue(tenant_id="tenant-a", subject_id="user-a")
+        )
         assert cursor.execute(
             "SELECT lease_key FROM controlador_tenant_connection_timeframe_processing_lease"
         ).fetchall() == [("rls-lease-a",)]
+        assert cursor.execute(
+            "UPDATE controlador_tenant_connection_timeframe_processing_lease "
+            "SET owner_token='stolen' WHERE lease_key='rls-lease-b'"
+        ).rowcount == 0
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            cursor.execute("SELECT owner_id FROM controlador_fiscal_owner_bindings")
+            cursor.execute("SELECT key FROM controlador_tenant_state")
         connection.rollback()
     finally:
         connection.close()
