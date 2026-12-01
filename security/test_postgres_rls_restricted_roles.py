@@ -6,7 +6,10 @@ These tests are intentionally opt-in and require a disposable PostgreSQL databas
 whose test administrator can CREATE ROLE. They never connect to production.
 """
 
+import base64
 import hashlib
+import hmac
+import json
 import os
 import unittest
 from uuid import uuid4
@@ -126,6 +129,13 @@ class PostgreSQLRestrictedRLSIntegrationTests(unittest.TestCase):
 
     def _assertion(self, tenant: str, subject: str, *, now: int | None = None) -> str:
         return self.signer.issue(tenant_id=tenant, subject_id=subject, now=now)
+
+    def _signed_claims(self, claims: dict[str, object]) -> str:
+        payload = base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).rstrip(b"=").decode("ascii")
+        signature = hmac.new(_SECRET, payload.encode("ascii"), hashlib.sha256).hexdigest()
+        return payload + "." + signature
 
     @staticmethod
     def _scope(connection, assertion: str, statement: str, params=()):
@@ -351,6 +361,37 @@ class PostgreSQLRestrictedRLSIntegrationTests(unittest.TestCase):
                 )
                 cursor.execute("SELECT count(*) FROM controlador_tenant_state")
                 self.assertEqual(cursor.fetchone(), (0,))
+            app.rollback()
+
+            valid_shape = {
+                "aud": "controlador-postgres-rls",
+                "exp": 4_000_000_000,
+                "iat": 3_999_999_950,
+                "iss": "https://identity.example",
+                "kid": self.key_id,
+                "sub": "subject-a",
+                "tenant_id": "tenant-a",
+            }
+            for missing in ("exp", "iat", "sub", "tenant_id"):
+                malformed_claims = dict(valid_shape)
+                malformed_claims.pop(missing)
+                with app.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT set_config('app.tenant_assertion', %s, TRUE)",
+                        (self._signed_claims(malformed_claims),),
+                    )
+                    cursor.execute("SELECT security.current_verified_claims()")
+                    self.assertEqual(cursor.fetchone(), (None,))
+                app.rollback()
+
+            wrong_audience = dict(valid_shape, aud="wrong-audience")
+            with app.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('app.tenant_assertion', %s, TRUE)",
+                    (self._signed_claims(wrong_audience),),
+                )
+                cursor.execute("SELECT security.current_verified_claims()")
+                self.assertEqual(cursor.fetchone(), (None,))
             app.rollback()
 
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
