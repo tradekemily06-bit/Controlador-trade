@@ -123,19 +123,17 @@ Attach this policy only to the separate signer role. The signing key must be asy
       }
     },
     {
+      "Sid": "InspectFinalManifestSigningKey",
+      "Effect": "Allow",
+      "Action": ["kms:DescribeKey", "kms:GetPublicKey"],
+      "Resource": "<SIGNING_KEY_ID>"
+    },
+    {
       "Sid": "SignDurabilityEvidenceWithOneEd25519Key",
       "Effect": "Allow",
-      "Action": [
-        "kms:DescribeKey",
-        "kms:GetPublicKey",
-        "kms:Sign"
-      ],
+      "Action": "kms:Sign",
       "Resource": "<SIGNING_KEY_ID>",
-      "Condition": {
-        "StringEquals": {
-          "kms:SigningAlgorithm": "ED25519_SHA_512"
-        }
-      }
+      "Condition": {"StringEquals": {"kms:SigningAlgorithm": "ED25519_SHA_512"}}
     }
   ]
 }
