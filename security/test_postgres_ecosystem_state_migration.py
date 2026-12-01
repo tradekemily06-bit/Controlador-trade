@@ -58,7 +58,7 @@ class PostgreSQLEcosystemStateMigrationTests(unittest.TestCase):
             source = EcosystemStateStore(path)
             source.save("preferences", {"theme": "dark", "notifications_enabled": True})
             with self.assertRaisesRegex(PermissionError, "explicitly confirmed"):
-                EcosystemStateSQLitePostgresMigrator(path, self.factory, legacy_single_user_confirmed=True)
+                EcosystemStateSQLitePostgresMigrator(path, self.factory)
             source.save("notifications", [
                 {"notification_id": "n-1", "kind": "SYSTEM", "title": "First"},
                 {"notification_id": "n-2", "kind": "MARKET", "title": "Second"},
@@ -86,7 +86,9 @@ class PostgreSQLEcosystemStateMigrationTests(unittest.TestCase):
             source = EcosystemStateStore(path)
             source.save("notifications", [{"notification_id": "n-1", "title": "Historical"}])
             source.save("preferences", {"theme": "dark"})
-            migrator = EcosystemStateSQLitePostgresMigrator(path, self.factory, legacy_single_user_confirmed=True)
+            migrator = EcosystemStateSQLitePostgresMigrator(
+                path, self.factory, legacy_single_user_confirmed=True
+            )
             snapshot = os.path.join(directory, "ecosystem-state.snapshot.json")
             manifest = migrator.export_snapshot(context, snapshot)
             with self.factory() as connection:
