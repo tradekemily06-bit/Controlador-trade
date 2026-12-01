@@ -42,7 +42,7 @@ def _require(condition: bool, message: str, checks: list[dict[str, str]]) -> Non
         raise RuntimeError(message)
 
 
-def validate_post_startup(base_url: str, timeout: float = 5.0) -> dict[str, Any]:
+def validate_post_startup(base_url: str, timeout: float = 5.0, runtime_dir: str | Path | None = None) -> dict[str, Any]:
     """Read-only post-startup verification; never calls mutation or execution routes."""
     probe = ReadOnlyProbe(base_url, timeout)
     checks: list[dict[str, str]] = []
@@ -81,6 +81,21 @@ def validate_post_startup(base_url: str, timeout: float = 5.0) -> dict[str, Any]
     _require(real_payload.get("explicitly_enabled") is False,
              "endpoint independente REAL não está explicitamente habilitado", checks)
 
+    supervisor_state = None
+    if runtime_dir is not None:
+        runtime = Path(runtime_dir).expanduser()
+        status_path = runtime / "controlador-supervisor-status.json"
+        maintenance_path = runtime / "maintenance.lock"
+        try:
+            supervisor = json.loads(status_path.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"estado do supervisor ausente ou inválido: {status_path}: {exc}") from exc
+        supervisor_state = str(supervisor.get("state", "")).upper()
+        _require(supervisor_state == "HEALTHY",
+                 "supervisor do Controlador declarou HEALTHY", checks)
+        _require(not maintenance_path.exists(),
+                 "marcador de manutenção ausente após reinicialização", checks)
+
     return {
         "result": "PASS",
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -92,6 +107,7 @@ def validate_post_startup(base_url: str, timeout: float = 5.0) -> dict[str, Any]
         "execution_allowed": health.get("execution_allowed"),
         "real": health.get("real"),
         "health": health.get("health"),
+        "supervisor_state": supervisor_state,
         "mt5_demo": health.get("mt5_demo"),
         "checks": checks,
         "notes": [
@@ -106,12 +122,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Read-only post-startup safety validation for Controlador runtime.")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000", help="Runtime URL; use loopback for host-local validation.")
     parser.add_argument("--timeout", type=float, default=5.0, help="Timeout in seconds for each GET request.")
+    parser.add_argument("--runtime-dir", default="", help="Optional runtime directory; supervisor must be HEALTHY and maintenance.lock absent.")
     parser.add_argument("--report", default="", help="Optional JSON report path.")
     args = parser.parse_args()
     if args.timeout <= 0 or args.timeout > 60:
         parser.error("--timeout deve estar entre 0 e 60 segundos.")
     try:
-        report = validate_post_startup(args.base_url, args.timeout)
+        report = validate_post_startup(args.base_url, args.timeout, args.runtime_dir or None)
     except Exception as exc:
         report = {
             "result": "FAIL",
