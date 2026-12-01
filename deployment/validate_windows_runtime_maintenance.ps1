@@ -77,6 +77,7 @@ $report = [ordered]@{
     startup_validation = 'NOT_RUN'
     final_task_state = $null
     runtime_log_hashes = @{}
+    runtime_log_checks = @{}
     result = 'FAIL'
     notes = @(
         'A restauração foi testada somente em diretório isolado; o runtime original não foi sobrescrito.',
@@ -106,6 +107,22 @@ function Get-HashIfPresent([string]$Path) {
     if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
     return $null
 }
+function Get-LogEvidence([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [ordered]@{ exists = $false; sha256 = $null; bytes = 0; last_write_utc = $null; error_marker_count = 0; attention_marker_count = 0 }
+    }
+    $item = Get-Item -LiteralPath $Path
+    $tail = @(Get-Content -LiteralPath $Path -Tail 500 -ErrorAction SilentlyContinue)
+    $joined = $tail -join "`n"
+    return [ordered]@{
+        exists = $true
+        sha256 = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+        bytes = $item.Length
+        last_write_utc = $item.LastWriteTimeUtc.ToString('o')
+        error_marker_count = ([regex]::Matches($joined, '(?im)\\b(ERROR|FATAL|Traceback)\\b')).Count
+        attention_marker_count = ([regex]::Matches($joined, '(?im)\\bATTENTION\\b')).Count
+    }
+}
 
 try {
     Push-Location $ProjectRoot
@@ -115,7 +132,9 @@ try {
         throw "Supervisor não estava HEALTHY antes da manutenção (estado: $($report.initial_supervisor))."
     }
     foreach ($path in @($startupLog, $appStdout, $appStderr)) {
-        $report.runtime_log_hashes[[IO.Path]::GetFileName($path)] = Get-HashIfPresent $path
+        $name = [IO.Path]::GetFileName($path)
+        $report.runtime_log_hashes[$name] = Get-HashIfPresent $path
+        $report.runtime_log_checks[$name] = Get-LogEvidence $path
     }
 
     # Maintenance marker prevents auto-repair while the supervisor receives its graceful stop request.
@@ -204,7 +223,9 @@ finally {
     $report.finished_at = (Get-Date).ToUniversalTime().ToString('o')
     try { $report.final_task_state = [string](Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State } catch { $report.final_task_state = 'UNKNOWN' }
     foreach ($path in @($startupLog, $appStdout, $appStderr)) {
-        $report.runtime_log_hashes[[IO.Path]::GetFileName($path)] = Get-HashIfPresent $path
+        $name = [IO.Path]::GetFileName($path)
+        $report.runtime_log_hashes[$name] = Get-HashIfPresent $path
+        $report.runtime_log_checks[$name] = Get-LogEvidence $path
     }
     $report.evidence_file = $evidencePath
     $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $evidencePath -Encoding UTF8
