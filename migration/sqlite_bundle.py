@@ -170,7 +170,7 @@ def verify_sqlite_bundle(bundle: bytes, *, expected_tenant_id: str | None = None
         with ZipFile(BytesIO(bundle), "r") as archive:
             names = archive.namelist()
             if len(names) != len(set(names)) or any(
-                name.startswith("/") or "\\\\" in name
+                name.startswith("/") or "\\" in name
                 or any(part in ("", ".", "..") for part in name.split("/"))
                 for name in names
             ):
