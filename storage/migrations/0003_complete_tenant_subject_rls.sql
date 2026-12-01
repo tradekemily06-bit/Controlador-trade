@@ -261,7 +261,22 @@ CREATE TABLE IF NOT EXISTS public.controlador_fiscal_owner_bindings (
 REVOKE ALL ON public.controlador_fiscal_owner_bindings FROM PUBLIC, controlador_app,
     controlador_identity_reader, controlador_worker;
 
-DO $$
+CREATE OR REPLACE FUNCTION security.fiscal_owner_matches(requested_owner_id TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, security
+AS $function$
+    SELECT EXISTS (
+        SELECT 1 FROM public.controlador_fiscal_owner_bindings b
+        WHERE b.owner_id = requested_owner_id
+          AND b.tenant_id = security.current_tenant_id()
+          AND b.subject_id = security.current_subject_id()
+    )
+$function$;
+REVOKE ALL ON FUNCTION security.fiscal_owner_matches(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security.fiscal_owner_matches(TEXT) TO controlador_app;
+
+DO $
 DECLARE table_name TEXT;
     fiscal_tables TEXT[] := ARRAY[
         'controlador_fiscal_reserve_settings',
@@ -277,13 +292,9 @@ BEGIN
         EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', table_name);
         EXECUTE format('DROP POLICY IF EXISTS fiscal_owner_binding_isolation ON public.%I', table_name);
         EXECUTE format(
-            'CREATE POLICY fiscal_owner_binding_isolation ON public.%I USING ' ||
-            'EXISTS (SELECT 1 FROM public.controlador_fiscal_owner_bindings b ' ||
-            'WHERE b.owner_id = owner_id AND b.tenant_id = security.current_tenant_id() ' ||
-            'AND b.subject_id = security.current_subject_id()) WITH CHECK ' ||
-            'EXISTS (SELECT 1 FROM public.controlador_fiscal_owner_bindings b ' ||
-            'WHERE b.owner_id = owner_id AND b.tenant_id = security.current_tenant_id() ' ||
-            'AND b.subject_id = security.current_subject_id())',
+            'CREATE POLICY fiscal_owner_binding_isolation ON public.%I ' ||
+            'USING (security.fiscal_owner_matches(owner_id)) ' ||
+            'WITH CHECK (security.fiscal_owner_matches(owner_id))',
             table_name
         );
         EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO controlador_app', table_name);
@@ -340,7 +351,7 @@ END
 $function$;
 
 CREATE OR REPLACE FUNCTION security.release_tenant_lease(
-    target_table TEXT, lease_key TEXT, owner_token TEXT
+    target_table TEXT, lease_key TEXT, requested_owner_token TEXT
 ) RETURNS BOOLEAN
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, security
@@ -353,13 +364,13 @@ BEGIN
         'controlador_tenant_connection_timeframe_processing_lease',
         'controlador_market_timeframe_processing_lease'
     ) OR lease_key IS NULL OR length(lease_key) NOT BETWEEN 1 AND 512
-      OR owner_token IS NULL OR length(owner_token) NOT BETWEEN 1 AND 256 THEN
+      OR requested_owner_token IS NULL OR length(requested_owner_token) NOT BETWEEN 1 AND 256 THEN
         RETURN FALSE;
     END IF;
     namespaced_key := claims->>'tenant_id' || chr(31) || claims->>'subject_id' || chr(31) || lease_key;
     IF target_table = 'controlador_tenant_connection_timeframe_processing_lease' THEN
         DELETE FROM public.controlador_tenant_connection_timeframe_processing_lease
-        WHERE lease_key=namespaced_key AND owner_token=release_tenant_lease.owner_token;
+        WHERE lease_key=namespaced_key AND owner_token=requested_owner_token;
         GET DIAGNOSTICS changed = ROW_COUNT;
     ELSE
         DELETE FROM public.controlador_market_timeframe_processing_lease
@@ -370,8 +381,6 @@ BEGIN
 END
 $function$;
 
-ALTER FUNCTION security.acquire_tenant_lease(TEXT,TEXT,TEXT,INTEGER) OWNER TO CURRENT_USER;
-ALTER FUNCTION security.release_tenant_lease(TEXT,TEXT,TEXT) OWNER TO CURRENT_USER;
 REVOKE ALL ON FUNCTION security.acquire_tenant_lease(TEXT,TEXT,TEXT,INTEGER) FROM PUBLIC;
 REVOKE ALL ON FUNCTION security.release_tenant_lease(TEXT,TEXT,TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION security.acquire_tenant_lease(TEXT,TEXT,TEXT,INTEGER)
