@@ -93,21 +93,28 @@ class FakeRuntime:
             self.calls = []
             self.owners = {}
 
+        @staticmethod
+        def _key(identity):
+            return identity.key if hasattr(identity, "key") else identity
+
         def conversations(self, identity):
-            self.calls.append(("list", identity))
-            return [{"conversation_id": item} for item in self.owners.get(identity, [])]
+            key = self._key(identity)
+            self.calls.append(("list", key))
+            return [{"conversation_id": item} for item in self.owners.get(key, [])]
 
         def history(self, identity, conversation_id):
-            self.calls.append(("history", identity, conversation_id))
-            if conversation_id not in self.owners.get(identity, []):
+            key = self._key(identity)
+            self.calls.append(("history", key, conversation_id))
+            if conversation_id not in self.owners.get(key, []):
                 raise PermissionError("conversa não encontrada")
             return [{"role": "user", "content": "privado"}]
 
         def delete_conversation(self, identity, conversation_id):
-            self.calls.append(("delete", identity, conversation_id))
-            if conversation_id not in self.owners.get(identity, []):
+            key = self._key(identity)
+            self.calls.append(("delete", key, conversation_id))
+            if conversation_id not in self.owners.get(key, []):
                 raise PermissionError("conversa não encontrada")
-            self.owners[identity].remove(conversation_id)
+            self.owners[key].remove(conversation_id)
             return True
 
         def ask(self, **kwargs):
