@@ -489,7 +489,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO controlador_app', message_sequence);
                     END IF;
                 END
-                $
+                $$
                 """,
                 """
                 DO $$
@@ -547,7 +547,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     EXECUTE format('GRANT SELECT ON %I.%I TO controlador_app', target_schema, 'controlador_economic_calendar_observations');
                     EXECUTE format('GRANT INSERT ON %I.%I TO controlador_calendar_ingester', target_schema, 'controlador_economic_calendar_observations');
                 END
-                $
+                $$
                 """,
                 """
                 DO $$
@@ -595,7 +595,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO controlador_membership_admin', audit_sequence);
                     END IF;
                 END
-                $
+                $$
                 """,
                 """
                 GRANT USAGE ON SCHEMA security TO controlador_app, controlador_tenant_provisioner, controlador_identity_reader
