@@ -168,7 +168,7 @@ class PostgresExecutionIntentLedger:
         request = self._text(request_id, "request_id")
         if not isinstance(target, IntentState):
             raise ValueError("target must be an IntentState")
-        encoded_details = self._details(details or {})
+        encoded_details = self._details({} if details is None else details)
         external = self._text(external_id, "external_id") if external_id is not None else None
         if target is IntentState.RECONCILED_EXECUTED and external is None:
             raise ValueError("RECONCILED_EXECUTED requires external_id")
