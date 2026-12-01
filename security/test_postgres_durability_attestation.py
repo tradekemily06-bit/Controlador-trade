@@ -17,7 +17,7 @@ from security.postgres_durability_attestation import (
 def _signed_manifest(private_key, **overrides):
     now = datetime.now(timezone.utc)
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "provider": "POSTGRESQL",
         "database_host": "db.example.test",
         "database_name": "controlador",
@@ -33,6 +33,7 @@ def _signed_manifest(private_key, **overrides):
         "backup_sha256": "a" * 64,
         "offsite_object_ref": "s3://private-backups/controlador/postgres/backup.dump.ctbackup",
         "kms_key_ref": "arn:aws:kms:sa-east-1:111122223333:key/example",
+        "signing_key_ref": "arn:aws:kms:sa-east-1:111122223333:key/signing-key",
         "issued_at": now.isoformat(),
         "expires_at": (now + timedelta(days=7)).isoformat(),
     }
@@ -63,6 +64,7 @@ def test_valid_signed_backup_and_restore_evidence_is_accepted(tmp_path):
         _public_key(private_key),
         expected_host="db.example.test",
         expected_database="controlador",
+        expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
     )
 
     assert report["verified"] is True
@@ -92,6 +94,7 @@ def test_incomplete_or_mismatched_evidence_is_rejected(tmp_path, overrides, mess
             _public_key(private_key),
             expected_host="db.example.test",
             expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
         )
 
 
@@ -121,6 +124,7 @@ def test_environment_factory_does_not_claim_durability_without_signed_evidence(m
     monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
     monkeypatch.delenv("CONTROLADOR_POSTGRES_DURABILITY_ATTESTATION_FILE", raising=False)
     monkeypatch.delenv("CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("CONTROLADOR_POSTGRES_DURABILITY_SIGNING_KEY_ARN", raising=False)
 
     factory = EnvironmentPostgresConnectionFactory.from_environment()
 
@@ -145,6 +149,7 @@ def test_environment_factory_accepts_only_matching_signed_evidence(tmp_path, mon
         "CONTROLADOR_POSTGRES_DURABILITY_PUBLIC_KEY",
         _public_key(private_key),
     )
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DURABILITY_SIGNING_KEY_ARN", "arn:aws:kms:sa-east-1:111122223333:key/signing-key")
 
     factory = EnvironmentPostgresConnectionFactory.from_environment()
 
