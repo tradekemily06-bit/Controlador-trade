@@ -21,6 +21,7 @@ from security.postgres_tenant_context import (
 
 OWNER_DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN")
 APP_DSN = os.getenv("CONTROLADOR_TEST_APP_DSN")
+IDENTITY_DSN = os.getenv("CONTROLADOR_TEST_IDENTITY_DSN")
 SECRET_HEX = os.getenv("CONTROLADOR_TEST_RLS_SECRET_HEX")
 
 
@@ -35,7 +36,7 @@ class _AttestedTestFactory:
 
 
 pytestmark = pytest.mark.skipif(
-    not OWNER_DSN or not APP_DSN or not SECRET_HEX,
+    not OWNER_DSN or not APP_DSN or not IDENTITY_DSN or not SECRET_HEX,
     reason="requires isolated PostgreSQL owner/app DSNs and CI-only HMAC key",
 )
 
@@ -409,6 +410,52 @@ def test_leases_identity_tables_and_signing_keys_are_not_open_to_app_role():
                         "(source_id, source_event_id, observed_at, status, impact, payload_json) "
                         "VALUES ('app','forbidden','now','SCHEDULED','HIGH','{}')"
                     )
+
+
+def test_actual_identity_reader_login_verifies_schema_and_reads_only_membership():
+    _prepare_schema()
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_directory(issuer, tenant_id, status)
+            VALUES ('https://identity.example', 'tenant-membership', 'ACTIVE')
+            ON CONFLICT (issuer, tenant_id) DO UPDATE SET status='ACTIVE'
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_memberships(issuer, tenant_id, subject_id, status)
+            VALUES ('https://identity.example', 'tenant-membership', 'subject-membership', 'ACTIVE')
+            ON CONFLICT (issuer, tenant_id, subject_id) DO UPDATE SET status='ACTIVE'
+            """
+        )
+
+    from security.postgres_tenant_membership import PostgresTenantMembershipStore
+
+    class IdentityFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(IDENTITY_DSN)
+
+    store = PostgresTenantMembershipStore(IdentityFactory())
+    store.initialize_schema()
+    assert store.is_active(
+        issuer="https://identity.example",
+        tenant_id="tenant-membership",
+        subject_id="subject-membership",
+    ) is True
+    assert store.is_active(
+        issuer="https://identity.example",
+        tenant_id="tenant-membership",
+        subject_id="missing-subject",
+    ) is False
+
+    with psycopg.connect(IDENTITY_DSN) as identity:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with identity.transaction():
+                identity.execute("SELECT count(*) FROM controlador_tenant_state")
 
 
 def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identity_role():
