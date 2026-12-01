@@ -13,6 +13,11 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from security.postgres_restore_drill_attestation import (
+    PostgresRestoreAttestationError,
+    verify_restore_drill_receipt_with_kms,
+)
+
 
 class PostgresDurabilitySigningError(RuntimeError):
     """Raised when the external KMS signing boundary rejects backup evidence."""
@@ -78,14 +83,16 @@ def sign_postgres_durability_manifest_with_kms(
     expected_signing_key_arn: str,
     manifest_path: str | Path,
     s3_client: Any,
+    expected_restore_attestor_key_arn: str,
+    restore_attestor_kms_client: Any,
     kms_client: Any | None = None,
     now: datetime | None = None,
     validity_days: int = 7,
 ) -> dict[str, Any]:
     """Independently verify the exact S3 version, then sign with one pinned KMS key.
 
-    The restore drill report is still supplied by the controlled operator pipeline;
-    this signer independently rechecks S3 bytes, encryption and Object Lock.
+    The restore drill must carry a valid receipt signed by a separately pinned KMS
+    identity. This signer independently verifies that receipt and the exact S3 version.
     """
     if not isinstance(restore_and_offsite_report, dict):
         raise PostgresDurabilitySigningError("backup evidence report is missing")
@@ -114,6 +121,15 @@ def sign_postgres_durability_manifest_with_kms(
         raise PostgresDurabilitySigningError("raw restore and S3 publication receipts are required")
     if restore_report.get("status") != "RESTORE_DRILL_PASSED" or offsite_report.get("status") != "OFFSITE_BACKUP_VERIFIED":
         raise PostgresDurabilitySigningError("raw restore and S3 publication receipts are required")
+    if restore_attestor_kms_client is None or not isinstance(expected_restore_attestor_key_arn, str) or not expected_restore_attestor_key_arn.startswith("arn:"):
+        raise PostgresDurabilitySigningError("separate trusted restore-attestor KMS identity is required")
+    try:
+        verify_restore_drill_receipt_with_kms(
+            restore_report, kms_client=restore_attestor_kms_client,
+            expected_key_arn=expected_restore_attestor_key_arn,
+        )
+    except PostgresRestoreAttestationError as exc:
+        raise PostgresDurabilitySigningError(f"restore-drill receipt is not trusted ({exc})") from exc
     if restore_report.get("restore_target_database") in (None, "", database):
         raise PostgresDurabilitySigningError("restore target must be a separate database")
     restore_host = restore_report.get("restore_target_host")
