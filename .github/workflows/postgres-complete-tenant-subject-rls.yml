@@ -28,6 +28,8 @@ jobs:
       CONTROLADOR_TEST_POSTGRES_DSN: postgresql://postgres:postgres@localhost:5432/controlador_rls_test
       CONTROLADOR_TEST_APP_DSN: postgresql://controlador_app:app-test-password@localhost:5432/controlador_rls_test
       CONTROLADOR_TEST_IDENTITY_DSN: postgresql://controlador_identity_login:identity-test-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_TEST_WORKER_DSN: postgresql://controlador_worker_login:worker-test-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_TEST_WORKER_SECRET_HEX: 112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00
       CONTROLADOR_TEST_RLS_SECRET_HEX: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
       PYTHONPATH: .
     steps:
@@ -55,6 +57,10 @@ jobs:
             NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
           GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_identity_login;
           GRANT USAGE ON SCHEMA public TO controlador_identity_login;
+          CREATE ROLE controlador_worker_login LOGIN PASSWORD 'worker-test-password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_worker_login;
+          GRANT USAGE ON SCHEMA public TO controlador_worker_login;
           SQL
 
       - name: Apply all tenant storage migrations as isolated schema owner
@@ -80,6 +86,7 @@ jobs:
         run: |
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
           GRANT controlador_identity_reader TO controlador_identity_login;
+          GRANT controlador_background_worker TO controlador_worker_login;
           SQL
 
       - name: Run restricted-role tenant and subject adversarial tests
