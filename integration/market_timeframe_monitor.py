@@ -123,10 +123,20 @@ class MarketTimeframeMonitor:
                 CREATE TABLE IF NOT EXISTS market_timeframe_processing_lease (
                     lease_key TEXT PRIMARY KEY,
                     owner_token TEXT NOT NULL,
-                    expires_at REAL NOT NULL
+                    expires_at REAL NOT NULL,
+                    tenant_id TEXT,
+                    subject_id TEXT
                 )
                 """
             )
+            lease_columns = {
+                str(row["name"])
+                for row in db.execute("PRAGMA table_info(market_timeframe_processing_lease)").fetchall()
+            }
+            if "tenant_id" not in lease_columns:
+                db.execute("ALTER TABLE market_timeframe_processing_lease ADD COLUMN tenant_id TEXT")
+            if "subject_id" not in lease_columns:
+                db.execute("ALTER TABLE market_timeframe_processing_lease ADD COLUMN subject_id TEXT")
             # The pre-tenant schema was used only by the original single-user
             # runtime. Preserve its rows under the explicitly configured local
             # owner; never assign them to a remote user.
