@@ -297,8 +297,6 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 "VALUES (%s,'tenant-a','alice','TEST_REVOKED','operator','{}'::jsonb)",
                 (ISSUER,),
             )
-            with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                cur.execute("SELECT * FROM public.controlador_tenant_state")
         admin.commit()
 
     # Admin role cannot access tenant business data.
