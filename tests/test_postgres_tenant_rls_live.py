@@ -19,8 +19,8 @@ APP_DSN = os.getenv("CONTROLADOR_PG_RLS_APP_DSN", "")
 IDENTITY_DSN = os.getenv("CONTROLADOR_PG_RLS_IDENTITY_DSN", "")
 ADMIN_DSN = os.getenv("CONTROLADOR_PG_RLS_ADMIN_DSN", "")
 pytestmark = pytest.mark.skipif(
-    not OWNER_DSN or not APP_DSN,
-    reason="set CONTROLADOR_PG_RLS_OWNER_DSN and CONTROLADOR_PG_RLS_APP_DSN for live PostgreSQL 16 proof",
+    not all((OWNER_DSN, APP_DSN, IDENTITY_DSN, ADMIN_DSN)),
+    reason="set owner, app, identity and admin DSNs for live PostgreSQL 16 proof",
 )
 
 ISSUER = "https://issuer.example.test"
@@ -47,6 +47,7 @@ def _reset_database():
             cur.execute("DROP ROLE IF EXISTS controlador_app_test")
             cur.execute("DROP ROLE IF EXISTS controlador_identity_test")
             cur.execute("DROP ROLE IF EXISTS controlador_admin_test")
+            cur.execute("DROP ROLE IF EXISTS controlador_audit_test")
             for table in _all_tables():
                 cur.execute(f"DROP TABLE IF EXISTS public.{table} CASCADE")
             cur.execute(
@@ -117,6 +118,12 @@ def _apply_migration_and_key():
             )
             cur.execute("GRANT controlador_membership_admin TO controlador_admin_test")
             cur.execute(
+                "CREATE ROLE controlador_audit_test LOGIN PASSWORD %s "
+                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
+                ("ci-audit-password",),
+            )
+            cur.execute("GRANT controlador_audit_reader TO controlador_audit_test")
+            cur.execute(
                 "INSERT INTO security.rls_signing_keys(key_id,secret,issuer,active) "
                 "VALUES (%s,%s,%s,TRUE)",
                 (KEY_ID, SECRET, ISSUER),
@@ -140,6 +147,10 @@ def _identity_connection():
 
 def _admin_connection():
     return psycopg.connect(ADMIN_DSN)
+
+
+def _audit_connection():
+    return psycopg.connect(os.getenv("CONTROLADOR_PG_RLS_AUDIT_DSN", ""))
 
 
 def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_tables():
@@ -291,6 +302,18 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 cur.execute("SELECT * FROM public.controlador_tenant_state")
         admin.rollback()
+
+    # The ordinary app role cannot use the control-plane tables.
+    for table in (
+        "controlador_tenant_directory",
+        "controlador_tenant_memberships",
+        "controlador_tenant_membership_audit",
+    ):
+        with _app_connection() as app:
+            with app.cursor() as cur:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cur.execute(f"SELECT * FROM public.{table}")
+            app.rollback()
 
     # App cannot read signing material, even when it knows the schema/table names.
     with _app_connection() as app:
