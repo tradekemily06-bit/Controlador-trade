@@ -6,6 +6,7 @@ on:
       - "security/postgres_tenant_assertion.py"
       - "security/postgres_tenant_rls_migrations.py"
       - "security/postgres_tenant_storage.py"
+      - "security/postgres_tenant_worker_migrations.py"
       - "security/postgres_tenant_membership.py"
       - "security/oidc_wsgi.py"
       - "security/postgres_tenant_context.py"
