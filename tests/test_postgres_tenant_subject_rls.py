@@ -220,6 +220,20 @@ def test_postgresql_16_forces_rls_for_every_tenant_owned_table(migrated_postgres
             "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname='rls_app'"
         ).fetchone()
         assert role == (False, False)
+        role_grants = owner.execute(
+            """
+            SELECT
+              has_table_privilege('controlador_identity_reader','controlador_tenant_memberships','SELECT'),
+              has_table_privilege('controlador_membership_admin','controlador_tenant_memberships','INSERT'),
+              has_table_privilege('controlador_audit_reader','controlador_tenant_membership_audit','SELECT'),
+              has_table_privilege('controlador_fiscal_owner_admin','controlador_fiscal_owner_bindings','INSERT'),
+              has_table_privilege('controlador_calendar_ingester','controlador_economic_calendar_observations','INSERT'),
+              has_table_privilege('controlador_app','controlador_tenant_memberships','SELECT'),
+              has_table_privilege('controlador_app','controlador_fiscal_owner_bindings','SELECT'),
+              has_table_privilege('controlador_app','controlador_economic_calendar_observations','INSERT')
+            """
+        ).fetchone()
+        assert role_grants == (True,True,True,True,True,False,False,False)
         owned = owner.execute(
             """
             SELECT c.relname FROM pg_class c
