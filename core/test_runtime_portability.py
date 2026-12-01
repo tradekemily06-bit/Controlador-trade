@@ -445,6 +445,6 @@ def test_backup_refuses_to_snapshot_a_live_runtime_process(tmp_path: Path):
         assert not backup.exists()
     finally:
         if process.stdin is not None:
-            process.stdin.write("\\n")
+            process.stdin.write("\n")
             process.stdin.flush()
         process.wait(timeout=15)
