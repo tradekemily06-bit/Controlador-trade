@@ -169,7 +169,11 @@ def verify_sqlite_bundle(bundle: bytes, *, expected_tenant_id: str | None = None
     try:
         with ZipFile(BytesIO(bundle), "r") as archive:
             names = archive.namelist()
-            if len(names) != len(set(names)) or any(name.startswith("/") or ".." in Path(name).parts for name in names):
+            if len(names) != len(set(names)) or any(
+                name.startswith("/") or "\\\\" in name
+                or any(part in ("", ".", "..") for part in name.split("/"))
+                for name in names
+            ):
                 raise MigrationBundleError("bundle contains duplicate or unsafe archive paths")
             manifest = json.loads(archive.read("manifest.json"))
             if manifest.get("format") != "controlador-sqlite-migration-bundle" or manifest.get("format_version") != 1:
