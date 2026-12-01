@@ -236,7 +236,15 @@ def test_module_persistence_inventory_reports_active_adapter_without_trusting_du
         {"id": "assistant_conversations", "state": "HEALTHY"},
     ]
 
-    inventory = _module_persistence_inventory(injected, stores)
+    runtime = SimpleNamespace(
+        tenant_ctrader_oauth_service=None,
+        tenant_market_monitor=None,
+        market_monitor=None,
+        economic_calendar_store=None,
+        tenant_fiscal_store_factory=object(),
+        ecosystem_service=SimpleNamespace(news_evidence_correlator=None),
+    )
+    inventory = _module_persistence_inventory(injected, stores, runtime)
     by_module = {item["module"]: item for item in inventory}
 
     assert by_module["ecosystem_state"]["backend"] == "INJECTED_STORAGE_ADAPTER"
@@ -246,3 +254,28 @@ def test_module_persistence_inventory_reports_active_adapter_without_trusting_du
     assert by_module["assistant_conversations"]["state"] == "HEALTHY"
     assert by_module["news_evidence"]["state"] == "NOT_AVAILABLE"
     assert all(item["production_durable_claim_trusted"] is False for item in inventory)
+
+
+def test_module_inventory_does_not_mark_inactive_optional_modules_as_connected():
+    from integration.standalone_foundation_status import _module_persistence_inventory
+
+    runtime = SimpleNamespace(
+        tenant_ctrader_oauth_service=None,
+        tenant_market_monitor=None,
+        market_monitor=None,
+        economic_calendar_store=None,
+        tenant_fiscal_store_factory=object(),
+        ecosystem_service=SimpleNamespace(news_evidence_correlator=None),
+    )
+    injected = {
+        "oauth_state": {"id": "oauth_state", "state": "INJECTED_UNVERIFIED"},
+        "oauth_tokens": {"id": "oauth_tokens", "state": "INJECTED_UNVERIFIED"},
+        "news_evidence": {"id": "news_evidence", "state": "INJECTED_UNVERIFIED"},
+    }
+
+    inventory = _module_persistence_inventory(injected, [], runtime)
+    by_module = {item["module"]: item for item in inventory}
+
+    assert by_module["oauth_state"]["state"] == "NOT_ACTIVE"
+    assert by_module["oauth_tokens"]["state"] == "NOT_ACTIVE"
+    assert by_module["news_evidence"]["state"] == "NOT_ACTIVE"
