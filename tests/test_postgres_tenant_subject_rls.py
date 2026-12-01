@@ -31,8 +31,9 @@ def migrated_postgres_16():
     owner_dsn = os.getenv("CONTROLADOR_RLS_OWNER_DSN")
     app_dsn = os.getenv("CONTROLADOR_RLS_APP_DSN")
     worker_dsn = os.getenv("CONTROLADOR_RLS_WORKER_DSN")
+    identity_dsn = os.getenv("CONTROLADOR_RLS_IDENTITY_DSN")
     secret_hex = os.getenv("CONTROLADOR_RLS_SECRET_HEX")
-    if not owner_dsn or not app_dsn or not worker_dsn or not secret_hex:
+    if not owner_dsn or not app_dsn or not worker_dsn or not identity_dsn or not secret_hex:
         pytest.skip("requires isolated PostgreSQL 16 owner/app DSNs and CI signing key")
 
     with psycopg.connect(owner_dsn) as owner:
@@ -54,6 +55,18 @@ def migrated_postgres_16():
         owner.execute("GRANT controlador_app TO rls_app")
         owner.execute(
             """
+            DO $identity_login$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_identity') THEN
+                    CREATE ROLE rls_identity LOGIN INHERIT PASSWORD 'ci-identity-password'
+                        NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                END IF;
+            END
+            $identity_login$
+            """
+        )
+        owner.execute(
+            """
             DO $worker$
             BEGIN
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_worker') THEN
@@ -69,6 +82,7 @@ def migrated_postgres_16():
     PostgresTenantStorage(_MigrationFactory()).initialize_schema()
     with psycopg.connect(owner_dsn) as owner:
         owner.execute("GRANT controlador_tenant_worker TO rls_worker")
+        owner.execute("GRANT controlador_identity_reader TO rls_identity")
         owner.commit()
 
     secret = bytes.fromhex(secret_hex)
@@ -81,6 +95,20 @@ def migrated_postgres_16():
             SET secret=EXCLUDED.secret,issuer=EXCLUDED.issuer,active=TRUE
             """,
             (secret,),
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_directory(issuer,tenant_id,status)
+            VALUES ('https://identity.example','tenant-a','ACTIVE')
+            ON CONFLICT (issuer,tenant_id) DO UPDATE SET status=EXCLUDED.status
+            """
+        )
+        owner.execute(
+            """
+            INSERT INTO controlador_tenant_memberships(issuer,tenant_id,subject_id,status,roles_json)
+            VALUES ('https://identity.example','tenant-a','user-a','ACTIVE','["member"]'::jsonb)
+            ON CONFLICT (issuer,tenant_id,subject_id) DO UPDATE SET status=EXCLUDED.status
+            """
         )
         owner.execute(
             """
@@ -142,6 +170,8 @@ def migrated_postgres_16():
         owner.commit()
     yield
     with psycopg.connect(owner_dsn) as owner:
+        owner.execute("DELETE FROM controlador_tenant_memberships WHERE issuer='https://identity.example' AND tenant_id='tenant-a'")
+        owner.execute("DELETE FROM controlador_tenant_directory WHERE issuer='https://identity.example' AND tenant_id='tenant-a'")
         owner.execute("DELETE FROM controlador_tenant_state WHERE key LIKE 'rls-%'")
         owner.execute("DELETE FROM controlador_assistant_messages WHERE conversation_id LIKE 'rls-conv-%'")
         owner.execute("DELETE FROM controlador_assistant_conversations WHERE id LIKE 'rls-conv-%'")
@@ -292,6 +322,24 @@ def test_assistant_and_fiscal_records_are_owned_by_verified_subject(migrated_pos
     finally:
         connection.close()
 
+
+
+def test_identity_reader_login_can_only_read_control_plane_membership(migrated_postgres_16):
+    with psycopg.connect(os.environ["CONTROLADOR_RLS_IDENTITY_DSN"]) as identity:
+        row = identity.execute(
+            """
+            SELECT tenant_id,subject_id,status
+            FROM controlador_tenant_memberships
+            WHERE issuer='https://identity.example' AND tenant_id='tenant-a'
+            """
+        ).fetchall()
+        assert row == [("tenant-a","user-a","ACTIVE")]
+        with identity.transaction():
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                identity.execute("SELECT key FROM controlador_tenant_state")
+        with identity.transaction():
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                identity.execute("SELECT secret FROM security.rls_signing_keys")
 
 
 def test_worker_role_has_only_assertion_scoped_lease_access(migrated_postgres_16):
