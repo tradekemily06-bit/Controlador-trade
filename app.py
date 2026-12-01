@@ -28,17 +28,25 @@ RUNTIME_DIR = Path(os.environ.get("CONTROLADOR_RUNTIME_DIR", str(ROOT / ".runtim
 EXECUTION_PROVIDER = os.environ.get("CONTROLADOR_EXECUTION_PROVIDER", "paper")
 EXECUTION_SYMBOL = os.environ.get("CONTROLADOR_EXECUTION_SYMBOL") or None
 DECISION_DB = Path(os.environ.get("CONTROLADOR_DECISION_DB", str(RUNTIME_DIR / "decision-memory.sqlite")))
-# Reconcile an interrupted state restore before opening runtime stores or services.
-RESTORE_RECOVERY = recover_runtime_restore(RUNTIME_DIR)
-EXECUTOR = build_demo_execution_port(EXECUTION_PROVIDER, symbol=EXECUTION_SYMBOL)
-OPERATIONAL_RUNTIME = build_operational_runtime(RUNTIME_DIR, executor=EXECUTOR)
-SERVICE = ConfiguredEcosystemService(
-    operational_runtime=OPERATIONAL_RUNTIME,
-    execution_provider=EXECUTION_PROVIDER,
-    decision_store=DecisionStore(str(DECISION_DB)),
-)
-REAL_RUNTIME = RealRuntimeController(runtime=OPERATIONAL_RUNTIME, root=RUNTIME_DIR, symbol=EXECUTION_SYMBOL)
-ONBOARDING = EcosystemOnboarding()
+# Hold the process-wide runtime lock while reconciling and constructing stateful services.
+# WSGI imports and the built-in server both pass through this same guarded startup.
+RUNTIME_PROCESS_LOCK = RuntimeProcessLock(RUNTIME_DIR / "controlador-runtime.lock")
+RUNTIME_PROCESS_LOCK.acquire()
+try:
+    # Recovery must complete before opening SQLite stores or runtime services.
+    RESTORE_RECOVERY = recover_runtime_restore(RUNTIME_DIR)
+    EXECUTOR = build_demo_execution_port(EXECUTION_PROVIDER, symbol=EXECUTION_SYMBOL)
+    OPERATIONAL_RUNTIME = build_operational_runtime(RUNTIME_DIR, executor=EXECUTOR)
+    SERVICE = ConfiguredEcosystemService(
+        operational_runtime=OPERATIONAL_RUNTIME,
+        execution_provider=EXECUTION_PROVIDER,
+        decision_store=DecisionStore(str(DECISION_DB)),
+    )
+    REAL_RUNTIME = RealRuntimeController(runtime=OPERATIONAL_RUNTIME, root=RUNTIME_DIR, symbol=EXECUTION_SYMBOL)
+    ONBOARDING = EcosystemOnboarding()
+except BaseException:
+    RUNTIME_PROCESS_LOCK.release()
+    raise
 
 
 def _audit(environ, request_id: str, status: int) -> None:
@@ -663,16 +671,16 @@ class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
 def run(host: str | None = None, port: int | None = None) -> None:
     selected_host = host or os.environ.get("CONTROLADOR_BIND_HOST", "127.0.0.1")
     selected_port = port or int(os.environ.get("PORT", "8000"))
-    lock = RuntimeProcessLock(RUNTIME_DIR / "controlador-runtime.lock")
-    with lock:
-        with make_server(
-            selected_host,
-            selected_port,
-            application,
-            server_class=ThreadingWSGIServer,
-        ) as server:
-            print(f"Controlador Trading em http://{selected_host}:{selected_port}")
-            server.serve_forever()
+    # The process lock is already held from module initialization, before
+    # recovery and database/service construction; do not acquire it a second time.
+    with make_server(
+        selected_host,
+        selected_port,
+        application,
+        server_class=ThreadingWSGIServer,
+    ) as server:
+        print(f"Controlador Trading em http://{selected_host}:{selected_port}")
+        server.serve_forever()
 
 
 if __name__ == "__main__":
