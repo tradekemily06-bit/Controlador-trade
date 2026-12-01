@@ -107,6 +107,13 @@ class PostgresTenantAssertionConnectionFactory:
                 "tenant-scoped PostgreSQL connection requested outside an authenticated tenant request"
             )
         connection = self._connection_factory()
+        if getattr(connection, "autocommit", False) is True:
+            try:
+                connection.close()
+            finally:
+                raise RuntimeError(
+                    "tenant-scoped PostgreSQL connections must use explicit transactions (autocommit=False)"
+                )
         return _ScopedConnection(connection, assertion)
 
     def __repr__(self) -> str:
