@@ -119,8 +119,8 @@ function Get-LogEvidence([string]$Path) {
         sha256 = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
         bytes = $item.Length
         last_write_utc = $item.LastWriteTimeUtc.ToString('o')
-        error_marker_count = ([regex]::Matches($joined, '(?im)\\b(ERROR|FATAL|Traceback)\\b')).Count
-        attention_marker_count = ([regex]::Matches($joined, '(?im)\\bATTENTION\\b')).Count
+        error_marker_count = ([regex]::Matches($joined, '(?im)\b(ERROR|FATAL|Traceback)\b')).Count
+        attention_marker_count = ([regex]::Matches($joined, '(?im)\bATTENTION\b')).Count
     }
 }
 
