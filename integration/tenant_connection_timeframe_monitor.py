@@ -20,7 +20,10 @@ from typing import Any, Callable
 
 from data.timeframes import get_timeframe_interval, normalize_timeframe
 from security.tenant_context import TenantContext
-from security.postgres_tenant_context import postgres_tenant_assertion_scope
+from security.postgres_tenant_context import (
+    postgres_tenant_assertion_scope,
+    postgres_worker_data_connection_scope,
+)
 from security.tenant_storage import require_tenant_context
 
 
@@ -1154,7 +1157,7 @@ class TenantConnectionTimeframeMonitor:
             if worker_claims:
                 owners = self.storage.claim_tenant_notification_owners(limit=500)
                 for owner in owners:
-                    with postgres_tenant_assertion_scope(owner["tenant_assertion"]):
+                    with postgres_tenant_assertion_scope(owner["tenant_assertion"]), postgres_worker_data_connection_scope():
                         self.dispatch_pending_notifications(limit=100)
             else:
                 self.dispatch_pending_notifications(limit=100)
@@ -1165,7 +1168,7 @@ class TenantConnectionTimeframeMonitor:
     ) -> dict[str, Any] | None:
         if assertion is None:
             return self._process(row, now)
-        with postgres_tenant_assertion_scope(assertion):
+        with postgres_tenant_assertion_scope(assertion), postgres_worker_data_connection_scope():
             return self._process(row, now)
 
     def start(self) -> None:
