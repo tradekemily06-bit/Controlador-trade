@@ -54,6 +54,11 @@ from core.p47_automation_closure import AutomationLifecycleState
 from types import SimpleNamespace
 from finance.tenant_fiscal_store import TenantFiscalStoreFactory
 from security.postgres_tenant_membership import PostgresTenantMembershipStore
+from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+from security.postgres_tenant_context import (
+    PostgresTenantAssertionConnectionFactory,
+    postgres_tenant_assertion_scope,
+)
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -476,46 +481,98 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                 connection = self.factory()
                 try:
                     with connection.cursor() as cursor:
-                        # Exercise the same restricted role used by the runtime.
-                        # The fixture login is privileged only to create isolated
-                        # schemas and grant test roles; the store must not inherit
-                        # those broader memberships.
                         cursor.execute("SET ROLE controlador_app")
                 except Exception:
                     connection.close()
                     raise
                 return connection
 
-        app_factory = ApplicationRoleFactory()
-        store = PostgresAssistantConversationStore(app_factory)
-        store.initialize_schema()
+        raw_app_factory = ApplicationRoleFactory()
+        scoped_factory = PostgresTenantAssertionConnectionFactory(raw_app_factory)
+        store = PostgresAssistantConversationStore(
+            scoped_factory, schema_connection_factory=scoped_factory
+        )
 
         owner = TenantContext("tenant-assistant", "subject-alice")
         other_subject = TenantContext("tenant-assistant", "subject-bob")
         other_tenant = TenantContext("tenant-assistant-other", "subject-alice")
+        issuer = "https://identity.example"
+        key_id = "assistant-ci-" + self.schema[-16:]
+        secret = b"assistant-postgres-ci-signing-key-32-bytes"
+        signer = PostgresTenantAssertionSigner(
+            key_id=key_id,
+            secret=secret,
+            audience="controlador-postgres-rls",
+            issuer=issuer,
+            ttl_seconds=60,
+        )
+        contexts = (owner, other_subject, other_tenant)
+        bindings = [
+            (store._scope(context)[2], issuer, context.tenant_id, context.subject_id)
+            for context in contexts
+        ]
 
-        conversation_id = store.append(
-            owner, None, "user", "Como está o EURUSD?"
+        # Provision only test identities through the privileged fixture connection.
+        # Runtime queries below use the restricted application role plus signed
+        # transaction-local assertions, matching the production request boundary.
+        self.admin.execute(
+            """
+            INSERT INTO security.rls_signing_keys(key_id, secret, issuer, active)
+            VALUES (%s, %s, %s, TRUE)
+            """,
+            (key_id, secret, issuer),
+        )
+        self.admin.executemany(
+            """
+            INSERT INTO security.assistant_owner_bindings(owner, issuer, tenant_id, subject_id)
+            VALUES (%s, %s, %s, %s)
+            """,
+            bindings,
+        )
+
+        def cleanup_test_identity():
+            self.admin.execute(
+                "DELETE FROM security.assistant_owner_bindings WHERE owner = ANY(%s)",
+                ([row[0] for row in bindings],),
+            )
+            self.admin.execute(
+                "DELETE FROM security.rls_signing_keys WHERE key_id=%s",
+                (key_id,),
+            )
+
+        self.addCleanup(cleanup_test_identity)
+
+        def as_owner(context, callback, *args, **kwargs):
+            assertion = signer.issue(
+                tenant_id=context.tenant_id, subject_id=context.subject_id
+            )
+            with postgres_tenant_assertion_scope(assertion):
+                return callback(*args, **kwargs)
+
+        as_owner(owner, store.initialize_schema)
+
+        conversation_id = as_owner(
+            owner, store.append, owner, None, "user", "Como está o EURUSD?"
         )
         self.assertTrue(conversation_id)
-        self.assertEqual(len(store.list(owner)), 1)
-        self.assertEqual(store.list(other_subject), [])
-        self.assertEqual(store.list(other_tenant), [])
+        self.assertEqual(len(as_owner(owner, store.list, owner)), 1)
+        self.assertEqual(as_owner(other_subject, store.list, other_subject), [])
+        self.assertEqual(as_owner(other_tenant, store.list, other_tenant), [])
 
-        store.append(
-            owner, conversation_id, "assistant",
+        as_owner(
+            owner, store.append, owner, conversation_id, "assistant",
             "Dados atuais ainda precisam ser verificados."
         )
-        history = store.history(owner, conversation_id, limit=10)
+        history = as_owner(owner, store.history, owner, conversation_id, limit=10)
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
         with self.assertRaises(PermissionError):
-            store.history(other_subject, conversation_id)
+            as_owner(other_subject, store.history, other_subject, conversation_id)
         with self.assertRaises(PermissionError):
-            store.history(other_tenant, conversation_id)
+            as_owner(other_tenant, store.history, other_tenant, conversation_id)
         with self.assertRaises(PermissionError):
-            store.delete(other_subject, conversation_id)
-        self.assertTrue(store.delete(owner, conversation_id))
-        self.assertEqual(store.list(owner), [])
+            as_owner(other_subject, store.delete, other_subject, conversation_id)
+        self.assertTrue(as_owner(owner, store.delete, owner, conversation_id))
+        self.assertEqual(as_owner(owner, store.list, owner), [])
 
     def test_postgres_news_evidence_store_is_append_only_and_owner_scoped(self):
         owner_store = PostgresNewsEvidenceStore(
