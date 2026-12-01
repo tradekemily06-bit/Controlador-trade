@@ -715,6 +715,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     to_regprocedure('security.current_tenant_id()') IS NOT NULL,
                     to_regprocedure('security.current_subject_id()') IS NOT NULL,
                     to_regprocedure('security.current_tenant_claims()') IS NOT NULL,
+                    to_regprocedure('security.is_active_membership(text,text,text)') IS NOT NULL,
                     to_regprocedure(format('%I.controlador_claim_tenant_connection_timeframe_work(integer)', current_schema())) IS NOT NULL,
                     to_regprocedure(format('%I.controlador_claim_market_timeframe_work(integer)', current_schema())) IS NOT NULL,
                     to_regprocedure(format('%I.controlador_claim_tenant_notification_owners(integer)', current_schema())) IS NOT NULL
@@ -784,8 +785,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 ):
                     policy_errors.append(table_name)
             required_policies = {
-                "controlador_tenant_directory": "identity_reader_select",
-                "controlador_tenant_memberships": "identity_membership_reader_select",
+                "controlador_tenant_directory": "identity_verifier_select",
+                "controlador_tenant_memberships": "identity_verifier_select",
                 "controlador_tenant_membership_audit": "membership_audit_admin_insert",
                 "controlador_economic_calendar_observations": "economic_calendar_read",
                 "controlador_tenant_connection_timeframe_watch": "worker_claim_read",
@@ -838,7 +839,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             current_user_owned_tables = sorted(str(row[0]) for row in cursor.fetchall())
             if (
                 missing or unsafe or unclassified_tables
-                or functions != (True, True, True, True, True, True)
+                or functions != (True, True, True, True, True, True, True)
                 or policy_errors or role_flags is None
                 or role_flags[:4] != (False, False, False, False)
                 or role_flags[4:] != expected_memberships
@@ -874,6 +875,39 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 raise RuntimeError(
                     "PostgreSQL restricted login has unexpected lease or signing-key privileges"
                 )
+            cursor.execute(
+                """
+                SELECT
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_tenant_directory'), 'SELECT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'SELECT'),
+                    has_function_privilege(current_user,
+                        'security.is_active_membership(text,text,text)', 'EXECUTE'),
+                    pg_has_role(current_user, 'controlador_identity_verifier', 'USAGE')
+                """
+            )
+            directory_select, membership_select, membership_function_execute, verifier_role_usage = cursor.fetchone()
+            expected_identity_privileges = (
+                (False, False, False, False)
+                if expected_role == "controlador_app"
+                else (False, False, True, False)
+            )
+            cursor.execute(
+                """
+                SELECT rolsuper, rolbypassrls, rolcanlogin
+                FROM pg_roles WHERE rolname='controlador_identity_verifier'
+                """
+            )
+            identity_verifier_flags = cursor.fetchone()
+            if (
+                (directory_select, membership_select, membership_function_execute, verifier_role_usage)
+                != expected_identity_privileges
+                or identity_verifier_flags != (False, False, False)
+            ):
+                raise RuntimeError(
+                    "PostgreSQL identity lookup role has unexpected table/function privileges"
+                )
             connection.commit()
             return {
                 "schema_verified": True,
@@ -887,6 +921,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "tenant_subject_policies_verified": True,
                 "assistant_fiscal_owner_policies_verified": True,
                 "application_and_verifier_roles_restricted": True,
+                "identity_lookup_function_verified": True,
                 "runtime_role_verified": expected_role,
                 "lease_tables_scoped_by_tenant_subject": True,
                 "signing_keys_hidden_from_runtime_role": True,
