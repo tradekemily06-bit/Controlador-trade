@@ -14,6 +14,7 @@ from typing import Any, Callable
 from data.timeframes import get_timeframe_interval, normalize_timeframe
 from data.provider_clock import expected_last_closed_candle as provider_expected_last_closed_candle
 from security.tenant_context import TenantContext
+from security.postgres_tenant_context import postgres_tenant_assertion_scope
 
 
 _SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9._-]{0,31}$")
@@ -362,7 +363,7 @@ class MarketTimeframeMonitor:
     def _acquire_processing_lease(
         self, context: TenantContext, symbol: str, timeframe: str,
         *, lease_seconds: float = 300.0,
-    ) -> tuple[str, str] | None:
+    ) -> tuple[str, str, str, str] | None:
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float)):
             raise ValueError("lease_seconds must be a finite positive number")
         if not math.isfinite(lease_seconds) or lease_seconds <= 0:
@@ -375,27 +376,32 @@ class MarketTimeframeMonitor:
             claimed = db.execute(
                 """
                 INSERT INTO market_timeframe_processing_lease
-                    (lease_key, owner_token, expires_at)
-                VALUES (?, ?, ?)
+                    (tenant_id, subject_id, lease_key, owner_token, expires_at)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(lease_key) DO UPDATE SET
                     owner_token=excluded.owner_token,
                     expires_at=excluded.expires_at
-                WHERE market_timeframe_processing_lease.expires_at <= ?
+                WHERE market_timeframe_processing_lease.tenant_id = excluded.tenant_id
+                  AND market_timeframe_processing_lease.subject_id = excluded.subject_id
+                  AND market_timeframe_processing_lease.expires_at <= ?
                 """,
-                (key, token, now + lease_seconds, now),
+                (
+                    context.tenant_id, context.subject_id, key, token,
+                    now + lease_seconds, now,
+                ),
             ).rowcount
             db.commit()
-        return (key, token) if claimed == 1 else None
+        return (context.tenant_id, context.subject_id, key, token) if claimed == 1 else None
 
-    def _release_processing_lease(self, lease: tuple[str, str]) -> None:
-        key, token = lease
+    def _release_processing_lease(self, lease: tuple[str, str, str, str]) -> None:
+        tenant_id, subject_id, key, token = lease
         with self._lock, self._connect() as db:
             db.execute(
                 """
                 DELETE FROM market_timeframe_processing_lease
-                WHERE lease_key=? AND owner_token=?
+                WHERE tenant_id=? AND subject_id=? AND lease_key=? AND owner_token=?
                 """,
-                (key, token),
+                (tenant_id, subject_id, key, token),
             )
 
     def _process(self, subscription: dict[str, Any], now: datetime) -> dict[str, Any] | None:
@@ -453,14 +459,14 @@ class MarketTimeframeMonitor:
                 return None
             # A worker whose lease expired or was replaced cannot publish a
             # result. Stable notification IDs remain an additional dedupe layer.
-            lease_key, lease_token = lease
+            lease_tenant, lease_subject, lease_key, lease_token = lease
             with self._lock, self._connect() as lease_db:
                 held = lease_db.execute(
                     """
                     SELECT 1 FROM market_timeframe_processing_lease
-                    WHERE lease_key=? AND owner_token=? AND expires_at>?
+                    WHERE tenant_id=? AND subject_id=? AND lease_key=? AND owner_token=? AND expires_at>?
                     """,
-                    (lease_key, lease_token, time.time()),
+                    (lease_tenant, lease_subject, lease_key, lease_token, time.time()),
                 ).fetchone()
             if held is None:
                 return None
@@ -475,9 +481,9 @@ class MarketTimeframeMonitor:
                 held = db.execute(
                     """
                     SELECT 1 FROM market_timeframe_processing_lease
-                    WHERE lease_key=? AND owner_token=? AND expires_at>?
+                    WHERE tenant_id=? AND subject_id=? AND lease_key=? AND owner_token=? AND expires_at>?
                     """,
-                    (lease_key, lease_token, time.time()),
+                    (lease_tenant, lease_subject, lease_key, lease_token, time.time()),
                 ).fetchone()
                 if held is None:
                     db.rollback()
@@ -523,19 +529,34 @@ class MarketTimeframeMonitor:
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             raise ValueError("now must be timezone-aware")
-        with self._lock, self._connect() as db:
+        worker_claims = (
+            self.storage is not None
+            and getattr(self.storage, "worker_lease_isolation_verified", False) is True
+        )
+        if worker_claims:
             active = [
-                dict(row) for row in db.execute(
-                    """
-                    SELECT tenant_id, subject_id, symbol, timeframe, last_processed_candle, last_signal
-                    FROM market_timeframe_watch_v2 WHERE enabled=1
-                    ORDER BY tenant_id, subject_id, symbol, timeframe
-                    """
-                ).fetchall()
+                (dict(item), item["tenant_assertion"])
+                for item in self.storage.claim_market_timeframe_work(limit=500)
             ]
+        else:
+            with self._lock, self._connect() as db:
+                active = [
+                    (dict(row), None) for row in db.execute(
+                        """
+                        SELECT tenant_id, subject_id, symbol, timeframe, last_processed_candle, last_signal
+                        FROM market_timeframe_watch_v2 WHERE enabled=1
+                        ORDER BY tenant_id, subject_id, symbol, timeframe
+                        """
+                    ).fetchall()
+                ]
         processed = []
-        for item in active:
-            result = self._process(item, current.astimezone(timezone.utc))
+        for item, assertion in active:
+            if assertion is not None:
+                item.pop("tenant_assertion", None)
+                with postgres_tenant_assertion_scope(assertion):
+                    result = self._process(item, current.astimezone(timezone.utc))
+            else:
+                result = self._process(item, current.astimezone(timezone.utc))
             if result is not None:
                 processed.append(result)
         return processed
