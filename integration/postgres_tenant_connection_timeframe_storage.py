@@ -270,7 +270,7 @@ class PostgresTenantConnectionTimeframeStorage:
                         True, True, True, True, True, True, True, True, True, True, True, True,
                         False, False, False, False, False, False,
                         False, False, False, False, False, False,
-                        False, False, False, False, False, False, False
+                        False, False, False, False, False, False
                     ):
                         raise RuntimeError("timeframe worker-data login has unexpected privileges")
                     worker_data_cursor.execute(
