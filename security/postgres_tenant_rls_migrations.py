@@ -254,6 +254,56 @@ def tenant_subject_rls_migration() -> PostgresMigration:
             PRIMARY KEY (tenant_id, subject_id)
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS controlador_fiscal_owner_binding_audit (
+            audit_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            subject_id TEXT NOT NULL,
+            old_owner_id TEXT,
+            new_owner_id TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('INSERT','UPDATE')),
+            actor_db_user TEXT NOT NULL,
+            changed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        """
+        CREATE OR REPLACE FUNCTION security.audit_fiscal_owner_binding_change()
+        RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+        SET search_path = pg_catalog, security
+        AS $function$
+        BEGIN
+            INSERT INTO public.controlador_fiscal_owner_binding_audit
+                (tenant_id,subject_id,old_owner_id,new_owner_id,action,actor_db_user)
+            VALUES (
+                NEW.tenant_id,NEW.subject_id,
+                CASE WHEN TG_OP='UPDATE' THEN OLD.owner_id ELSE NULL END,
+                NEW.owner_id,TG_OP,session_user
+            );
+            RETURN NEW;
+        END
+        $function$
+        """,
+        "ALTER FUNCTION security.audit_fiscal_owner_binding_change() OWNER TO controlador_rls_verifier",
+        "REVOKE ALL ON FUNCTION security.audit_fiscal_owner_binding_change() FROM PUBLIC",
+        "GRANT INSERT ON public.controlador_fiscal_owner_binding_audit TO controlador_rls_verifier",
+        """
+        DROP TRIGGER IF EXISTS trg_controlador_fiscal_owner_binding_audit
+        ON controlador_fiscal_owner_bindings
+        """,
+        """
+        CREATE TRIGGER trg_controlador_fiscal_owner_binding_audit
+        AFTER INSERT OR UPDATE ON controlador_fiscal_owner_bindings
+        FOR EACH ROW EXECUTE FUNCTION security.audit_fiscal_owner_binding_change()
+        """,
+        """
+        DROP TRIGGER IF EXISTS trg_controlador_fiscal_owner_binding_audit_immutable
+        ON controlador_fiscal_owner_binding_audit
+        """,
+        """
+        CREATE TRIGGER trg_controlador_fiscal_owner_binding_audit_immutable
+        BEFORE UPDATE OR DELETE ON controlador_fiscal_owner_binding_audit
+        FOR EACH ROW EXECUTE FUNCTION controlador_reject_fiscal_review_mutation()
+        """,
         "REVOKE ALL ON controlador_fiscal_owner_bindings FROM PUBLIC, controlador_app, controlador_tenant_data",
         "GRANT SELECT ON controlador_fiscal_owner_bindings TO controlador_rls_verifier",
         "GRANT SELECT, INSERT, UPDATE ON controlador_fiscal_owner_bindings TO controlador_fiscal_owner_admin",
@@ -324,6 +374,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                  "controlador_fiscal_domestic_pending_reviews")
     ownership_guard = protected + (
         "controlador_fiscal_owner_bindings",
+        "controlador_fiscal_owner_binding_audit",
         "controlador_economic_calendar_observations",
         "controlador_tenant_directory",
         "controlador_tenant_memberships",
@@ -398,10 +449,10 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         "GRANT INSERT ON public.controlador_economic_calendar_observations TO controlador_calendar_ingester",
         "REVOKE ALL ON public.controlador_tenant_directory, public.controlador_tenant_memberships, public.controlador_tenant_membership_audit FROM PUBLIC, controlador_app, controlador_tenant_data",
         "GRANT SELECT ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_identity_reader",
-        "GRANT SELECT ON public.controlador_tenant_membership_audit TO controlador_audit_reader",
+        "GRANT SELECT ON public.controlador_tenant_membership_audit, public.controlador_fiscal_owner_binding_audit TO controlador_audit_reader",
         "GRANT SELECT, INSERT, UPDATE ON public.controlador_tenant_directory, public.controlador_tenant_memberships TO controlador_membership_admin",
         "GRANT INSERT ON public.controlador_tenant_membership_audit TO controlador_membership_admin",
-        "REVOKE ALL ON public.controlador_fiscal_owner_bindings FROM PUBLIC, controlador_app, controlador_tenant_data",
+        "REVOKE ALL ON public.controlador_fiscal_owner_bindings, public.controlador_fiscal_owner_binding_audit FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_tenant_worker",
         "REVOKE CREATE ON SCHEMA security FROM controlador_tenant_worker, controlador_fiscal_owner_admin",
         "REVOKE CREATE ON SCHEMA security FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_rls_verifier",
     ))
