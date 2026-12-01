@@ -155,6 +155,6 @@ def test_revocation_service_outage_fails_closed():
         jwt_module=jwt,
         jwks_client=FakeJWKS(),
     )
-    assert jwt.claims["iss"] == "https://identity.example.test"
+    assert oidc.issuer == "https://identity.example.test/"
     with pytest.raises(IdentityRequiredError, match="service is unavailable"):
         oidc.resolve_identity()
