@@ -49,8 +49,16 @@ def migrated_postgres_16():
         )
         owner.execute("GRANT controlador_app TO rls_app")
         owner.execute(
-            "CREATE ROLE rls_worker LOGIN INHERIT PASSWORD 'ci-worker-password' "
-            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+            """
+            DO $worker$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rls_worker') THEN
+                    CREATE ROLE rls_worker LOGIN INHERIT PASSWORD 'ci-worker-password'
+                        NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                END IF;
+            END
+            $worker$
+            """
         )
         owner.commit()
 
