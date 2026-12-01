@@ -152,6 +152,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         $roles$
         """,
         "CREATE SCHEMA IF NOT EXISTS security",
+        "REVOKE CREATE ON SCHEMA public FROM PUBLIC, controlador_app, controlador_tenant_data, controlador_tenant_worker, controlador_identity_reader, controlador_membership_admin, controlador_fiscal_owner_admin, controlador_calendar_ingester, controlador_audit_reader",
         "REVOKE CREATE ON SCHEMA security FROM PUBLIC",
         """
         CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA security
@@ -417,6 +418,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
         "controlador_tenant_directory",
         "controlador_tenant_memberships",
         "controlador_tenant_membership_audit",
+        "controlador_schema_migrations",
     )
     protected_array = ",".join("'" + table + "'" for table in ownership_guard)
     statements.append(
@@ -438,6 +440,25 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                   )
             ) THEN
                 RAISE EXCEPTION 'application/data role must not own any RLS-protected table';
+            END IF;
+            IF EXISTS (
+                SELECT 1
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid=c.relnamespace
+                JOIN pg_roles r ON r.oid=c.relowner
+                WHERE n.nspname='security' AND c.relname='rls_signing_keys'
+                  AND r.rolname IN (
+                      'controlador_app','controlador_tenant_data','controlador_tenant_worker',
+                      'controlador_identity_reader','controlador_membership_admin',
+                      'controlador_fiscal_owner_admin','controlador_calendar_ingester',
+                      'controlador_audit_reader'
+                  )
+            ) OR EXISTS (
+                SELECT 1 FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner
+                WHERE n.nspname IN ('public','security')
+                  AND r.rolname IN ('controlador_app','controlador_tenant_data','controlador_tenant_worker')
+            ) THEN
+                RAISE EXCEPTION 'application/data roles must not own public/security schemas or RLS signing keys';
             END IF;
         END
         $$
