@@ -308,6 +308,62 @@ CREATE TABLE IF NOT EXISTS public.controlador_fiscal_owner_bindings (
 REVOKE ALL ON public.controlador_fiscal_owner_bindings FROM PUBLIC, controlador_app,
     controlador_identity_reader, controlador_worker;
 
+
+CREATE OR REPLACE FUNCTION security.ensure_fiscal_owner_binding()
+RETURNS TEXT
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, security
+AS $function$
+DECLARE claims JSONB := security.current_tenant_claims();
+    computed_owner TEXT;
+    bound_tenant TEXT;
+    bound_subject TEXT;
+BEGIN
+    IF claims IS NULL THEN RETURN NULL; END IF;
+    computed_owner := 'tenant:' || encode(
+        security.digest(
+            convert_to(
+                'controlador-trading:tenant-fiscal-owner:v1:tenant:' ||
+                (claims->>'tenant_id') || ':subject:' || (claims->>'subject_id'),
+                'UTF8'
+            ),
+            'sha256'
+        ),
+        'hex'
+    );
+
+    -- Never adopt an unbound legacy owner_id. Existing rows need a reviewed,
+    -- explicit owner mapping; a new binding is allowed only for an empty owner.
+    IF EXISTS (SELECT 1 FROM public.controlador_fiscal_reserve_settings WHERE owner_id=computed_owner)
+       OR EXISTS (SELECT 1 FROM public.controlador_fiscal_reserve_entries WHERE owner_id=computed_owner)
+       OR EXISTS (SELECT 1 FROM public.controlador_fiscal_reserve_pending_foreign WHERE owner_id=computed_owner)
+       OR EXISTS (SELECT 1 FROM public.controlador_fiscal_pending_reviews WHERE owner_id=computed_owner)
+       OR EXISTS (SELECT 1 FROM public.controlador_fiscal_reserve_pending_domestic WHERE owner_id=computed_owner)
+       OR EXISTS (SELECT 1 FROM public.controlador_fiscal_domestic_pending_reviews WHERE owner_id=computed_owner) THEN
+        SELECT tenant_id, subject_id INTO bound_tenant, bound_subject
+        FROM public.controlador_fiscal_owner_bindings WHERE owner_id=computed_owner;
+        IF bound_tenant IS DISTINCT FROM claims->>'tenant_id'
+           OR bound_subject IS DISTINCT FROM claims->>'subject_id' THEN
+            RETURN NULL;
+        END IF;
+    ELSE
+        INSERT INTO public.controlador_fiscal_owner_bindings(owner_id, tenant_id, subject_id)
+        VALUES (computed_owner, claims->>'tenant_id', claims->>'subject_id')
+        ON CONFLICT (owner_id) DO NOTHING;
+    END IF;
+
+    SELECT tenant_id, subject_id INTO bound_tenant, bound_subject
+    FROM public.controlador_fiscal_owner_bindings WHERE owner_id=computed_owner;
+    IF bound_tenant IS DISTINCT FROM claims->>'tenant_id'
+       OR bound_subject IS DISTINCT FROM claims->>'subject_id' THEN
+        RETURN NULL;
+    END IF;
+    RETURN computed_owner;
+END
+$function$;
+REVOKE ALL ON FUNCTION security.ensure_fiscal_owner_binding() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security.ensure_fiscal_owner_binding() TO controlador_app;
+
 CREATE OR REPLACE FUNCTION security.fiscal_owner_matches(requested_owner_id TEXT)
 RETURNS BOOLEAN
 LANGUAGE sql STABLE SECURITY DEFINER
