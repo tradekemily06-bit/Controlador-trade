@@ -259,8 +259,9 @@ def test_forged_expired_missing_or_spoofed_assertion_fails_closed(migrated_postg
     app_dsn = os.environ["CONTROLADOR_RLS_APP_DSN"]
     signer = _signer()
     with psycopg.connect(app_dsn) as app:
-        app.execute("SELECT set_config('app.tenant_id','tenant-b',true)")
-        assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
+        with app.transaction():
+            app.execute("SELECT set_config('app.tenant_id','tenant-b',true)")
+            assert app.execute("SELECT count(*) FROM controlador_tenant_state").fetchone()[0] == 0
 
         with app.transaction():
             assertion = signer.issue(tenant_id="tenant-a",subject_id="user-a")
