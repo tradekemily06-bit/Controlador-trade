@@ -89,6 +89,8 @@ def evidence():
         "source_row_count": 12,
         "restored_table_count": 3,
         "restored_row_count": 12,
+        "source_inventory_sha256": "b" * 64,
+        "restored_inventory_sha256": "b" * 64,
         "restore_target_database": "restore_drill",
         "restore_target_host": "restore.db.example.test",
         "status": "RESTORE_DRILL_PASSED",
