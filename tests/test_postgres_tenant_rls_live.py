@@ -16,6 +16,8 @@ from security.postgres_tenant_rls_migrations import (
 
 OWNER_DSN = os.getenv("CONTROLADOR_PG_RLS_OWNER_DSN", "")
 APP_DSN = os.getenv("CONTROLADOR_PG_RLS_APP_DSN", "")
+IDENTITY_DSN = os.getenv("CONTROLADOR_PG_RLS_IDENTITY_DSN", "")
+ADMIN_DSN = os.getenv("CONTROLADOR_PG_RLS_ADMIN_DSN", "")
 pytestmark = pytest.mark.skipif(
     not OWNER_DSN or not APP_DSN,
     reason="set CONTROLADOR_PG_RLS_OWNER_DSN and CONTROLADOR_PG_RLS_APP_DSN for live PostgreSQL 16 proof",
@@ -29,6 +31,9 @@ SECRET = b"ci-only-postgres-rls-test-key-32-bytes-minimum!!"
 
 def _all_tables():
     return tuple(_TENANT_SUBJECT_TABLES) + tuple(_DENY_UNTIL_MODELLED_TABLES) + (
+        "controlador_tenant_directory",
+        "controlador_tenant_memberships",
+        "controlador_tenant_membership_audit",
         "controlador_economic_calendar_observations",
     )
 
@@ -40,6 +45,8 @@ def _reset_database():
             cur.execute("DROP SCHEMA IF EXISTS security CASCADE")
             cur.execute("DROP ROLE IF EXISTS controlador_rls_verifier")
             cur.execute("DROP ROLE IF EXISTS controlador_app_test")
+            cur.execute("DROP ROLE IF EXISTS controlador_identity_test")
+            cur.execute("DROP ROLE IF EXISTS controlador_admin_test")
             for table in _all_tables():
                 cur.execute(f"DROP TABLE IF EXISTS public.{table} CASCADE")
             cur.execute(
@@ -61,6 +68,27 @@ def _reset_database():
                     f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO controlador_app_test"
                 )
             cur.execute(
+                "CREATE TABLE public.controlador_tenant_directory ("
+                "issuer TEXT NOT NULL, tenant_id TEXT NOT NULL, status TEXT NOT NULL, "
+                "PRIMARY KEY (issuer,tenant_id))"
+            )
+            cur.execute(
+                "CREATE TABLE public.controlador_tenant_memberships ("
+                "issuer TEXT NOT NULL, tenant_id TEXT NOT NULL, subject_id TEXT NOT NULL, "
+                "status TEXT NOT NULL, PRIMARY KEY (issuer,tenant_id,subject_id), "
+                "FOREIGN KEY (issuer,tenant_id) REFERENCES public.controlador_tenant_directory(issuer,tenant_id))"
+            )
+            cur.execute(
+                "CREATE TABLE public.controlador_tenant_membership_audit ("
+                "audit_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, issuer TEXT, "
+                "tenant_id TEXT, subject_id TEXT, action TEXT, actor_subject TEXT, details_json JSONB)"
+            )
+            cur.execute(
+                "GRANT SELECT, INSERT, UPDATE, DELETE ON public.controlador_tenant_directory, "
+                "public.controlador_tenant_memberships, public.controlador_tenant_membership_audit "
+                "TO controlador_app_test"
+            )
+            cur.execute(
                 "CREATE TABLE public.controlador_economic_calendar_observations "
                 "(source_id TEXT, source_event_id TEXT, observed_at TEXT, payload_json TEXT)"
             )
@@ -76,6 +104,18 @@ def _apply_migration_and_key():
             for migration in tenant_rls_migrations():
                 for statement in migration.statements:
                     cur.execute(statement)
+            cur.execute(
+                "CREATE ROLE controlador_identity_test LOGIN PASSWORD %s "
+                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
+                ("ci-identity-password",),
+            )
+            cur.execute("GRANT controlador_identity_reader TO controlador_identity_test")
+            cur.execute(
+                "CREATE ROLE controlador_admin_test LOGIN PASSWORD %s "
+                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS",
+                ("ci-admin-password",),
+            )
+            cur.execute("GRANT controlador_membership_admin TO controlador_admin_test")
             cur.execute(
                 "INSERT INTO security.rls_signing_keys(key_id,secret,issuer,active) "
                 "VALUES (%s,%s,%s,TRUE)",
@@ -94,6 +134,14 @@ def _app_connection():
     return psycopg.connect(APP_DSN)
 
 
+def _identity_connection():
+    return psycopg.connect(IDENTITY_DSN)
+
+
+def _admin_connection():
+    return psycopg.connect(ADMIN_DSN)
+
+
 def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_tables():
     _reset_database()
     _apply_migration_and_key()
@@ -103,6 +151,16 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
             cur.execute(
                 "INSERT INTO public.controlador_tenant_state(tenant_id,subject_id,payload) "
                 "VALUES ('tenant-a','alice','a-alice'),('tenant-a','bob','a-bob'),('tenant-b','alice','b-alice')"
+            )
+            cur.execute(
+                "INSERT INTO public.controlador_tenant_directory(issuer,tenant_id,status) "
+                "VALUES (%s,'tenant-a','ACTIVE')",
+                (ISSUER,),
+            )
+            cur.execute(
+                "INSERT INTO public.controlador_tenant_memberships(issuer,tenant_id,subject_id,status) "
+                "VALUES (%s,'tenant-a','alice','ACTIVE')",
+                (ISSUER,),
             )
             cur.execute(
                 "INSERT INTO public.controlador_economic_calendar_observations "
@@ -194,6 +252,45 @@ def test_live_postgres_rls_restricts_tenant_and_subject_and_denies_unmodelled_ta
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     cur.execute(f"INSERT INTO public.{table}(id,payload) VALUES ('x','x')")
             app.rollback()
+
+    # Identity lookup is a separate read-only role, not the tenant data role.
+    with _identity_connection() as identity:
+        with identity.cursor() as cur:
+            cur.execute(
+                "SELECT member.subject_id FROM public.controlador_tenant_directory tenant "
+                "JOIN public.controlador_tenant_memberships member "
+                "ON member.issuer=tenant.issuer AND member.tenant_id=tenant.tenant_id "
+                "WHERE tenant.issuer=%s AND tenant.tenant_id='tenant-a' "
+                "AND tenant.status='ACTIVE' AND member.subject_id='alice' AND member.status='ACTIVE'",
+                (ISSUER,),
+            )
+            assert cur.fetchone() == ("alice",)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                cur.execute(
+                    "UPDATE public.controlador_tenant_memberships SET status='REVOKED' "
+                    "WHERE issuer=%s AND tenant_id='tenant-a' AND subject_id='alice'",
+                    (ISSUER,),
+                )
+        identity.rollback()
+
+    # Membership administration has explicit write scope but no tenant-data access.
+    with _admin_connection() as admin:
+        with admin.cursor() as cur:
+            cur.execute(
+                "UPDATE public.controlador_tenant_memberships SET status='REVOKED' "
+                "WHERE issuer=%s AND tenant_id='tenant-a' AND subject_id='alice'",
+                (ISSUER,),
+            )
+            assert cur.rowcount == 1
+            cur.execute(
+                "INSERT INTO public.controlador_tenant_membership_audit "
+                "(issuer,tenant_id,subject_id,action,actor_subject,details_json) "
+                "VALUES (%s,'tenant-a','alice','TEST_REVOKED','operator','{}'::jsonb)",
+                (ISSUER,),
+            )
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                cur.execute("SELECT * FROM public.controlador_tenant_state")
+        admin.rollback()
 
     # App cannot read signing material, even when it knows the schema/table names.
     with _app_connection() as app:
