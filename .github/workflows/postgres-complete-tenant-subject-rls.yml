@@ -73,3 +73,6 @@ jobs:
 
       - name: Run restricted-role tenant and subject adversarial tests
         run: python -m pytest -q tests/test_postgres_complete_tenant_rls.py
+
+      - name: Verify request-local assertion isolation and OIDC boundary
+        run: python -m pytest -q security/test_postgres_tenant_context.py security/test_oidc_postgres_boundary.py
