@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import base64
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import pytest
+
+from security.postgres_restore_drill_attestation import (
+    PostgresRestoreAttestationError,
+    sign_restore_drill_receipt_with_kms,
+    verify_restore_drill_receipt_with_kms,
+)
+
+ARN = "arn:aws:kms:us-east-1:123456789012:key/restore-attestor"
+
+
+class FakeKms:
+    def __init__(self, arn=ARN):
+        self.arn = arn
+        self.private = Ed25519PrivateKey.generate()
+        self.sign_calls = 0
+
+    def describe_key(self, **kwargs):
+        return {"KeyMetadata": {"Arn": self.arn, "KeySpec": "ECC_NIST_EDWARDS25519", "KeyUsage": "SIGN_VERIFY", "Enabled": True}}
+
+    def sign(self, **kwargs):
+        self.sign_calls += 1
+        return {"Signature": self.private.sign(kwargs["Message"])}
+
+    def get_public_key(self, **kwargs):
+        return {"PublicKey": self.private.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )}
+
+
+def report():
+    return {
+        "status": "RESTORE_DRILL_PASSED", "provider": "POSTGRESQL",
+        "backup_id": "drill-1", "backup_sha256": "a" * 64, "backup_size": 1024,
+        "source_table_count": 3, "restored_table_count": 3, "restored_row_count": 25,
+        "restore_target_database": "restore_db", "restore_target_host": "restore.example.test",
+        "restore_target_isolated": True,
+    }
+
+
+def test_separate_kms_identity_signs_and_verifies_restore_receipt():
+    kms = FakeKms()
+    item = report()
+    item["attestation"] = sign_restore_drill_receipt_with_kms(
+        item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
+    )
+    verify_restore_drill_receipt_with_kms(item, kms_client=kms, expected_key_arn=ARN)
+    assert kms.sign_calls == 1
+
+
+def test_receipt_rejects_payload_tampering():
+    kms = FakeKms()
+    item = report()
+    item["attestation"] = sign_restore_drill_receipt_with_kms(
+        item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
+    )
+    item["restore_target_host"] = "attacker.example.test"
+    with pytest.raises(PostgresRestoreAttestationError):
+        verify_restore_drill_receipt_with_kms(item, kms_client=kms, expected_key_arn=ARN)
+
+
+def test_receipt_rejects_unapproved_signing_key():
+    kms = FakeKms("arn:aws:kms:us-east-1:123456789012:key/rogue")
+    with pytest.raises(PostgresRestoreAttestationError, match="not authorized"):
+        sign_restore_drill_receipt_with_kms(
+            report(), kms_client=kms, kms_key_id=kms.arn, expected_key_arn=ARN,
+        )
+    assert kms.sign_calls == 0
