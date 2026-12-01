@@ -315,3 +315,39 @@ def test_application_startup_recovers_before_runtime_construction():
     recovery_call = app_source.index("RESTORE_RECOVERY = recover_runtime_restore(RUNTIME_DIR)")
     runtime_construction = app_source.index("OPERATIONAL_RUNTIME = build_operational_runtime(")
     assert recovery_call < runtime_construction
+
+
+
+def test_wsgi_module_import_recovers_before_opening_runtime_services(tmp_path: Path):
+    import os
+    import subprocess
+    import sys
+    import textwrap
+
+    runtime, transaction = _write_interrupted_restore(
+        tmp_path,
+        original={"operation-memory.json": "pre-restore"},
+        restored={"operation-memory.json": "interrupted"},
+    )
+    script = textwrap.dedent(
+        """
+        import app
+        from pathlib import Path
+        runtime = Path(app.RUNTIME_DIR)
+        assert app.RESTORE_RECOVERY == [{"recovered": True, "action": "rolled-back"}]
+        assert (runtime / "operation-memory.json").read_text(encoding="utf-8") == "pre-restore"
+        """
+    )
+    environment = os.environ.copy()
+    environment["CONTROLADOR_RUNTIME_DIR"] = str(runtime)
+    process = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[1],
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert process.returncode == 0, process.stdout + process.stderr
+    assert not transaction.exists()
