@@ -84,6 +84,19 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'security privilege groups must be NOLOGIN; use separate LOGIN principals';
     END IF;
+
+    IF pg_has_role('controlador_app', 'controlador_tenant_admin', 'MEMBER')
+       OR pg_has_role('controlador_app', 'controlador_identity_reader', 'MEMBER')
+       OR pg_has_role('controlador_app', 'controlador_audit_reader', 'MEMBER')
+       OR pg_has_role('controlador_app', 'controlador_calendar_ingester', 'MEMBER')
+       OR pg_has_role('controlador_app', 'controlador_rls_verifier', 'MEMBER')
+       OR pg_has_role('controlador_worker', 'controlador_tenant_admin', 'MEMBER')
+       OR pg_has_role('controlador_worker', 'controlador_identity_reader', 'MEMBER')
+       OR pg_has_role('controlador_worker', 'controlador_audit_reader', 'MEMBER')
+       OR pg_has_role('controlador_worker', 'controlador_calendar_ingester', 'MEMBER')
+       OR pg_has_role('controlador_worker', 'controlador_rls_verifier', 'MEMBER') THEN
+        RAISE EXCEPTION 'app/worker role membership must not inherit identity, admin, audit, ingester or verifier privileges';
+    END IF;
 END
 $roles$;
 """
