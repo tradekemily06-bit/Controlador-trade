@@ -10,6 +10,14 @@ The current PostgreSQL schema contains **35 tables** across migrations 1–19. O
 
 Do not connect the OIDC middleware to PostgreSQL tenant data until every table below has an explicit policy and the restricted-role integration suite proves it.
 
+## Implementation status in the security implementation branch
+
+Migration 20 is now authored to cover all 31 tenant-owned tables with forced tenant+subject RLS: the 21 direct tables, 2 assistant tables, 6 fiscal tables and 2 processing lease tables. It adds a database verifier exposing both signed tenant and subject claims, ownership triggers for assistant/fiscal/lease rows, and separate NOLOGIN privilege groups. The 3 identity/control-plane tables are restricted through role grants rather than tenant RLS; the 1 economic calendar table is shared read-only reference data with a separate insert-only ingester.
+
+This is code awaiting PostgreSQL 16 CI proof, not a production security certification. The deployment must provision role groups as DBA, install the HMAC verification key out of band, use the new OIDC assertion boundary, and wrap every tenant data connection. The worker task scope helper exists, but existing background worker handlers are not automatically wrapped by it yet.
+
+Legacy assistant and fiscal rows remain with NULL tenant/subject scope and are intentionally invisible to app/worker roles until a verified backfill. Existing unscoped leases require a controlled maintenance cleanup/expiry before worker resumption. No legacy owner is guessed or silently reassigned.
+
 ## A. Direct tenant + subject scope (21 tables)
 
 These tables carry both `tenant_id` and `subject_id`. Their eventual RLS predicate must require **both** claims from a verified, short-lived assertion. A tenant-only policy is insufficient because users inside one tenant must not read one another's private connections, credentials, alerts, signals, research, or notifications.
