@@ -3,8 +3,9 @@ from __future__ import annotations
 import os
 import time
 
-import psycopg
 import pytest
+
+psycopg = pytest.importorskip("psycopg")
 
 from security.postgres_tenant_assertion import PostgresTenantAssertionSigner, set_postgres_tenant_assertion
 
