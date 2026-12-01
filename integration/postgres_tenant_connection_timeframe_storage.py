@@ -8,6 +8,10 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 from security.postgres_tenant_storage import PostgresTenantStorage
+from security.postgres_tenant_context import (
+    PostgresTenantAssertionConnectionFactory,
+    current_postgres_worker_data_scope,
+)
 
 class _Row(dict):
     def __init__(self, names, values):
@@ -137,6 +141,7 @@ class PostgresTenantConnectionTimeframeStorage:
         *,
         schema_connection_factory: Callable[[], Any] | None = None,
         worker_connection_factory: Callable[[], Any] | None = None,
+        worker_data_connection_factory: Callable[[], Any] | None = None,
     ):
         if not callable(connection_factory):
             raise ValueError("connection_factory must be callable")
@@ -151,7 +156,17 @@ class PostgresTenantConnectionTimeframeStorage:
                 raise RuntimeError("shared PostgreSQL worker provider attestation is required")
         self._factory = connection_factory
         self._schema_factory = schema_connection_factory or connection_factory
+        if worker_data_connection_factory is not None:
+            if not callable(worker_data_connection_factory):
+                raise ValueError("worker_data_connection_factory must be callable")
+            if getattr(worker_data_connection_factory, "shared_database", False) is not True:
+                raise RuntimeError("shared PostgreSQL worker-data provider attestation is required")
         self._worker_factory = worker_connection_factory
+        self._worker_data_raw_factory = worker_data_connection_factory
+        self._worker_data_factory = (
+            PostgresTenantAssertionConnectionFactory(worker_data_connection_factory)
+            if worker_data_connection_factory is not None else None
+        )
         self.shared_database = True
         self.production_durable = (
             getattr(connection_factory, "production_durable", False) is True
@@ -181,7 +196,7 @@ class PostgresTenantConnectionTimeframeStorage:
             storage.verify_schema(connection_factory=self._schema_factory)
         self._ready = True
         self.worker_lease_isolation_verified = False
-        if self._worker_factory is not None:
+        if self._worker_factory is not None and self._worker_data_raw_factory is not None:
             try:
                 for function_name in (
                     "controlador_claim_tenant_connection_timeframe_work",
@@ -199,6 +214,39 @@ class PostgresTenantConnectionTimeframeStorage:
                         if cursor is not None:
                             cursor.close()
                         connection.close()
+                worker_data_connection = self._worker_data_raw_factory()
+                worker_data_cursor = None
+                try:
+                    worker_data_cursor = worker_data_connection.cursor()
+                    worker_data_cursor.execute(
+                        """
+                        SELECT
+                            (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
+                            (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
+                            pg_has_role(current_user, 'controlador_timeframe_worker_data', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_app', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_background_worker', 'USAGE'),
+                            pg_has_role(current_user, 'controlador_identity_reader', 'USAGE'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_watch'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_connection_timeframe_processing_lease'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_oauth_tokens'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_assistant_conversations'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_fiscal_reserve_entries'), 'SELECT'),
+                            has_table_privilege(current_user, format('%I.%I', current_schema(), 'controlador_tenant_memberships'), 'SELECT'),
+                            has_table_privilege(current_user, 'security.rls_signing_keys', 'SELECT')
+                        """
+                    )
+                    worker_data_flags = worker_data_cursor.fetchone()
+                    if worker_data_flags != (
+                        False, False, True, False, False, False,
+                        True, True, True, False, False, False, False,
+                    ):
+                        raise RuntimeError("timeframe worker-data login has unexpected privileges")
+                    worker_data_connection.commit()
+                finally:
+                    if worker_data_cursor is not None:
+                        worker_data_cursor.close()
+                    worker_data_connection.close()
                 self.worker_lease_isolation_verified = True
             except Exception:
                 # A missing worker key, incorrect role, or unavailable claim
@@ -247,4 +295,8 @@ class PostgresTenantConnectionTimeframeStorage:
 
     def connect(self):
         if not self._ready: raise RuntimeError("PostgreSQL timeframe monitor schema has not been initialized")
+        if current_postgres_worker_data_scope():
+            if not self.worker_lease_isolation_verified or self._worker_data_factory is None:
+                raise RuntimeError("restricted PostgreSQL timeframe worker-data role is not verified")
+            return _Connection(self._worker_data_factory())
         return _Connection(self._factory())
