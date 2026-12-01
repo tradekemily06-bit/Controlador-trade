@@ -536,13 +536,13 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         # Control-plane membership is never available to ordinary app/worker sessions.
         "REVOKE ALL ON controlador_tenant_directory, controlador_tenant_memberships, controlador_tenant_membership_audit FROM PUBLIC, controlador_app, controlador_worker",
         "GRANT SELECT ON controlador_tenant_directory, controlador_tenant_memberships TO controlador_identity_reader",
-        "GRANT SELECT, INSERT, UPDATE, DELETE ON controlador_tenant_directory, controlador_tenant_memberships TO controlador_tenant_admin",
+        "GRANT SELECT, INSERT, UPDATE ON controlador_tenant_directory, controlador_tenant_memberships TO controlador_tenant_admin",
         "GRANT INSERT ON controlador_tenant_membership_audit TO controlador_tenant_admin",
         "GRANT SELECT ON controlador_tenant_membership_audit TO controlador_audit_reader",
         "REVOKE UPDATE, DELETE, TRUNCATE ON controlador_tenant_membership_audit FROM controlador_tenant_admin, controlador_audit_reader",
         "GRANT USAGE, SELECT ON SEQUENCE controlador_tenant_membership_audit_audit_id_seq TO controlador_tenant_admin",
         # Economic calendar is global reference evidence: app reads, ingester inserts, nobody updates/deletes.
-        "REVOKE ALL ON controlador_economic_calendar_observations FROM PUBLIC, controlador_app, controlador_worker",
+        "REVOKE ALL ON controlador_economic_calendar_observations FROM PUBLIC, controlador_app, controlador_worker, controlador_calendar_ingester",
         "GRANT SELECT ON controlador_economic_calendar_observations TO controlador_app, controlador_worker",
         "GRANT INSERT ON controlador_economic_calendar_observations TO controlador_calendar_ingester",
         "REVOKE UPDATE, DELETE, TRUNCATE ON controlador_economic_calendar_observations FROM controlador_app, controlador_worker, controlador_calendar_ingester",
