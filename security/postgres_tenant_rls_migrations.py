@@ -175,6 +175,7 @@ def tenant_subject_rls_migration() -> PostgresMigration:
                OR claims->>'iat' IS NULL
                OR (claims->>'exp') !~ '^[0-9]{1,12}\Z'
                OR (claims->>'iat') !~ '^[0-9]{1,12}\Z'
+               OR (claims->>'exp')::BIGINT <= now_epoch
                OR (claims->>'iat')::BIGINT > now_epoch+5
                OR (claims->>'iat')::BIGINT < now_epoch-300
                OR (claims->>'exp')::BIGINT <= (claims->>'iat')::BIGINT
