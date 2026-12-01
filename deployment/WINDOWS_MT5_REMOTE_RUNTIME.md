@@ -167,3 +167,41 @@ O validador:
 - salva um relatório JSON e mantém o ZIP de backup na pasta de saída.
 
 O resultado `PASS` comprova somente o backup e a restauração isolada. O relatório marca explicitamente `application_startup: NOT_TESTED` e `host_service_restart: NOT_TESTED`: ainda é necessário reiniciar o serviço real, validar os endpoints de saúde, confirmar os bloqueios de execução e registrar logs do host. Não use a pasta restaurada isolada como runtime de produção. Não copie os arquivos de volta para o runtime original como parte deste ensaio.
+
+
+## Validação pós-inicialização segura (somente leitura)
+
+Depois do ensaio de backup/restauração isolada, a validação do processo real deve ser feita no runtime original, sem copiar arquivos restaurados para ele e sem habilitar REAL.
+
+Com o Controlador iniciado pelo supervisor, execute na raiz do repositório:
+
+```powershell
+python -m deployment.validate_runtime_startup `
+  --base-url "http://127.0.0.1:8000" `
+  --report ".runtime\post-startup-validation.json"
+```
+
+O validador consulta exclusivamente GET em:
+- `/api/health/live`
+- `/api/health`
+- `/api/status`
+- `/api/runtime/real/status`
+
+Ele exige SIMULAÇÃO, `execution_allowed=false`, REAL desabilitado e bloqueio confirmado tanto pela observabilidade operacional quanto pelo controlador REAL independente. Não chama rotas POST, não prepara confirmação e não envia ordens. Um resultado `PASS` comprova somente o contrato de segurança e a resposta HTTP observados naquele instante; não comprova a conta MT5 DEMO, Cloudflare Access, notificações, ciclo de mercado ou estabilidade após reboot. `mt5_demo=NOT_CONNECTED` deve ser tratado como pendência de conectividade, não como prova de que o MT5 está saudável.
+
+## Sequência operacional do ensaio no Windows
+
+A sequência abaixo é para uma janela de manutenção autorizada. Use o diretório real configurado em `CONTROLADOR_RUNTIME_DIR`; confirme os nomes das tarefas no Agendador antes de executar qualquer ação. Não pare o MT5 para o ensaio de portabilidade.
+
+1. Registre o horário, a versão/commit implantado, o caminho do runtime e o estado atual do serviço.
+2. Crie o marcador `.runtime\maintenance.lock` para bloquear autorreparo durante a manutenção.
+3. Crie `.runtime\controlador.supervisor.stop` e aguarde `controlador-supervisor-status.json` registrar `STOPPED`. O supervisor encerra o app de forma controlada e remove o marcador de parada.
+4. Confirme que a tarefa `ControladorTrading-Controlador` não está em execução e que não existe processo `app.py` usando aquele runtime. Se houver divergência, interrompa a validação; não mate processos nem apague locks para forçar continuidade.
+5. Com o runtime parado, execute `deployment.validate_runtime_backup` conforme a seção anterior. Preserve ZIP e relatório fora do runtime original.
+6. Revise o relatório: `result=PASS`, `manifest_verified=true`, `source_unchanged=true`, `isolated_restore_verified=true`; todos os SQLite incluídos devem apresentar `integrity_check=ok`.
+7. Remova o marcador de manutenção somente depois de registrar o resultado do backup. Inicie a tarefa `ControladorTrading-Controlador` pelo Agendador e aguarde o supervisor declarar `HEALTHY` ou `ATTENTION`.
+8. Execute `deployment.validate_runtime_startup` e guarde o relatório. Se qualquer verificação de bloqueio falhar, interrompa a validação e mantenha o runtime fora de uso; não tente corrigir habilitando REAL.
+9. Registre logs `controlador-startup.log`, `controlador-app.stdout.log`, `controlador-app.stderr.log`, `controlador-supervisor-status.json` e o status do Agendador. Remova/mascare tokens, e-mails, IDs pessoais e outros segredos antes de compartilhar os registros.
+10. Só depois de revisar os resultados, planeje um teste separado de reinicialização do host e conectividade DEMO. Esse teste exige janela própria, supervisão humana e critérios de parada.
+
+Se o supervisor ficar em `ATTENTION`, se o relatório falhar, se os logs indicarem recuperação pendente ou se a conta/estado do terminal for desconhecido, a validação não está concluída. Não migre SQLite para PostgreSQL e não altere o modo de execução. O marcador de manutenção deve permanecer ativo até que a causa seja entendida e o responsável decida como retomar o serviço.
