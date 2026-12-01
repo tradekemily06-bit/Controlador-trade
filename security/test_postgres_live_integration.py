@@ -151,7 +151,21 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
 
 
     def test_postgres_oidc_membership_requires_provisioned_active_tenant_and_subject(self):
-        store = PostgresTenantMembershipStore(self.factory)
+        class AdministrationFactory:
+            shared_database = True
+            production_durable = True
+
+            def __call__(_self):
+                return self.factory()
+
+        # This legacy CRUD integration test uses the schema-owner fixture for
+        # both paths; restricted identity/admin role separation is proved by
+        # test_postgres_complete_tenant_rls.py against dedicated logins.
+        store = PostgresTenantMembershipStore(
+            self.factory,
+            administration_connection_factory=AdministrationFactory(),
+            schema_connection_factory=self.factory,
+        )
         store.initialize_schema()
         issuer = "https://identity.example"
         tenant = "tenant-oidc"
