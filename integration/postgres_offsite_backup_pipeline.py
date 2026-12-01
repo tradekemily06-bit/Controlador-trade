@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
+from urllib.parse import urlsplit
 
 from integration.postgres_backup_restore_drill import PostgresBackupRestoreDrill
 from integration.postgres_s3_backup_publisher import S3PostgresBackupPublisher
@@ -21,11 +22,14 @@ def run_postgres_offsite_backup_pipeline(
     This operator-only orchestration never signs an attestation or claims
     production durability. The local restore must pass before any upload begins.
     """
+    source_host = urlsplit(drill.source_dsn).hostname
     drill_report = drill.run(backup_id=backup_id)
     if drill_report.get("status") != "RESTORE_DRILL_PASSED":
         raise PostgresOffsiteBackupPipelineError("isolated PostgreSQL restore drill did not pass")
     if drill_report.get("production_durable_claim_trusted") is not False:
         raise PostgresOffsiteBackupPipelineError("restore drill returned an unexpected durability claim")
+    if not drill_report.get("restore_target_isolated") or drill_report.get("restore_target_host") == source_host:
+        raise PostgresOffsiteBackupPipelineError("restore drill did not use a separate PostgreSQL host")
     archive_path = drill_report.get("backup_file")
     backup_digest = drill_report.get("backup_sha256")
     if not isinstance(archive_path, str) or not isinstance(backup_digest, str):
