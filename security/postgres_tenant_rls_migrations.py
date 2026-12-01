@@ -566,7 +566,8 @@ def tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
         "REVOKE controlador_identity_reader, controlador_tenant_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_rls_verifier FROM controlador_app, controlador_worker",
         "REVOKE controlador_tenant_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_rls_verifier FROM controlador_identity_reader",
         "REVOKE ALL ON SEQUENCE controlador_tenant_membership_audit_audit_id_seq FROM PUBLIC, controlador_app, controlador_worker, controlador_identity_reader",
-        "GRANT USAGE, SELECT ON SEQUENCE controlador_assistant_messages_id_seq TO controlador_app, controlador_worker",
+        "REVOKE ALL ON SEQUENCE controlador_assistant_messages_id_seq FROM PUBLIC, controlador_worker, controlador_identity_reader, controlador_tenant_admin, controlador_audit_reader, controlador_calendar_ingester",
+        "GRANT USAGE, SELECT ON SEQUENCE controlador_assistant_messages_id_seq TO controlador_app",
         """
         DO $guard$
         DECLARE target_schema TEXT := current_schema(); role_owner TEXT;
