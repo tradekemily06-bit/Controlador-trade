@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from security.tenant_context import TenantContext
+from saas.contracts import SaaSRole, TenantContext
 from workers.postgres_queue import JobLease, LeaseLostError, PostgresTenantJobQueue
 
 
@@ -33,7 +33,7 @@ def make_queue(cursor):
 
 
 def context(tenant="tenant-a"):
-    return TenantContext(tenant_id=tenant, subject_id="service-worker")
+    return TenantContext(tenant_id=tenant, subject_id="service-worker", role=SaaSRole.ADMIN)
 
 
 def test_enqueue_sets_tenant_and_uses_idempotency_conflict_key():
