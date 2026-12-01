@@ -72,3 +72,29 @@ class StandaloneRuntimeGenericPostgresWiringTests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=False):
             with self.assertRaisesRegex(RuntimeError, "requires tenant state"):
                 _CapturingRuntime.from_environment()
+
+    def test_system_notification_outbox_is_selected_and_exclusive(self):
+        class _Outbox:
+            def __init__(self, connection_factory):
+                self.connection_factory = connection_factory
+
+        env = {
+            "CONTROLADOR_SINGLE_USER_IDENTITY": "runtime-test-user",
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "0",
+            "CONTROLADOR_MARKET_DATA_PROVIDERS": "",
+            "CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED": "1",
+            "CONTROLADOR_TENANT_NOTIFICATION_OUTBOX_POSTGRES_ENABLED": "0",
+        }
+        factory = _Factory()
+        with patch.dict(os.environ, env, clear=False), patch(
+            "security.postgres_connection_factory.EnvironmentPostgresConnectionFactory.from_environment",
+            return_value=factory,
+        ), patch("core.postgres_notification_outbox.PostgresPersistentNotificationOutbox", _Outbox):
+            runtime = _CapturingRuntime.from_environment()
+        self.assertIsInstance(runtime.kwargs["notification_outbox"], _Outbox)
+        self.assertIs(runtime.kwargs["notification_outbox"].connection_factory, factory)
+
+        env["CONTROLADOR_TENANT_NOTIFICATION_OUTBOX_POSTGRES_ENABLED"] = "1"
+        with patch.dict(os.environ, env, clear=False):
+            with self.assertRaisesRegex(RuntimeError, "must not be enabled together"):
+                _CapturingRuntime.from_environment()
