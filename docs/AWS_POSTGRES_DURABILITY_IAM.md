@@ -7,7 +7,7 @@ This document is a configuration template only. It creates no AWS resources, rol
 Use three separate identities:
 
 1. **Backup publisher role** — used only by the operator-run S3 publisher. It can inspect the designated bucket, upload only under `postgresql/*`, and read back exact object versions/retention. It cannot change bucket configuration, delete objects, or sign manifests.
-2. **Durability signer role** — used only by the external signing job after restore and S3 evidence validation. It can describe, retrieve the public key, and sign with one dedicated Ed25519 KMS key. It cannot encrypt/decrypt backup objects or access S3.
+2. **Durability signer role** — used only by the external signing job after restore and S3 evidence validation. It can read the exact version of the designated backup object and its retention metadata, and can describe, retrieve the public key, and sign with one dedicated Ed25519 KMS key. It has no S3 write/delete access and cannot encrypt/decrypt backup objects directly.
 3. **Application runtime role** — receives no S3 backup write permissions and no KMS signing permissions. The application receives only the public verification key and signed manifest.
 
 The PostgreSQL source backup identity and restore-target identity must also be separate database principals. Scope the source principal to the minimum read/backup privileges required by the selected PostgreSQL backup method, and scope the restore principal to the disposable restore database only.
@@ -88,6 +88,15 @@ Attach this policy only to the separate signer role. The signing key must be asy
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadExactBackupVersionsAndRetention",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObjectVersion",
+        "s3:GetObjectRetention"
+      ],
+      "Resource": "arn:aws:s3:::<BUCKET_NAME>/postgresql/*"
+    },
+    {
       "Sid": "SignDurabilityEvidenceWithOneEd25519Key",
       "Effect": "Allow",
       "Action": [
@@ -106,7 +115,7 @@ Attach this policy only to the separate signer role. The signing key must be asy
 }
 ```
 
-The signer must use `MessageType=RAW` with `ED25519_SHA_512`. It must independently verify restore evidence, the S3 version-specific receipt, matching SHA-256 values, KMS encryption and COMPLIANCE retention before calling KMS. Do not grant this role `kms:Decrypt`, `kms:GenerateDataKey`, S3 write access, or IAM administration.
+The signer must use `MessageType=RAW` with `ED25519_SHA_512`. Before signing, it independently calls `HeadObject`, `GetObjectRetention`, and `GetObject` for the exact `VersionId`, hashes the downloaded bytes, and compares the actual KMS key ARN, COMPLIANCE retention, size and SHA-256 with the restore-tested archive. The role receives only `s3:GetObjectVersion` and `s3:GetObjectRetention` on `postgresql/*`; do not grant S3 write/delete, `kms:Decrypt`, `kms:GenerateDataKey`, or IAM administration. The restore-drill result is still supplied by the controlled operator pipeline and must be protected by that pipeline’s execution boundary.
 
 ## Key policies and trust policies
 
@@ -122,7 +131,7 @@ The role trust policy must name the exact workload principal and constrain the a
 - [ ] Publisher role trust and identity policy reviewed; no delete, bucket-admin, key-admin, or signing privileges.
 - [ ] Symmetric data key enabled; key policy permits only the publisher workload for S3 data-key/decrypt operations.
 - [ ] Separate Ed25519 signing key enabled; key policy permits only the signer workload.
-- [ ] Signer role cannot write S3 backups and publisher role cannot sign manifests.
+- [ ] Signer role has only read access to exact backup versions/retention, cannot write or delete S3 backups, and publisher role cannot sign manifests.
 - [ ] Separate disposable PostgreSQL restore host/cluster exists, with distinct database and credentials.
 - [ ] Source and restore DSNs use `sslmode=verify-full`; CA roots and network routes are verified.
 - [ ] Real drill completes `pg_dump`, actual `pg_restore`, and integrity comparison before S3 upload.
