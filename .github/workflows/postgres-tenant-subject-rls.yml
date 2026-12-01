@@ -30,6 +30,8 @@ jobs:
     env:
       CONTROLADOR_PG_RLS_OWNER_DSN: postgresql://postgres:postgres@localhost:5432/controlador_rls_test
       CONTROLADOR_PG_RLS_APP_DSN: postgresql://controlador_app_test:ci-only-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_PG_RLS_IDENTITY_DSN: postgresql://controlador_identity_test:ci-identity-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_PG_RLS_ADMIN_DSN: postgresql://controlador_admin_test:ci-admin-password@localhost:5432/controlador_rls_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
