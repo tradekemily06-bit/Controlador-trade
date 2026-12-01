@@ -641,7 +641,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         EXECUTE format('GRANT SELECT ON %I.%I TO controlador_rls_verifier', target_schema, table_name);
                     END LOOP;
 
-                    GRANT USAGE ON SCHEMA security TO controlador_rls_verifier;
+                    GRANT USAGE ON SCHEMA security TO controlador_rls_verifier, controlador_timeframe_worker_data;
                     EXECUTE format(
                         'GRANT USAGE ON SCHEMA %I TO controlador_app, controlador_identity_reader, controlador_membership_admin, controlador_audit_reader, controlador_calendar_ingester, controlador_tenant_provisioner, controlador_background_worker, controlador_rls_verifier',
                         target_schema
@@ -759,7 +759,38 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                DO $$
+                DO $
+                DECLARE target_schema TEXT := current_schema();
+                BEGIN
+                    EXECUTE format(
+                        'GRANT SELECT, INSERT, UPDATE, DELETE ON %I.%I, %I.%I, %I.%I, %I.%I, %I.%I, %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        target_schema, 'controlador_tenant_connection_timeframe_watch',
+                        target_schema, 'controlador_tenant_connection_timeframe_results',
+                        target_schema, 'controlador_market_timeframe_watch_v2',
+                        target_schema, 'controlador_market_timeframe_results_v2',
+                        target_schema, 'controlador_tenant_connection_notification_outbox',
+                        target_schema, 'controlador_tenant_connection_timeframe_processing_lease',
+                        target_schema, 'controlador_market_timeframe_processing_lease'
+                    );
+                    EXECUTE format(
+                        'GRANT SELECT ON %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        target_schema, 'controlador_tenant_oauth_tokens',
+                        target_schema, 'controlador_tenant_mt5_relay_tokens'
+                    );
+                    EXECUTE format(
+                        'GRANT SELECT, INSERT ON %I.%I, %I.%I, %I.%I TO controlador_timeframe_worker_data',
+                        target_schema, 'controlador_tenant_signal_evidence',
+                        target_schema, 'controlador_tenant_signal_outcomes',
+                        target_schema, 'controlador_tenant_market_snapshots'
+                    );
+                    GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_timeframe_worker_data;
+                    GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_timeframe_worker_data;
+                    GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_timeframe_worker_data;
+                END
+                $
+                """,
+                """
+                DO $
                 DECLARE target_schema TEXT := current_schema();
                 BEGIN
                     EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', target_schema, 'controlador_economic_calendar_observations');
