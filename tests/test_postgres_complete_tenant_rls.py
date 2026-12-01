@@ -397,7 +397,8 @@ def test_leases_identity_tables_and_signing_keys_are_not_open_to_app_role():
                 "controlador_tenant_membership_audit",
             ):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                    app.execute(f"SELECT count(*) FROM public.{table}")
+                    with app.transaction():
+                        app.execute(f"SELECT count(*) FROM public.{table}")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 with app.transaction():
                     app.execute("SELECT secret FROM security.rls_signing_keys")
