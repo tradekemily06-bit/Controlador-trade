@@ -341,6 +341,26 @@ def _recover_transaction(transaction_dir: Path, runtime: Path) -> dict[str, Any]
     return {"recovered": True, "action": "rolled-back"}
 
 
+def _runtime_restore_transaction_prefix(runtime: Path) -> str:
+    identity = hashlib.sha256(str(runtime).encode("utf-8")).hexdigest()[:16]
+    return f".controlador-restore-runtime-{identity}-"
+
+
+def _runtime_restore_transactions(runtime: Path) -> list[Path]:
+    # New transactions are scoped to a canonical runtime identity. Legacy
+    # journaled transactions remain discoverable for backward compatibility.
+    # Legacy orphan directories stay fail-closed because their owner is unknown.
+    prefix = _runtime_restore_transaction_prefix(runtime)
+    candidates = []
+    for transaction_dir in runtime.parent.glob(".controlador-restore-*"):
+        if transaction_dir.name.startswith(".controlador-restore-runtime-"):
+            if transaction_dir.name.startswith(prefix):
+                candidates.append(transaction_dir)
+            continue
+        candidates.append(transaction_dir)
+    return sorted(candidates)
+
+
 def recover_runtime_restore(runtime_dir: str | Path) -> list[dict[str, Any]]:
     requested = Path(runtime_dir).expanduser()
     if requested.is_symlink():
@@ -349,7 +369,7 @@ def recover_runtime_restore(runtime_dir: str | Path) -> list[dict[str, Any]]:
     runtime.mkdir(parents=True, exist_ok=True)
     results = []
     with _restore_lock(runtime):
-        for transaction_dir in sorted(runtime.parent.glob(".controlador-restore-*")):
+        for transaction_dir in _runtime_restore_transactions(runtime):
             journal_path = _transaction_journal_path(transaction_dir)
             journal = _read_journal(journal_path)
             if Path(journal["runtime_dir"]) == runtime:
@@ -376,7 +396,7 @@ def restore_backup(
     with RuntimeProcessLock(runtime / "controlador-runtime.lock"):
         with _restore_lock(runtime):
             # A previous interrupted restore must be reconciled before a new one.
-            for transaction_dir in sorted(runtime.parent.glob(".controlador-restore-*")):
+            for transaction_dir in _runtime_restore_transactions(runtime):
                 journal_path = _transaction_journal_path(transaction_dir)
                 journal = _read_journal(journal_path)
                 if Path(journal["runtime_dir"]) == runtime:
@@ -396,7 +416,7 @@ def restore_backup(
                     f"restore would overwrite existing state: {', '.join(conflicts)}"
                 )
     
-            transaction_dir = Path(tempfile.mkdtemp(prefix=".controlador-restore-", dir=runtime.parent))
+            transaction_dir = Path(tempfile.mkdtemp(prefix=_runtime_restore_transaction_prefix(runtime), dir=runtime.parent))
             stage_dir = transaction_dir / "stage"
             rollback_dir = transaction_dir / "rollback"
             stage_dir.mkdir()
