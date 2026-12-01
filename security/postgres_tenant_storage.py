@@ -606,7 +606,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         ADD COLUMN IF NOT EXISTS subject_id TEXT
                         """,
                         """
-                        DO $
+                        DO $$
                         BEGIN
                             IF NOT EXISTS (
                                 SELECT 1 FROM pg_constraint
@@ -627,7 +627,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                                 CHECK (tenant_id IS NOT NULL AND subject_id IS NOT NULL) NOT VALID;
                             END IF;
                         END
-                        $
+                        $$
                         """,
                         """
                         CREATE INDEX IF NOT EXISTS idx_controlador_assistant_conversations_tenant_subject
