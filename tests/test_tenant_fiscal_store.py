@@ -110,3 +110,81 @@ def test_tenant_fiscal_factory_readiness_does_not_claim_remote_or_production_rea
     assert status["backup_restore"] == "NOT_VERIFIED"
     assert status["production_ready"] is False
     assert status["execution_authorized"] is False
+
+
+
+def test_remote_fiscal_factory_checks_durability_before_owner_binding(tmp_path):
+    class Storage:
+        fiscal_ready_for_production = False
+        backup_restore_verified = False
+
+        def __init__(self):
+            self.schema_initialized = False
+            self.owner_checks = []
+
+        def initialize_schema(self):
+            self.schema_initialized = True
+
+        def connect(self):
+            raise AssertionError("fiscal repositories must not be opened before durability")
+
+        def is_fiscal_owner_current(self, owner_id):
+            self.owner_checks.append(owner_id)
+            return True
+
+    storage = Storage()
+    factory = TenantFiscalStoreFactory(tmp_path, storage=storage)
+    assert storage.schema_initialized is True
+    with pytest.raises(RuntimeError, match="durability and backup/restore"):
+        factory.get(TenantContext("tenant-a", "alice"))
+    assert storage.owner_checks == []
+
+
+def test_remote_fiscal_factory_checks_exact_owner_binding_before_defaults(tmp_path):
+    class Storage:
+        fiscal_ready_for_production = True
+        backup_restore_verified = True
+
+        def __init__(self):
+            self.owner_checks = []
+
+        def initialize_schema(self):
+            pass
+
+        def connect(self):
+            raise AssertionError("unbound owner must not initialize fiscal defaults")
+
+        def is_fiscal_owner_current(self, owner_id):
+            self.owner_checks.append(owner_id)
+            return False
+
+    storage = Storage()
+    factory = TenantFiscalStoreFactory(tmp_path, storage=storage)
+    context = TenantContext("tenant-a", "alice")
+    with pytest.raises(PermissionError, match="no active fiscal owner binding"):
+        factory.get(context)
+    assert storage.owner_checks == [factory._owner_digest(context).join(("tenant:", ""))]
+    assert factory._stores == {}
+
+
+def test_remote_fiscal_readiness_does_not_infer_backup_restore_from_durability(tmp_path):
+    class Storage:
+        fiscal_ready_for_production = True
+        backup_restore_verified = False
+
+        def initialize_schema(self):
+            pass
+
+        def connect(self):
+            raise AssertionError("readiness must not open fiscal data")
+
+        def is_fiscal_owner_current(self, owner_id):
+            return True
+
+    factory = TenantFiscalStoreFactory(tmp_path, storage=Storage())
+    status = factory.readiness()
+    assert status["remote_request_wiring"] == "ENABLED_FAIL_CLOSED"
+    assert status["production_durable"] is True
+    assert status["backup_restore"] == "NOT_VERIFIED"
+    assert status["production_ready"] is False
+    assert factory.remote_storage_ready() is False
