@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+
+_REQUIRED_TRUE = (
+    "pg_dump_verified",
+    "pg_restore_verified",
+    "integrity_verified",
+    "offsite_verified",
+    "immutable_retention_verified",
+    "kms_encryption_verified",
+    "isolated_restore_verified",
+)
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_MAX_MANIFEST_BYTES = 64 * 1024
+
+
+class PostgresDurabilityAttestationError(RuntimeError):
+    """Raised when signed PostgreSQL backup/restore evidence is invalid."""
+
+
+def _timestamp(value: Any, field: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise PostgresDurabilityAttestationError(f"{field} is missing")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise PostgresDurabilityAttestationError(f"{field} is invalid") from exc
+    if parsed.tzinfo is None:
+        raise PostgresDurabilityAttestationError(f"{field} must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def verify_postgres_durability_attestation(
+    manifest_path: str | Path,
+    public_key_b64: str,
+    *,
+    expected_host: str,
+    expected_database: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Verify externally signed, fresh PostgreSQL backup/restore evidence.
+
+    The signing key must be held by the controlled backup/restore pipeline.
+    The application receives only the Ed25519 public key and signed manifest.
+    """
+    path = Path(manifest_path)
+    if path.is_symlink() or not path.is_file():
+        raise PostgresDurabilityAttestationError("durability evidence file is unavailable or unsafe")
+    if path.stat().st_size <= 0 or path.stat().st_size > _MAX_MANIFEST_BYTES:
+        raise PostgresDurabilityAttestationError("durability evidence file size is invalid")
+    if not isinstance(public_key_b64, str) or not public_key_b64.strip():
+        raise PostgresDurabilityAttestationError("durability evidence public key is missing")
+    try:
+        public_key = Ed25519PublicKey.from_public_bytes(
+            base64.b64decode(public_key_b64, validate=True)
+        )
+    except Exception as exc:
+        raise PostgresDurabilityAttestationError("durability evidence public key is invalid") from exc
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise PostgresDurabilityAttestationError("durability evidence manifest is invalid") from exc
+    if not isinstance(manifest, dict):
+        raise PostgresDurabilityAttestationError("durability evidence manifest must be an object")
+
+    signature_text = manifest.get("signature")
+    if not isinstance(signature_text, str) or not signature_text:
+        raise PostgresDurabilityAttestationError("durability evidence signature is missing")
+    signed_payload = {key: value for key, value in manifest.items() if key != "signature"}
+    canonical = json.dumps(
+        signed_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    try:
+        signature = base64.b64decode(signature_text, validate=True)
+        public_key.verify(signature, canonical)
+    except (InvalidSignature, ValueError, TypeError) as exc:
+        raise PostgresDurabilityAttestationError("durability evidence signature is invalid") from exc
+
+    if manifest.get("schema_version") != 1 or manifest.get("provider") != "POSTGRESQL":
+        raise PostgresDurabilityAttestationError("durability evidence format is unsupported")
+    if manifest.get("database_host") != expected_host:
+        raise PostgresDurabilityAttestationError("durability evidence belongs to another database host")
+    if manifest.get("database_name") != expected_database:
+        raise PostgresDurabilityAttestationError("durability evidence belongs to another database")
+    if any(manifest.get(field) is not True for field in _REQUIRED_TRUE):
+        raise PostgresDurabilityAttestationError("backup/restore evidence is incomplete")
+    if manifest.get("restore_target_database") in (None, "", expected_database):
+        raise PostgresDurabilityAttestationError("restore drill must use a separate database")
+    if not isinstance(manifest.get("offsite_object_ref"), str) or not manifest["offsite_object_ref"].strip():
+        raise PostgresDurabilityAttestationError("offsite backup object reference is missing")
+    if not isinstance(manifest.get("kms_key_ref"), str) or not manifest["kms_key_ref"].strip():
+        raise PostgresDurabilityAttestationError("KMS key reference is missing")
+    if not isinstance(manifest.get("backup_sha256"), str) or not _SHA256.fullmatch(manifest["backup_sha256"]):
+        raise PostgresDurabilityAttestationError("backup checksum is invalid")
+
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    issued = _timestamp(manifest.get("issued_at"), "issued_at")
+    expires = _timestamp(manifest.get("expires_at"), "expires_at")
+    if issued > current + timedelta(minutes=5):
+        raise PostgresDurabilityAttestationError("durability evidence is not yet valid")
+    if expires <= current or expires <= issued or expires - issued > timedelta(days=31):
+        raise PostgresDurabilityAttestationError("durability evidence is expired or has excessive validity")
+    if current - issued > timedelta(days=31):
+        raise PostgresDurabilityAttestationError("durability evidence is stale")
+
+    return {
+        "verified": True,
+        "provider": "POSTGRESQL_SIGNED_BACKUP_RESTORE",
+        "database_host": expected_host,
+        "database_name": expected_database,
+        "backup_sha256": manifest["backup_sha256"],
+        "offsite_object_ref": manifest["offsite_object_ref"],
+        "kms_key_ref": manifest["kms_key_ref"],
+        "issued_at": issued.isoformat(),
+        "expires_at": expires.isoformat(),
+        "manifest_sha256": hashlib.sha256(canonical).hexdigest(),
+        "production_durable_claim_trusted": True,
+    }
