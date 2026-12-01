@@ -1036,9 +1036,11 @@ class StandaloneRuntime:
                 dsn_variable="CONTROLADOR_POSTGRES_IDENTITY_DSN",
                 application_name="controlador-identity",
             )
-            kwargs["tenant_membership_resolver"] = PostgresTenantMembershipStore(
-                identity_factory
-            )
+            membership_store = PostgresTenantMembershipStore(identity_factory)
+            # Runtime identity connections verify the deployed schema; they
+            # never apply DDL or use the membership-administration role.
+            membership_store.initialize_schema()
+            kwargs["tenant_membership_resolver"] = membership_store
         if any(selected.values()):
             if not remote_required:
                 raise RuntimeError(
@@ -1063,6 +1065,14 @@ class StandaloneRuntime:
                 schema_connection_factory=connection_factory,
                 worker_connection_factory=worker_connection_factory,
             )
+            # The app role performs catalog/policy verification only. DDL is
+            # reserved for the separately controlled schema migration identity.
+            shared_storage.initialize_schema()
+            if selected["economic_calendar_store"]:
+                raise RuntimeError(
+                    "PostgreSQL economic calendar ingestion requires the separate "
+                    "calendar-ingester connection; the tenant app role is read-only"
+                )
             for key in (
                 "tenant_fiscal_storage",
                 "tenant_market_snapshot_storage",
