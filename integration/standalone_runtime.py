@@ -238,6 +238,7 @@ class StandaloneRuntime:
         market_data_providers: Mapping[str, tuple[Any, str]] | None = None,
         selected_market_data_provider: str | None = None,
         notification_sink=None,
+        notification_outbox=None,
         tenant_notification_sink=None,
         tenant_push_subscription_registry=None,
         tenant_push_public_key_provider=None,
@@ -623,9 +624,13 @@ class StandaloneRuntime:
             # When a tenant-aware outbox is explicitly injected, it becomes
             # the delivery queue for ecosystem notifications. Do not also
             # enqueue the same events into the legacy global SQLite outbox.
+            if tenant_notification_outbox is not None and notification_outbox is not None:
+                raise ValueError("tenant and system notification outboxes cannot be active together")
             self.notification_outbox = (
                 None
                 if tenant_notification_outbox is not None
+                else notification_outbox
+                if notification_outbox is not None
                 else PersistentNotificationOutbox(
                     self.runtime_dir / "notification-outbox.sqlite3"
                 )
@@ -1032,6 +1037,7 @@ class StandaloneRuntime:
             "market_timeframe_storage": "CONTROLADOR_GENERIC_TIMEFRAME_POSTGRES_ENABLED",
             "economic_calendar_store": "CONTROLADOR_ECONOMIC_CALENDAR_POSTGRES_ENABLED",
             "news_evidence_storage": "CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED",
+            "system_notification_outbox": "CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED",
             "tenant_oauth_state_storage": "CONTROLADOR_TENANT_OAUTH_STATE_POSTGRES_ENABLED",
             "tenant_oauth_token_storage": "CONTROLADOR_TENANT_OAUTH_TOKENS_POSTGRES_ENABLED",
             "tenant_mt5_relay_token_storage": "CONTROLADOR_TENANT_MT5_RELAY_TOKENS_POSTGRES_ENABLED",
@@ -1043,6 +1049,8 @@ class StandaloneRuntime:
             raise RuntimeError("cTrader OAuth state and token PostgreSQL adapters must be enabled together")
         if selected["tenant_tradingview_webhook_storage"] != selected["tenant_tradingview_alert_storage"]:
             raise RuntimeError("TradingView webhook and alert PostgreSQL adapters must be enabled together")
+        if selected["system_notification_outbox"] and selected["tenant_notification_outbox"]:
+            raise RuntimeError("system and tenant notification outboxes must not be enabled together")
         provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
         if not remote_required and not any(selected.values()) and not provider_ids:
             return cls()
@@ -1081,6 +1089,11 @@ class StandaloneRuntime:
                     kwargs["tenant_state_storage"] = tenant_shared_storage
                 if selected["tenant_decision_memory_storage"]:
                     kwargs["tenant_decision_memory_storage"] = tenant_shared_storage
+            if selected["system_notification_outbox"]:
+                from core.postgres_notification_outbox import PostgresPersistentNotificationOutbox
+                kwargs["notification_outbox"] = PostgresPersistentNotificationOutbox(
+                    connection_factory
+                )
             if selected["assistant_conversation_storage"]:
                 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
                 kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
