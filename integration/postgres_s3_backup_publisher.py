@@ -107,10 +107,34 @@ class S3PostgresBackupPublisher:
             actual_retention = head.get("ObjectLockRetainUntilDate")
             if not actual_retention or actual_retention.astimezone(timezone.utc) < retain_until:
                 raise PostgresOffsiteBackupError("uploaded backup retention is shorter than requested")
-            if head.get("ChecksumSHA256") != checksum_b64:
-                raise PostgresOffsiteBackupError("S3 checksum does not match the local backup archive")
             if head.get("ContentLength") != path.stat().st_size:
                 raise PostgresOffsiteBackupError("S3 object size does not match the local backup archive")
+
+            # SHA-256 on multipart S3 objects is a composite checksum, not the
+            # full-file digest. Read back this exact immutable version and hash
+            # its bytes locally instead of comparing unlike checksum formats.
+            downloaded = self.s3.get_object(
+                Bucket=self.bucket,
+                Key=object_key,
+                VersionId=version_id,
+            )
+            body = downloaded.get("Body")
+            if body is None or not callable(getattr(body, "read", None)):
+                raise PostgresOffsiteBackupError("S3 version read-back returned no readable body")
+            readback_digest = hashlib.sha256()
+            readback_size = 0
+            try:
+                while chunk := body.read(8 * 1024 * 1024):
+                    readback_digest.update(chunk)
+                    readback_size += len(chunk)
+            finally:
+                close = getattr(body, "close", None)
+                if callable(close):
+                    close()
+            if readback_size != path.stat().st_size:
+                raise PostgresOffsiteBackupError("S3 version read-back size does not match the local backup archive")
+            if readback_digest.hexdigest() != checksum_hex:
+                raise PostgresOffsiteBackupError("S3 version read-back SHA-256 does not match the local backup archive")
         except PostgresOffsiteBackupError:
             raise
         except Exception as exc:
