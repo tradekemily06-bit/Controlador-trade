@@ -337,3 +337,20 @@ preserving attempts and payloads. Runtime selection uses
 `CONTROLADOR_SYSTEM_NOTIFICATION_OUTBOX_POSTGRES_ENABLED` and is mutually
 exclusive with the tenant-scoped outbox flag. Live PostgreSQL tests cover
 idempotency, lease fencing, delivery and conflict rollback.
+
+
+## External infrastructure acceptance blockers
+
+- AWS offsite PostgreSQL backup has a read-only preflight command:
+  `python -m integration.aws_backup_preflight`. It checks STS workload
+  identity, KMS key enabled/rotation and S3 Object Lock, versioning and
+  default SSE-KMS. It deliberately never sets backup/restore or production
+  durability claims. Live bucket/key/IAM and an actual decrypt + isolated
+  restore remain deployment evidence.
+- External worker deployment recipe:
+  `docs/operations/postgres-backup-worker-deployment.md`. The one-shot worker
+  exists, but no systemd timer or Windows scheduled task is installed by CI.
+- OIDC live deployment acceptance:
+  `docs/operations/oidc-live-deployment-acceptance.md`. Middleware and
+  PostgreSQL membership/role code are tested; no real issuer/client/tenant
+  directory has been provisioned and tested in the target environment.
