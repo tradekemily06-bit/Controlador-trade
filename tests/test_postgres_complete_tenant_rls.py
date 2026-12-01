@@ -651,15 +651,17 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                     "SELECT connection_id FROM controlador_tenant_connection_timeframe_watch "
                     "WHERE connection_id LIKE 'conn-%' ORDER BY connection_id"
                 ).fetchall()
-                assert visible == [(connection_id,)]
-                assert worker_connection.execute(
+                assert [row["connection_id"] for row in visible] == [connection_id]
+                identity_row = worker_connection.execute(
                     "SELECT security.current_tenant_id(), security.current_subject_id()"
-                ).fetchone() == (tenant_id, subject_id)
-                assert worker_connection.execute(
-                    "SELECT value_json->>'owner' FROM controlador_tenant_state WHERE key='worker-state'"
-                ).fetchall() == {
-                    "user-a": [("a",)],
-                    "user-b": [("b",)],
+                ).fetchone()
+                assert (identity_row[0], identity_row[1]) == (tenant_id, subject_id)
+                state_rows = worker_connection.execute(
+                    "SELECT value_json->>'owner' AS owner FROM controlador_tenant_state WHERE key='worker-state'"
+                ).fetchall()
+                assert [row["owner"] for row in state_rows] == {
+                    "user-a": ["a"],
+                    "user-b": ["b"],
                     "user-c": [],
                 }[subject_id]
                 for forbidden_table in (
