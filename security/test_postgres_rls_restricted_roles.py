@@ -105,7 +105,8 @@ class PostgreSQLRestrictedRLSIntegrationTests(unittest.TestCase):
                 sql.SQL("GRANT controlador_worker TO {}").format(sql.Identifier(self.worker_login))
             )
 
-    def _cleanup(self):        if getattr(self, "admin", None) is None:
+    def _cleanup(self):
+        if getattr(self, "admin", None) is None:
             return
         with self.admin.cursor() as cursor:
             for role in (getattr(self, "app_login", None), getattr(self, "worker_login", None)):
