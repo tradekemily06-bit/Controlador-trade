@@ -63,8 +63,8 @@ jobs:
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 \
             -f storage/migrations/0002_signed_tenant_assertion_rls.sql
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
-          INSERT INTO security.rls_signing_keys(key_id, secret)
-          VALUES ('ci-key', decode('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'hex'));
+          INSERT INTO security.rls_signing_keys(key_id, secret, issuer)
+          VALUES ('ci-key', decode('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'hex'), 'https://identity.example');
           SQL
 
       - name: Verify signed assertion blocks tenant spoofing
