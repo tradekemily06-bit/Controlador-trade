@@ -15,12 +15,29 @@ _ALLOWED_ROLES = frozenset({"admin", "member", "viewer", "operator"})
 class PostgresTenantMembershipStore:
     """Operator-provisioned OIDC issuer/tenant/subject membership directory."""
 
-    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+    def __init__(
+        self,
+        connection_factory: Callable[[], Any],
+        *,
+        identity_connection_factory: Callable[[], Any] | None = None,
+        schema_connection_factory: Callable[[], Any] | None = None,
+    ) -> None:
         if not callable(connection_factory):
-            raise ValueError("connection_factory is required")
+            raise ValueError("membership administration connection_factory is required")
         if getattr(connection_factory, "shared_database", False) is not True:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
+        if identity_connection_factory is not None and not callable(identity_connection_factory):
+            raise ValueError("identity_connection_factory must be callable")
+        if schema_connection_factory is not None and not callable(schema_connection_factory):
+            raise ValueError("schema_connection_factory must be callable")
+        if identity_connection_factory is not None and getattr(
+            identity_connection_factory, "shared_database", False
+        ) is not True:
+            raise RuntimeError("identity connection must attest to the shared PostgreSQL database")
         self.connection_factory = connection_factory
+        self.identity_connection_factory = identity_connection_factory or connection_factory
+        self.schema_connection_factory = schema_connection_factory or connection_factory
+        self.separate_identity_role_configured = identity_connection_factory is not None
         self._ready = False
 
     @staticmethod
@@ -49,13 +66,21 @@ class PostgresTenantMembershipStore:
         return PostgresTenantMembershipStore._value(value, "actor_subject")
 
     def initialize_schema(self) -> None:
-        PostgresTenantStorage(self.connection_factory).initialize_schema()
+        PostgresTenantStorage(
+            self.connection_factory,
+            schema_connection_factory=self.schema_connection_factory,
+        ).initialize_schema()
         self._ready = True
 
     def _connect(self):
         if not self._ready:
             raise RuntimeError("tenant membership schema has not been initialized")
         return self.connection_factory()
+
+    def _identity_connect(self):
+        if not self._ready:
+            raise RuntimeError("tenant membership schema has not been initialized")
+        return self.identity_connection_factory()
 
     def provision_tenant(self, issuer: str, tenant_id: str, *, actor_subject: str) -> bool:
         issuer, tenant_id, _ = self._scope(issuer, tenant_id)
@@ -261,7 +286,7 @@ class PostgresTenantMembershipStore:
 
     def is_active(self, *, issuer: str, tenant_id: str, subject_id: str) -> bool:
         issuer, tenant_id, subject_id = self._scope(issuer, tenant_id, subject_id)
-        connection = self._connect()
+        connection = self._identity_connect()
         cursor = None
         try:
             cursor = connection.cursor()
