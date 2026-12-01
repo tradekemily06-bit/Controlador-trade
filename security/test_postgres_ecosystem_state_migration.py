@@ -86,7 +86,7 @@ class PostgreSQLEcosystemStateMigrationTests(unittest.TestCase):
             source = EcosystemStateStore(path)
             source.save("notifications", [{"notification_id": "n-1", "title": "Historical"}])
             source.save("preferences", {"theme": "dark"})
-            migrator = EcosystemStateSQLitePostgresMigrator(path, self.factory)
+            migrator = EcosystemStateSQLitePostgresMigrator(path, self.factory, legacy_single_user_confirmed=True)
             snapshot = os.path.join(directory, "ecosystem-state.snapshot.json")
             manifest = migrator.export_snapshot(context, snapshot)
             with self.factory() as connection:
