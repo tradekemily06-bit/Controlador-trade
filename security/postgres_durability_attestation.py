@@ -98,6 +98,8 @@ def verify_postgres_durability_attestation(
         raise PostgresDurabilityAttestationError("backup/restore evidence is incomplete")
     if manifest.get("restore_target_database") in (None, "", expected_database):
         raise PostgresDurabilityAttestationError("restore drill must use a separate database")
+    if manifest.get("restore_target_host") in (None, "", expected_host):
+        raise PostgresDurabilityAttestationError("restore drill must use a separate PostgreSQL host")
     if not isinstance(manifest.get("offsite_object_ref"), str) or not manifest["offsite_object_ref"].strip():
         raise PostgresDurabilityAttestationError("offsite backup object reference is missing")
     if not isinstance(manifest.get("kms_key_ref"), str) or not manifest["kms_key_ref"].strip():
