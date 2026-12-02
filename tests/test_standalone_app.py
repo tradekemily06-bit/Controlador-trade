@@ -2539,3 +2539,132 @@ def test_timeframe_cycle_history_rejects_missing_identity_and_missing_store():
     assert denied_status == "503 Service Unavailable"
     assert unavailable_status == "503 Service Unavailable"
     assert body["state"] == "TIMEFRAME_CYCLE_STORE_NOT_CONFIGURED"
+
+
+
+def test_remote_study_route_passes_verified_context_to_existing_shared_handler():
+    from types import SimpleNamespace
+
+    class StudyApplication:
+        def __init__(self):
+            self.call = None
+
+        def handle(self, *, area, task, context):
+            self.call = (area, task, context)
+            owner = context["tenant_context"]
+            return {
+                "status": "CONNECTED",
+                "area": "study",
+                "result": {"tenant": owner.tenant_id, "subject": owner.subject_id},
+                "execution_authorized": False,
+            }
+
+    runtime = FakeRuntime()
+    application = StudyApplication()
+    runtime.application = application
+    runtime.strategy_trial_ledger = SimpleNamespace(
+        storage=SimpleNamespace(shared_database=True, production_durable=True)
+    )
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings, clear=True):
+        status, body = call_wsgi(
+            app, "/api/study/route", method="POST",
+            body={"operation": "strategy_trials", "experiment_id": "exp-1"},
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    assert status == "200 OK"
+    assert body["scope"] == "TENANT_AND_SUBJECT"
+    assert body["result"]["tenant"] == "tenant-a"
+    assert body["result"]["subject"] == "alice"
+    assert application.call[0].value == "study"
+    assert application.call[1] == "strategy_trials"
+    assert application.call[2]["tenant_context"].tenant_id == "tenant-a"
+    assert body["execution_authorized"] is False
+    assert body["promotion_allowed"] is False
+
+
+def test_remote_study_route_blocks_local_learning_operations():
+    runtime = FakeRuntime()
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings, clear=True):
+        status, body = call_wsgi(
+            app, "/api/study/route", method="POST",
+            body={"operation": "learning_sources"},
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    assert status == "403 Forbidden"
+    assert body["state"] == "STUDY_OPERATION_NOT_TENANT_ENABLED"
+
+
+def test_remote_study_route_fails_closed_without_durable_strategy_ledger():
+    from types import SimpleNamespace
+
+    runtime = FakeRuntime()
+    runtime.strategy_trial_ledger = SimpleNamespace(
+        storage=SimpleNamespace(production_durable=False)
+    )
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings, clear=True):
+        status, body = call_wsgi(
+            app, "/api/study/route", method="POST",
+            body={"operation": "strategy_trials", "experiment_id": "exp-1"},
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    assert status == "503 Service Unavailable"
+    assert body["state"] == "STUDY_TENANT_STORAGE_NOT_READY"
+
+
+
+def test_remote_study_snapshot_replay_requires_durable_tenant_snapshot_store():
+    from types import SimpleNamespace
+
+    class StudyApplication:
+        def handle(self, **kwargs):
+            raise AssertionError("snapshot handler must not run without durable snapshot storage")
+
+    runtime = FakeRuntime()
+    runtime.application = StudyApplication()
+    runtime.strategy_trial_ledger = SimpleNamespace(
+        storage=SimpleNamespace(shared_database=True, production_durable=True)
+    )
+    runtime.market_snapshot_store = SimpleNamespace(
+        storage=SimpleNamespace(shared_database=True, production_durable=False)
+    )
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings, clear=True):
+        status, body = call_wsgi(
+            app, "/api/study/route", method="POST",
+            body={"operation": "evaluate_registered_snapshot_trial",
+                  "snapshot_id": "snapshot-1", "phase": "SELECTION"},
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    assert status == "503 Service Unavailable"
+    assert body["state"] == "STUDY_SNAPSHOT_STORAGE_NOT_READY"

@@ -25,6 +25,7 @@ from security.tenant_context import TenantContext
 from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI
 from data.timeframes import list_supported_timeframes
 from analysis.tenant_decision_analytics import summarize_tenant_decisions, build_tenant_decision_report
+from core.unified_intelligence import ApplicationArea
 
 
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
@@ -2150,6 +2151,116 @@ class StandaloneWSGIApplication:
             return _json_response(
                 start_response, HTTPStatus.OK,
                 {"areas": architecture["application_areas"], "execution_authorized": False},
+                request_id,
+            )
+
+        if method == "POST" and path == "/api/study/route":
+            tenant_context = _tenant_context_for_request(environ, reason)
+            if tenant_context is None:
+                return _json_response(
+                    start_response, HTTPStatus.FORBIDDEN,
+                    {"error": "identidade tenant verificada necessária para acessar Estudo",
+                     "execution_authorized": False, "promotion_allowed": False},
+                    request_id,
+                )
+            try:
+                payload = _read_json(environ)
+                operation = str(payload.get("operation", "")).strip().lower()
+                tenant_study_operations = {
+                    "calculate_research_position_size",
+                    "evaluate_forecast_calibration",
+                    "evaluate_cost_adjusted_robustness",
+                    "evaluate_registered_strategy_trial",
+                    "evaluate_registered_snapshot_trial",
+                    "evaluate_historical_trial",
+                    "cost_adjusted_robustness_history",
+                    "robustness_assessment_history",
+                    "strategy_trials",
+                    "strategy_trial_history",
+                    "record_selection_trial",
+                    "record_holdout_evaluation",
+                }
+                if operation not in tenant_study_operations:
+                    return _json_response(
+                        start_response, HTTPStatus.FORBIDDEN,
+                        {"error": "operação de estudo não está liberada na API tenant; conteúdo local e replay legado não são compartilhados",
+                         "state": "STUDY_OPERATION_NOT_TENANT_ENABLED",
+                         "execution_authorized": False, "promotion_allowed": False},
+                        request_id,
+                    )
+                application = getattr(self.runtime, "application", None)
+                if application is None or not callable(getattr(application, "handle", None)):
+                    return _json_response(
+                        start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "facade de inteligência não configurada",
+                         "state": "STUDY_APPLICATION_NOT_CONFIGURED",
+                         "execution_authorized": False, "promotion_allowed": False},
+                        request_id,
+                    )
+                if reason == "trusted_identity":
+                    ledger = getattr(self.runtime, "strategy_trial_ledger", None)
+                    storage = getattr(ledger, "storage", None)
+                    if (
+                        ledger is None
+                        or storage is None
+                        or getattr(storage, "shared_database", False) is not True
+                        or getattr(storage, "production_durable", False) is not True
+                    ):
+                        return _json_response(
+                            start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "laboratório remoto exige ledger tenant PostgreSQL com durabilidade verificada",
+                             "state": "STUDY_TENANT_STORAGE_NOT_READY",
+                             "execution_authorized": False, "promotion_allowed": False},
+                            request_id,
+                        )
+                if reason == "trusted_identity" and operation == "evaluate_registered_snapshot_trial":
+                    snapshot_store = getattr(self.runtime, "market_snapshot_store", None)
+                    snapshot_storage = getattr(snapshot_store, "storage", None)
+                    if (
+                        snapshot_store is None
+                        or snapshot_storage is None
+                        or getattr(snapshot_storage, "shared_database", False) is not True
+                        or getattr(snapshot_storage, "production_durable", False) is not True
+                    ):
+                        return _json_response(
+                            start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "replay de snapshot remoto exige armazenamento de snapshots PostgreSQL com durabilidade verificada",
+                             "state": "STUDY_SNAPSHOT_STORAGE_NOT_READY",
+                             "execution_authorized": False, "promotion_allowed": False},
+                            request_id,
+                        )
+                result = application.handle(
+                    area=ApplicationArea.STUDY,
+                    task=operation,
+                    context={**payload, "tenant_context": tenant_context},
+                )
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                return _json_response(
+                    start_response, HTTPStatus.BAD_REQUEST,
+                    {"error": str(exc), "execution_authorized": False,
+                     "promotion_allowed": False},
+                    request_id,
+                )
+            except Exception:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "serviço de Estudo indisponível; nenhuma operação foi executada",
+                     "state": "STUDY_REQUEST_FAILED",
+                     "execution_authorized": False, "promotion_allowed": False},
+                    request_id,
+                )
+            if result.get("status") != "CONNECTED":
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {**result, "execution_authorized": False, "promotion_allowed": False},
+                    request_id,
+                )
+            return _json_response(
+                start_response, HTTPStatus.OK,
+                {**result, "scope": (
+                    "TENANT_AND_SUBJECT" if reason == "trusted_identity"
+                    else "LOCAL_SINGLE_USER"
+                ), "execution_authorized": False, "promotion_allowed": False},
                 request_id,
             )
 

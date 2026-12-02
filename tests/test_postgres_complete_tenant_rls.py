@@ -37,6 +37,7 @@ class _AttestedTestFactory:
 
     shared_database = True
     production_durable = True
+    schema_migrations_allowed = True
 
     def __call__(self):
         return psycopg.connect(OWNER_DSN)
@@ -389,6 +390,7 @@ def test_restricted_application_role_is_tenant_and_subject_isolated():
     class SchemaOwnerFactory:
         shared_database = True
         production_durable = True
+        schema_migrations_allowed = True
 
         def __call__(self):
             return psycopg.connect(
@@ -926,6 +928,7 @@ def test_migration_and_runtime_verification_respect_non_public_search_path():
     class SchemaOwnerFactory:
         shared_database = True
         production_durable = True
+        schema_migrations_allowed = True
 
         def __call__(self):
             return psycopg.connect(
