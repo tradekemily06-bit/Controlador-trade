@@ -176,11 +176,11 @@ class EconomicCalendarIngestionService:
     def __init__(
         self,
         *,
-        store: SQLiteEconomicCalendarStore,
+        store: Any,
         trusted_sources: Mapping[str, Mapping[str, Any]],
     ) -> None:
-        if not isinstance(store, SQLiteEconomicCalendarStore):
-            raise ValueError("a calendar store is required")
+        if not all(callable(getattr(store, name, None)) for name in ("append_batch", "list_latest", "initialize_schema")):
+            raise ValueError("calendar store must implement append_batch, list_latest and initialize_schema")
         if not isinstance(trusted_sources, Mapping) or not trusted_sources:
             raise ValueError("trusted source configuration is required")
         normalized_sources: dict[str, dict[str, Any]] = {}
@@ -220,7 +220,7 @@ class EconomicCalendarIngestionService:
             "inserted": inserted,
             "duplicates_ignored": len(events) - inserted,
             "source_keys": [event.source_key for event in events],
-            "durable_store": "LOCAL_SQLITE_SINGLE_RUNTIME",
+            "durable_store": getattr(self.store, "durable_store_name", "LOCAL_SQLITE_SINGLE_RUNTIME"),
             "execution_authorized": False,
         }
 
