@@ -24,6 +24,8 @@ class PostgresNewsEvidenceStore:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
         if getattr(connection_factory, "production_durable", False) is not True:
             raise RuntimeError("production durability attestation is required")
+        if getattr(connection_factory, "backup_restore_verified", False) is not True:
+            raise RuntimeError("backup/restore attestation is required for shared public news evidence")
         for value, field in ((tenant_id, "tenant_id"), (subject_id, "subject_id")):
             if not isinstance(value, str) or not value.strip() or value != value.strip():
                 raise ValueError(f"{field} must be a non-empty canonical string")
