@@ -54,8 +54,8 @@ def _attested_providers(name: str, adapter: Any) -> tuple[Any, ...]:
     return ()
 
 
-def _attestation_provider_identity(provider: Any) -> int:
-    """Deduplicate wrappers by their underlying connection-provider identity."""
+def _attestation_provider_identity(provider: Any) -> tuple[str, ...]:
+    """Deduplicate wrappers and separate logins that target the same DB."""
     current = provider
     visited: set[int] = set()
     while current is not None and id(current) not in visited:
@@ -71,7 +71,11 @@ def _attestation_provider_identity(provider: Any) -> int:
         if nested is None or id(nested) in visited:
             break
         current = nested
-    return id(current)
+    host = getattr(current, "database_host", None)
+    database = getattr(current, "database_name", None)
+    if isinstance(host, str) and host.strip() and isinstance(database, str) and database.strip():
+        return ("postgresql", host.strip().lower(), database.strip())
+    return ("object", str(id(current)))
 
 
 def _is_sqlite_fallback(adapter: Any, providers: tuple[Any, ...] = ()) -> bool:
@@ -131,7 +135,7 @@ def validate_multi_tenant_storage_gate(
         )
 
     invalid = []
-    consumed_provider_ids: set[int] = set()
+    consumed_provider_ids: set[tuple[str, ...]] = set()
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         providers = _attested_providers(name, adapter)
