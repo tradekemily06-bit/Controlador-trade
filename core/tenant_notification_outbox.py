@@ -40,9 +40,14 @@ class TenantOutboxItem:
 @dataclass(frozen=True)
 class TenantOutboxDispatchResult:
     claimed: int
-    delivered: int
+    provider_accepted: int
     retried: int
     dead_lettered: int
+
+    @property
+    def delivered(self) -> int:
+        """Backward-compatible alias; this counts provider acceptance only."""
+        return self.provider_accepted
 
 
 class TenantNotificationSink(Protocol):
@@ -81,7 +86,7 @@ class TenantNotificationOutbox:
                     subject_id TEXT NOT NULL,
                     notification_id TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
-                    status TEXT NOT NULL CHECK(status IN ('PENDING','IN_FLIGHT','DELIVERED','DEAD')),
+                    status TEXT NOT NULL CHECK(status IN ('PENDING','IN_FLIGHT','PROVIDER_ACCEPTED','DELIVERED','DEAD')),
                     attempts INTEGER NOT NULL DEFAULT 0,
                     available_at REAL NOT NULL,
                     lease_until REAL,
@@ -92,6 +97,40 @@ class TenantNotificationOutbox:
                     PRIMARY KEY (tenant_id, subject_id, notification_id)
                 )
             """)
+            schema_row = db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='tenant_notification_outbox'"
+            ).fetchone()
+            if schema_row is not None and "PROVIDER_ACCEPTED" not in str(schema_row[0]):
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""
+                    CREATE TABLE tenant_notification_outbox_v2 (
+                        tenant_id TEXT NOT NULL,
+                        subject_id TEXT NOT NULL,
+                        notification_id TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK(status IN
+                            ('PENDING','IN_FLIGHT','PROVIDER_ACCEPTED','DELIVERED','DEAD')),
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        available_at REAL NOT NULL,
+                        lease_until REAL,
+                        lease_token TEXT,
+                        created_at REAL NOT NULL,
+                        delivered_at REAL,
+                        last_error TEXT,
+                        PRIMARY KEY (tenant_id, subject_id, notification_id)
+                    )
+                """)
+                db.execute("""
+                    INSERT INTO tenant_notification_outbox_v2
+                    SELECT tenant_id, subject_id, notification_id, payload_json,
+                           CASE WHEN status='DELIVERED' THEN 'PROVIDER_ACCEPTED' ELSE status END,
+                           attempts, available_at, lease_until, lease_token,
+                           created_at, delivered_at, last_error
+                    FROM tenant_notification_outbox
+                """)
+                db.execute("DROP TABLE tenant_notification_outbox")
+                db.execute("ALTER TABLE tenant_notification_outbox_v2 RENAME TO tenant_notification_outbox")
+                db.commit()
             db.execute("""CREATE INDEX IF NOT EXISTS idx_tenant_notification_due
                 ON tenant_notification_outbox(status, available_at, lease_until)""")
 
@@ -249,7 +288,7 @@ class TenantNotificationOutbox:
                 else: retried += 1
             else:
                 receipt_time = claim_time if deterministic_clock else time()
-                if self._finish(item, status="DELIVERED", now=receipt_time):
+                if self._finish(item, status="PROVIDER_ACCEPTED", now=receipt_time):
                     delivered += 1
         return TenantOutboxDispatchResult(len(items), delivered, retried, dead)
 
@@ -262,6 +301,6 @@ class TenantNotificationOutbox:
             params = (tenant_id, subject_id)
         with self.storage._lock, self.storage._connect() as db:
             rows = db.execute("SELECT status, COUNT(*) total FROM tenant_notification_outbox" + where + " GROUP BY status", params).fetchall()
-        counts = {"PENDING": 0, "IN_FLIGHT": 0, "DELIVERED": 0, "DEAD": 0}
+        counts = {"PENDING": 0, "IN_FLIGHT": 0, "PROVIDER_ACCEPTED": 0, "DELIVERED": 0, "DEAD": 0}
         counts.update({str(row["status"]): int(row["total"]) for row in rows})
         return counts
