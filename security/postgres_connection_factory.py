@@ -113,7 +113,10 @@ class EnvironmentPostgresConnectionFactory:
         if not self._backup_restore_attestation_path:
             return None
         try:
-            value = json.loads(Path(self._backup_restore_attestation_path).read_text(encoding="utf-8"))
+            path = Path(self._backup_restore_attestation_path)
+            if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 64 * 1024:
+                return None
+            value = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError):
             return None
         return value if isinstance(value, dict) else None
