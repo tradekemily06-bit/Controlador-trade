@@ -14,7 +14,9 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import parse_qs, urlsplit
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -127,6 +129,75 @@ def sign_backup_restore_attestation(
         trusted_public_keys={str(payload.get("signer_key_id", "")): signing_key.public_key()},
     )
     return envelope
+
+
+def create_backup_restore_attestation_from_durability_manifest(
+    manifest_path: str | Path,
+    *,
+    durability_public_key_b64: str,
+    expected_host: str,
+    expected_database: str,
+    expected_signing_key_ref: str,
+    signer_key_id: str,
+    signing_key: Ed25519PrivateKey,
+) -> dict[str, Any]:
+    """Bridge the existing signed PostgreSQL restore manifest to the runtime proof.
+
+    The existing manifest must already prove pg_dump, pg_restore, integrity,
+    offsite versioning, immutable retention, KMS encryption and isolated-host
+    restore. This function does not run those operations; it refuses to sign
+    unless the existing signed manifest passes its verifier.
+    """
+    from security.postgres_durability_attestation import (
+        verify_postgres_durability_attestation,
+    )
+
+    verified_manifest = verify_postgres_durability_attestation(
+        manifest_path,
+        durability_public_key_b64,
+        expected_host=expected_host,
+        expected_database=expected_database,
+        expected_signing_key_ref=expected_signing_key_ref,
+    )
+    try:
+        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise BackupRestoreAttestationError("verified durability manifest could not be read") from exc
+    if not isinstance(manifest, dict):
+        raise BackupRestoreAttestationError("verified durability manifest must be an object")
+    restore_completed_at = manifest.get("restore_completed_at")
+    if not isinstance(restore_completed_at, str) or not restore_completed_at.strip():
+        raise BackupRestoreAttestationError(
+            "durability manifest must include restore_completed_at from the isolated restore job"
+        )
+    object_reference = manifest.get("offsite_object_ref")
+    parsed = urlsplit(object_reference) if isinstance(object_reference, str) else None
+    versions = parse_qs(parsed.query, keep_blank_values=True).get("versionId", []) if parsed else []
+    if not parsed or len(versions) != 1 or not versions[0]:
+        raise BackupRestoreAttestationError("verified backup must identify one exact object version")
+    if not isinstance(signer_key_id, str) or not _KEY_ID_RE.fullmatch(signer_key_id):
+        raise BackupRestoreAttestationError("runtime signer key ID is invalid")
+    restore_host = manifest.get("restore_target_host")
+    restore_database = manifest.get("restore_target_database")
+    if not isinstance(restore_host, str) or not isinstance(restore_database, str):
+        raise BackupRestoreAttestationError("isolated restore target identity is incomplete")
+    payload = {
+        "attestation_id": verified_manifest["manifest_sha256"],
+        "backup_id": f"{parsed.netloc}/{parsed.path.lstrip('/')}",
+        "backup_object_version": versions[0],
+        "backup_sha256": manifest["backup_sha256"],
+        "evidence_reference": f"postgres-durability-manifest:{verified_manifest['manifest_sha256']}",
+        "evidence_sha256": verified_manifest["manifest_sha256"],
+        "expires_at": manifest["expires_at"],
+        "issued_at": manifest["issued_at"],
+        "restore_completed_at": restore_completed_at,
+        "restore_succeeded": True,
+        "restore_target_database_id": f"{restore_host}/{restore_database}",
+        "schema_version": str(manifest["schema_version"]),
+        "signer_key_id": signer_key_id,
+        "source_database_id": f"{expected_host}/{expected_database}",
+    }
+    return sign_backup_restore_attestation(payload, signing_key=signing_key)
 
 
 def verify_backup_restore_attestation(
