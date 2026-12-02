@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import Callable, Protocol
 from urllib.parse import parse_qs, urlsplit
 
-from cryptography.hazmat.primitives import serialization\nfrom cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from security.postgres_durability_attestation import (
     verify_postgres_durability_attestation,
