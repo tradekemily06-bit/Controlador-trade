@@ -22,6 +22,7 @@ from integration.standalone_foundation_status import standalone_storage_status
 from security.identity_boundary import IdentityPolicy
 from security.wsgi_identity import trusted_tenant_context_from_wsgi
 from security.wsgi_identity import trusted_identity_issuer_from_wsgi
+from security.oidc_wsgi_middleware import build_oidc_identity_middleware_from_environment
 from security.tenant_context import TenantContext
 from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI
 from data.timeframes import list_supported_timeframes
@@ -2624,6 +2625,7 @@ def main() -> None:
     server = None
     try:
         application = create_application(runtime)
+        application = build_oidc_identity_middleware_from_environment(application)
         port = int(os.getenv("CONTROLADOR_BIND_PORT", "8765"))
         server = make_server(host, port, application, server_class=ThreadingWSGIServer)
         server.serve_forever()
