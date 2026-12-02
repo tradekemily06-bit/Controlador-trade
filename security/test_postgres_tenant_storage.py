@@ -56,6 +56,7 @@ class FakeConnection:
 class AttestedFactory:
     shared_database = True
     production_durable = True
+    schema_migrations_allowed = True
 
     def __init__(self, connection):
         self.connection = connection
