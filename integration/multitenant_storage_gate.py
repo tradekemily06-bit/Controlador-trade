@@ -155,6 +155,7 @@ def validate_multi_tenant_storage_gate(
     if invalid:
         raise RuntimeError(
             "multi-tenant startup blocked: adapters lack explicit shared "
-            "PostgreSQL, signed backup/restore durability or trusted-membership "
+            "PostgreSQL or production-durability signed backup/restore "
+            "evidence or trusted-membership "
             "attestation (SQLite fallback forbidden): " + ", ".join(invalid)
         )
