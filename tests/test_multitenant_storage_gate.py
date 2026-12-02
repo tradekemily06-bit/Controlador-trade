@@ -61,6 +61,14 @@ class _SharedDurableProvider:
         self.backup_restore_public_keys = {
             "test-backup-key": private_key.public_key()
         }
+        self._consumed_attestations = set()
+
+    def consume_backup_restore_attestation(self, verified):
+        identity = (verified.attestation_id, verified.payload_sha256)
+        if any(item[0] == verified.attestation_id for item in self._consumed_attestations):
+            return False
+        self._consumed_attestations.add(identity)
+        return True
 
 
 class _AttestedAdapter:
