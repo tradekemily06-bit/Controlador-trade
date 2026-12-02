@@ -61,7 +61,8 @@ class PostgresTenantNotificationOutbox:
 
     def __init__(self, connection_factory, *, max_attempts: int = 8,
                  base_backoff_seconds: float = 5.0,
-                 max_backoff_seconds: float = 900.0) -> None:
+                 max_backoff_seconds: float = 900.0,
+                 schema_connection_factory=None) -> None:
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if getattr(connection_factory, "shared_database", False) is not True:
@@ -74,7 +75,10 @@ class PostgresTenantNotificationOutbox:
         maximum = _finite(max_backoff_seconds, "max_backoff_seconds", positive=True)
         if maximum < base or maximum > 86400:
             raise ValueError("invalid retry backoff")
+        if schema_connection_factory is not None and not callable(schema_connection_factory):
+            raise ValueError("schema_connection_factory must be callable")
         self.connection_factory = connection_factory
+        self.schema_connection_factory = schema_connection_factory or connection_factory
         self.max_attempts = max_attempts
         self.base_backoff_seconds = base
         self.max_backoff_seconds = maximum
@@ -100,7 +104,10 @@ class PostgresTenantNotificationOutbox:
 
     def initialize_schema(self) -> None:
         from security.postgres_tenant_storage import PostgresTenantStorage
-        PostgresTenantStorage(self.connection_factory).initialize_schema()
+        PostgresTenantStorage(
+            self.connection_factory,
+            schema_connection_factory=self.schema_connection_factory,
+        ).initialize_schema()
 
     def _connection(self):
         return self.connection_factory()
