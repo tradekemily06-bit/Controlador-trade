@@ -97,7 +97,7 @@ class ManifestSigner(Protocol):
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_ARN = re.compile(r"^arn:[^\\s]+$")
+_ARN = re.compile(r"^arn:[^\s]+$")
 
 
 def _utc(value: datetime, field: str) -> datetime:
