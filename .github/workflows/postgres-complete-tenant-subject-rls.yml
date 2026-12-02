@@ -102,6 +102,29 @@ jobs:
           GRANT USAGE ON SCHEMA public TO controlador_calendar_app_login, controlador_calendar_ingest_login;
           SQL
 
+      - name: Diagnose effective economic calendar privileges before tests
+        env:
+          CONTROLADOR_TEST_CALENDAR_INGEST_DSN: postgresql://controlador_calendar_ingest_login:calendar-ingest-test-password@localhost:5432/controlador_rls_test
+        run: |
+          psql "$CONTROLADOR_TEST_CALENDAR_INGEST_DSN" -v ON_ERROR_STOP=1 <<'SQL'
+          SELECT current_database(), current_schema(), current_user, session_user,
+                 to_regclass('controlador_economic_calendar_observations') AS resolved_table,
+                 has_schema_privilege(current_user, current_schema(), 'USAGE') AS schema_usage;
+          SELECT n.nspname AS schema_name, c.relname, c.relowner::regrole AS table_owner,
+                 c.relacl,
+                 has_table_privilege(current_user, c.oid, 'INSERT') AS login_insert,
+                 has_table_privilege(current_user, c.oid, 'SELECT') AS login_select
+          FROM pg_class AS c
+          JOIN pg_namespace AS n ON n.oid = c.relnamespace
+          WHERE c.relname = 'controlador_economic_calendar_observations' AND c.relkind = 'r';
+          SELECT pg_has_role(session_user, 'controlador_calendar_ingester', 'MEMBER') AS is_member;
+          SET ROLE controlador_calendar_ingester;
+          SELECT current_user, session_user,
+                 has_table_privilege(current_user, 'controlador_economic_calendar_observations', 'INSERT') AS active_role_insert,
+                 has_table_privilege(current_user, 'controlador_economic_calendar_observations', 'SELECT') AS active_role_select;
+          RESET ROLE;
+          SQL
+
       - name: Test economic calendar with restricted PostgreSQL roles
         env:
           CONTROLADOR_TEST_CALENDAR_APP_DSN: postgresql://controlador_calendar_app_login:calendar-app-test-password@localhost:5432/controlador_rls_test
