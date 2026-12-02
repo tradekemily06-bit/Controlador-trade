@@ -996,6 +996,25 @@ class StandaloneWSGIApplication:
                         else "NOT_CONFIGURED"
                     ),
                     "fact_confirmation": "NOT_AUTOMATIC",
+                    "durability_attested": (
+                        getattr(
+                            getattr(
+                                getattr(news_evidence_correlator, "store", None),
+                                "connection_factory", None,
+                            ),
+                            "production_durable", False,
+                        ) is True
+                    ),
+                    "backup_restore": (
+                        "VERIFIED"
+                        if getattr(
+                            getattr(
+                                getattr(news_evidence_correlator, "store", None),
+                                "connection_factory", None,
+                            ),
+                            "backup_restore_verified", False,
+                        ) is True else "NOT_VERIFIED"
+                    ),
                     "execution_authorized": False,
                 },
                 "timeframe_cycles": (
