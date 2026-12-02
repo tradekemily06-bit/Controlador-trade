@@ -38,7 +38,7 @@ def build_tenant_web_push_components(
     """Build secure subscription registration and outbox delivery components.
 
     The caller must supply a durable owner-scoped backend and host-managed
-    encryption, VAPID and receipt-signing keys. The receipt encryption key must
+    encryption, VAPID and receipt-encryption keys. The receipt encryption key must
     remain verifiable for the full receipt TTL. This factory never reads
     secrets from environment variables or starts workers. The host must mount
     TenantPushSubscriptionWSGI with the returned registry, receipt_service,
