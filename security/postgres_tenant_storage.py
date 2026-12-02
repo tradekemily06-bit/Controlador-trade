@@ -653,6 +653,30 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     ),
                 ),
                 PostgresMigration(
+                    version=24,
+                    name="notification_outbox_provider_acceptance_semantics",
+                    statements=(
+                        """
+                        ALTER TABLE controlador_tenant_notification_outbox
+                        RENAME COLUMN delivered_at TO provider_accepted_at
+                        """,
+                        """
+                        ALTER TABLE controlador_tenant_notification_outbox
+                        DROP CONSTRAINT IF EXISTS controlador_tenant_notification_outbox_status_check
+                        """,
+                        """
+                        UPDATE controlador_tenant_notification_outbox
+                        SET status='PROVIDER_ACCEPTED'
+                        WHERE status='DELIVERED'
+                        """,
+                        """
+                        ALTER TABLE controlador_tenant_notification_outbox
+                        ADD CONSTRAINT controlador_tenant_notification_outbox_status_check
+                        CHECK (status IN ('PENDING', 'IN_FLIGHT', 'PROVIDER_ACCEPTED', 'DEAD'))
+                        """,
+                    ),
+                ),
+                PostgresMigration(
                     version=25,
                     name="economic_calendar_ingester_conflict_key_visibility",
                     statements=(
@@ -674,30 +698,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                             );
                         END
                         $$
-                        """,
-                    ),
-                ),
-                PostgresMigration(
-                    version=24,
-                    name="notification_outbox_provider_acceptance_semantics",
-                    statements=(
-                        """
-                        ALTER TABLE controlador_tenant_notification_outbox
-                        RENAME COLUMN delivered_at TO provider_accepted_at
-                        """,
-                        """
-                        ALTER TABLE controlador_tenant_notification_outbox
-                        DROP CONSTRAINT IF EXISTS controlador_tenant_notification_outbox_status_check
-                        """,
-                        """
-                        UPDATE controlador_tenant_notification_outbox
-                        SET status='PROVIDER_ACCEPTED'
-                        WHERE status='DELIVERED'
-                        """,
-                        """
-                        ALTER TABLE controlador_tenant_notification_outbox
-                        ADD CONSTRAINT controlador_tenant_notification_outbox_status_check
-                        CHECK (status IN ('PENDING', 'IN_FLIGHT', 'PROVIDER_ACCEPTED', 'DEAD'))
                         """,
                     ),
                 ),
