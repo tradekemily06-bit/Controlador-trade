@@ -42,7 +42,7 @@ def test_tenant_notification_worker_starts_delivers_and_stops(tmp_path):
     assert sink.deliveries[0][0] == {"tenant_id": "tenant-1", "subject_id": "subject-1"}
     assert status_running["running"] is True
     assert status_stopped["running"] is False
-    assert dispatcher.outbox.status_counts(owner)["DELIVERED"] == 1
+    assert dispatcher.outbox.status_counts(owner)["PROVIDER_ACCEPTED"] == 1
 
 
 
@@ -215,6 +215,6 @@ def test_tenant_outbox_old_worker_cannot_acknowledge_after_recovery(tmp_path):
     new_owner = dispatcher.outbox.claim_due(now=claim_time + 6.0, lease_seconds=30.0)[0]
     assert old_owner.lease_token != new_owner.lease_token
 
-    assert dispatcher.outbox._finish(old_owner, status="DELIVERED", now=claim_time + 7.0) is False
-    assert dispatcher.outbox._finish(new_owner, status="DELIVERED", now=claim_time + 7.0) is True
-    assert dispatcher.outbox.status_counts(owner)["DELIVERED"] == 1
+    assert dispatcher.outbox._finish(old_owner, status="PROVIDER_ACCEPTED", now=claim_time + 7.0) is False
+    assert dispatcher.outbox._finish(new_owner, status="PROVIDER_ACCEPTED", now=claim_time + 7.0) is True
+    assert dispatcher.outbox.status_counts(owner)["PROVIDER_ACCEPTED"] == 1
