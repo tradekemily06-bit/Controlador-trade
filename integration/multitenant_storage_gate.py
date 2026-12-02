@@ -7,6 +7,7 @@ a PostgreSQL adapter for only one module is not sufficient.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from os import fspath
 from typing import Any
 
 
@@ -47,7 +48,13 @@ def _is_sqlite_fallback(adapter: Any) -> bool:
     """Reject adapters that expose a local SQLite file as their backing store."""
     for attribute in ("database_path", "db_path", "_db_path", "path"):
         value = getattr(adapter, attribute, None)
-        if isinstance(value, str) and value.lower().endswith(
+        if value is None:
+            continue
+        try:
+            candidate = fspath(value)
+        except TypeError:
+            continue
+        if isinstance(candidate, str) and candidate.lower().endswith(
             (".sqlite", ".sqlite3", ".db")
         ):
             return True
