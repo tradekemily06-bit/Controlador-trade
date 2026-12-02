@@ -10,7 +10,8 @@ from typing import Any, Callable
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from security.tenant_context import TenantContext, require_tenant_context
+from security.tenant_context import TenantContext
+from security.tenant_storage import require_tenant_context
 
 
 _NAMESPACE = "push-delivery-receipt:v1:"
