@@ -17,18 +17,29 @@ from security.tenant_storage import require_tenant_context
 class PostgresTenantTradingViewAlertStorage:
     production_durable = True
 
-    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+    def __init__(
+        self,
+        connection_factory: Callable[[], Any],
+        *,
+        schema_connection_factory: Callable[[], Any] | None = None,
+    ) -> None:
         if not callable(connection_factory):
             raise ValueError("connection_factory must be callable")
         if getattr(connection_factory, "shared_database", False) is not True:
             raise RuntimeError("shared PostgreSQL provider attestation is required")
         if getattr(connection_factory, "production_durable", False) is not True:
             raise RuntimeError("production durability attestation is required")
+        if schema_connection_factory is not None and not callable(schema_connection_factory):
+            raise ValueError("schema_connection_factory must be callable")
         self._connection_factory = connection_factory
+        self._schema_connection_factory = schema_connection_factory or connection_factory
         self._schema_initialized = False
 
     def initialize_schema(self) -> None:
-        PostgresTenantStorage(self._connection_factory).initialize_schema()
+        PostgresTenantStorage(
+            self._connection_factory,
+            schema_connection_factory=self._schema_connection_factory,
+        ).initialize_schema()
         self._schema_initialized = True
 
     def _connection(self):
