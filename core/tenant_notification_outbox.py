@@ -145,8 +145,10 @@ class TenantNotificationOutbox:
             raise ValueError("notification_id is required")
         if isinstance(inbox_limit, bool) or not isinstance(inbox_limit, int) or not 1 <= inbox_limit <= 2000:
             raise ValueError("inbox_limit must be between 1 and 2000")
-        encoded = json.dumps(dict(notification), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         current = time() if now is None else _finite_number(now, "now")
+        persisted_notification = dict(notification)
+        persisted_notification.setdefault("_published_at", current)
+        encoded = json.dumps(persisted_notification, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         with self.storage._lock, self.storage._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
