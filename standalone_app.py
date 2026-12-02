@@ -2213,6 +2213,22 @@ class StandaloneWSGIApplication:
                              "execution_authorized": False, "promotion_allowed": False},
                             request_id,
                         )
+                if reason == "trusted_identity" and operation == "evaluate_registered_snapshot_trial":
+                    snapshot_store = getattr(self.runtime, "market_snapshot_store", None)
+                    snapshot_storage = getattr(snapshot_store, "storage", None)
+                    if (
+                        snapshot_store is None
+                        or snapshot_storage is None
+                        or getattr(snapshot_storage, "shared_database", False) is not True
+                        or getattr(snapshot_storage, "production_durable", False) is not True
+                    ):
+                        return _json_response(
+                            start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "replay de snapshot remoto exige armazenamento de snapshots PostgreSQL com durabilidade verificada",
+                             "state": "STUDY_SNAPSHOT_STORAGE_NOT_READY",
+                             "execution_authorized": False, "promotion_allowed": False},
+                            request_id,
+                        )
                 result = application.handle(
                     area=ApplicationArea.STUDY,
                     task=operation,
