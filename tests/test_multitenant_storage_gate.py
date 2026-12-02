@@ -137,6 +137,18 @@ def test_multi_tenant_gate_rejects_explicit_sqlite_path_even_if_marked(tmp_path)
         )
 
 
+def test_multi_tenant_gate_rejects_sqlite_hidden_in_connection_provider(tmp_path) -> None:
+    adapters = _fully_attested_adapters()
+    adapters["tenant_state_storage"]._connection_factory.database_path = (
+        tmp_path / "hidden-fallback.sqlite3"
+    )
+    with pytest.raises(RuntimeError, match="SQLite fallback"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
 def test_environment_flag_blocks_remote_startup_before_runtime_construction(monkeypatch) -> None:
     monkeypatch.setenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "1")
     monkeypatch.delenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", raising=False)
