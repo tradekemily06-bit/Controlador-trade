@@ -19,7 +19,7 @@ class _Cursor:
 
 
 def test_calendar_role_verification_accepts_only_expected_restricted_role():
-    cursor = _Cursor(("controlador_calendar_ingester", "calendar_login", False, False, True))
+    cursor = _Cursor(("controlador_calendar_ingester", "calendar_login", False, False, True, False, False))
 
     PostgresEconomicCalendarStore._verify_role(cursor, "controlador_calendar_ingester")
 
@@ -28,10 +28,12 @@ def test_calendar_role_verification_accepts_only_expected_restricted_role():
 
 
 @pytest.mark.parametrize("row", [
-    ("controlador_app", "calendar_login", False, False, True),
-    ("controlador_calendar_ingester", "calendar_login", True, False, True),
-    ("controlador_calendar_ingester", "calendar_login", False, True, True),
-    ("controlador_calendar_ingester", "unrelated_login", False, False, False),
+    ("controlador_app", "calendar_login", False, False, True, False, False),
+    ("controlador_calendar_ingester", "calendar_login", True, False, True, False, False),
+    ("controlador_calendar_ingester", "calendar_login", False, True, True, False, False),
+    ("controlador_calendar_ingester", "unrelated_login", False, False, False, False, False),
+    ("controlador_calendar_ingester", "privileged_login", False, False, True, True, False),
+    ("controlador_calendar_ingester", "bypass_login", False, False, True, False, True),
     None,
 ])
 def test_calendar_role_verification_fails_closed_for_wrong_or_privileged_role(row):

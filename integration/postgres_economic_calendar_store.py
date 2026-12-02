@@ -48,21 +48,28 @@ class PostgresEconomicCalendarStore:
         cursor.execute(
             """
             SELECT current_user, session_user,
-                   role.rolsuper, role.rolbypassrls,
-                   pg_has_role(session_user, %s, 'MEMBER')
-            FROM pg_roles AS role
-            WHERE role.rolname = current_user
+                   active_role.rolsuper, active_role.rolbypassrls,
+                   pg_has_role(session_user, %s, 'MEMBER'),
+                   login_role.rolsuper, login_role.rolbypassrls
+            FROM pg_roles AS active_role
+            JOIN pg_roles AS login_role ON login_role.rolname = session_user
+            WHERE active_role.rolname = current_user
             """,
             (expected_role,),
         )
         row = cursor.fetchone()
         if row is None:
             raise PermissionError("calendar database role could not be verified")
-        current_user, session_user, is_superuser, bypass_rls, is_member = row
+        (
+            current_user, session_user, is_superuser, bypass_rls, is_member,
+            login_is_superuser, login_bypasses_rls,
+        ) = row
         if (
             current_user != expected_role
             or is_superuser is not False
             or bypass_rls is not False
+            or login_is_superuser is not False
+            or login_bypasses_rls is not False
             or (session_user != expected_role and is_member is not True)
         ):
             raise PermissionError("calendar connection is not using its restricted database role")
