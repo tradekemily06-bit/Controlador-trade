@@ -31,8 +31,13 @@ class OIDCIdentityMiddleware:
             raise ValueError("WSGI app is required")
         if not isinstance(issuer, str) or not issuer or issuer != issuer.strip():
             raise ValueError("OIDC issuer is required")
-        parsed_issuer = urlsplit(issuer)
-        issuer_port = parsed_issuer.port
+        try:
+            parsed_issuer = urlsplit(issuer)
+            issuer_port = parsed_issuer.port
+        except ValueError:
+            raise ValueError(
+                "OIDC issuer must be an HTTPS origin/URL without malformed authority"
+            ) from None
         if (
             parsed_issuer.scheme != "https"
             or not parsed_issuer.hostname
