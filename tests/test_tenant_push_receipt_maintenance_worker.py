@@ -24,6 +24,7 @@ def test_maintenance_prunes_only_explicit_trusted_owner_contexts():
     worker = TenantPushReceiptMaintenanceWorker(
         service,
         lambda: [alice, alice, bob],
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
         interval_seconds=60,
     )
 
@@ -39,6 +40,7 @@ def test_maintenance_rejects_unverified_context_shapes_and_owner_overflow():
     worker = TenantPushReceiptMaintenanceWorker(
         service,
         lambda: [TenantContext("tenant-a", "alice"), object()],
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
         max_owners_per_cycle=1,
     )
     with pytest.raises((TypeError, ValueError)):
@@ -47,6 +49,7 @@ def test_maintenance_rejects_unverified_context_shapes_and_owner_overflow():
     overflow = TenantPushReceiptMaintenanceWorker(
         service,
         lambda: [TenantContext("tenant-a", "alice"), TenantContext("tenant-b", "bob")],
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
         max_owners_per_cycle=1,
     )
     with pytest.raises(RuntimeError, match="cycle limit"):
@@ -58,6 +61,7 @@ def test_maintenance_worker_is_supervised_and_reports_failures():
     worker = TenantPushReceiptMaintenanceWorker(
         service,
         lambda: [TenantContext("tenant-a", "alice")],
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
         interval_seconds=60,
     )
     worker.start()
@@ -75,4 +79,16 @@ def test_maintenance_worker_is_supervised_and_reports_failures():
 
 def test_maintenance_rejects_missing_trusted_context_provider():
     with pytest.raises(ValueError, match="trusted owner"):
-        TenantPushReceiptMaintenanceWorker(_ReceiptService(), None)
+        TenantPushReceiptMaintenanceWorker(_ReceiptService(), lambda: [], None)
+
+
+def test_maintenance_rejects_context_not_approved_by_trusted_validator():
+    service = _ReceiptService()
+    worker = TenantPushReceiptMaintenanceWorker(
+        service,
+        lambda: [TenantContext("tenant-a", "alice")],
+        lambda candidate: None,
+    )
+    with pytest.raises(PermissionError, match="not authenticated"):
+        worker.run_once()
+    assert service.calls == []
