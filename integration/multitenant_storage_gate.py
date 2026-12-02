@@ -35,16 +35,36 @@ REQUIRED_MULTI_TENANT_STORES = (
 )
 
 
+def _attested_provider(adapter: Any) -> Any:
+    """Return the adapter's explicit shared-provider attestation, if present."""
+    provider = getattr(adapter, "_connection_factory", None)
+    if provider is None:
+        provider = getattr(adapter, "connection_factory", None)
+    return provider
+
+
+def _is_sqlite_fallback(adapter: Any) -> bool:
+    """Reject adapters that expose a local SQLite file as their backing store."""
+    for attribute in ("database_path", "db_path", "_db_path", "path"):
+        value = getattr(adapter, attribute, None)
+        if isinstance(value, str) and value.lower().endswith(
+            (".sqlite", ".sqlite3", ".db")
+        ):
+            return True
+    return False
+
+
 def validate_multi_tenant_storage_gate(
     *,
     required: bool,
     configured_adapters: Mapping[str, Any] | None,
 ) -> None:
-    """Reject remote multi-tenant startup unless every required store is injected.
+    """Reject remote startup unless every adapter proves shared durable storage.
 
-    This checks presence only. Adapter correctness, PostgreSQL RLS, durability,
-    backup/restore, trusted identity and worker recovery require independent
-    runtime attestations and tests; this function does not certify them.
+    Local single-user SIMULAÇÃO remains outside this gate. Remote adapters must
+    either expose the provider attestations themselves or retain the explicitly
+    attested connection factory used by the PostgreSQL adapter. Presence alone
+    is never treated as evidence of durability or tenant-safe shared storage.
     """
     if not required:
         return
@@ -58,4 +78,35 @@ def validate_multi_tenant_storage_gate(
         raise RuntimeError(
             "multi-tenant startup blocked: missing explicit tenant/owner "
             "storage adapters (SQLite fallback forbidden): " + ", ".join(missing)
+        )
+
+    invalid = []
+    for name in REQUIRED_MULTI_TENANT_STORES:
+        adapter = configured[name]
+        provider = _attested_provider(adapter)
+        shared = (
+            getattr(adapter, "shared_database", False) is True
+            or getattr(provider, "shared_database", False) is True
+        )
+        durable = (
+            getattr(adapter, "production_durable", False) is True
+            or getattr(provider, "production_durable", False) is True
+        )
+        if name == "tenant_membership_resolver":
+            trusted = getattr(adapter, "trusted_membership", False) is True
+        else:
+            trusted = True
+        if (
+            not shared
+            or not durable
+            or not trusted
+            or _is_sqlite_fallback(adapter)
+        ):
+            invalid.append(name)
+
+    if invalid:
+        raise RuntimeError(
+            "multi-tenant startup blocked: adapters lack explicit shared "
+            "PostgreSQL, production-durability or trusted-membership "
+            "attestation (SQLite fallback forbidden): " + ", ".join(invalid)
         )
