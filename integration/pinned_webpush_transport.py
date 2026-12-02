@@ -9,7 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPSConnection
 from urllib3.connectionpool import HTTPSConnectionPool
-from urllib3.poolmanager import PoolManager
+from urllib3.poolmanager import PoolManager, pool_classes_by_scheme as _pool_classes_by_scheme
 
 from security.push_subscription_registry import _validate_endpoint
 
@@ -77,7 +77,7 @@ class _PinnedHTTPSConnectionPool(HTTPSConnectionPool):
 
 
 class _PinnedPoolManager(PoolManager):
-    pool_classes_by_scheme = dict(PoolManager.pool_classes_by_scheme)
+    pool_classes_by_scheme = dict(_pool_classes_by_scheme)
     pool_classes_by_scheme["https"] = _PinnedHTTPSConnectionPool
 
     def __init__(self, *args: Any, pinned_ip: str, **kwargs: Any) -> None:
