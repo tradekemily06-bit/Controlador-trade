@@ -56,3 +56,11 @@ def test_service_worker_displays_outbox_message_and_deduplicates_by_notification
     assert "payload.notification_id" in worker
     assert "payload.event_id" in worker
     assert "message.length <= 160" in worker
+
+
+def test_frontend_shell_loads_pwa_registration_and_explicit_push_helper():
+    shell = (WEB / "index.html").read_text(encoding="utf-8")
+    assert '<script src="/pwa-registration.js" defer></script>' in shell
+    assert '<script src="/push-subscription.js" defer></script>' in shell
+    registration = (WEB / "pwa-registration.js").read_text(encoding="utf-8")
+    assert 'navigator.serviceWorker.register("/service-worker.js", { scope: "/" })' in registration
