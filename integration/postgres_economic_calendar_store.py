@@ -121,8 +121,8 @@ class PostgresEconomicCalendarStore:
             (
                 event.source_id,
                 event.source_event_id,
-                event.observed_at.isoformat(),
-                event.scheduled_at.isoformat() if event.scheduled_at is not None else None,
+                event.observed_at.astimezone(timezone.utc).isoformat(),
+                event.scheduled_at.astimezone(timezone.utc).isoformat() if event.scheduled_at is not None else None,
                 event.scheduled_date.isoformat() if event.scheduled_date is not None else None,
                 event.status.value,
                 event.impact.value,
