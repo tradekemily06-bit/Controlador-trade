@@ -193,7 +193,23 @@ class BoundPostgresTenantAssertionConnectionFactory:
             tenant_id=self.tenant_id, subject_id=self.subject_id
         )
         with postgres_tenant_assertion_scope(assertion):
-            return self._connection_factory()
+            connection = self._connection_factory()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT security.current_tenant_id(), security.current_subject_id()"
+                )
+                row = cursor.fetchone()
+            if row is None or (row[0], row[1]) != (self.tenant_id, self.subject_id):
+                raise PermissionError(
+                    "database did not verify the configured shared service identity"
+                )
+            return connection
+        except Exception:
+            try:
+                connection.close()
+            finally:
+                raise
 
     def __repr__(self) -> str:
         return (
