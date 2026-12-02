@@ -4,7 +4,9 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 
-import psycopg
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
 
 from analysis.economic_calendar import EconomicCalendarEvent, CalendarImpact, CalendarStatus
 from integration.postgres_economic_calendar_store import PostgresEconomicCalendarStore
