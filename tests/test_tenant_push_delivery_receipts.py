@@ -86,3 +86,16 @@ def test_receipt_capability_is_stable_across_dispatch_retries():
     retry = service.prepare(owner, "event-stable", "phone-1", created_at=100, now=150)
 
     assert first == retry
+
+
+
+def test_prepare_refuses_to_issue_a_capability_for_an_expired_queued_notification():
+    service = TenantPushDeliveryReceiptService(DurableBackend(), lambda: b"k" * 32, ttl_seconds=60)
+    with pytest.raises(ValueError, match="expired before dispatch"):
+        service.prepare(
+            TenantContext("tenant-a", "alice"),
+            "old-event",
+            "phone-1",
+            created_at=100,
+            now=160,
+        )
