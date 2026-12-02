@@ -55,3 +55,10 @@ def test_environment_flag_blocks_remote_startup_before_runtime_construction(monk
 
     with pytest.raises(RuntimeError, match="multi-tenant startup blocked"):
         StandaloneRuntime.from_environment()
+
+
+def test_direct_runtime_constructor_cannot_bypass_multi_tenant_gate(monkeypatch) -> None:
+    monkeypatch.setenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "true")
+
+    with pytest.raises(RuntimeError, match="multi-tenant startup blocked"):
+        StandaloneRuntime()
