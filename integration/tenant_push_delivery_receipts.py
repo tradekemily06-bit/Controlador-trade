@@ -8,6 +8,8 @@ import re
 import time
 from typing import Any, Callable
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from security.tenant_context import TenantContext, require_tenant_context
 
 
@@ -40,8 +42,8 @@ class TenantPushDeliveryReceiptService:
 
     def _key(self) -> bytes:
         key = self._signing_key_provider()
-        if not isinstance(key, bytes) or len(key) < 32:
-            raise RuntimeError("receipt signing key must contain at least 256 secret-managed bits")
+        if not isinstance(key, bytes) or len(key) != 32:
+            raise RuntimeError("receipt encryption key must be exactly 256 secret-managed bits")
         return key
 
     @staticmethod
@@ -71,9 +73,13 @@ class TenantPushDeliveryReceiptService:
         return base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
 
     def _token(self, claims: dict[str, Any]) -> str:
-        payload = self._b64(self._encode(claims))
-        signature = self._b64(hmac.new(self._key(), payload.encode("ascii"), hashlib.sha256).digest())
-        return payload + "." + signature
+        key = self._key()
+        plaintext = self._encode(claims)
+        nonce = hmac.new(key, b"receipt-token-nonce:" + plaintext, hashlib.sha256).digest()[:12]
+        ciphertext = AESGCM(key).encrypt(
+            nonce, plaintext, b"controlador-push-receipt:v1"
+        )
+        return self._b64(nonce + ciphertext)
 
     def prepare(self, context: TenantContext, notification_id: str, device_id: str,
                 *, created_at: float | None = None, now: float | None = None) -> str | None:
@@ -149,17 +155,20 @@ class TenantPushDeliveryReceiptService:
         return True
 
     def acknowledge(self, token: str, *, now: float | None = None) -> dict[str, Any]:
-        if not isinstance(token, str) or token.count(".") != 1:
+        if not isinstance(token, str) or not token or len(token) > 4096:
             raise ValueError("receipt token is invalid")
-        encoded, supplied_signature = token.split(".", 1)
-        expected = self._b64(hmac.new(self._key(), encoded.encode("ascii"), hashlib.sha256).digest())
-        if not hmac.compare_digest(supplied_signature, expected):
-            raise PermissionError("receipt token signature is invalid")
         try:
-            claims = json.loads(self._unb64(encoded).decode("utf-8"))
+            encrypted = self._unb64(token)
+            if len(encrypted) < 12 + 16:
+                raise ValueError("receipt token is invalid")
+            nonce, ciphertext = encrypted[:12], encrypted[12:]
+            plaintext = AESGCM(self._key()).decrypt(
+                nonce, ciphertext, b"controlador-push-receipt:v1"
+            )
+            claims = json.loads(plaintext.decode("utf-8"))
         except Exception as exc:
-            raise ValueError("receipt token is invalid") from exc
-        if not isinstance(claims, dict) or claims.get("v") != 1:
+            raise PermissionError("receipt token is invalid or expired") from exc
+        if not isinstance(claims, dict) or isinstance(claims.get("v"), bool) or claims.get("v") != 1:
             raise ValueError("receipt token is invalid")
         tenant_id, subject_id = claims.get("tenant_id"), claims.get("subject_id")
         notification_id, device_id = claims.get("notification_id"), claims.get("device_id")
