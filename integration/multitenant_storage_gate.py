@@ -126,6 +126,11 @@ def validate_multi_tenant_storage_gate(
         )
         if name == "tenant_membership_resolver":
             trusted = getattr(adapter, "trusted_membership", False) is True
+        elif name == "tenant_connection_timeframe_storage":
+            # The shared store is not production-ready until its separate
+            # restricted claim and data worker logins have passed live catalog
+            # and privilege verification during initialize_schema().
+            trusted = getattr(adapter, "ready_for_production", False) is True
         else:
             trusted = True
         if (
