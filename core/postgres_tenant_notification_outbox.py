@@ -260,7 +260,7 @@ class PostgresTenantNotificationOutbox:
                 WHERE tenant_id=%s AND subject_id=%s AND notification_id=%s
                   AND status='IN_FLIGHT' AND lease_token=%s AND lease_until > %s
                 """,
-                (status, now if status == "DELIVERED" else None, item.tenant_id,
+                (status, now if status in {"PROVIDER_ACCEPTED", "DELIVERED"} else None, item.tenant_id,
                  item.subject_id, item.notification_id, item.lease_token, now),
             )
             changed = cursor.rowcount == 1
