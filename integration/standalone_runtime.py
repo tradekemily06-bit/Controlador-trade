@@ -1110,6 +1110,15 @@ class StandaloneRuntime:
                     raise RuntimeError(
                         "shared PostgreSQL news evidence requires trusted CONTROLADOR_NEWS_SOURCE_POLICIES"
                     )
+                if (
+                    news_tenant_id == "local-single-user"
+                    or news_subject_id == os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
+                    or news_key_id == os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
+                    or news_secret_hex == os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
+                ):
+                    raise RuntimeError(
+                        "shared news evidence must use a separate system tenant, subject and signing key"
+                    )
                 try:
                     news_signer = PostgresTenantAssertionSigner(
                         key_id=news_key_id,
