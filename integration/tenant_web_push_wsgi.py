@@ -44,8 +44,6 @@ class TenantPushSubscriptionWSGI:
         self.context_resolver = context_resolver
         self.mutation_authorizer = mutation_authorizer
         if receipt_service is not None:
-            if not callable(getattr(receipt_service, "acknowledge", None)):
-                raise ValueError("receipt_service must implement acknowledge")
             parsed_origin = urlsplit(allowed_origin or "")
             try:
                 origin_port = parsed_origin.port
@@ -65,6 +63,8 @@ class TenantPushSubscriptionWSGI:
             if ":" in origin_host and not origin_host.startswith("["):
                 origin_host = f"[{origin_host}]"
             normalized_origin = f"https://{origin_host}" + (f":{origin_port}" if origin_port is not None else "")
+            if not callable(getattr(receipt_service, "acknowledge", None)):
+                raise ValueError("receipt_service must implement acknowledge")
         else:
             normalized_origin = None
         self.public_key_provider = public_key_provider
