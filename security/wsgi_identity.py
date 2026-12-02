@@ -53,9 +53,11 @@ def trusted_identity_issuer_from_wsgi(environ: Mapping[str, Any]) -> str | None:
         return None
     try:
         parsed = urlsplit(issuer)
+        port = parsed.port
         if (
             parsed.scheme != "https"
-            or not parsed.netloc
+            or not parsed.hostname
+            or (port is not None and not 1 <= port <= 65535)
             or parsed.username is not None
             or parsed.password is not None
             or parsed.query
