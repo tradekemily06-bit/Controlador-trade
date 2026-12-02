@@ -111,6 +111,7 @@ def validate_multi_tenant_storage_gate(
         )
 
     invalid = []
+    consumed_provider_ids: set[int] = set()
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         providers = _attested_providers(name, adapter)
@@ -130,12 +131,16 @@ def validate_multi_tenant_storage_gate(
                         trusted_public_keys=getattr(provider, "backup_restore_public_keys", {}),
                     )
                     consume = getattr(provider, "consume_backup_restore_attestation", None)
-                    # The provider must atomically persist this claim in shared,
-                    # durable storage. A process-local cache is not an acceptable
-                    # implementation for a remote deployment.
-                    if not callable(consume) or consume(verified) is not True:
-                        durable = False
-                        break
+                    # One database provider may back many adapters. Consume its
+                    # deployment proof once per gate evaluation, not once per
+                    # adapter; a later process start must still be rejected by
+                    # the persistent PostgreSQL registry.
+                    provider_identity = id(provider)
+                    if provider_identity not in consumed_provider_ids:
+                        if not callable(consume) or consume(verified) is not True:
+                            durable = False
+                            break
+                        consumed_provider_ids.add(provider_identity)
                 except Exception:
                     durable = False
                     break
