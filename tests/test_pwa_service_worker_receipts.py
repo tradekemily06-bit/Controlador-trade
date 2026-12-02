@@ -3,7 +3,7 @@ from pathlib import Path
 
 def _service_worker_source():
     return (
-        Path(__file__).resolve().parents[1] / "web" / "pwa" / "service-worker.js"
+        Path(__file__).resolve().parents[1] / "web" / "service-worker.js"
     ).read_text(encoding="utf-8")
 
 
@@ -31,7 +31,11 @@ def test_service_worker_uses_durable_indexeddb_queue_and_background_sync_retry()
     assert "await flushPendingReceipts();" in source
 
 
-def test_service_worker_does_not_call_receipt_ack_for_legacy_payloads():
+def test_registered_worker_is_the_worker_that_sends_device_receipts():
+    root = Path(__file__).resolve().parents[1]
+    registration = (root / "web" / "pwa-registration.js").read_text(encoding="utf-8")
     source = _service_worker_source()
+    assert 'navigator.serviceWorker.register("/service-worker.js", { scope: "/" })' in registration
+    assert 'const RECEIPT_DB = "controlador-push-receipts-v1"' in source
     assert 'if (typeof payload.receipt_token === "string" && payload.receipt_token)' in source
-    assert 'else {\n      // Also retry receipts left by an earlier interrupted/backgrounded ACK.' in source
+    assert "await flushPendingReceipts();" in source

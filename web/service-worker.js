@@ -8,6 +8,101 @@
 const CACHE_NAME = "controlador-public-assets-v1";
 const PUBLIC_ICON = new URL("./pwa/icon.svg", self.registration.scope).toString();
 
+const RECEIPT_DB = "controlador-push-receipts-v1";
+const RECEIPT_STORE = "pending";
+
+function openReceiptDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(RECEIPT_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(RECEIPT_STORE)) {
+        db.createObjectStore(RECEIPT_STORE, { keyPath: "token" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("receipt database unavailable"));
+  });
+}
+
+async function savePendingReceipt(token) {
+  const db = await openReceiptDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECEIPT_STORE, "readwrite");
+      tx.objectStore(RECEIPT_STORE).put({ token, createdAt: Date.now() });
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("receipt queue write failed"));
+      tx.onabort = () => reject(tx.error || new Error("receipt queue write aborted"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function pendingReceiptTokens() {
+  const db = await openReceiptDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECEIPT_STORE, "readonly");
+      const request = tx.objectStore(RECEIPT_STORE).getAllKeys();
+      request.onsuccess = () => resolve(request.result.filter((value) => typeof value === "string"));
+      request.onerror = () => reject(request.error || new Error("receipt queue read failed"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function removePendingReceipt(token) {
+  const db = await openReceiptDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECEIPT_STORE, "readwrite");
+      tx.objectStore(RECEIPT_STORE).delete(token);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("receipt queue delete failed"));
+      tx.onabort = () => reject(tx.error || new Error("receipt queue delete aborted"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function flushPendingReceipts() {
+  const tokens = await pendingReceiptTokens();
+  let retryNeeded = false;
+  for (const token of tokens) {
+    try {
+      const response = await fetch(new URL("/api/push/receipts/ack", self.location.origin), {
+        method: "POST",
+        mode: "same-origin",
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      if (response.ok || (response.status >= 400 && response.status < 500 &&
+          response.status !== 408 && response.status !== 429)) {
+        await removePendingReceipt(token);
+      } else {
+        retryNeeded = true;
+      }
+    } catch (_) {
+      retryNeeded = true;
+    }
+  }
+  if (retryNeeded && self.registration.sync &&
+      typeof self.registration.sync.register === "function") {
+    try {
+      await self.registration.sync.register("controlador-push-receipt-ack");
+    } catch (_) {
+      // Activation or a later push retries the durable browser-side queue.
+    }
+  }
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
@@ -17,14 +112,15 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys()
+  event.waitUntil((async () => {
+    await self.clients.claim();
+    await flushPendingReceipts();
+    await caches.keys()
       .then((keys) => Promise.all(
         keys.filter((key) => key.startsWith("controlador-public-assets-") && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
-  );
+      ));
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
@@ -46,6 +142,12 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+self.addEventListener("sync", (event) => {
+  if (event.tag === "controlador-push-receipt-ack") {
+    event.waitUntil(flushPendingReceipts());
+  }
+});
+
 self.addEventListener("push", (event) => {
   // Generic notification content only. Private details are fetched after
   // the user opens the authenticated application.
@@ -60,8 +162,8 @@ self.addEventListener("push", (event) => {
   const message = typeof payload.message === "string" ? payload.message : payload.body;
   const body = typeof message === "string" && message.length <= 160
     ? message : "Há uma atualização importante no seu ecossistema.";
-  event.waitUntil(
-    self.registration.showNotification(title, {
+  event.waitUntil((async () => {
+    await self.registration.showNotification(title, {
       body,
       icon: "./pwa/icon.svg",
       badge: "./pwa/icon.svg",
@@ -70,8 +172,14 @@ self.addEventListener("push", (event) => {
         : (typeof payload.event_id === "string" ? payload.event_id.slice(0, 100) : "controlador-update"),
       data: { url: "/" },
       renotify: false
-    })
-  );
+    });
+    // Technical ACK: the service worker processed the push and showNotification resolved.
+    // It does not prove that the operating system displayed it or that a person saw it.
+    if (typeof payload.receipt_token === "string" && payload.receipt_token) {
+      await savePendingReceipt(payload.receipt_token);
+    }
+    await flushPendingReceipts();
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {
