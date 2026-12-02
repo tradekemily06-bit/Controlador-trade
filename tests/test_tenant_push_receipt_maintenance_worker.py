@@ -92,3 +92,25 @@ def test_maintenance_rejects_context_not_approved_by_trusted_validator():
     with pytest.raises(PermissionError, match="not authenticated"):
         worker.run_once()
     assert service.calls == []
+
+def test_maintenance_worker_can_run_in_foreground_and_stop_from_supervisor():
+    service = _ReceiptService()
+    worker = TenantPushReceiptMaintenanceWorker(
+        service,
+        lambda: [TenantContext("tenant-a", "alice")],
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
+        interval_seconds=60,
+    )
+    import threading
+
+    process_thread = threading.Thread(target=worker.run_forever, daemon=True)
+    process_thread.start()
+    deadline = time.monotonic() + 2
+    while worker.status()["last_cycle_at"] is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert worker.status()["running"] is True
+    worker.stop(timeout=2)
+    process_thread.join(timeout=2)
+    assert not process_thread.is_alive()
+    assert worker.status()["running"] is False
+
