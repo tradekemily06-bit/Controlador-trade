@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
+import json
 import os
 import re
 import shlex
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -85,6 +88,9 @@ class EnvironmentPostgresConnectionFactory:
         self._durability_signing_key_ref: str | None = None
         self._durability_attestation: dict[str, Any] | None = None
         self.durability_attestation_error: str | None = None
+        self._backup_restore_attestation_path: str | None = None
+        self._backup_restore_public_key_id: str | None = None
+        self._backup_restore_public_key: bytes | None = None
 
     @property
     def production_durable(self) -> bool:
@@ -101,6 +107,22 @@ class EnvironmentPostgresConnectionFactory:
     def durability_attestation(self) -> dict[str, Any] | None:
         self._refresh_durability_attestation()
         return self._durability_attestation
+
+    @property
+    def backup_restore_attestation(self) -> dict[str, Any] | None:
+        if not self._backup_restore_attestation_path:
+            return None
+        try:
+            value = json.loads(Path(self._backup_restore_attestation_path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    @property
+    def backup_restore_public_keys(self) -> dict[str, bytes]:
+        if not self._backup_restore_public_key_id or self._backup_restore_public_key is None:
+            return {}
+        return {self._backup_restore_public_key_id: self._backup_restore_public_key}
 
     def _refresh_durability_attestation(self) -> None:
         self._durability_attestation = None
@@ -162,6 +184,28 @@ class EnvironmentPostgresConnectionFactory:
                 factory._durability_public_key = public_key
                 factory._durability_signing_key_ref = signing_key_ref
                 factory._refresh_durability_attestation()
+
+        proof_path = os.getenv("CONTROLADOR_POSTGRES_BACKUP_RESTORE_ATTESTATION_FILE", "").strip()
+        proof_key_id = os.getenv("CONTROLADOR_POSTGRES_BACKUP_RESTORE_PUBLIC_KEY_ID", "").strip()
+        proof_key_b64 = os.getenv("CONTROLADOR_POSTGRES_BACKUP_RESTORE_PUBLIC_KEY_B64", "").strip()
+        if proof_path or proof_key_id or proof_key_b64:
+            if not proof_path or not proof_key_id or not proof_key_b64:
+                factory.durability_attestation_error = "IncompleteBackupRestoreProofConfiguration"
+            else:
+                try:
+                    public_key = base64.b64decode(proof_key_b64, validate=True)
+                    if len(public_key) != 32 or len(proof_key_id) > 64:
+                        raise ValueError("invalid Ed25519 public key configuration")
+                    # Parse once during startup to fail early; the property reloads
+                    # the file on each gate evaluation so replacements are visible.
+                    proof = json.loads(Path(proof_path).read_text(encoding="utf-8"))
+                    if not isinstance(proof, dict):
+                        raise ValueError("backup/restore proof must be a JSON object")
+                    factory._backup_restore_attestation_path = proof_path
+                    factory._backup_restore_public_key_id = proof_key_id
+                    factory._backup_restore_public_key = public_key
+                except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+                    factory.durability_attestation_error = "InvalidBackupRestoreProofConfiguration"
         return factory
 
     def consume_backup_restore_attestation(self, verified: Any) -> bool:
