@@ -32,6 +32,7 @@ def test_uses_secret_provider_vapid_claims_ttl_and_timeout():
     assert calls[0]["verbose"] is False
     assert calls[0]["vapid_private_key"] == "A" * 48
     assert calls[0]["requests_session"].trust_env is False
+    assert calls[0]["requests_session"].verify is True
     assert calls[0]["requests_session"].get_adapter("https://").poolmanager._pinned_ip == "8.8.8.8"
 
 
