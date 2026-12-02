@@ -58,7 +58,7 @@ These components are not, by themselves, a production-ready delivery system. The
 
 ## Provider acceptance versus service-worker acknowledgement
 
-The tenant outbox now uses PROVIDER_ACCEPTED (and provider_accepted_at) for the result of a successful push-provider send call. This is not device delivery. The per-device receipt service stores a separate SERVICE_WORKER_ACKNOWLEDGED state after the browser service worker receives the push, showNotification() resolves, and the service worker posts its encrypted, owner/device/notification-scoped capability to the same-origin acknowledgement route.
+The tenant outbox now uses PROVIDER_ACCEPTED (and provider_accepted_at) for the result of a successful push-provider send call. This is not device delivery. The per-device receipt service stores preparation, provider-acceptance and SERVICE_WORKER_ACKNOWLEDGED states as atomic append-only tenant events after the browser service worker receives the push, showNotification() resolves, and the service worker posts its encrypted, owner/device/notification-scoped capability to the same-origin acknowledgement route.
 
 The acknowledgement route requires an exact configured HTTPS allowed origin. Its token is a short-lived bearer capability for one receipt only; it is not a login token. The service worker never places it in notification click data. Repeated acknowledgements are idempotent.
 
