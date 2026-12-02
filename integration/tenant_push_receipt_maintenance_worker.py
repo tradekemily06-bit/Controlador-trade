@@ -5,7 +5,7 @@ import threading
 import time
 from typing import Any, Callable, Iterable
 
-from security.tenant_context import TenantContext, require_tenant_context
+from security.tenant_context import TenantContext
 
 
 class TenantPushReceiptMaintenanceWorker:
@@ -19,7 +19,8 @@ class TenantPushReceiptMaintenanceWorker:
     def __init__(
         self,
         receipt_service: Any,
-        context_provider: Callable[[], Iterable[TenantContext]],
+        context_provider: Callable[[], Iterable[Any]],
+        context_validator: Callable[[Any], TenantContext | None],
         *,
         interval_seconds: float = 3600.0,
         retention_seconds: int = 30 * 86400,
@@ -29,7 +30,9 @@ class TenantPushReceiptMaintenanceWorker:
         if not callable(getattr(receipt_service, "prune_expired", None)):
             raise ValueError("receipt service must implement prune_expired")
         if not callable(context_provider):
-            raise ValueError("trusted owner context provider is required")
+            raise ValueError("owner context provider is required")
+        if not callable(context_validator):
+            raise ValueError("trusted owner context validator is required")
         if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float)):
             raise ValueError("interval_seconds must be finite and positive")
         interval = float(interval_seconds)
@@ -47,6 +50,7 @@ class TenantPushReceiptMaintenanceWorker:
             raise ValueError("max_owners_per_cycle must be between 1 and 10000")
         self.receipt_service = receipt_service
         self.context_provider = context_provider
+        self.context_validator = context_validator
         self.interval_seconds = interval
         self.retention_seconds = retention_seconds
         self.batch_size = batch_size
@@ -66,7 +70,9 @@ class TenantPushReceiptMaintenanceWorker:
         removed = owners = 0
         seen: set[tuple[str, str]] = set()
         for context in contexts:
-            owner = require_tenant_context(context)
+            owner = self.context_validator(context)
+            if not isinstance(owner, TenantContext):
+                raise PermissionError("owner context was not authenticated and authorized")
             key = (owner.tenant_id, owner.subject_id)
             if key in seen:
                 continue
