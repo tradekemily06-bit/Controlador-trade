@@ -2633,3 +2633,38 @@ def test_remote_study_route_fails_closed_without_durable_strategy_ledger():
         )
     assert status == "503 Service Unavailable"
     assert body["state"] == "STUDY_TENANT_STORAGE_NOT_READY"
+
+
+
+def test_remote_study_snapshot_replay_requires_durable_tenant_snapshot_store():
+    from types import SimpleNamespace
+
+    class StudyApplication:
+        def handle(self, **kwargs):
+            raise AssertionError("snapshot handler must not run without durable snapshot storage")
+
+    runtime = FakeRuntime()
+    runtime.application = StudyApplication()
+    runtime.strategy_trial_ledger = SimpleNamespace(
+        storage=SimpleNamespace(shared_database=True, production_durable=True)
+    )
+    runtime.market_snapshot_store = SimpleNamespace(
+        storage=SimpleNamespace(shared_database=True, production_durable=False)
+    )
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings, clear=True):
+        status, body = call_wsgi(
+            app, "/api/study/route", method="POST",
+            body={"operation": "evaluate_registered_snapshot_trial",
+                  "snapshot_id": "snapshot-1", "phase": "SELECTION"},
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    assert status == "503 Service Unavailable"
+    assert body["state"] == "STUDY_SNAPSHOT_STORAGE_NOT_READY"
