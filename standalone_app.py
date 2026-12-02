@@ -179,6 +179,8 @@ class StandaloneWSGIApplication:
                 # CORS; it does not authenticate via ambient browser cookies.
                 mutation_authorizer=lambda environ: _authorized(environ)[0],
                 public_key_provider=getattr(runtime, "tenant_push_public_key_provider", None),
+                receipt_service=getattr(runtime, "tenant_push_receipt_service", None),
+                allowed_origin=getattr(runtime, "tenant_push_allowed_origin", None),
             )
 
     @staticmethod
