@@ -274,6 +274,7 @@ class StandaloneRuntime:
         economic_calendar_store=None,
         news_evidence_correlator=None,
         news_evidence_storage=None,
+        news_evidence_context: TenantContext | None = None,
         assistant_conversation_storage=None,
         tenant_market_snapshot_storage=None,
         tenant_strategy_trial_storage=None,
@@ -691,21 +692,23 @@ class StandaloneRuntime:
                     interval_seconds=backup_interval,
                 )
                 self.backup_scheduler.start()
+            self.news_evidence_context = news_evidence_context or self.local_tenant_context
+            self.news_evidence_shared = news_evidence_storage is not None and news_evidence_context is not None
             if news_evidence_correlator is None:
                 news_evidence_correlator = build_news_evidence_from_environment(
                     runtime_dir=self.runtime_dir,
-                    tenant_id=self.local_tenant_context.tenant_id,
-                    subject_id=self.local_tenant_context.subject_id,
+                    tenant_id=self.news_evidence_context.tenant_id,
+                    subject_id=self.news_evidence_context.subject_id,
                     store_adapter=news_evidence_storage,
                 )
             if news_evidence_correlator is not None:
                 evidence_store = getattr(news_evidence_correlator, "store", None)
                 if evidence_store is not None and (
-                    getattr(evidence_store, "tenant_id", None) != self.local_tenant_context.tenant_id
-                    or getattr(evidence_store, "subject_id", None) != self.local_tenant_context.subject_id
+                    getattr(evidence_store, "tenant_id", None) != self.news_evidence_context.tenant_id
+                    or getattr(evidence_store, "subject_id", None) != self.news_evidence_context.subject_id
                 ):
                     raise PermissionError(
-                        "news evidence store must be scoped to this runtime's trusted local identity"
+                        "news evidence store must match its explicitly configured service identity"
                     )
                 _validate_runtime_store_location(
                     evidence_store, self.runtime_dir, "news-evidence.sqlite3"
@@ -1032,6 +1035,7 @@ class StandaloneRuntime:
             "tenant_provider_connection_storage": "CONTROLADOR_PROVIDER_CONNECTIONS_POSTGRES_ENABLED",
             "tenant_decision_memory_storage": "CONTROLADOR_DECISION_MEMORY_POSTGRES_ENABLED",
             "tenant_timeframe_cycle_storage": "CONTROLADOR_TIMEFRAME_CYCLES_POSTGRES_ENABLED",
+            "news_evidence_storage": "CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
         if remote_required and not selected["assistant_conversation_storage"]:
@@ -1086,6 +1090,49 @@ class StandaloneRuntime:
             scoped_connection_factory = PostgresTenantAssertionConnectionFactory(
                 connection_factory
             )
+            if selected["news_evidence_storage"]:
+                from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
+                from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+                from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
+
+                news_key_id = os.getenv("CONTROLADOR_NEWS_RLS_KEY_ID", "").strip()
+                news_secret_hex = os.getenv("CONTROLADOR_NEWS_RLS_SECRET_HEX", "").strip()
+                news_issuer = os.getenv("CONTROLADOR_NEWS_RLS_ISSUER", "").strip()
+                news_tenant_id = os.getenv("CONTROLADOR_NEWS_SERVICE_TENANT_ID", "").strip()
+                news_subject_id = os.getenv("CONTROLADOR_NEWS_SERVICE_SUBJECT_ID", "").strip()
+                if not all((news_key_id, news_secret_hex, news_issuer, news_tenant_id, news_subject_id)):
+                    raise RuntimeError(
+                        "shared PostgreSQL news evidence requires a dedicated service identity and "
+                        "CONTROLADOR_NEWS_RLS_KEY_ID/SECRET_HEX/ISSUER plus "
+                        "CONTROLADOR_NEWS_SERVICE_TENANT_ID/SUBJECT_ID"
+                    )
+                if not os.getenv("CONTROLADOR_NEWS_SOURCE_POLICIES", "").strip():
+                    raise RuntimeError(
+                        "shared PostgreSQL news evidence requires trusted CONTROLADOR_NEWS_SOURCE_POLICIES"
+                    )
+                try:
+                    news_signer = PostgresTenantAssertionSigner(
+                        key_id=news_key_id,
+                        secret=bytes.fromhex(news_secret_hex),
+                        audience="controlador-postgres-rls",
+                        issuer=news_issuer,
+                        ttl_seconds=60,
+                    )
+                except (ValueError, TypeError) as exc:
+                    raise RuntimeError("shared news PostgreSQL assertion configuration is invalid") from exc
+                news_service_context = TenantContext(news_tenant_id, news_subject_id)
+                news_connection_factory = BoundPostgresTenantAssertionConnectionFactory(
+                    scoped_connection_factory,
+                    news_signer,
+                    tenant_id=news_service_context.tenant_id,
+                    subject_id=news_service_context.subject_id,
+                )
+                kwargs["news_evidence_context"] = news_service_context
+                kwargs["news_evidence_storage"] = PostgresNewsEvidenceStore(
+                    news_connection_factory,
+                    tenant_id=news_service_context.tenant_id,
+                    subject_id=news_service_context.subject_id,
+                )
             worker_connection_factory = None
             if os.getenv("CONTROLADOR_POSTGRES_WORKER_DSN", "").strip():
                 worker_connection_factory = EnvironmentPostgresConnectionFactory.from_environment(
