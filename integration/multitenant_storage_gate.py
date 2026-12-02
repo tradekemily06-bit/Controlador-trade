@@ -125,10 +125,17 @@ def validate_multi_tenant_storage_gate(
         if durable:
             for provider in providers:
                 try:
-                    verify_backup_restore_attestation(
+                    verified = verify_backup_restore_attestation(
                         getattr(provider, "backup_restore_attestation", None),
                         trusted_public_keys=getattr(provider, "backup_restore_public_keys", {}),
                     )
+                    consume = getattr(provider, "consume_backup_restore_attestation", None)
+                    # The provider must atomically persist this claim in shared,
+                    # durable storage. A process-local cache is not an acceptable
+                    # implementation for a remote deployment.
+                    if not callable(consume) or consume(verified) is not True:
+                        durable = False
+                        break
                 except Exception:
                     durable = False
                     break
