@@ -15,23 +15,24 @@ from security.tenant_context import TenantContext, require_tenant_context
 
 _NAMESPACE = "push-delivery-receipt:v1:"
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,256}$")
+_EVENT_LIMIT = 3
 
 
 class TenantPushDeliveryReceiptService:
-    """Durable, owner-scoped capability receipts for service-worker acknowledgements.
+    """Append-only, owner-scoped receipt events for service-worker acknowledgements.
 
-    The token is a short-lived bearer capability scoped to one tenant, subject,
-    notification and device. It is not an authenticated user session and must
-    never authorize any other application action.
+    Receipt state is stored through the tenant backend's atomic list primitive.
+    This prevents concurrent provider/ACK workers from overwriting a later
+    acknowledgement with an earlier provider-accepted state.
     """
 
     def __init__(self, backend: Any, encryption_key_provider: Callable[[], bytes],
                  *, ttl_seconds: int = 7 * 24 * 60 * 60) -> None:
         if backend is None or getattr(backend, "production_durable", False) is not True:
             raise RuntimeError("production-durable tenant receipt storage is required")
-        for method in ("get", "put"):
+        for method in ("get", "append_unique_list_item"):
             if not callable(getattr(backend, method, None)):
-                raise ValueError(f"receipt backend must implement {method}")
+                raise ValueError(f"receipt backend must implement atomic {method}")
         if not callable(encryption_key_provider):
             raise ValueError("receipt encryption key provider is required")
         if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 30 * 86400:
@@ -75,67 +76,98 @@ class TenantPushDeliveryReceiptService:
     def _token(self, claims: dict[str, Any]) -> str:
         key = self._key()
         plaintext = self._encode(claims)
+        # A keyed synthetic nonce keeps retries for the same claims stable.
+        # Distinct claim payloads receive distinct nonces under the secret key.
         nonce = hmac.new(key, b"receipt-token-nonce:" + plaintext, hashlib.sha256).digest()[:12]
         ciphertext = AESGCM(key).encrypt(
             nonce, plaintext, b"controlador-push-receipt:v1"
         )
         return self._b64(nonce + ciphertext)
 
+    def _events(self, owner: TenantContext, key: str) -> list[dict[str, Any]]:
+        events = self.backend.get(owner, key)
+        if events is None:
+            return []
+        if not isinstance(events, list) or any(not isinstance(item, dict) for item in events):
+            raise RuntimeError("stored push receipt event list is invalid")
+        return events
+
+    def _append(self, owner: TenantContext, key: str, event: dict[str, Any]) -> bool:
+        return self.backend.append_unique_list_item(
+            owner, key, event, unique_field="event_id", limit=_EVENT_LIMIT
+        )
+
+    @staticmethod
+    def _event(events: list[dict[str, Any]], event_id: str) -> dict[str, Any] | None:
+        return next((item for item in events if item.get("event_id") == event_id), None)
+
     def prepare(self, context: TenantContext, notification_id: str, device_id: str,
                 *, created_at: float | None = None, now: float | None = None) -> str | None:
         owner = require_tenant_context(context)
         key = self._record_key(notification_id, device_id)
         current = time.time() if now is None else float(now)
-        record = self.backend.get(owner, key)
-        if isinstance(record, dict):
-            if record.get("notification_id") != notification_id or record.get("device_id") != device_id:
-                raise RuntimeError("stored push receipt is invalid")
-            if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
-                return None
-        if created_at is None and isinstance(record, dict):
-            issued_at = float(record.get("created_at", current))
+        events = self._events(owner, key)
+        prepared = self._event(events, "prepared")
+        if self._event(events, "device-acknowledged") is not None:
+            return None
+
+        if prepared is not None and created_at is None:
+            issued_at = float(prepared.get("created_at", current))
+            expires_at = int(prepared.get("expires_at", 0))
+            nonce = str(prepared.get("nonce", ""))
         else:
             issued_at = current if created_at is None else float(created_at)
-        if not (issued_at >= 0 and issued_at <= current + 60):
-            raise ValueError("notification publication time is invalid")
-        expires_at = int(issued_at + self.ttl_seconds)
-        if current >= expires_at:
-            raise ValueError("push receipt capability expired before dispatch")
-        nonce_material = self._encode({
-            "tenant_id": owner.tenant_id,
-            "subject_id": owner.subject_id,
-            "notification_id": notification_id,
-            "device_id": device_id,
-            "expires_at": expires_at,
-        })
-        nonce = self._b64(hmac.new(
-            self._key(), b"receipt-nonce:" + nonce_material, hashlib.sha256
-        ).digest())
-        if record is None:
-            record = {
-                "version": 1,
+            if not (issued_at >= 0 and issued_at <= current + 60):
+                raise ValueError("notification publication time is invalid")
+            expires_at = int(issued_at + self.ttl_seconds)
+            nonce_material = self._encode({
+                "tenant_id": owner.tenant_id,
+                "subject_id": owner.subject_id,
                 "notification_id": notification_id,
                 "device_id": device_id,
-                "nonce": nonce,
-                "status": "PENDING",
-                "created_at": issued_at,
                 "expires_at": expires_at,
-                "provider_accepted_at": None,
-                "service_worker_acknowledged_at": None,
-            }
-            self.backend.put(owner, key, record)
-        if not isinstance(record, dict) or record.get("notification_id") != notification_id or record.get("device_id") != device_id:
-            raise RuntimeError("stored push receipt is invalid")
-        if record.get("expires_at") != expires_at or not hmac.compare_digest(str(record.get("nonce", "")), nonce):
-            raise ValueError("push receipt capability expired or publication identity changed")
+            })
+            nonce = self._b64(hmac.new(
+                self._key(), b"receipt-nonce:" + nonce_material, hashlib.sha256
+            ).digest())
+            if prepared is None:
+                self._append(owner, key, {
+                    "event_id": "prepared",
+                    "status": "PENDING",
+                    "notification_id": notification_id,
+                    "device_id": device_id,
+                    "nonce": nonce,
+                    "created_at": issued_at,
+                    "expires_at": expires_at,
+                })
+                # A concurrent dispatcher may have won the append. Always
+                # read back the canonical event before producing a capability.
+                events = self._events(owner, key)
+                prepared = self._event(events, "prepared")
+                if prepared is None:
+                    raise RuntimeError("push receipt preparation was not persisted")
+                if created_at is None:
+                    issued_at = float(prepared.get("created_at", current))
+                    expires_at = int(prepared.get("expires_at", 0))
+                    nonce = str(prepared.get("nonce", ""))
+                elif (
+                    prepared.get("expires_at") != expires_at
+                    or not hmac.compare_digest(str(prepared.get("nonce", "")), nonce)
+                ):
+                    raise RuntimeError("concurrent push receipt identity mismatch")
+
+        if current >= expires_at:
+            raise ValueError("push receipt capability expired before dispatch")
+        if not nonce:
+            raise RuntimeError("stored push receipt nonce is invalid")
         claims = {
             "v": 1,
             "tenant_id": owner.tenant_id,
             "subject_id": owner.subject_id,
             "notification_id": notification_id,
             "device_id": device_id,
-            "nonce": record.get("nonce"),
-            "exp": int(record.get("expires_at", 0)),
+            "nonce": nonce,
+            "exp": expires_at,
         }
         return self._token(claims)
 
@@ -143,19 +175,17 @@ class TenantPushDeliveryReceiptService:
                                device_id: str, *, now: float | None = None) -> bool:
         owner = require_tenant_context(context)
         key = self._record_key(notification_id, device_id)
-        record = self.backend.get(owner, key)
-        if not isinstance(record, dict):
+        events = self._events(owner, key)
+        if self._event(events, "prepared") is None:
             raise ValueError("push receipt was not prepared")
-        if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
+        if self._event(events, "device-acknowledged") is not None:
             return False
-        if record.get("status") == "PROVIDER_ACCEPTED":
-            return False
-        if record.get("status") != "PENDING":
-            raise ValueError("push receipt has an invalid state")
-        record["status"] = "PROVIDER_ACCEPTED"
-        record["provider_accepted_at"] = time.time() if now is None else float(now)
-        self.backend.put(owner, key, record)
-        return True
+        accepted_at = time.time() if now is None else float(now)
+        return self._append(owner, key, {
+            "event_id": "provider-accepted",
+            "status": "PROVIDER_ACCEPTED",
+            "provider_accepted_at": accepted_at,
+        })
 
     def acknowledge(self, token: str, *, now: float | None = None) -> dict[str, Any]:
         if not isinstance(token, str) or not token or len(token) > 4096:
@@ -175,29 +205,33 @@ class TenantPushDeliveryReceiptService:
             raise ValueError("receipt token is invalid")
         tenant_id, subject_id = claims.get("tenant_id"), claims.get("subject_id")
         notification_id, device_id = claims.get("notification_id"), claims.get("device_id")
-        nonce, expires_at = claims.get("nonce"), claims.get("exp")
+        nonce_claim, expires_at = claims.get("nonce"), claims.get("exp")
         if not all(isinstance(value, str) and value for value in
-                   (tenant_id, subject_id, notification_id, device_id, nonce)):
+                   (tenant_id, subject_id, notification_id, device_id, nonce_claim)):
             raise ValueError("receipt token claims are invalid")
         if isinstance(expires_at, bool) or not isinstance(expires_at, int):
             raise ValueError("receipt token expiry is invalid")
-        current = time.time() if now is None else float(now)
         owner = TenantContext(tenant_id, subject_id)
         key = self._record_key(notification_id, device_id)
-        record = self.backend.get(owner, key)
+        events = self._events(owner, key)
+        prepared = self._event(events, "prepared")
         if (
-            not isinstance(record, dict)
-            or not hmac.compare_digest(str(record.get("nonce", "")), nonce)
-            or record.get("expires_at") != expires_at
+            prepared is None
+            or not hmac.compare_digest(str(prepared.get("nonce", "")), nonce_claim)
+            or prepared.get("expires_at") != expires_at
         ):
             raise PermissionError("receipt does not match a pending device delivery")
-        if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
+        if self._event(events, "device-acknowledged") is not None:
             return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": False}
+        current = time.time() if now is None else float(now)
         if current >= expires_at:
             raise PermissionError("receipt token has expired")
-        if record.get("status") not in {"PENDING", "PROVIDER_ACCEPTED"}:
-            raise PermissionError("receipt is not eligible for acknowledgement")
-        record["status"] = "SERVICE_WORKER_ACKNOWLEDGED"
-        record["service_worker_acknowledged_at"] = current
-        self.backend.put(owner, key, record)
-        return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": True}
+        appended = self._append(owner, key, {
+            "event_id": "device-acknowledged",
+            "status": "SERVICE_WORKER_ACKNOWLEDGED",
+            "service_worker_acknowledged_at": current,
+        })
+        return {
+            "status": "SERVICE_WORKER_ACKNOWLEDGED",
+            "acknowledged": appended,
+        }
