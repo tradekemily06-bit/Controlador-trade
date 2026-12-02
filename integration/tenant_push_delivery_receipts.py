@@ -30,9 +30,9 @@ class TenantPushDeliveryReceiptService:
                  *, ttl_seconds: int = 7 * 24 * 60 * 60) -> None:
         if backend is None or getattr(backend, "production_durable", False) is not True:
             raise RuntimeError("production-durable tenant receipt storage is required")
-        for method in ("get", "append_unique_list_item"):
+        for method in ("get", "append_unique_list_item", "list_keys", "delete"):
             if not callable(getattr(backend, method, None)):
-                raise ValueError(f"receipt backend must implement atomic {method}")
+                raise ValueError(f"receipt backend must implement {method}")
         if not callable(encryption_key_provider):
             raise ValueError("receipt encryption key provider is required")
         if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 30 * 86400:
@@ -194,6 +194,44 @@ class TenantPushDeliveryReceiptService:
             "status": "PROVIDER_ACCEPTED",
             "provider_accepted_at": accepted_at,
         })
+
+    def prune_expired(
+        self,
+        context: TenantContext,
+        *,
+        now: float | None = None,
+        retention_seconds: int = 30 * 86400,
+        limit: int = 500,
+    ) -> int:
+        """Remove expired receipt event lists after the replay-retention window.
+
+        Call from a supervised per-owner maintenance task. This method never
+        enumerates tenants or broadens the caller's owner scope.
+        """
+        owner = require_tenant_context(context)
+        current = time.time() if now is None else float(now)
+        if isinstance(retention_seconds, bool) or not isinstance(retention_seconds, int) or not 0 <= retention_seconds <= 365 * 86400:
+            raise ValueError("retention_seconds must be between zero and one year")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("prune limit must be between 1 and 5000")
+        keys = self.backend.list_keys(owner, _NAMESPACE)
+        if not isinstance(keys, list):
+            raise RuntimeError("receipt backend returned an invalid key listing")
+        removed = 0
+        for key in keys[:limit]:
+            if not isinstance(key, str) or not key.startswith(_NAMESPACE):
+                raise RuntimeError("receipt backend returned a key outside the receipt namespace")
+            events = self._events(owner, key)
+            prepared = self._event(events, "prepared")
+            if prepared is None:
+                continue
+            expires_at = prepared.get("expires_at")
+            if isinstance(expires_at, bool) or not isinstance(expires_at, int):
+                raise RuntimeError("stored receipt expiry is invalid")
+            if current >= expires_at + retention_seconds:
+                self.backend.delete(owner, key)
+                removed += 1
+        return removed
 
     def acknowledge(self, token: str, *, now: float | None = None) -> dict[str, Any]:
         if not isinstance(token, str) or not token or len(token) > 4096:
