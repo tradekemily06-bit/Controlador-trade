@@ -361,7 +361,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(foreign["status"], "PENDING_CLASSIFICATION")
         self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
         self.assertEqual(factory.readiness()["remote_request_wiring"], "ENABLED_FAIL_CLOSED")
-        self.assertTrue(factory.readiness()["production_ready"])
+        self.assertTrue(factory.readiness()["remote_storage_attested"])
+        self.assertFalse(factory.readiness()["production_ready"])
 
     def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
