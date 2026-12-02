@@ -18,3 +18,10 @@ The service worker displays the notification title and message and uses the outb
 ## Remaining production requirements
 
 These assets alone do not enable delivery. Production still requires a concrete shared durable encrypted subscription backend, real secret-manager integration, VAPID key pair, hosted outbox worker, deployment of these files to the Lovable frontend origin, and real-device tests on supported browsers and mobile OSes. Push delivery is best-effort and depends on browser, OS, permission, network and push-service availability; it is not a guarantee of continuous 24/7 operation.
+
+
+## Service-worker acknowledgement
+
+For each active device, the server includes a distinct signed receipt token in that device's push payload. After the worker's showNotification() promise resolves, web/pwa/service-worker.js sends the token to the same-origin POST /api/push/receipts/ack route. The host must mount TenantPushSubscriptionWSGI with the factory's receipt service and an exact HTTPS allowed origin.
+
+This acknowledgement proves service-worker handling only. It does not prove OS display or human visibility. If the receipt POST fails, the server must leave the receipt unacknowledged; it must not upgrade the provider's acceptance state.
