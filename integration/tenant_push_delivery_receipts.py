@@ -182,8 +182,6 @@ class TenantPushDeliveryReceiptService:
         if isinstance(expires_at, bool) or not isinstance(expires_at, int):
             raise ValueError("receipt token expiry is invalid")
         current = time.time() if now is None else float(now)
-        if current >= expires_at:
-            raise PermissionError("receipt token has expired")
         owner = TenantContext(tenant_id, subject_id)
         key = self._record_key(notification_id, device_id)
         record = self.backend.get(owner, key)
@@ -195,6 +193,8 @@ class TenantPushDeliveryReceiptService:
             raise PermissionError("receipt does not match a pending device delivery")
         if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
             return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": False}
+        if current >= expires_at:
+            raise PermissionError("receipt token has expired")
         if record.get("status") not in {"PENDING", "PROVIDER_ACCEPTED"}:
             raise PermissionError("receipt is not eligible for acknowledgement")
         record["status"] = "SERVICE_WORKER_ACKNOWLEDGED"
