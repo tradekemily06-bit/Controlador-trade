@@ -562,3 +562,72 @@ def test_study_handler_prefers_verified_request_tenant_over_local_context():
     assert ledger.received == (request_owner, "exp-remote")
     assert result["result"]["strategy_trials"] == [{"trial_id": "trial-remote"}]
     assert result["execution_authorized"] is False
+
+
+
+def test_six_visible_areas_share_one_read_only_simulation_facade():
+    from finance.fiscal_reserve import FiscalReserve
+    from finance.fiscal_pending_queue import FiscalPendingQueue
+    from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
+
+    class FakeAssistant:
+        def ask(self, **kwargs):
+            return {"answer": "somente leitura", "execution_authorized": False}
+
+    reserve = FiscalReserve()
+    reserve.initialize_owner_defaults("simulation-owner")
+    foreign = FiscalPendingQueue()
+    domestic = FiscalDomesticPendingQueue()
+    app = build_standalone_application(
+        ecosystem_service=FakeService(),
+        fiscal_reserve=reserve,
+        fiscal_owner_id="simulation-owner",
+        foreign_pending=foreign,
+        domestic_pending=domestic,
+        assistant=FakeAssistant(),
+        trusted_identity="simulation-subject",
+    )
+
+    architecture = app.architecture()
+    visible = {
+        "command_cabin", "analysis", "study",
+        "tax_reserve", "ecosystem_assistant", "control_center",
+    }
+    assert set(architecture["area_handler_status"]) == visible
+    assert all(value == "CONNECTED" for value in architecture["area_handler_status"].values())
+    assert architecture["all_area_handlers_connected"] is True
+
+    requests = (
+        (ApplicationArea.COMMAND_CABIN, "status", {}),
+        (ApplicationArea.ANALYSIS, "statistics", {"operation": "statistics"}),
+        (ApplicationArea.STUDY, "position sizing", {
+            "operation": "calculate_research_position_size",
+            "instrument_specification": {
+                "symbol": "EURUSD", "tick_size": 0.0001,
+                "tick_value_per_lot_account_currency": 10.0,
+                "minimum_quantity": 0.01, "maximum_quantity": 100.0,
+                "quantity_step": 0.01,
+                "margin_required_per_lot_account_currency": 1000.0,
+                "account_currency": "USD", "source_id": "sim-spec",
+                "observed_at": "2026-11-28T12:00:00Z",
+            },
+            "account_equity": 10000.0, "risk_percent": 1.0,
+            "entry_price": 1.1, "stop_price": 1.095,
+            "available_margin": 10000.0,
+            "round_trip_cost_per_lot_account_currency": 2.0,
+            "cost_source_id": "sim-cost", "cost_observed_at": "2026-11-28T12:00:00Z",
+        }),
+        (ApplicationArea.TAX_RESERVE, "summary", {}),
+        (ApplicationArea.ECOSYSTEM_ASSISTANT, "resumir estado", {}),
+        (ApplicationArea.CONTROL_CENTER, "status", {}),
+    )
+    results = [
+        app.handle(area=area, task=task, context=context)
+        for area, task, context in requests
+    ]
+    assert all(item["status"] == "CONNECTED" for item in results)
+    assert all(item["execution_authorized"] is False for item in results)
+    assert all(
+        item.get("result", {}).get("execution_authorized", False) is False
+        for item in results
+    )
