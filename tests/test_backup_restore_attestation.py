@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from security.backup_restore_attestation import (
     BackupRestoreAttestationError,
     canonical_attestation_bytes,
+    create_backup_restore_attestation_from_durability_manifest,
     sign_backup_restore_attestation,
     verify_backup_restore_attestation,
 )
@@ -52,6 +54,89 @@ def _verify(envelope):
         trusted_public_keys={"backup-signer-v1": PUBLIC_BYTES},
         now=NOW,
     )
+
+
+def _signed_durability_manifest(**overrides):
+    manifest = {
+        "schema_version": 2,
+        "provider": "POSTGRESQL",
+        "signing_key_ref": "arn:aws:kms:us-east-1:123456789012:key/manifest-signing",
+        "database_host": "source.postgres.internal",
+        "database_name": "controlador",
+        "pg_dump_verified": True,
+        "pg_restore_verified": True,
+        "integrity_verified": True,
+        "offsite_verified": True,
+        "immutable_retention_verified": True,
+        "kms_encryption_verified": True,
+        "isolated_restore_verified": True,
+        "restore_target_database": "controlador_restore",
+        "restore_target_host": "restore.postgres.internal",
+        "offsite_object_ref": "s3://controlador-backups/controlador/backups/run-001.ctbackup?versionId=object-version-7",
+        "kms_key_ref": "arn:aws:kms:us-east-1:123456789012:key/backup-encryption",
+        "backup_size": 12345,
+        "backup_sha256": "a" * 64,
+        "issued_at": "2026-12-02T19:55:00Z",
+        "expires_at": "2026-12-04T19:55:00Z",
+        "restore_completed_at": "2026-12-02T19:50:00Z",
+    }
+    manifest.update(overrides)
+    canonical = json.dumps(
+        manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    return {
+        **manifest,
+        "signature": base64.b64encode(PRIVATE_KEY.sign(canonical)).decode("ascii"),
+    }
+
+
+def test_runtime_attestation_is_derived_only_from_verified_durability_manifest(tmp_path):
+    manifest_path = tmp_path / "durability-manifest.json"
+    manifest_path.write_text(json.dumps(_signed_durability_manifest()), encoding="utf-8")
+    public_key_b64 = base64.b64encode(
+        PUBLIC_KEY.public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    ).decode("ascii")
+
+    envelope = create_backup_restore_attestation_from_durability_manifest(
+        manifest_path,
+        durability_public_key_b64=public_key_b64,
+        expected_host="source.postgres.internal",
+        expected_database="controlador",
+        expected_signing_key_ref="arn:aws:kms:us-east-1:123456789012:key/manifest-signing",
+        signer_key_id="backup-signer-v1",
+        signing_key=PRIVATE_KEY,
+    )
+    verified = _verify(envelope)
+    assert verified.backup_object_version == "object-version-7"
+    assert verified.restore_target_database_id == "restore.postgres.internal/controlador_restore"
+
+
+def test_runtime_attestation_generation_requires_restore_completion_evidence(tmp_path):
+    manifest_path = tmp_path / "durability-manifest.json"
+    manifest_path.write_text(
+        json.dumps(_signed_durability_manifest(restore_completed_at=None)),
+        encoding="utf-8",
+    )
+    public_key_b64 = base64.b64encode(
+        PUBLIC_KEY.public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    ).decode("ascii")
+    with pytest.raises(BackupRestoreAttestationError, match="restore_completed_at"):
+        create_backup_restore_attestation_from_durability_manifest(
+            manifest_path,
+            durability_public_key_b64=public_key_b64,
+            expected_host="source.postgres.internal",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:us-east-1:123456789012:key/manifest-signing",
+            signer_key_id="backup-signer-v1",
+            signing_key=PRIVATE_KEY,
+        )
 
 
 def test_pipeline_signer_emits_envelope_accepted_by_runtime_verifier():
