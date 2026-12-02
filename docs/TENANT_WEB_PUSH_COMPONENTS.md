@@ -11,8 +11,8 @@ Browser permission, service-worker subscription, authenticated POST/DELETE route
 
 ## Per-device service-worker receipts
 
-The factory also requires a host-managed receipt signing key provider (at least 256 bits) and returns a receipt service. The sink creates one short-lived, owner- and device-scoped capability per notification/device, sends it only in that device's push payload, and records provider acceptance separately. The service worker posts the capability to /api/push/receipts/ack only after showNotification() resolves.
+The factory also requires a host-managed receipt encryption key provider (at least 256 bits) and returns a receipt service. The sink creates one short-lived, owner- and device-scoped capability per notification/device, sends it only in that device's push payload, and records provider acceptance separately. The service worker posts the capability to /api/push/receipts/ack only after showNotification() resolves.
 
-The host must mount TenantPushSubscriptionWSGI with the returned receipt service and the exact HTTPS frontend allowed origin. This endpoint intentionally does not use a logged-in session: the signed capability is narrowly scoped to one receipt and cannot authorize other API actions. Do not expose it in app logs, URLs or notification click data.
+The host must mount TenantPushSubscriptionWSGI with the returned receipt service and the exact HTTPS frontend allowed origin. This endpoint intentionally does not use a logged-in session: the encrypted capability is narrowly scoped to one receipt and cannot authorize other API actions. Do not expose it in app logs, URLs or notification click data.
 
 SERVICE_WORKER_ACKNOWLEDGED means the service worker processed the push event and the browser's showNotification() promise resolved. It does not prove that the OS visibly displayed the notification, that the device was online after the push event, or that a person saw/read it. The UI must not label this as "read" or "seen".
