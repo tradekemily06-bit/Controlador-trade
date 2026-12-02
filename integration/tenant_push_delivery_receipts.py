@@ -80,7 +80,11 @@ class TenantPushDeliveryReceiptService:
         owner = require_tenant_context(context)
         key = self._record_key(notification_id, device_id)
         current = time.time() if now is None else float(now)
-        issued_at = current if created_at is None else float(created_at)
+        record = self.backend.get(owner, key)
+        if created_at is None and isinstance(record, dict):
+            issued_at = float(record.get("created_at", current))
+        else:
+            issued_at = current if created_at is None else float(created_at)
         if not (issued_at >= 0 and issued_at <= current + 60):
             raise ValueError("notification publication time is invalid")
         expires_at = int(issued_at + self.ttl_seconds)
@@ -94,7 +98,6 @@ class TenantPushDeliveryReceiptService:
         nonce = self._b64(hmac.new(
             self._key(), b"receipt-nonce:" + nonce_material, hashlib.sha256
         ).digest())
-        record = self.backend.get(owner, key)
         if record is None:
             record = {
                 "version": 1,
