@@ -173,6 +173,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             administration_connection_factory=AdministrationFactory(),
             schema_connection_factory=self.factory,
         )
+        # The fixture explicitly marks its isolated test connection as the
+        # schema-migration identity; production identity connections do not.
         store.initialize_schema()
         issuer = "https://identity.example"
         tenant = "tenant-oidc"
