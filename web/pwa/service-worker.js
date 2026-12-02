@@ -13,16 +13,37 @@ self.addEventListener("push", (event) => {
     ? payload.idempotency_key
     : (typeof payload.notification_id === "string" ? payload.notification_id : "controlador-event");
 
-  event.waitUntil(self.registration.showNotification(title, {
-    body,
-    tag,
-    renotify: false,
-    data: {
-      notification_id: payload.notification_id || null,
-      kind: payload.kind || null,
-      severity: payload.severity || null,
-    },
-  }));
+  event.waitUntil((async () => {
+    await self.registration.showNotification(title, {
+      body,
+      tag,
+      renotify: false,
+      data: {
+        notification_id: payload.notification_id || null,
+        kind: payload.kind || null,
+        severity: payload.severity || null,
+      },
+    });
+
+    // This confirms that the service worker handled the push and that
+    // showNotification() resolved. It does not prove that a person saw it.
+    if (typeof payload.receipt_token === "string" && payload.receipt_token) {
+      try {
+        await fetch(new URL("/api/push/receipts/ack", self.location.origin), {
+          method: "POST",
+          mode: "same-origin",
+          credentials: "omit",
+          cache: "no-store",
+          redirect: "error",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: payload.receipt_token }),
+        });
+      } catch (_) {
+        // Receipt retries are not automatic; the server's receipt remains
+        // unacknowledged and must not be reported as device-confirmed.
+      }
+    }
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {
