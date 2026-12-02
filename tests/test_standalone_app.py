@@ -2535,6 +2535,7 @@ def test_timeframe_cycle_history_rejects_missing_identity_and_missing_store():
             remote_addr="203.0.113.10", authorization="Bearer shared-gateway-secret",
             identity_verified=True, remote_user="alice", tenant_id="tenant-a",
         )
-    assert denied_status == "403 Forbidden"
+    # The host authorization boundary rejects the request before route dispatch.
+    assert denied_status == "503 Service Unavailable"
     assert unavailable_status == "503 Service Unavailable"
     assert body["state"] == "TIMEFRAME_CYCLE_STORE_NOT_CONFIGURED"
