@@ -36,9 +36,14 @@ class PostgresTenantOutboxItem:
 @dataclass(frozen=True)
 class PostgresTenantOutboxDispatchResult:
     claimed: int
-    delivered: int
+    provider_accepted: int
     retried: int
     dead_lettered: int
+
+    @property
+    def delivered(self) -> int:
+        """Backward-compatible alias; this counts provider acceptance only."""
+        return self.provider_accepted
 
 
 class TenantNotificationSink(Protocol):
@@ -235,9 +240,13 @@ class PostgresTenantNotificationOutbox:
                 cursor.close()
             connection.close()
 
-    def mark_delivered(self, item: PostgresTenantOutboxItem, *, now: float | None = None) -> bool:
+    def mark_provider_accepted(self, item: PostgresTenantOutboxItem, *, now: float | None = None) -> bool:
         current = time.time() if now is None else _finite(now, "now")
-        return self._finish(item, status="DELIVERED", now=current)
+        return self._finish(item, status="PROVIDER_ACCEPTED", now=current)
+
+    def mark_delivered(self, item: PostgresTenantOutboxItem, *, now: float | None = None) -> bool:
+        """Backward-compatible alias; it records provider acceptance, not device receipt."""
+        return self.mark_provider_accepted(item, now=now)
 
     def _finish(self, item: PostgresTenantOutboxItem, *, status: str, now: float) -> bool:
         connection = self._connection()
@@ -336,7 +345,7 @@ class PostgresTenantNotificationOutbox:
                     retried += 1
             else:
                 receipt_time = claim_time if deterministic_clock else time.time()
-                if self.mark_delivered(item, now=receipt_time):
+                if self.mark_provider_accepted(item, now=receipt_time):
                     delivered += 1
         return PostgresTenantOutboxDispatchResult(len(items), delivered, retried, dead)
 
@@ -354,7 +363,7 @@ class PostgresTenantNotificationOutbox:
             cursor = connection.cursor()
             cursor.execute(sql, params)
             rows = cursor.fetchall()
-            counts = {"PENDING": 0, "IN_FLIGHT": 0, "DELIVERED": 0, "DEAD": 0}
+            counts = {"PENDING": 0, "IN_FLIGHT": 0, "PROVIDER_ACCEPTED": 0, "DELIVERED": 0, "DEAD": 0}
             counts.update({str(status): int(total) for status, total in rows})
             return counts
         finally:
