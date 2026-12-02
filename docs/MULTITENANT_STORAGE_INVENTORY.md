@@ -55,26 +55,30 @@ O modo remoto deve falhar fechado antes de iniciar HTTP ou workers, salvo quando
 - workers externos com provedor de proprietários, validador de membership, secret manager e supervisor reais;
 - backup/restore e recuperação de leases demonstrados em ambiente isolado.
 
-A primeira camada foi implementada em `integration/multitenant_storage_gate.py`, ativada por `CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED` e chamada em `StandaloneRuntime.from_environment()` antes do retorno do runtime. Ela exige presença explícita dos 21 adapters classificados como necessários; se algum faltar, a inicialização é interrompida com erro que identifica os adapters ausentes e proíbe fallback SQLite. A flag é distinta de `CONTROLADOR_REMOTE_ACCESS_REQUIRED`, e o modo local não ativa essa validação.
+A barreira foi ampliada em `integration/multitenant_storage_gate.py` e é chamada por `StandaloneRuntime.from_environment()` antes do retorno do runtime. Ela exige os 21 adapters classificados e valida os provedores de conexão subjacentes, não apenas os atributos declarados pelo adapter. Exige PostgreSQL compartilhado, atestado válido de durabilidade/backup-restauração, membership confiável após verificação do esquema e ausência de caminhos SQLite inclusive atrás de wrappers. O calendário precisa atestar separadamente leitura e ingestão. A flag é distinta de `CONTROLADOR_REMOTE_ACCESS_REQUIRED`; SIMULAÇÃO local permanece fora da barreira.
 
-**Limite desta entrega:** a barreira é deliberadamente conservadora e atualmente bloqueia o modo multi-tenant enquanto adapters não conectados (notificações, OAuth, tokens MT5/TradingView e outros) forem ausentes. Presença de objeto não prova RLS, isolamento, durabilidade, backup/restore ou confiança do adapter. Esses requisitos permanecem validações independentes.
+O monitor PostgreSQL só é considerado pronto para produção quando os dois logins independentes — claim worker e worker-data — passam pelas verificações de privilégios restritos e apontam para o mesmo host/banco PostgreSQL atestado. Sem os dois DSNs e sem essa verificação, `ready_for_production` permanece falso e a barreira bloqueia o acesso remoto.
+
+Os adaptadores PostgreSQL existentes para OAuth, tokens MT5, TradingView, evidência de sinais, notificações, Assistente, calendário, notícias, ciclos e Reserva Fiscal são reaproveitados; não há reconstrução de módulos. As identidades de migração, aplicação, membership, ingestão e workers continuam separadas.
+
+**Limite desta entrega:** a barreira comprova configuração e verificações de catálogo/roles, mas não comprova que o host implantou e supervisiona processos externos de notificação, nem substitui o atestado assinado real de backup/restauração isolada.
 
 ## Bloqueios conhecidos que impedem declarar a fundação concluída
 
-- PostgreSQL 16: o workflow da PR #614 falha com `permission denied for table controlador_economic_calendar_observations` ao inserir com login restrito. O erro precisa ser resolvido verificando privilégios efetivos, associação de papel, schema e histórico de migração; não elevar privilégios.
-- Workers: interfaces para provider/validator existem, mas não há evidência de provedores reais e secret manager implantados.
-- Web Push: transporte pinado e validações estáticas não substituem handshake TLS real contra endpoint de provedor nem teste de ACK de dispositivo.
-- PostgreSQL workers: falta teste real com dois proprietários, dois workers concorrentes, lease expirado e recuperação após encerramento abrupto.
-- Adaptadores: vários stores ainda aceitam fallback SQLite; a barreira remota abrangente ainda não existe.
-- Sete áreas: a integração end-to-end em SIMULAÇÃO ainda precisa de matriz de testes e evidências por fluxo.
+- Durabilidade: o `EnvironmentPostgresConnectionFactory` continua bloqueando o modo remoto sem manifesto assinado e válido que comprove backup/restauração isolada.
+- Workers: PostgreSQL 16 verifica os logins restritos de claim e worker-data; a implantação real do serviço externo de notificações, owner registry, membership validator e secret manager ainda não foi demonstrada.
+- TLS: foi acrescentado teste de handshake HTTPS local com CA de teste confiável e rejeição de CA não confiável. Falta executar o handshake contra o endpoint real do provedor.
+- Dispositivo: o ACK confirma processamento pelo Service Worker e persistência do recibo; não comprova exibição pelo sistema operacional nem leitura humana.
+- Concorrência: foi acrescentado teste PostgreSQL com processos independentes que abrem conexões próprias e disputam a outbox; falta comprovar a implantação supervisionada e a recuperação após encerramento abrupto em ambiente operacional.
+- Sete áreas: a matriz integrada end-to-end em SIMULAÇÃO ainda não foi executada.
 
 ## Próximas verificações
 
-1. Expandir os testes de classificação para confirmar que cada construtor usa o adapter correto e não cria SQLite oculto.
-2. Fortalecer a barreira com atestação de identidade, RLS, durabilidade e worker externo; a verificação atual cobre presença de adapters.
-3. Corrigir o calendário por diagnóstico de privilégios efetivos no PostgreSQL 16.
-4. Criar composição real de identidade/membership/segredos apenas com provedores da implantação, nunca com chaves fictícias.
-5. Validar TLS, isolamento, concorrência e recuperação no PostgreSQL 16.
-6. Executar a matriz das sete áreas em SIMULAÇÃO.
+1. Fechar a CI e os workflows PostgreSQL 16 das revisões atuais das PRs #621 e #623.
+2. Obter o atestado assinado de backup/restauração isolada; sem isso, manter acesso remoto bloqueado.
+3. Conectar owner registry, membership validator, signer e secret manager reais ao host externo dos workers, sem credenciais fictícias.
+4. Executar handshake TLS no endpoint real do provedor e teste de ACK em dispositivo/navegador real.
+5. Validar recuperação de lease após encerramento abrupto de processo em ambiente isolado.
+6. Executar a matriz das sete áreas em SIMULAÇÃO e registrar evidência por fluxo.
 
 **Este documento registra o que foi observado no código. Não afirma que os requisitos remotos estejam atendidos e não autoriza REAL, ordens, movimentações financeiras, migrações de produção ou criação de infraestrutura.**
