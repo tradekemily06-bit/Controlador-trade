@@ -645,6 +645,13 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                     ),
                 ),
+                PostgresMigration(
+                    version=23,
+                    name="economic_calendar_ingester_insert_privilege",
+                    statements=(
+                        "GRANT INSERT ON controlador_economic_calendar_observations TO controlador_calendar_ingester",
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
