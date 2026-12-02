@@ -108,6 +108,7 @@ def test_tenant_fiscal_factory_readiness_does_not_claim_remote_or_production_rea
     assert status["remote_request_wiring"] == "NOT_ENABLED"
     assert status["production_durable"] is False
     assert status["backup_restore"] == "NOT_VERIFIED"
+    assert status["remote_storage_attested"] is False
     assert status["production_ready"] is False
     assert status["execution_authorized"] is False
 
