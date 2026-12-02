@@ -63,6 +63,15 @@ Os adaptadores PostgreSQL existentes para OAuth, tokens MT5, TradingView, evidê
 
 **Limite desta entrega:** a barreira comprova configuração e verificações de catálogo/roles, mas não comprova que o host implantou e supervisiona processos externos de notificação, nem substitui o atestado assinado real de backup/restauração isolada.
 
+
+### Atestação criptográfica de backup e restauração
+
+A barreira agora chama `security.backup_restore_attestation.verify_backup_restore_attestation()` para **cada provedor de conexão** antes de aceitar durabilidade. Não basta declarar `backup_restore_verified=True`: o provedor precisa fornecer `backup_restore_attestation` (envelope assinado) e `backup_restore_public_keys` (chaves públicas confiáveis configuradas fora do próprio envelope), além de `production_durable=True`.
+
+O envelope contém um payload JSON canônico e assinatura Ed25519 destacada. O verificador exige exatamente os campos documentados no módulo, incluindo IDs distintos do banco de origem e do destino isolado, identificador/versão do backup, SHA-256 do artefato e da evidência, versão do schema, sucesso explícito do restore, horários com timezone, validade curta e `signer_key_id` reconhecido. Alteração de qualquer claim invalida a assinatura; campos ausentes ou extras, assinatura inválida, chave desconhecida, prova expirada/antiga ou destino igual à origem bloqueiam a inicialização remota.
+
+**Limite importante:** esta entrega implementa e conecta a verificação criptográfica ao gate, mas ainda não implementa a geração do manifesto pelo sistema de backup, o armazenamento confiável das chaves públicas no host nem o processo operacional de backup/restauração isolada. Portanto, os provedores atualmente não apresentam prova operacional real e o modo remoto continua bloqueado. As chaves e provas usadas nos testes são efêmeras e exclusivamente de teste. Também é necessário manter um registro persistente de IDs de atestados consumidos para impedir replay entre reinicializações; a validação temporal/assinatura isolada não substitui esse controle.
+
 ## Bloqueios conhecidos que impedem declarar a fundação concluída
 
 - Durabilidade: o `EnvironmentPostgresConnectionFactory` continua bloqueando o modo remoto sem manifesto assinado e válido que comprove backup/restauração isolada.
