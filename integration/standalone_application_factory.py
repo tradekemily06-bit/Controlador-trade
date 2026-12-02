@@ -22,6 +22,7 @@ from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
 from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_reserve import FiscalReserve
+from security.tenant_context import TenantContext
 from integration.unified_ecosystem_application import UnifiedEcosystemApplication
 
 
@@ -195,6 +196,11 @@ def build_standalone_application(
 
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
+        request_context = context.get("tenant_context")
+        tenant_trial_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else tenant_trial_context
+        )
         learning = ecosystem_service.learning_summary()
         if operation == "evaluate_forecast_calibration":
             result = evaluate_forecast_calibration(
@@ -236,7 +242,7 @@ def build_standalone_application(
                     "research_only": True,
                 }
         if operation == "evaluate_cost_adjusted_robustness":
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {
                     "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
                     "execution_authorized": False,
@@ -267,7 +273,7 @@ def build_standalone_application(
                 and isinstance(assessment_id, str) and assessment_id.strip()
             ):
                 result["persistence"] = persist(
-                    strategy_trial_context,
+                    tenant_trial_context,
                     experiment_id=experiment_id,
                     assessment_id=assessment_id,
                     result=result,
@@ -283,14 +289,14 @@ def build_standalone_application(
         if operation == "evaluate_registered_strategy_trial":
             if strategy_trial_ledger is None:
                 return {"status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED", "execution_authorized": False}
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             phase = str(context.get("phase", "")).strip().upper()
             if phase not in {"SELECTION", "HOLDOUT"}:
                 raise ValueError("phase must be SELECTION or HOLDOUT")
             result = evaluate_registered_strategy_trial(
                 ledger=strategy_trial_ledger,
-                tenant_context=strategy_trial_context,
+                tenant_context=tenant_trial_context,
                 phase=phase,
                 experiment_id=context.get("experiment_id"),
                 trial_id=context.get("trial_id"),
@@ -306,14 +312,14 @@ def build_standalone_application(
         if operation == "evaluate_registered_snapshot_trial":
             if strategy_trial_ledger is None:
                 return {"status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED", "execution_authorized": False}
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             if market_snapshot_store is None:
                 return {"status": "MARKET_SNAPSHOT_STORE_NOT_CONFIGURED", "execution_authorized": False}
             snapshot_id = context.get("snapshot_id")
             if not isinstance(snapshot_id, str) or not snapshot_id.strip():
                 raise ValueError("snapshot_id is required")
-            snapshot = market_snapshot_store.get(strategy_trial_context, snapshot_id)
+            snapshot = market_snapshot_store.get(tenant_trial_context, snapshot_id)
             if snapshot is None:
                 return {"status": "MARKET_SNAPSHOT_NOT_FOUND", "execution_authorized": False}
             candles_payload = snapshot["payload"]["candles"]
@@ -329,7 +335,7 @@ def build_standalone_application(
                 raise ValueError("phase must be SELECTION or HOLDOUT")
             result = evaluate_registered_strategy_trial(
                 ledger=strategy_trial_ledger,
-                tenant_context=strategy_trial_context,
+                tenant_context=tenant_trial_context,
                 phase=phase,
                 experiment_id=context.get("experiment_id"),
                 trial_id=context.get("trial_id"),
@@ -356,14 +362,14 @@ def build_standalone_application(
         if operation == "evaluate_historical_trial":
             if strategy_trial_ledger is None:
                 return {"status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED", "execution_authorized": False}
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             phase = str(context.get("phase", "")).strip().upper()
             if phase not in {"SELECTION", "HOLDOUT"}:
                 raise ValueError("phase must be SELECTION or HOLDOUT")
             result = evaluate_and_record_trial(
                 ledger=strategy_trial_ledger,
-                tenant_context=strategy_trial_context,
+                tenant_context=tenant_trial_context,
                 phase=phase,
                 experiment_id=context.get("experiment_id"),
                 trial_id=context.get("trial_id"),
@@ -378,7 +384,7 @@ def build_standalone_application(
             )
             return _plain(result)
         if operation in {"cost_adjusted_robustness_history", "robustness_assessment_history"}:
-            if strategy_trial_ledger is None or strategy_trial_context is None:
+            if strategy_trial_ledger is None or tenant_trial_context is None:
                 return {
                     "status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED",
                     "assessments": [],
@@ -399,7 +405,7 @@ def build_standalone_application(
             return _plain({
                 "status": "RECORDED_ASSESSMENTS",
                 "assessments": list_assessments(
-                    strategy_trial_context,
+                    tenant_trial_context,
                     experiment_id,
                     limit=context.get("limit", 100),
                 ),
@@ -412,28 +418,28 @@ def build_standalone_application(
             experiment_id = context.get("experiment_id")
             if not isinstance(experiment_id, str) or not experiment_id.strip():
                 raise ValueError("experiment_id é obrigatório")
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             return _plain({
                 "strategy_trials": strategy_trial_ledger.list_experiment(
-                    strategy_trial_context, experiment_id
+                    tenant_trial_context, experiment_id
                 ),
                 "execution_authorized": False,
             })
         if operation in {"record_selection_trial", "record_holdout_evaluation"}:
             if strategy_trial_ledger is None:
                 return {"status": "STRATEGY_TRIAL_LEDGER_NOT_CONFIGURED", "execution_authorized": False}
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             if operation == "record_selection_trial":
-                result = strategy_trial_ledger.record_selection_trial(strategy_trial_context, **{
+                result = strategy_trial_ledger.record_selection_trial(tenant_trial_context, **{
                     key: context.get(key) for key in (
                         "experiment_id", "trial_id", "strategy_version", "dataset_id",
                         "dataset_fingerprint", "window_start", "window_end", "evaluated_at", "metrics",
                     )
                 })
             else:
-                result = strategy_trial_ledger.record_holdout_evaluation(strategy_trial_context, **{
+                result = strategy_trial_ledger.record_holdout_evaluation(tenant_trial_context, **{
                     key: context.get(key) for key in (
                         "experiment_id", "trial_id", "strategy_version", "dataset_id",
                         "dataset_fingerprint", "window_start", "window_end", "evaluated_at", "metrics",
