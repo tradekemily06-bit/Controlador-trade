@@ -18,6 +18,7 @@ class ConnectionFactory:
 
 class DurableConnectionFactory(ConnectionFactory):
     production_durable = True
+    schema_migrations_allowed = True
 
 
 def test_postgres_tenant_storage_can_be_configured_without_claiming_durability():
