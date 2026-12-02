@@ -64,6 +64,7 @@ from core.ecosystem_notifications import EcosystemNotification, NotificationKind
 from integration.market_timeframe_monitor import MarketTimeframeMonitor
 from integration.notification_outbox_worker import NotificationOutboxWorker
 from integration.tenant_notification_outbox_worker import TenantNotificationOutboxWorker
+from integration.tenant_push_receipt_maintenance_worker import TenantPushReceiptMaintenanceWorker
 from integration.rss_news_provider import RSSNewsProvider
 from integration.news_polling_worker import NewsPollingWorker
 from integration.news_source_configuration import build_news_evidence_from_environment
@@ -261,6 +262,8 @@ class StandaloneRuntime:
         tenant_push_subscription_registry=None,
         tenant_push_public_key_provider=None,
         tenant_push_receipt_service=None,
+        tenant_push_receipt_context_provider=None,
+        tenant_push_receipt_context_validator=None,
         tenant_push_allowed_origin: str | None = None,
         provider_secret_resolver=None,
         provider_adapter_factories: Mapping[str, Any] | None = None,
@@ -320,6 +323,19 @@ class StandaloneRuntime:
             self.process_lock.release()
             raise TypeError("tenant_push_receipt_service must implement acknowledge")
         self.tenant_push_receipt_service = tenant_push_receipt_service
+        if tenant_push_receipt_context_provider is not None and not callable(tenant_push_receipt_context_provider):
+            self.process_lock.release()
+            raise TypeError("tenant_push_receipt_context_provider must be callable")
+        if tenant_push_receipt_context_validator is not None and not callable(tenant_push_receipt_context_validator):
+            self.process_lock.release()
+            raise TypeError("tenant_push_receipt_context_validator must be a trusted callable")
+        if (tenant_push_receipt_context_provider is None) != (tenant_push_receipt_context_validator is None):
+            self.process_lock.release()
+            raise ValueError("receipt maintenance requires both owner provider and trusted validator")
+        if tenant_push_receipt_context_provider is not None and tenant_push_receipt_service is None:
+            self.process_lock.release()
+            raise ValueError("receipt maintenance requires tenant_push_receipt_service")
+        self.tenant_push_receipt_maintenance_worker = None
         self.tenant_push_allowed_origin = (
             tenant_push_allowed_origin
             or os.getenv("CONTROLADOR_PUSH_RECEIPT_ALLOWED_ORIGIN", "").strip()
@@ -638,11 +654,28 @@ class StandaloneRuntime:
                 self.runtime_dir / "notification-outbox.sqlite3"
             )
             self.tenant_notification_worker = None
-            if tenant_notification_sink is not None:
+            self.tenant_notification_worker_external = (
+                os.getenv("CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL", "")
+                .strip().lower() in {"1", "true", "yes"}
+            )
+            if tenant_notification_sink is not None and not self.tenant_notification_worker_external:
                 self.tenant_notification_worker = TenantNotificationOutboxWorker(
                     self.tenant_notification_dispatcher.outbox, tenant_notification_sink
                 )
                 self.tenant_notification_worker.start()
+            self.tenant_push_receipt_maintenance_worker_external = (
+                os.getenv("CONTROLADOR_TENANT_PUSH_RECEIPT_MAINTENANCE_EXTERNAL", "")
+                .strip().lower() in {"1", "true", "yes"}
+            )
+            self.tenant_push_receipt_maintenance_worker = None
+            if tenant_push_receipt_service is not None and tenant_push_receipt_context_provider is not None:
+                self.tenant_push_receipt_maintenance_worker = TenantPushReceiptMaintenanceWorker(
+                    tenant_push_receipt_service,
+                    tenant_push_receipt_context_provider,
+                    tenant_push_receipt_context_validator,
+                )
+                if not self.tenant_push_receipt_maintenance_worker_external:
+                    self.tenant_push_receipt_maintenance_worker.start()
             self.notification_worker = None
             if notification_sink is not None:
                 self.notification_worker = NotificationOutboxWorker(
@@ -1028,6 +1061,7 @@ class StandaloneRuntime:
                 (getattr(self, "tenant_market_monitor", None), "worker_running"),
                 (getattr(self, "tenant_oauth_refresh_worker", None), "running"),
                 (getattr(self, "tenant_notification_worker", None), "running"),
+                (getattr(self, "tenant_push_receipt_maintenance_worker", None), "running"),
                 (getattr(self, "notification_worker", None), "running"),
                 (getattr(self, "backup_scheduler", None), "worker_running"),
                 (getattr(self, "economic_calendar_worker", None), "worker_running"),
@@ -1250,6 +1284,7 @@ class StandaloneRuntime:
             (getattr(self, "tenant_market_monitor", None), "worker_running"),
             (getattr(self, "tenant_oauth_refresh_worker", None), "running"),
             (getattr(self, "tenant_notification_worker", None), "running"),
+            (getattr(self, "tenant_push_receipt_maintenance_worker", None), "running"),
             (self.notification_worker, "running"),
             (self.backup_scheduler, "worker_running"),
             (getattr(self, "economic_calendar_worker", None), "worker_running"),

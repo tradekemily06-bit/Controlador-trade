@@ -47,6 +47,25 @@ class TenantNotificationOutboxWorker:
             )
             self._thread.start()
 
+    def run_forever(self) -> None:
+        """Run this worker in the calling process/thread, without an HTTP server.
+
+        A process supervisor can construct the worker with the shared outbox
+        and sink, then call this method as its foreground service entrypoint.
+        """
+        current = threading.current_thread()
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive() and self._thread is not current:
+                raise RuntimeError("tenant notification worker is already running")
+            self._stop.clear()
+            self._thread = current
+        try:
+            self._run()
+        finally:
+            with self._lock:
+                if self._thread is current:
+                    self._thread = None
+
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
@@ -77,7 +96,7 @@ class TenantNotificationOutboxWorker:
         self._stop.set()
         with self._lock:
             thread = self._thread
-        if thread is not None:
+        if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=timeout_value)
             with self._lock:
                 if self._thread is thread and not thread.is_alive():
