@@ -1500,7 +1500,8 @@ class StandaloneWSGIApplication:
             return _json_response(
                 start_response, HTTPStatus.OK,
                 {"cycles": records, "count": len(records),
-                 "scope": "TENANT_AND_SUBJECT", "execution_authorized": False},
+                 "scope": "TENANT_AND_SUBJECT" if reason == "trusted_identity" else "LOCAL_SINGLE_USER",
+                 "execution_authorized": False},
                 request_id,
             )
 
