@@ -20,7 +20,7 @@ class DurableBackend:
 def test_receipt_token_is_scoped_and_acknowledgement_is_idempotent():
     backend = DurableBackend()
     service = TenantPushDeliveryReceiptService(
-        backend, lambda: b"secret-managed-receipt-key" * 2, ttl_seconds=300
+        backend, lambda: b"r" * 32, ttl_seconds=300
     )
     owner = TenantContext("tenant-a", "alice")
     token = service.prepare(owner, "event-1", "phone-1", now=100)
@@ -45,7 +45,7 @@ def test_receipt_rejects_tampering_expiry_and_unprepared_device():
     with pytest.raises(PermissionError, match="expired"):
         service.acknowledge(token, now=160)
 
-    other = TenantPushDeliveryReceiptService(backend, lambda: b"other-key" * 4, ttl_seconds=60)
+    other = TenantPushDeliveryReceiptService(backend, lambda: b"o" * 32, ttl_seconds=60)
     with pytest.raises(PermissionError):
         other.acknowledge(token, now=101)
 
@@ -65,7 +65,7 @@ def test_receipt_capability_cannot_be_replayed_for_another_owner_or_device():
     assert bob_record["status"] == "PENDING"
 
 
-def test_receipt_requires_durable_backend_and_strong_signing_key():
+def test_receipt_requires_durable_backend_and_256_bit_encryption_key():
     class LocalBackend(DurableBackend):
         production_durable = False
 
