@@ -15,6 +15,8 @@ _ALLOWED_ROLES = frozenset({"admin", "member", "viewer", "operator"})
 class PostgresTenantMembershipStore:
     """Operator-provisioned OIDC issuer/tenant/subject membership directory."""
 
+    trusted_membership = True
+
     def __init__(
         self,
         identity_connection_factory: Callable[[], Any],
