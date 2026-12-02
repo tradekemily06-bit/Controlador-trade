@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from integration.tenant_notification_owner_outbox_worker import TenantNotificationOwnerOutboxWorker
+from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
+from security.tenant_context import TenantContext
+
+
+class _BaseFactory:
+    shared_database = True
+    production_durable = True
+
+    def __call__(self):
+        raise AssertionError("unit test must not open a database connection")
+
+
+class _Signer:
+    def issue(self, *, tenant_id, subject_id):
+        return f"{tenant_id}.{subject_id}"
+
+
+class _Sink:
+    def deliver(self, idempotency_key, recipient, payload):
+        pass
+
+
+class _Outbox:
+    def __init__(self, context):
+        self.connection_factory = BoundPostgresTenantAssertionConnectionFactory(
+            _BaseFactory(), _Signer(),
+            tenant_id=context.tenant_id, subject_id=context.subject_id,
+        )
+        self.calls = []
+
+    def dispatch_due(self, sink, *, limit):
+        self.calls.append((sink, limit))
+        return SimpleNamespace(claimed=1, provider_accepted=1, retried=0, dead_lettered=0)
+
+
+def test_owner_worker_dispatches_each_verified_owner_with_matching_bound_outbox():
+    alice = TenantContext("tenant-a", "alice")
+    bob = TenantContext("tenant-b", "bob")
+    outboxes = {}
+
+    def factory(owner):
+        outboxes[owner.key] = _Outbox(owner)
+        return outboxes[owner.key]
+
+    worker = TenantNotificationOwnerOutboxWorker(
+        lambda: [alice, alice, bob],
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
+        factory,
+        _Sink(),
+        batch_size=7,
+    )
+
+    result = worker.run_once()
+
+    assert result == {
+        "owners": 2, "claimed": 2, "provider_accepted": 2,
+        "retried": 0, "dead_lettered": 0,
+    }
+    assert set(outboxes) == {alice.key, bob.key}
+    assert all(outbox.calls[0][1] == 7 for outbox in outboxes.values())
+
+
+def test_owner_worker_rejects_unverified_or_mismatched_owner_context():
+    alice = TenantContext("tenant-a", "alice")
+    bob = TenantContext("tenant-b", "bob")
+    worker = TenantNotificationOwnerOutboxWorker(
+        lambda: [alice],
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
+        lambda owner: _Outbox(bob),
+        _Sink(),
+    )
+    with pytest.raises(PermissionError, match="does not match"):
+        worker.run_once()
+
+    denied = TenantNotificationOwnerOutboxWorker(
+        lambda: [alice], lambda candidate: None, lambda owner: _Outbox(owner), _Sink()
+    )
+    with pytest.raises(PermissionError, match="not authenticated"):
+        denied.run_once()
+
+
+def test_owner_worker_rejects_non_bound_or_non_durable_outbox():
+    alice = TenantContext("tenant-a", "alice")
+    bad = TenantNotificationOwnerOutboxWorker(
+        lambda: [alice],
+        lambda candidate: candidate,
+        lambda owner: SimpleNamespace(
+            connection_factory=_BaseFactory(),
+            dispatch_due=lambda sink, limit: SimpleNamespace(
+                claimed=0, provider_accepted=0, retried=0, dead_lettered=0
+            ),
+        ),
+        _Sink(),
+    )
+    with pytest.raises(PermissionError, match="bound PostgreSQL"):
+        bad.run_once()
