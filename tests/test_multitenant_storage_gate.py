@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timedelta, timezone
+
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from security.backup_restore_attestation import canonical_attestation_bytes
 
 from integration.standalone_runtime import StandaloneRuntime
 from integration.multitenant_storage_gate import (
@@ -27,7 +33,34 @@ def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
 class _SharedDurableProvider:
     shared_database = True
     production_durable = True
-    backup_restore_verified = True
+
+    def __init__(self):
+        now = datetime.now(timezone.utc)
+        payload = {
+            "attestation_id": "test-restore-proof",
+            "backup_id": "test-backup",
+            "backup_object_version": "version-1",
+            "backup_sha256": "a" * 64,
+            "evidence_reference": "test://isolated-restore/evidence",
+            "evidence_sha256": "b" * 64,
+            "expires_at": (now + timedelta(days=1)).isoformat(),
+            "issued_at": (now - timedelta(minutes=1)).isoformat(),
+            "restore_completed_at": (now - timedelta(minutes=2)).isoformat(),
+            "restore_succeeded": True,
+            "restore_target_database_id": "isolated-test-restore",
+            "schema_version": "test-schema-v1",
+            "signer_key_id": "test-backup-key",
+            "source_database_id": "test-source-database",
+        }
+        private_key = Ed25519PrivateKey.generate()
+        signature = private_key.sign(canonical_attestation_bytes(payload))
+        self.backup_restore_attestation = {
+            "payload": payload,
+            "signature": base64.b64encode(signature).decode("ascii"),
+        }
+        self.backup_restore_public_keys = {
+            "test-backup-key": private_key.public_key()
+        }
 
 
 class _AttestedAdapter:
@@ -114,7 +147,8 @@ def test_calendar_requires_both_read_and_ingest_providers_to_be_attested() -> No
             self._ingest_connection_factory = _SharedDurableProvider()
     adapters = _fully_attested_adapters()
     adapters["economic_calendar_store"] = CalendarAdapter()
-    adapters["economic_calendar_store"]._ingest_connection_factory.backup_restore_verified = False
+    provider = adapters["economic_calendar_store"]._ingest_connection_factory
+    provider.backup_restore_attestation["payload"]["restore_succeeded"] = False
     with pytest.raises(RuntimeError, match="production-durability"):
         validate_multi_tenant_storage_gate(
             required=True,
