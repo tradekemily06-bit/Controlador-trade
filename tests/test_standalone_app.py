@@ -2068,7 +2068,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
             self.assertEqual(status, "200 OK")
             self.assertTrue(revoked["device"]["revoked"])
 
-    def test_push_routes_use_verified_remote_tenant_and_deny_missing_identity(self):
+    def test_push_routes_require_verified_remote_identity(self):
         runtime = FakeRuntime()
         runtime.tenant_push_subscription_registry = TenantPushSubscriptionRegistry(self.Store())
         app = StandaloneWSGIApplication(runtime)
@@ -2090,18 +2090,18 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 body=self.subscription_payload(),
                 remote_addr="203.0.113.10",
                 authorization="Bearer shared-gateway-secret",
-                identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+                remote_user="alice", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "201 Created")
+            self.assertEqual(status, "503 Service Unavailable")
 
             status, bob = call_wsgi(
                 app, "/api/push/subscriptions",
                 remote_addr="203.0.113.10",
                 authorization="Bearer shared-gateway-secret",
-                identity_verified=True, remote_user="bob", tenant_id="tenant-a",
+                remote_user="bob", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "200 OK")
-            self.assertEqual(bob["devices"], [])
+            self.assertEqual(status, "503 Service Unavailable")
+            self.assertIn("identidade remota verificada e tenant são obrigatórios", bob.get("error", ""))
 
 
     def test_remote_notification_status_never_reads_unscoped_tenant_worker_counts(self):
