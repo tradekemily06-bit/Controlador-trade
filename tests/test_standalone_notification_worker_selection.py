@@ -78,7 +78,7 @@ def test_local_simulation_preserves_existing_single_user_worker_path():
         external=True,
     )
     assert isinstance(worker, TenantNotificationOutboxWorker)
-    assert worker.status()["running"] is False
+    assert worker.outbox.__class__ is _Outbox
 
 
 def test_partial_owner_worker_configuration_is_rejected():
