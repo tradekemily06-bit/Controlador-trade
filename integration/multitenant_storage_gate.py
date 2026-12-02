@@ -38,10 +38,11 @@ REQUIRED_MULTI_TENANT_STORES = (
 
 def _attested_provider(adapter: Any) -> Any:
     """Return the adapter's explicit shared-provider attestation, if present."""
-    provider = getattr(adapter, "_connection_factory", None)
-    if provider is None:
-        provider = getattr(adapter, "connection_factory", None)
-    return provider
+    for attribute in ("_connection_factory", "connection_factory", "_factory"):
+        provider = getattr(adapter, attribute, None)
+        if provider is not None:
+            return provider
+    return None
 
 
 def _is_sqlite_fallback(adapter: Any) -> bool:
