@@ -176,7 +176,7 @@ def run_postgres_backup_restore_drill(
     manifest_path: str | Path,
     kms_key_ref: str,
     signing_key_ref: str,
-    now: datetime | None = None,
+    clock: Callable[[], datetime] | None = None,
     retention_days: int = 35,
 ) -> dict[str, object]:
     """Run dump -> immutable upload/read-back -> isolated restore -> signed manifest.
@@ -202,9 +202,9 @@ def run_postgres_backup_restore_drill(
     if isinstance(retention_days, bool) or not isinstance(retention_days, int) or retention_days < 31:
         raise BackupRestoreOrchestrationError("immutable backup retention must be at least 31 days")
 
-    issued_at = _utc(now or datetime.now(timezone.utc), "orchestration clock")
-    expires_at = issued_at + timedelta(days=7)
-    retain_until = issued_at + timedelta(days=retention_days)
+    read_clock = clock or (lambda: datetime.now(timezone.utc))
+    started_at = _utc(read_clock(), "orchestration clock")
+    retain_until = started_at + timedelta(days=retention_days)
     destination = Path(manifest_path)
 
     fd, dump_name = tempfile.mkstemp(prefix="controlador-postgres-backup-", suffix=".dump")
@@ -246,8 +246,10 @@ def run_postgres_backup_restore_drill(
         if restored.target != restore_target:
             raise BackupRestoreOrchestrationError("restore adapter returned a different target")
         completed_at = _utc(restored.completed_at, "restore completion")
+        issued_at = _utc(read_clock(), "manifest issuance clock")
         if completed_at > issued_at:
             raise BackupRestoreOrchestrationError("restore completion cannot be after manifest issuance")
+        expires_at = issued_at + timedelta(days=7)
         if (
             restored.pg_restore_verified is not True
             or restored.integrity_verified is not True
@@ -300,7 +302,7 @@ def run_postgres_backup_restore_drill(
             verified = verify_postgres_durability_attestation(
                 destination,
                 base64.b64encode(
-                    manifest_public_key.public_bytes_raw()
+                    manifest_public_key.public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
                 ).decode("ascii"),
                 expected_host=source.host,
                 expected_database=source.database,
