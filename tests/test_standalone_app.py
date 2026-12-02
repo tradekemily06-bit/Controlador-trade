@@ -1392,7 +1392,7 @@ class StandaloneWSGITests(unittest.TestCase):
                 authorization="Bearer shared-gateway-secret",
             )
         self.assertEqual(status, "503 Service Unavailable")
-        self.assertIn("identidade remota verificada", body["error"])
+        self.assertIn("identidade OIDC verificada", body["error"])
         self.assertFalse(body["execution_authorized"])
 
     def test_remote_access_requires_verified_subject_and_tenant(self):
@@ -2180,7 +2180,8 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 remote_user="bob", tenant_id="tenant-a",
             )
             self.assertEqual(status, "503 Service Unavailable")
-            self.assertIn("identidade remota verificada e tenant são obrigatórios", bob.get("error", ""))
+            self.assertIn("identidade OIDC verificada", bob.get("error", ""))
+            self.assertIn("tenant são obrigatórios", bob.get("error", ""))
 
 
     def test_remote_notification_status_never_reads_unscoped_tenant_worker_counts(self):
