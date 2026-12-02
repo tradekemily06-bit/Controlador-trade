@@ -36,13 +36,20 @@ REQUIRED_MULTI_TENANT_STORES = (
 )
 
 
-def _attested_provider(adapter: Any) -> Any:
-    """Return the adapter's explicit shared-provider attestation, if present."""
+def _attested_providers(name: str, adapter: Any) -> tuple[Any, ...]:
+    """Return every backing provider that must be independently attested."""
+    if name == "economic_calendar_store":
+        # Calendar reads and ingestion use different PostgreSQL identities.
+        providers = (
+            getattr(adapter, "_read_connection_factory", None),
+            getattr(adapter, "_ingest_connection_factory", None),
+        )
+        return providers if all(provider is not None for provider in providers) else ()
     for attribute in ("_connection_factory", "connection_factory", "_factory"):
         provider = getattr(adapter, attribute, None)
         if provider is not None:
-            return provider
-    return None
+            return (provider,)
+    return ()
 
 
 def _is_sqlite_fallback(adapter: Any) -> bool:
@@ -91,15 +98,18 @@ def validate_multi_tenant_storage_gate(
     invalid = []
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
-        provider = _attested_provider(adapter)
-        # Trust the backing connection factory, not a wrapper's self-reported
-        # flags. The production factory derives these values from a signed
+        providers = _attested_providers(name, adapter)
+        # Trust every backing connection factory, not a wrapper's self-reported
+        # flags. The production factory derives durability from a signed
         # backup/restore attestation, not from configuration presence.
-        shared = provider is not None and getattr(provider, "shared_database", False) is True
-        durable = (
-            provider is not None
-            and getattr(provider, "production_durable", False) is True
+        shared = bool(providers) and all(
+            getattr(provider, "shared_database", False) is True
+            for provider in providers
+        )
+        durable = bool(providers) and all(
+            getattr(provider, "production_durable", False) is True
             and getattr(provider, "backup_restore_verified", False) is True
+            for provider in providers
         )
         if name == "tenant_membership_resolver":
             trusted = getattr(adapter, "trusted_membership", False) is True
