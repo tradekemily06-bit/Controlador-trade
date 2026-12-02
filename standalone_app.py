@@ -1455,6 +1455,55 @@ class StandaloneWSGIApplication:
                 request_id,
             )
 
+        if method == "GET" and path == "/api/market-data/timeframe-cycles":
+            context = _tenant_context_for_request(environ, reason)
+            cycle_store = getattr(self.runtime, "timeframe_cycle_store", None)
+            if context is None:
+                return _json_response(
+                    start_response, HTTPStatus.FORBIDDEN,
+                    {"error": "identidade tenant verificada necessária para consultar ciclos",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            if cycle_store is None or not callable(getattr(cycle_store, "list_cycles", None)):
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "histórico de ciclos de timeframe não configurado",
+                     "state": "TIMEFRAME_CYCLE_STORE_NOT_CONFIGURED",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            try:
+                params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
+                source_id = params.get("source_id", [""])[-1]
+                symbol = params.get("symbol", [""])[-1]
+                timeframe = params.get("timeframe", [""])[-1]
+                limit = int(params.get("limit", ["100"])[-1])
+                records = cycle_store.list_cycles(
+                    context, source_id=source_id, symbol=symbol,
+                    timeframe=timeframe, limit=limit,
+                )
+            except (ValueError, TypeError, OverflowError) as exc:
+                return _json_response(
+                    start_response, HTTPStatus.BAD_REQUEST,
+                    {"error": str(exc), "execution_authorized": False},
+                    request_id,
+                )
+            except Exception:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "não foi possível consultar o histórico de ciclos",
+                     "state": "TIMEFRAME_CYCLE_READ_FAILED",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            return _json_response(
+                start_response, HTTPStatus.OK,
+                {"cycles": records, "count": len(records),
+                 "scope": "TENANT_AND_SUBJECT", "execution_authorized": False},
+                request_id,
+            )
+
         if path.startswith("/api/market-data/connections/") and path.endswith("/subscriptions"):
             try:
                 context = _tenant_context_for_request(environ, reason)
