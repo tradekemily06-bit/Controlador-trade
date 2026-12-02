@@ -19,6 +19,23 @@ def test_local_simulation_does_not_require_remote_storage_adapters() -> None:
     validate_multi_tenant_storage_gate(required=False, configured_adapters={})
 
 
+def test_multi_tenant_gate_consumes_one_proof_once_for_shared_provider() -> None:
+    adapters = _fully_attested_adapters()
+    shared_provider = _SharedDurableProvider()
+    for name, adapter in adapters.items():
+        if name == "economic_calendar_store":
+            adapter._read_connection_factory = shared_provider
+            adapter._ingest_connection_factory = shared_provider
+        else:
+            adapter._connection_factory = shared_provider
+
+    validate_multi_tenant_storage_gate(
+        required=True,
+        configured_adapters=adapters,
+    )
+    assert len(shared_provider._consumed_attestations) == 1
+
+
 def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
     with pytest.raises(RuntimeError, match="SQLite fallback forbidden") as error:
         validate_multi_tenant_storage_gate(
