@@ -97,6 +97,20 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertEqual(self.connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in self.connection.statements))
 
+    def test_durability_does_not_grant_runtime_schema_migration_authority(self):
+        from unittest.mock import patch
+
+        class RuntimeFactory(AttestedFactory):
+            schema_migrations_allowed = False
+
+        connection = FakeConnection()
+        storage = PostgresTenantStorage(RuntimeFactory(connection))
+        with patch.object(storage, "verify_schema") as verify:
+            storage.initialize_schema()
+        verify.assert_called_once_with()
+        self.assertEqual(connection.statements, [])
+        self.assertEqual(connection.commits, 0)
+
     def test_schema_discovery_requires_explicit_table_classification(self):
         discovered = {
             "controlador_tenant_state",
