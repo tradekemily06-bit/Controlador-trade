@@ -24,12 +24,71 @@ def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
     assert "tenant_notification_outbox" in str(error.value)
 
 
-def test_multi_tenant_gate_accepts_presence_of_every_explicit_adapter() -> None:
-    adapters = {name: object() for name in REQUIRED_MULTI_TENANT_STORES}
+class _SharedDurableProvider:
+    shared_database = True
+    production_durable = True
+
+
+class _AttestedAdapter:
+    def __init__(self):
+        self._connection_factory = _SharedDurableProvider()
+
+
+class _TrustedMembershipAdapter(_AttestedAdapter):
+    trusted_membership = True
+
+
+def _fully_attested_adapters():
+    adapters = {name: _AttestedAdapter() for name in REQUIRED_MULTI_TENANT_STORES}
+    adapters["tenant_membership_resolver"] = _TrustedMembershipAdapter()
+    return adapters
+
+
+def test_multi_tenant_gate_accepts_only_explicit_shared_durable_adapters() -> None:
     validate_multi_tenant_storage_gate(
         required=True,
-        configured_adapters=adapters,
+        configured_adapters=_fully_attested_adapters(),
     )
+
+
+def test_multi_tenant_gate_rejects_present_but_unattested_sqlite_adapters() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["tenant_news_evidence_storage"] = object()
+    with pytest.raises(RuntimeError, match="shared PostgreSQL"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_non_durable_provider() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["tenant_signal_evidence_storage"]._connection_factory.production_durable = False
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_untrusted_membership_resolver() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["tenant_membership_resolver"] = _AttestedAdapter()
+    with pytest.raises(RuntimeError, match="trusted-membership"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_explicit_sqlite_path_even_if_marked() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["tenant_state_storage"].database_path = "tenant-state.sqlite3"
+    with pytest.raises(RuntimeError, match="SQLite fallback"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
 
 
 def test_environment_flag_blocks_remote_startup_before_runtime_construction(monkeypatch) -> None:
