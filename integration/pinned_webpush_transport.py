@@ -70,10 +70,10 @@ class _PinnedHTTPSConnection(HTTPSConnection):
 class _PinnedHTTPSConnectionPool(HTTPSConnectionPool):
     ConnectionCls = _PinnedHTTPSConnection
 
-    def __init__(self, *args: Any, pinned_ip: str, **kwargs: Any) -> None:
-        self._pinned_ip = pinned_ip
+    def __init__(self, *args: Any, pinned_ip: str | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.conn_kw["pinned_ip"] = pinned_ip
+        if pinned_ip is not None:
+            self.conn_kw["pinned_ip"] = pinned_ip
 
 
 class _PinnedPoolManager(PoolManager):
@@ -113,9 +113,8 @@ class _NoRedirectSession(requests.Session):
 
 
 def build_pinned_push_session(endpoint: str, *, resolver=socket.getaddrinfo) -> requests.Session:
-    host, pinned_ip = resolve_public_push_ip(endpoint, resolver=resolver)
+    _, pinned_ip = resolve_public_push_ip(endpoint, resolver=resolver)
     session = _NoRedirectSession()
     session.trust_env = False  # Never inherit HTTP(S)_PROXY or ambient proxy settings.
     session.mount("https://", _PinnedIPAdapter(pinned_ip))
-    session.headers["Host"] = host
     return session
