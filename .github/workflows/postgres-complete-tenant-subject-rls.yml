@@ -121,7 +121,9 @@ jobs:
           SET ROLE controlador_calendar_ingester;
           SELECT current_user, session_user,
                  has_table_privilege(current_user, 'controlador_economic_calendar_observations', 'INSERT') AS active_role_insert,
-                 has_table_privilege(current_user, 'controlador_economic_calendar_observations', 'SELECT') AS active_role_select;
+                 has_table_privilege(current_user, 'controlador_economic_calendar_observations', 'SELECT') AS active_role_select,
+                 has_column_privilege(current_user, 'controlador_economic_calendar_observations', 'source_id', 'SELECT') AS conflict_key_select,
+                 has_column_privilege(current_user, 'controlador_economic_calendar_observations', 'payload_json', 'SELECT') AS payload_select;
           RESET ROLE;
           SQL
 
