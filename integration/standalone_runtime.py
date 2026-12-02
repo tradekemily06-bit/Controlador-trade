@@ -64,6 +64,7 @@ from core.ecosystem_notifications import EcosystemNotification, NotificationKind
 from integration.market_timeframe_monitor import MarketTimeframeMonitor
 from integration.notification_outbox_worker import NotificationOutboxWorker
 from integration.tenant_notification_outbox_worker import TenantNotificationOutboxWorker
+from integration.tenant_notification_owner_outbox_worker import TenantNotificationOwnerOutboxWorker
 from integration.tenant_push_receipt_maintenance_worker import TenantPushReceiptMaintenanceWorker
 from integration.rss_news_provider import RSSNewsProvider
 from integration.news_polling_worker import NewsPollingWorker
@@ -241,6 +242,55 @@ def _cleanup_failed_startup(process_lock: Any, workers: tuple[tuple[Any, str], .
     return still_running
 
 
+def _build_tenant_notification_worker(
+    *,
+    outbox: Any,
+    sink: Any,
+    owner_provider: Any,
+    owner_validator: Any,
+    owner_outbox_factory: Any,
+    remote_required: bool,
+    external: bool,
+):
+    """Select the owner-bound worker for remote delivery, preserving local simulation.
+
+    Remote delivery must never fall back to the legacy single-outbox worker.
+    A dedicated external process can call run_forever() on the returned worker.
+    """
+    owner_dependencies = (owner_provider, owner_validator, owner_outbox_factory)
+    configured = tuple(value is not None for value in owner_dependencies)
+    if any(configured) and not all(configured):
+        raise ValueError(
+            "owner-scoped notification worker requires owner provider, validator and outbox factory"
+        )
+    if sink is None:
+        if any(configured):
+            raise ValueError("owner-scoped notification worker requires a delivery sink")
+        return None
+    if all(configured):
+        worker = TenantNotificationOwnerOutboxWorker(
+            owner_provider,
+            owner_validator,
+            owner_outbox_factory,
+            sink,
+        )
+    else:
+        if remote_required:
+            raise RuntimeError(
+                "remote notification delivery requires owner-scoped provider, validator and bound outbox factory"
+            )
+        if outbox is None:
+            raise ValueError("local notification delivery requires an outbox")
+        worker = TenantNotificationOutboxWorker(outbox, sink)
+    if remote_required and not external:
+        raise RuntimeError(
+            "remote notification worker must run as a separately supervised process"
+        )
+    if not external:
+        worker.start()
+    return worker
+
+
 class StandaloneRuntime:
     """Owns one durable single-user runtime and its process-exclusive lock.
 
@@ -259,6 +309,9 @@ class StandaloneRuntime:
         selected_market_data_provider: str | None = None,
         notification_sink=None,
         tenant_notification_sink=None,
+        tenant_notification_owner_provider=None,
+        tenant_notification_owner_validator=None,
+        tenant_notification_owner_outbox_factory=None,
         tenant_push_subscription_registry=None,
         tenant_push_public_key_provider=None,
         tenant_push_receipt_service=None,
@@ -653,16 +706,22 @@ class StandaloneRuntime:
             self.notification_outbox = PersistentNotificationOutbox(
                 self.runtime_dir / "notification-outbox.sqlite3"
             )
-            self.tenant_notification_worker = None
             self.tenant_notification_worker_external = (
                 os.getenv("CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL", "")
                 .strip().lower() in {"1", "true", "yes"}
             )
-            if tenant_notification_sink is not None and not self.tenant_notification_worker_external:
-                self.tenant_notification_worker = TenantNotificationOutboxWorker(
-                    self.tenant_notification_dispatcher.outbox, tenant_notification_sink
-                )
-                self.tenant_notification_worker.start()
+            remote_notification_runtime = os.getenv(
+                "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
+            ).strip().lower() in {"1", "true", "yes"}
+            self.tenant_notification_worker = _build_tenant_notification_worker(
+                outbox=self.tenant_notification_dispatcher.outbox,
+                sink=tenant_notification_sink,
+                owner_provider=tenant_notification_owner_provider,
+                owner_validator=tenant_notification_owner_validator,
+                owner_outbox_factory=tenant_notification_owner_outbox_factory,
+                remote_required=remote_notification_runtime,
+                external=self.tenant_notification_worker_external,
+            )
             self.tenant_push_receipt_maintenance_worker_external = (
                 os.getenv("CONTROLADOR_TENANT_PUSH_RECEIPT_MAINTENANCE_EXTERNAL", "")
                 .strip().lower() in {"1", "true", "yes"}
