@@ -2203,6 +2203,7 @@ class StandaloneWSGIApplication:
                     if (
                         ledger is None
                         or storage is None
+                        or getattr(storage, "shared_database", False) is not True
                         or getattr(storage, "production_durable", False) is not True
                     ):
                         return _json_response(
