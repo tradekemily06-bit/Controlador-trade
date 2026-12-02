@@ -22,12 +22,36 @@ def test_local_simulation_does_not_require_remote_storage_adapters() -> None:
 def test_multi_tenant_gate_consumes_one_proof_once_for_shared_provider() -> None:
     adapters = _fully_attested_adapters()
     shared_provider = _SharedDurableProvider()
+
+    class ProviderWrapper:
+        def __init__(self, underlying):
+            self._connection_factory = underlying
+
+        @property
+        def shared_database(self):
+            return self._connection_factory.shared_database
+
+        @property
+        def production_durable(self):
+            return self._connection_factory.production_durable
+
+        @property
+        def backup_restore_attestation(self):
+            return self._connection_factory.backup_restore_attestation
+
+        @property
+        def backup_restore_public_keys(self):
+            return self._connection_factory.backup_restore_public_keys
+
+        def consume_backup_restore_attestation(self, verified):
+            return self._connection_factory.consume_backup_restore_attestation(verified)
+
     for name, adapter in adapters.items():
         if name == "economic_calendar_store":
-            adapter._read_connection_factory = shared_provider
-            adapter._ingest_connection_factory = shared_provider
+            adapter._read_connection_factory = ProviderWrapper(shared_provider)
+            adapter._ingest_connection_factory = ProviderWrapper(shared_provider)
         else:
-            adapter._connection_factory = shared_provider
+            adapter._connection_factory = ProviderWrapper(shared_provider)
 
     validate_multi_tenant_storage_gate(
         required=True,
