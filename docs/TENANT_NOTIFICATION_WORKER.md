@@ -57,3 +57,15 @@ worker.run_forever()
 ```
 
 The deployment must not set `CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL=1` until the independent worker process is actually running and monitored. This repository change provides the foreground runner and HTTP-side switch; it does not create cloud resources, a service unit, a container deployment, an owner registry, or production credentials.
+
+
+## Independent receipt-maintenance process
+
+The receipt-retention worker has its own foreground runner and can be kept out of the HTTP process independently:
+
+```text
+CONTROLADOR_TENANT_PUSH_RECEIPT_MAINTENANCE_EXTERNAL=1
+```
+
+When enabled, the HTTP runtime still constructs the maintenance worker if the deployment injects its receipt service, trusted owner-context provider and validator, but does not start its thread. The dedicated service host must construct the same worker with those trusted dependencies and call `run_forever()`; its supervisor owns restart and shutdown. Do not enable this flag until that separate process is deployed and monitored. The repository does not invent an owner provider, identity validator, signing key, secret manager, or deployment service.
+
