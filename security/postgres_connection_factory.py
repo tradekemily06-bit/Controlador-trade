@@ -78,6 +78,8 @@ class EnvironmentPostgresConnectionFactory:
         self.connect_timeout = connect_timeout
         self.application_name = application_name
         self.shared_database = True
+        # Environment/runtime connections never receive schema-owner DDL authority.
+        self.schema_migrations_allowed = False
         self._durability_attestation_path: str | None = None
         self._durability_public_key: str | None = None
         self._durability_signing_key_ref: str | None = None
@@ -88,6 +90,12 @@ class EnvironmentPostgresConnectionFactory:
     def production_durable(self) -> bool:
         self._refresh_durability_attestation()
         return self._durability_attestation is not None
+
+    @property
+    def backup_restore_verified(self) -> bool:
+        # A verified schema-v2 durability manifest is accepted only after
+        # pg_dump, pg_restore, integrity and isolated-host restore evidence.
+        return self.production_durable
 
     @property
     def durability_attestation(self) -> dict[str, Any] | None:

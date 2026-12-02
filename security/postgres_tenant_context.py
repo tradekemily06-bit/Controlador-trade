@@ -122,6 +122,10 @@ class PostgresTenantAssertionConnectionFactory:
         # on every read; do not freeze an attestation that may later expire.
         return getattr(self._connection_factory, "production_durable", False) is True
 
+    @property
+    def backup_restore_verified(self) -> bool:
+        return getattr(self._connection_factory, "backup_restore_verified", False) is True
+
     def __call__(self) -> _ScopedConnection:
         assertion = current_postgres_tenant_assertion()
         if assertion is None:

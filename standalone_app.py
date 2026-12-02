@@ -1345,18 +1345,68 @@ class StandaloneWSGIApplication:
             )
 
         if method == "GET" and path == "/api/fiscal/summary":
-            # The existing fiscal database is bound to one configured local owner.
-            # Do not expose it to remote tenants, even when their identity is verified.
             if reason != "local":
+                tenant_context = _tenant_context_for_request(environ, reason)
+                fiscal_factory = getattr(self.runtime, "tenant_fiscal_store_factory", None)
+                if tenant_context is None:
+                    return _json_response(
+                        start_response, HTTPStatus.FORBIDDEN,
+                        {"error": "identidade tenant verificada obrigatória",
+                         "state": "FISCAL_TENANT_CONTEXT_REQUIRED", "execution_authorized": False},
+                        request_id,
+                    )
+                if fiscal_factory is None or not callable(getattr(fiscal_factory, "remote_storage_ready", None)):
+                    return _json_response(
+                        start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "armazenamento fiscal remoto não configurado",
+                         "state": "FISCAL_REMOTE_STORAGE_NOT_READY", "execution_authorized": False},
+                        request_id,
+                    )
+                if not fiscal_factory.remote_storage_ready():
+                    return _json_response(
+                        start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "armazenamento fiscal remoto sem atestado válido de durabilidade e restauração",
+                         "state": "FISCAL_REMOTE_STORAGE_NOT_READY", "execution_authorized": False},
+                        request_id,
+                    )
+                try:
+                    params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
+                    limit = int(params.get("limit", ["100"])[-1])
+                    offset = int(params.get("offset", ["0"])[-1])
+                    if not 1 <= limit <= 500 or not 0 <= offset <= 100000:
+                        raise ValueError("limite ou deslocamento do histórico fiscal inválido")
+                    repositories = fiscal_factory.get(tenant_context)
+                    summary = repositories.reserve.summary(
+                        repositories.owner_id, history_limit=limit, history_offset=offset
+                    )
+                except PermissionError:
+                    return _json_response(
+                        start_response, HTTPStatus.FORBIDDEN,
+                        {"error": "vínculo fiscal ativo não corresponde à identidade verificada",
+                         "state": "FISCAL_OWNER_BINDING_DENIED", "execution_authorized": False},
+                        request_id,
+                    )
+                except (ValueError, TypeError, OverflowError) as exc:
+                    return _json_response(
+                        start_response, HTTPStatus.BAD_REQUEST,
+                        {"error": str(exc), "execution_authorized": False}, request_id,
+                    )
+                except Exception:
+                    return _json_response(
+                        start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "não foi possível consultar o resumo fiscal do tenant",
+                         "state": "FISCAL_TENANT_READ_FAILED", "execution_authorized": False},
+                        request_id,
+                    )
                 return _json_response(
-                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
-                    {
-                        "error": "resumo fiscal remoto indisponível até a persistência fiscal por tenant estar integrada e validada",
-                        "state": "FISCAL_REMOTE_STORAGE_NOT_READY",
-                        "execution_authorized": False,
-                    },
+                    start_response, HTTPStatus.OK,
+                    {"summary": summary, "scope": "TENANT_AND_SUBJECT",
+                     "tax_assessment": False, "money_movement": False,
+                     "execution_authorized": False},
                     request_id,
                 )
+
+            # Local single-user compatibility path; remote requests never fall back here.
             tenant_context = _tenant_context_for_request(environ, reason)
             fiscal = getattr(self.runtime, "fiscal_reserve", None)
             owner_id = getattr(self.runtime, "fiscal_owner_id", None)

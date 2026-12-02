@@ -83,6 +83,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         class Factory:
             shared_database = True
             production_durable = True
+            backup_restore_verified = True
+            schema_migrations_allowed = True
 
             def __call__(_self):
                 # Schema is generated locally from hex; options cannot inject SQL.
@@ -224,17 +226,93 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             connection.close()
 
     def test_postgres_tenant_fiscal_repositories_isolate_reserve_and_pending_queues(self):
-        storage = PostgresTenantConnectionTimeframeStorage(self.factory)
-        factory = TenantFiscalStoreFactory("/tmp/controlador-fiscal-test", storage=storage)
+        class ApplicationRoleFactory:
+            shared_database = True
+            production_durable = True
+            backup_restore_verified = True
+
+            def __call__(_self):
+                connection = self.factory()
+                try:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SET ROLE controlador_app")
+                except Exception:
+                    connection.close()
+                    raise
+                return connection
+
+        app_factory = ApplicationRoleFactory()
+        scoped_factory = PostgresTenantAssertionConnectionFactory(app_factory)
+        storage = PostgresTenantConnectionTimeframeStorage(
+            scoped_factory, schema_connection_factory=scoped_factory
+        )
         owner_a = TenantContext("tenant-fiscal", "subject-a")
         owner_b = TenantContext("tenant-fiscal", "subject-b")
-        repos_a = factory.get(owner_a)
-        repos_b = factory.get(owner_b)
+        issuer = "https://identity.example"
+        key_id = "fiscal-ci-" + self.schema[-16:]
+        secret = b"fiscal-postgres-ci-signing-key-32-bytes"
+        signer = PostgresTenantAssertionSigner(
+            key_id=key_id, secret=secret,
+            audience="controlador-postgres-rls", issuer=issuer, ttl_seconds=60,
+        )
+        contexts = (owner_a, owner_b)
+        owner_ids = {
+            context.key: f"tenant:{TenantFiscalStoreFactory._owner_digest(context)}"
+            for context in contexts
+        }
+        self.admin.execute(
+            """
+            INSERT INTO security.rls_signing_keys(key_id, secret, issuer, active)
+            VALUES (%s, %s, %s, TRUE)
+            """,
+            (key_id, secret, issuer),
+        )
+        with self.admin.cursor() as admin_cursor:
+            admin_cursor.executemany(
+                """
+                INSERT INTO security.fiscal_owner_bindings(owner_id, issuer, tenant_id, subject_id)
+                VALUES (%s, %s, %s, %s)
+                """,
+                [
+                    (owner_ids[context.key], issuer, context.tenant_id, context.subject_id)
+                    for context in contexts
+                ],
+            )
 
-        self.assertEqual(repos_a.reserve.settings(repos_a.owner_id), {"BR_DAY_TRADE": 20.0})
-        self.assertEqual(repos_b.reserve.settings(repos_b.owner_id), {"BR_DAY_TRADE": 20.0})
+        def cleanup_test_identity():
+            self.admin.execute(
+                "DELETE FROM security.fiscal_owner_bindings WHERE owner_id = ANY(%s)",
+                ([owner_ids[context.key] for context in contexts],),
+            )
+            self.admin.execute(
+                "DELETE FROM security.rls_signing_keys WHERE key_id=%s", (key_id,)
+            )
 
-        recorded = repos_a.reserve.record_realized_result(
+        self.addCleanup(cleanup_test_identity)
+
+        def as_owner(context, callback, *args, **kwargs):
+            assertion = signer.issue(
+                tenant_id=context.tenant_id, subject_id=context.subject_id
+            )
+            with postgres_tenant_assertion_scope(assertion):
+                return callback(*args, **kwargs)
+
+        factory = as_owner(owner_a, TenantFiscalStoreFactory, "/tmp/controlador-fiscal-test", storage=storage)
+        repos_a = as_owner(owner_a, factory.get, owner_a)
+        repos_b = as_owner(owner_b, factory.get, owner_b)
+
+        self.assertEqual(
+            as_owner(owner_a, repos_a.reserve.settings, repos_a.owner_id),
+            {"BR_DAY_TRADE": 20.0},
+        )
+        self.assertEqual(
+            as_owner(owner_b, repos_b.reserve.settings, repos_b.owner_id),
+            {"BR_DAY_TRADE": 20.0},
+        )
+
+        recorded = as_owner(
+            owner_a,
+            repos_a.reserve.record_realized_result,
             repos_a.owner_id,
             {
                 "category": "BR_DAY_TRADE",
@@ -245,37 +323,47 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             },
         )
         self.assertEqual(recorded["reserve_amount_brl"], 20.0)
-        summary_a = repos_a.reserve.summary(repos_a.owner_id, as_of=date(2026, 11, 29))
-        summary_b = repos_b.reserve.summary(repos_b.owner_id, as_of=date(2026, 11, 29))
+        summary_a = as_owner(
+            owner_a, repos_a.reserve.summary, repos_a.owner_id, as_of=date(2026, 11, 29)
+        )
+        summary_b = as_owner(
+            owner_b, repos_b.reserve.summary, repos_b.owner_id, as_of=date(2026, 11, 29)
+        )
         self.assertEqual(summary_a["total_reserved_brl"], 20.0)
         self.assertEqual(summary_b["total_reserved_brl"], 0.0)
 
-        foreign = repos_a.foreign_pending.add(
+        foreign = as_owner(
+            owner_a,
+            repos_a.foreign_pending.add,
             repos_a.owner_id,
             {
-                "reference": "foreign-001",
-                "instrument": "ETF",
-                "jurisdiction": "US",
-                "original_currency": "USD",
-                "original_amount": 250.0,
+                "reference": "foreign-001", "instrument": "ETF",
+                "jurisdiction": "US", "original_currency": "USD",
+                "original_amount": 250.0, "occurred_on": "2026-11-29",
+            },
+        )
+        domestic = as_owner(
+            owner_a,
+            repos_a.domestic_pending.add,
+            repos_a.owner_id,
+            {
+                "reference": "domestic-001", "instrument": "WIN",
                 "occurred_on": "2026-11-29",
             },
         )
-        domestic = repos_a.domestic_pending.add(
-            repos_a.owner_id,
-            {
-                "reference": "domestic-001",
-                "instrument": "WIN",
-                "occurred_on": "2026-11-29",
-            },
-        )
-        self.assertEqual(repos_a.foreign_pending.list_pending(repos_a.owner_id)["total"], 1)
-        self.assertEqual(repos_b.foreign_pending.list_pending(repos_b.owner_id)["total"], 0)
-        self.assertEqual(repos_a.domestic_pending.list_pending(repos_a.owner_id)["total"], 1)
-        self.assertEqual(repos_b.domestic_pending.list_pending(repos_b.owner_id)["total"], 0)
+        foreign_a = as_owner(owner_a, repos_a.foreign_pending.list_pending, repos_a.owner_id)
+        foreign_b = as_owner(owner_b, repos_b.foreign_pending.list_pending, repos_b.owner_id)
+        domestic_a = as_owner(owner_a, repos_a.domestic_pending.list_pending, repos_a.owner_id)
+        domestic_b = as_owner(owner_b, repos_b.domestic_pending.list_pending, repos_b.owner_id)
+        self.assertEqual(foreign_a["total"], 1)
+        self.assertEqual(foreign_b["total"], 0)
+        self.assertEqual(domestic_a["total"], 1)
+        self.assertEqual(domestic_b["total"], 0)
         self.assertEqual(foreign["status"], "PENDING_CLASSIFICATION")
         self.assertEqual(domestic["status"], "PENDING_CLASSIFICATION")
-        self.assertEqual(factory.readiness()["remote_request_wiring"], "NOT_ENABLED")
+        self.assertEqual(factory.readiness()["remote_request_wiring"], "ENABLED_FAIL_CLOSED")
+        self.assertTrue(factory.readiness()["remote_storage_attested"])
+        self.assertFalse(factory.readiness()["production_ready"])
 
     def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
@@ -800,6 +888,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         class Factory:
             shared_database = True
             production_durable = True
+            backup_restore_verified = True
+            schema_migrations_allowed = True
 
             def __call__(_self):
                 return self.factory()

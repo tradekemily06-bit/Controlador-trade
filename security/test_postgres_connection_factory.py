@@ -27,6 +27,7 @@ class EnvironmentPostgresConnectionFactoryTests(unittest.TestCase):
         )
         self.assertTrue(factory.shared_database)
         self.assertFalse(factory.production_durable)
+        self.assertFalse(factory.backup_restore_verified)
         self.assertNotIn("do-not-print", repr(factory))
 
     def test_environment_factory_requires_dsn_and_shared_database_flag(self):
