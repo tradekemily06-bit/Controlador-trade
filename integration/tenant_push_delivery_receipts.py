@@ -87,6 +87,11 @@ class TenantPushDeliveryReceiptService:
         key = self._record_key(notification_id, device_id)
         current = time.time() if now is None else float(now)
         record = self.backend.get(owner, key)
+        if isinstance(record, dict):
+            if record.get("notification_id") != notification_id or record.get("device_id") != device_id:
+                raise RuntimeError("stored push receipt is invalid")
+            if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
+                return None
         if created_at is None and isinstance(record, dict):
             issued_at = float(record.get("created_at", current))
         else:
@@ -121,8 +126,6 @@ class TenantPushDeliveryReceiptService:
             self.backend.put(owner, key, record)
         if not isinstance(record, dict) or record.get("notification_id") != notification_id or record.get("device_id") != device_id:
             raise RuntimeError("stored push receipt is invalid")
-        if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
-            return None
         if record.get("expires_at") != expires_at or not hmac.compare_digest(str(record.get("nonce", "")), nonce):
             raise ValueError("push receipt capability expired or publication identity changed")
         claims = {
