@@ -68,6 +68,11 @@ def _claim_notification_outbox_in_process(dsn: str, schema: str, limit: int, now
     from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
     class ProcessFactory:
+        # The worker connects to the same isolated PostgreSQL test database;
+        # mirror the explicit provider contract used by every live-test factory.
+        shared_database = True
+        production_durable = True
+
         def __call__(self):
             return psycopg.connect(dsn, options=f"-c search_path={schema}")
 
