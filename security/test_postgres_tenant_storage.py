@@ -97,6 +97,22 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertEqual(self.connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in self.connection.statements))
 
+    def test_notification_migration_renames_provider_acceptance_state(self):
+        self.storage.initialize_schema()
+        statements = [sql for sql, _ in self.connection.statements]
+        self.assertTrue(any(
+            "RENAME COLUMN delivered_at TO provider_accepted_at" in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            "SET status='PROVIDER_ACCEPTED'" in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            "CHECK (status IN ('PENDING', 'IN_FLIGHT', 'PROVIDER_ACCEPTED', 'DEAD'))" in sql
+            for sql in statements
+        ))
+
     def test_durability_does_not_grant_runtime_schema_migration_authority(self):
         from unittest.mock import patch
 
