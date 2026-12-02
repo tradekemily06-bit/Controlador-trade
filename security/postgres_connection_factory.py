@@ -164,6 +164,57 @@ class EnvironmentPostgresConnectionFactory:
                 factory._refresh_durability_attestation()
         return factory
 
+    def consume_backup_restore_attestation(self, verified: Any) -> bool:
+        """Atomically consume a verified restore proof in the shared PostgreSQL registry.
+
+        The registry is append-only for the application role. A duplicate ID is
+        rejected regardless of digest, so changing a signed payload cannot make
+        an already-used identifier reusable. Missing migration/grant fails closed.
+        """
+        required = (
+            "attestation_id", "payload_sha256", "signer_key_id",
+            "issued_at", "expires_at",
+        )
+        if any(not hasattr(verified, name) for name in required):
+            raise TypeError("verified backup/restore attestation is incomplete")
+        values = (
+            verified.attestation_id,
+            verified.payload_sha256,
+            verified.signer_key_id,
+            verified.issued_at,
+            verified.expires_at,
+        )
+        if (
+            not isinstance(values[0], str) or not values[0] or len(values[0]) > 200
+            or not isinstance(values[1], str) or not re.fullmatch(r"[0-9a-f]{64}", values[1])
+            or not isinstance(values[2], str) or not values[2] or len(values[2]) > 64
+        ):
+            raise ValueError("verified backup/restore attestation identity is invalid")
+        connection = self()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                INSERT INTO controlador_backup_restore_attestation_uses
+                    (attestation_id, payload_sha256, signer_key_id, issued_at, expires_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (attestation_id) DO NOTHING
+                RETURNING attestation_id
+                """,
+                values,
+            )
+            consumed = cursor.fetchone() is not None
+            connection.commit()
+            return consumed
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
     def __call__(self):
         try:
             import psycopg
