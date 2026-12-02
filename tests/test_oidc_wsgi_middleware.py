@@ -134,6 +134,17 @@ def test_tenant_claim_must_be_a_valid_nonempty_string():
     assert "controlador.identity_verified" not in environ
 
 
+def test_oidc_issuer_rejects_malformed_port():
+    with pytest.raises(ValueError, match="HTTPS"):
+        OIDCIdentityMiddleware(
+            _app,
+            issuer="https://identity.example:invalid",
+            audience="controlador-api",
+            jwks_client=_JWKS(),
+            jwt_module=_JWT(),
+        )
+
+
 def test_remote_environment_requires_explicit_oidc_configuration(monkeypatch):
     monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "1")
     monkeypatch.delenv("CONTROLADOR_OIDC_ISSUER", raising=False)
