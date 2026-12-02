@@ -78,6 +78,15 @@ def test_multi_tenant_gate_consumes_once_across_distinct_logins_to_same_database
     assert sum(len(provider._consumed_attestations) for provider in providers) == 1
 
 
+def test_multi_tenant_gate_rejects_conflicting_restore_proofs_for_same_database() -> None:
+    adapters = _fully_attested_adapters()
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
 def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
     with pytest.raises(RuntimeError, match="SQLite fallback forbidden") as error:
         validate_multi_tenant_storage_gate(
