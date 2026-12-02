@@ -81,9 +81,9 @@ def test_multi_tenant_gate_rejects_untrusted_membership_resolver() -> None:
         )
 
 
-def test_multi_tenant_gate_rejects_explicit_sqlite_path_even_if_marked() -> None:
+def test_multi_tenant_gate_rejects_explicit_sqlite_path_even_if_marked(tmp_path) -> None:
     adapters = _fully_attested_adapters()
-    adapters["tenant_state_storage"].database_path = "tenant-state.sqlite3"
+    adapters["tenant_state_storage"].database_path = tmp_path / "tenant-state.sqlite3"
     with pytest.raises(RuntimeError, match="SQLite fallback"):
         validate_multi_tenant_storage_gate(
             required=True,
