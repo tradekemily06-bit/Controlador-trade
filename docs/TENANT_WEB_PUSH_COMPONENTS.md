@@ -11,7 +11,7 @@ Browser permission, service-worker subscription, authenticated POST/DELETE route
 
 ## Per-device service-worker receipts
 
-The factory also requires a host-managed receipt encryption key provider (exactly 32 secret-managed bytes) and returns a receipt service. The sink creates one short-lived, owner- and device-scoped capability per notification/device, sends it only in that device's push payload, and records provider acceptance separately. The service worker posts the capability to /api/push/receipts/ack only after showNotification() resolves.
+The factory also requires a host-managed receipt encryption key provider (exactly 32 secret-managed bytes) and returns a receipt service. The sink creates one short-lived, owner- and device-scoped AEAD capability per notification/device, sends it only in that device's push payload, and stores preparation/provider/ACK states as atomic append-only tenant events so concurrent workers cannot overwrite an ACK. The service worker posts the capability to /api/push/receipts/ack only after showNotification() resolves.
 
 StandaloneWSGIApplication mounts TenantPushSubscriptionWSGI when a subscription registry is injected. To enable the receipt route, pass the returned receipt service and the exact HTTPS frontend origin into StandaloneRuntime (tenant_push_receipt_service and tenant_push_allowed_origin, or CONTROLADOR_PUSH_RECEIPT_ALLOWED_ORIGIN). This endpoint intentionally does not use a logged-in session: the encrypted capability is narrowly scoped to one receipt and cannot authorize other API actions. Do not expose it in app logs, URLs or notification click data.
 
