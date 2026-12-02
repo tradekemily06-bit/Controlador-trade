@@ -67,6 +67,8 @@ def test_multi_tenant_gate_consumes_once_across_distinct_logins_to_same_database
         for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
             provider = getattr(adapter, attribute, None)
             if provider is not None:
+                provider.database_host = "shared-postgres.test"
+                provider.database_name = "controlador-test"
                 providers.append(provider)
 
     validate_multi_tenant_storage_gate(
@@ -80,6 +82,12 @@ def test_multi_tenant_gate_consumes_once_across_distinct_logins_to_same_database
 
 def test_multi_tenant_gate_rejects_conflicting_restore_proofs_for_same_database() -> None:
     adapters = _fully_attested_adapters()
+    for adapter in adapters.values():
+        for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
+            provider = getattr(adapter, attribute, None)
+            if provider is not None:
+                provider.database_host = "shared-postgres.test"
+                provider.database_name = "controlador-test"
     with pytest.raises(RuntimeError, match="production-durability"):
         validate_multi_tenant_storage_gate(
             required=True,
@@ -101,8 +109,6 @@ def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
 class _SharedDurableProvider:
     shared_database = True
     production_durable = True
-    database_host = "shared-postgres.test"
-    database_name = "controlador-test"
 
     def __init__(self):
         now = datetime.now(timezone.utc)
