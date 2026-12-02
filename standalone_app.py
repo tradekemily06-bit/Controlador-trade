@@ -984,8 +984,40 @@ class StandaloneWSGIApplication:
                         if getattr(news_evidence_correlator, "store", None) is not None
                         else "NOT_CONFIGURED"
                     ),
+                    "scope": "LOCAL_SINGLE_USER",
+                    "remote_multi_tenant": "NOT_CONFIGURED",
+                    "fact_confirmation": "NOT_AUTOMATIC",
                     "execution_authorized": False,
                 },
+                "timeframe_cycles": (
+                    {
+                        "configured": True,
+                        "history_api": "TENANT_SCOPED",
+                        "scope": "TENANT_AND_SUBJECT",
+                        "storage_backend": (
+                            "SHARED_DATABASE"
+                            if getattr(
+                                getattr(self.runtime.timeframe_cycle_store, "storage", None),
+                                "shared_database", False,
+                            ) is True else "LOCAL_TENANT_STORE"
+                        ),
+                        "durability_attested": (
+                            getattr(
+                                getattr(self.runtime.timeframe_cycle_store, "storage", None),
+                                "production_durable", False,
+                            ) is True
+                        ),
+                        "execution_authorized": False,
+                    }
+                    if getattr(self.runtime, "timeframe_cycle_store", None) is not None
+                    else {
+                        "configured": False,
+                        "history_api": "NOT_AVAILABLE",
+                        "storage_backend": "NOT_CONFIGURED",
+                        "durability_attested": False,
+                        "execution_authorized": False,
+                    }
+                ),
                 "tenant_state": (
                     self.runtime.tenant_state.readiness()
                     if callable(getattr(getattr(self.runtime, "tenant_state", None), "readiness", None))
