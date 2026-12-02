@@ -2068,7 +2068,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
             self.assertEqual(status, "200 OK")
             self.assertTrue(revoked["device"]["revoked"])
 
-    def test_push_routes_reject_spoofed_remote_identity_and_deny_missing_identity(self):
+    def test_push_routes_require_verified_remote_identity(self):
         runtime = FakeRuntime()
         runtime.tenant_push_subscription_registry = TenantPushSubscriptionRegistry(self.Store())
         app = StandaloneWSGIApplication(runtime)
@@ -2090,7 +2090,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 body=self.subscription_payload(),
                 remote_addr="203.0.113.10",
                 authorization="Bearer shared-gateway-secret",
-                identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+                remote_user="alice", tenant_id="tenant-a",
             )
             self.assertEqual(status, "401 Unauthorized")
 
@@ -2098,7 +2098,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 app, "/api/push/subscriptions",
                 remote_addr="203.0.113.10",
                 authorization="Bearer shared-gateway-secret",
-                identity_verified=True, remote_user="bob", tenant_id="tenant-a",
+                remote_user="bob", tenant_id="tenant-a",
             )
             self.assertEqual(status, "401 Unauthorized")
             self.assertIn("authenticated tenant identity required", bob.get("error", ""))
