@@ -92,7 +92,7 @@ class TenantNotificationOutbox:
                     lease_until REAL,
                     lease_token TEXT,
                     created_at REAL NOT NULL,
-                    delivered_at REAL,
+                    provider_accepted_at REAL,
                     last_error TEXT,
                     PRIMARY KEY (tenant_id, subject_id, notification_id)
                 )
@@ -115,7 +115,7 @@ class TenantNotificationOutbox:
                         lease_until REAL,
                         lease_token TEXT,
                         created_at REAL NOT NULL,
-                        delivered_at REAL,
+                        provider_accepted_at REAL,
                         last_error TEXT,
                         PRIMARY KEY (tenant_id, subject_id, notification_id)
                     )
@@ -228,11 +228,11 @@ class TenantNotificationOutbox:
         now = _finite_number(now, "now")
         with self.storage._lock, self.storage._connect() as db:
             cursor = db.execute("""
-                UPDATE tenant_notification_outbox SET status=?, delivered_at=?,
+                UPDATE tenant_notification_outbox SET status=?, provider_accepted_at=?,
                     lease_until=NULL, lease_token=NULL, last_error=NULL
                 WHERE tenant_id=? AND subject_id=? AND notification_id=?
                   AND status='IN_FLIGHT' AND lease_token=? AND lease_until > ?
-            """, (status, now if status == "DELIVERED" else None, item.tenant_id,
+            """, (status, now if status in {"PROVIDER_ACCEPTED", "DELIVERED"} else None, item.tenant_id,
                   item.subject_id, item.notification_id, item.lease_token, now))
         return cursor.rowcount == 1
 
