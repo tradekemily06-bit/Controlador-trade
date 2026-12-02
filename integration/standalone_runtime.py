@@ -1183,9 +1183,22 @@ class StandaloneRuntime:
                     schema_connection_factory=connection_factory,
                 )
             if selected["economic_calendar_store"]:
-                raise RuntimeError(
-                    "PostgreSQL economic calendar ingestion requires the separate "
-                    "calendar-ingester connection; the tenant app role is read-only"
+                calendar_ingester_dsn = os.getenv(
+                    "CONTROLADOR_POSTGRES_CALENDAR_INGESTER_DSN", ""
+                ).strip()
+                if not calendar_ingester_dsn:
+                    raise RuntimeError(
+                        "PostgreSQL economic calendar requires the dedicated "
+                        "CONTROLADOR_POSTGRES_CALENDAR_INGESTER_DSN; SQLite fallback is forbidden"
+                    )
+                from integration.postgres_economic_calendar_store import PostgresEconomicCalendarStore
+                calendar_ingester_factory = EnvironmentPostgresConnectionFactory.from_environment(
+                    dsn_variable="CONTROLADOR_POSTGRES_CALENDAR_INGESTER_DSN",
+                    application_name="controlador-economic-calendar-ingester",
+                )
+                kwargs["economic_calendar_store"] = PostgresEconomicCalendarStore(
+                    connection_factory,
+                    calendar_ingester_factory,
                 )
             for key in (
                 "tenant_fiscal_storage",
@@ -1209,11 +1222,6 @@ class StandaloneRuntime:
                 # The generic store never applies DDL from the runtime login.
                 _inject_generic_postgres_tenant_stores(
                     kwargs, generic_tenant_storage, selected
-                )
-            if selected["economic_calendar_store"]:
-                from integration.economic_calendar_ingestion import SQLiteEconomicCalendarStore
-                kwargs["economic_calendar_store"] = SQLiteEconomicCalendarStore(
-                    storage=shared_storage
                 )
         return cls(**kwargs)
 
