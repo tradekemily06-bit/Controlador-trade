@@ -694,6 +694,13 @@ class StandaloneRuntime:
                 self.backup_scheduler.start()
             self.news_evidence_context = news_evidence_context or self.local_tenant_context
             self.news_evidence_shared = news_evidence_storage is not None and news_evidence_context is not None
+            if self.news_evidence_shared and (
+                self.news_evidence_context.tenant_id == "local-single-user"
+                or self.news_evidence_context.subject_id == self.local_tenant_context.subject_id
+            ):
+                raise PermissionError(
+                    "shared public news evidence requires a dedicated system identity, not the local user"
+                )
             if news_evidence_correlator is None:
                 news_evidence_correlator = build_news_evidence_from_environment(
                     runtime_dir=self.runtime_dir,
