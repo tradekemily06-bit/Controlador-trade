@@ -4,6 +4,7 @@ import math
 import re
 from typing import Any, Callable, Mapping
 
+from integration.pinned_webpush_transport import build_pinned_push_session
 from security.push_subscription_registry import _validate_endpoint
 
 
@@ -25,6 +26,7 @@ class PyWebPushSender:
         subject: str,
         timeout_seconds: float = 10.0,
         webpush_function: Callable[..., Any] | None = None,
+        dns_resolver: Callable[..., Any] | None = None,
     ) -> None:
         if not callable(private_key_provider):
             raise ValueError("private_key_provider must be callable")
@@ -38,6 +40,7 @@ class PyWebPushSender:
         self.subject = subject
         self.timeout_seconds = float(timeout_seconds)
         self._webpush_function = webpush_function
+        self._dns_resolver = dns_resolver
 
     def _webpush(self) -> Callable[..., Any]:
         if self._webpush_function is not None:
@@ -79,16 +82,28 @@ class PyWebPushSender:
             raise VapidConfigurationError("VAPID private key must be base64-encoded DER material")
 
         claims = {"sub": self.subject}
-        # pywebpush derives aud from each endpoint and refreshes exp when absent.
-        return self._webpush()(
-            subscription_info=dict(subscription_info),
-            data=payload_json,
-            vapid_private_key=private_key,
-            vapid_claims=claims,
-            ttl=ttl_seconds,
-            timeout=self.timeout_seconds,
-            verbose=False,
+        # Resolve every A/AAAA answer, reject any non-public address, then pin
+        # TCP to one validated IP while keeping the URL hostname for TLS SNI
+        # and certificate validation. Redirects and ambient proxies are off.
+        session = build_pinned_push_session(
+            endpoint,
+            **({"resolver": self._dns_resolver} if self._dns_resolver is not None else {}),
         )
+        try:
+            # pywebpush supports an injected requests.Session; it still owns
+            # Web Push encryption and VAPID signing, not the network policy.
+            return self._webpush()(
+                subscription_info=dict(subscription_info),
+                data=payload_json,
+                vapid_private_key=private_key,
+                vapid_claims=claims,
+                ttl=ttl_seconds,
+                timeout=self.timeout_seconds,
+                verbose=False,
+                requests_session=session,
+            )
+        finally:
+            session.close()
 
 
 
