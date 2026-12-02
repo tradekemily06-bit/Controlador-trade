@@ -156,6 +156,12 @@ class TenantPushDeliveryReceiptService:
                 ):
                     raise RuntimeError("concurrent push receipt identity mismatch")
 
+        if (
+            prepared is None
+            or prepared.get("expires_at") != expires_at
+            or not hmac.compare_digest(str(prepared.get("nonce", "")), nonce)
+        ):
+            raise RuntimeError("stored push receipt does not match the notification publication")
         if current >= expires_at:
             raise ValueError("push receipt capability expired before dispatch")
         if not nonce:
