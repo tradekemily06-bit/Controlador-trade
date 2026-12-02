@@ -263,3 +263,36 @@ def test_existing_sqlite_delivered_rows_migrate_to_provider_accepted(tmp_path):
     assert row == ("PROVIDER_ACCEPTED", 101.0)
     counts = dispatcher.outbox.status_counts(TenantContext("tenant-1", "subject-1"))
     assert counts["PROVIDER_ACCEPTED"] == 1
+
+
+def test_two_workers_do_not_dispatch_the_same_claimed_notification_concurrently(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant-two-workers.sqlite3")
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+    owner = TenantContext("tenant-1", "subject-1")
+    event = EcosystemNotification(
+        notification_id="two-worker-race",
+        kind=NotificationKind.MARKET,
+        severity=NotificationSeverity.IMPORTANT,
+        title="EURUSD",
+        message="Concorrência entre workers",
+    )
+    assert dispatcher.publish(owner, event)
+
+    sink = _Sink()
+    first = TenantNotificationOutboxWorker(
+        dispatcher.outbox, sink, poll_interval_seconds=0.01, batch_size=5
+    )
+    second = TenantNotificationOutboxWorker(
+        dispatcher.outbox, sink, poll_interval_seconds=0.01, batch_size=5
+    )
+    first.start()
+    second.start()
+    deadline = time.monotonic() + 2
+    while not sink.deliveries and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.05)
+    first.stop()
+    second.stop()
+
+    assert len(sink.deliveries) == 1
+    assert dispatcher.outbox.status_counts(owner)["PROVIDER_ACCEPTED"] == 1
