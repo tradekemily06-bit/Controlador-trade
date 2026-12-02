@@ -24,6 +24,7 @@ def test_receipt_token_is_scoped_and_acknowledgement_is_idempotent():
     )
     owner = TenantContext("tenant-a", "alice")
     token = service.prepare(owner, "event-1", "phone-1", now=100)
+    assert "tenant-a" not in token and "alice" not in token
 
     assert service.mark_provider_accepted(owner, "event-1", "phone-1", now=101)
     first = service.acknowledge(token, now=102)
@@ -40,8 +41,9 @@ def test_receipt_rejects_tampering_expiry_and_unprepared_device():
     owner = TenantContext("tenant-a", "alice")
     token = service.prepare(owner, "event-2", "phone-2", now=100)
 
+    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
     with pytest.raises(PermissionError):
-        service.acknowledge(token + "x", now=101)
+        service.acknowledge(tampered, now=101)
     with pytest.raises(PermissionError, match="expired"):
         service.acknowledge(token, now=160)
 
