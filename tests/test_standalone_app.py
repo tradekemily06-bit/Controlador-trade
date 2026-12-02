@@ -2468,3 +2468,74 @@ def test_remote_fiscal_summary_fails_closed_without_restore_attestation():
         )
     assert status == "503 Service Unavailable"
     assert body["state"] == "FISCAL_REMOTE_STORAGE_NOT_READY"
+
+
+
+def test_remote_timeframe_cycle_history_is_scoped_to_verified_tenant_and_subject():
+    class CycleStore:
+        def __init__(self):
+            self.calls = []
+
+        def list_cycles(self, context, *, source_id, symbol, timeframe, limit):
+            self.calls.append((context.tenant_id, context.subject_id, source_id, symbol, timeframe, limit))
+            return [{
+                "cycle_id": f"{context.tenant_id}:{context.subject_id}",
+                "symbol": symbol.upper(),
+                "timeframe": timeframe,
+                "execution_authorized": False,
+            }]
+
+    runtime = FakeRuntime()
+    store = CycleStore()
+    runtime.timeframe_cycle_store = store
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings):
+        status_a, body_a = call_wsgi(
+            app, "/api/market-data/timeframe-cycles?source_id=mt5%3Ademo&symbol=eurusd&timeframe=5m&limit=25",
+            remote_addr="203.0.113.10", authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+        status_b, body_b = call_wsgi(
+            app, "/api/market-data/timeframe-cycles?source_id=mt5%3Ademo&symbol=eurusd&timeframe=5m&limit=25",
+            remote_addr="203.0.113.11", authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="bob", tenant_id="tenant-b",
+        )
+
+    assert status_a == "200 OK"
+    assert status_b == "200 OK"
+    assert body_a["scope"] == "TENANT_AND_SUBJECT"
+    assert body_a["cycles"][0]["cycle_id"] == "tenant-a:alice"
+    assert body_b["cycles"][0]["cycle_id"] == "tenant-b:bob"
+    assert store.calls == [
+        ("tenant-a", "alice", "mt5:demo", "eurusd", "5m", 25),
+        ("tenant-b", "bob", "mt5:demo", "eurusd", "5m", 25),
+    ]
+
+
+def test_timeframe_cycle_history_rejects_missing_identity_and_missing_store():
+    runtime = FakeRuntime()
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings, clear=True):
+        denied_status, _ = call_wsgi(
+            app, "/api/market-data/timeframe-cycles?source_id=x&symbol=EURUSD&timeframe=1m",
+            remote_addr="203.0.113.10", authorization="Bearer shared-gateway-secret",
+        )
+        unavailable_status, body = call_wsgi(
+            app, "/api/market-data/timeframe-cycles?source_id=x&symbol=EURUSD&timeframe=1m",
+            remote_addr="203.0.113.10", authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    # The host authorization boundary rejects the request before route dispatch.
+    assert denied_status == "503 Service Unavailable"
+    assert unavailable_status == "503 Service Unavailable"
+    assert body["state"] == "TIMEFRAME_CYCLE_STORE_NOT_CONFIGURED"

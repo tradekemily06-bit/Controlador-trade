@@ -984,8 +984,40 @@ class StandaloneWSGIApplication:
                         if getattr(news_evidence_correlator, "store", None) is not None
                         else "NOT_CONFIGURED"
                     ),
+                    "scope": "LOCAL_SINGLE_USER",
+                    "remote_multi_tenant": "NOT_CONFIGURED",
+                    "fact_confirmation": "NOT_AUTOMATIC",
                     "execution_authorized": False,
                 },
+                "timeframe_cycles": (
+                    {
+                        "configured": True,
+                        "history_api": "TENANT_SCOPED",
+                        "scope": "TENANT_AND_SUBJECT",
+                        "storage_backend": (
+                            "SHARED_DATABASE"
+                            if getattr(
+                                getattr(self.runtime.timeframe_cycle_store, "storage", None),
+                                "shared_database", False,
+                            ) is True else "LOCAL_TENANT_STORE"
+                        ),
+                        "durability_attested": (
+                            getattr(
+                                getattr(self.runtime.timeframe_cycle_store, "storage", None),
+                                "production_durable", False,
+                            ) is True
+                        ),
+                        "execution_authorized": False,
+                    }
+                    if getattr(self.runtime, "timeframe_cycle_store", None) is not None
+                    else {
+                        "configured": False,
+                        "history_api": "NOT_AVAILABLE",
+                        "storage_backend": "NOT_CONFIGURED",
+                        "durability_attested": False,
+                        "execution_authorized": False,
+                    }
+                ),
                 "tenant_state": (
                     self.runtime.tenant_state.readiness()
                     if callable(getattr(getattr(self.runtime, "tenant_state", None), "readiness", None))
@@ -1452,6 +1484,56 @@ class StandaloneWSGIApplication:
                     "money_movement": False,
                     "execution_authorized": False,
                 },
+                request_id,
+            )
+
+        if method == "GET" and path == "/api/market-data/timeframe-cycles":
+            context = _tenant_context_for_request(environ, reason)
+            cycle_store = getattr(self.runtime, "timeframe_cycle_store", None)
+            if context is None:
+                return _json_response(
+                    start_response, HTTPStatus.FORBIDDEN,
+                    {"error": "identidade tenant verificada necessária para consultar ciclos",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            if cycle_store is None or not callable(getattr(cycle_store, "list_cycles", None)):
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "histórico de ciclos de timeframe não configurado",
+                     "state": "TIMEFRAME_CYCLE_STORE_NOT_CONFIGURED",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            try:
+                params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
+                source_id = params.get("source_id", [""])[-1]
+                symbol = params.get("symbol", [""])[-1]
+                timeframe = params.get("timeframe", [""])[-1]
+                limit = int(params.get("limit", ["100"])[-1])
+                records = cycle_store.list_cycles(
+                    context, source_id=source_id, symbol=symbol,
+                    timeframe=timeframe, limit=limit,
+                )
+            except (ValueError, TypeError, OverflowError) as exc:
+                return _json_response(
+                    start_response, HTTPStatus.BAD_REQUEST,
+                    {"error": str(exc), "execution_authorized": False},
+                    request_id,
+                )
+            except Exception:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "não foi possível consultar o histórico de ciclos",
+                     "state": "TIMEFRAME_CYCLE_READ_FAILED",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            return _json_response(
+                start_response, HTTPStatus.OK,
+                {"cycles": records, "count": len(records),
+                 "scope": "TENANT_AND_SUBJECT" if reason == "trusted_identity" else "LOCAL_SINGLE_USER",
+                 "execution_authorized": False},
                 request_id,
             )
 
