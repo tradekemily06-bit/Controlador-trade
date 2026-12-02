@@ -657,7 +657,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     name="economic_calendar_ingester_conflict_key_visibility",
                     statements=(
                         """
-                        DO $
+                        DO $$
                         DECLARE target_schema TEXT := current_schema();
                         BEGIN
                             EXECUTE format(
@@ -673,8 +673,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
                                 target_schema, 'controlador_economic_calendar_observations'
                             );
                         END
-                        $
-                        """
+                        $$
+                        """,
                     ),
                 ),
                 PostgresMigration(
