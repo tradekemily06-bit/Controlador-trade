@@ -301,6 +301,32 @@ class StandaloneRuntime:
         tenant_fiscal_storage=None,
         tenant_membership_resolver=None,
     ) -> None:
+        validate_multi_tenant_storage_gate(
+            required=os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower() in {"1", "true", "yes"},
+            configured_adapters={
+                "tenant_fiscal_storage": tenant_fiscal_storage,
+                "assistant_conversation_storage": assistant_conversation_storage,
+                "tenant_market_snapshot_storage": tenant_market_snapshot_storage,
+                "tenant_strategy_trial_storage": tenant_strategy_trial_storage,
+                "tenant_operation_learning_storage": tenant_operation_learning_storage,
+                "tenant_connection_timeframe_storage": tenant_connection_timeframe_storage,
+                "market_timeframe_storage": market_timeframe_storage,
+                "economic_calendar_store": economic_calendar_store,
+                "tenant_state_storage": tenant_state_storage,
+                "tenant_provider_connection_storage": tenant_provider_connection_storage,
+                "tenant_decision_memory_storage": tenant_decision_memory_storage,
+                "tenant_timeframe_cycle_storage": tenant_timeframe_cycle_storage,
+                "news_evidence_storage": news_evidence_storage,
+                "tenant_notification_outbox": tenant_notification_outbox,
+                "tenant_oauth_state_storage": tenant_oauth_state_storage,
+                "tenant_oauth_token_storage": tenant_oauth_token_storage,
+                "tenant_mt5_relay_token_storage": tenant_mt5_relay_token_storage,
+                "tenant_tradingview_webhook_storage": tenant_tradingview_webhook_storage,
+                "tenant_tradingview_alert_storage": tenant_tradingview_alert_storage,
+                "tenant_signal_evidence_storage": tenant_signal_evidence_storage,
+                "tenant_membership_resolver": tenant_membership_resolver,
+            },
+        )
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
