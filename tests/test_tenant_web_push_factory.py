@@ -38,11 +38,13 @@ def test_factory_shares_encrypted_store_between_registry_and_sink():
         vapid_private_key_provider=lambda: "A" * 48,
         vapid_public_key_provider=lambda: "B" * 87,
         vapid_subject="mailto:ops@example.com",
+            receipt_signing_key_provider=lambda: b"r" * 32,
     )
     assert isinstance(components.subscription_registry, TenantPushSubscriptionRegistry)
     assert isinstance(components.notification_sink, TenantWebPushNotificationSink)
     assert components.subscription_registry.store is components.notification_sink.store
     assert components.public_key_provider() == "B" * 87
+    assert components.receipt_service is not None
 
 
 def test_factory_fails_closed_for_local_backend_and_missing_secrets():
@@ -53,6 +55,7 @@ def test_factory_fails_closed_for_local_backend_and_missing_secrets():
             vapid_private_key_provider=lambda: "A" * 48,
             vapid_public_key_provider=lambda: "B" * 87,
             vapid_subject="mailto:ops@example.com",
+            receipt_signing_key_provider=lambda: b"r" * 32,
         )
 
     with pytest.raises(RuntimeError, match="32 secret-managed bytes"):
@@ -62,6 +65,7 @@ def test_factory_fails_closed_for_local_backend_and_missing_secrets():
             vapid_private_key_provider=lambda: "A" * 48,
             vapid_public_key_provider=lambda: "B" * 87,
             vapid_subject="mailto:ops@example.com",
+            receipt_signing_key_provider=lambda: b"r" * 32,
         )
 
 
@@ -74,4 +78,5 @@ def test_factory_rejects_missing_or_malformed_public_vapid_key():
                 vapid_private_key_provider=lambda: "A" * 48,
                 vapid_public_key_provider=provider,
                 vapid_subject="mailto:ops@example.com",
+            receipt_signing_key_provider=lambda: b"r" * 32,
             )
