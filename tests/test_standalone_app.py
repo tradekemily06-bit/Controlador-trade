@@ -2068,7 +2068,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
             self.assertEqual(status, "200 OK")
             self.assertTrue(revoked["device"]["revoked"])
 
-    def test_push_routes_use_verified_remote_tenant_and_deny_missing_identity(self):
+    def test_push_routes_require_verified_remote_identity(self):
         runtime = FakeRuntime()
         runtime.tenant_push_subscription_registry = TenantPushSubscriptionRegistry(self.Store())
         app = StandaloneWSGIApplication(runtime)
@@ -2090,18 +2090,18 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 body=self.subscription_payload(),
                 remote_addr="203.0.113.10",
                 authorization="Bearer shared-gateway-secret",
-                identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+                remote_user="alice", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "201 Created")
+            self.assertEqual(status, "503 Service Unavailable")
 
             status, bob = call_wsgi(
                 app, "/api/push/subscriptions",
                 remote_addr="203.0.113.10",
                 authorization="Bearer shared-gateway-secret",
-                identity_verified=True, remote_user="bob", tenant_id="tenant-a",
+                remote_user="bob", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "200 OK")
-            self.assertEqual(bob["devices"], [])
+            self.assertEqual(status, "503 Service Unavailable")
+            self.assertIn("identidade remota verificada e tenant são obrigatórios", bob.get("error", ""))
 
 
     def test_remote_notification_status_never_reads_unscoped_tenant_worker_counts(self):
@@ -2714,3 +2714,137 @@ def test_service_worker_receipt_ack_does_not_require_foreground_bearer_session()
 
     assert status == "200 OK"
     assert body["status"] == "SERVICE_WORKER_ACKNOWLEDGED"
+
+
+def test_remote_fiscal_settings_entries_and_brazil_foreign_queues_use_verified_repositories():
+    from types import SimpleNamespace
+
+    class Reserve:
+        def settings(self, owner_id):
+            return {"owner": owner_id, "BR_DAY_TRADE": 20.0}
+
+        def update_rates(self, owner_id, rates):
+            return {"owner": owner_id, **rates}
+
+        def record_realized_result(self, owner_id, payload):
+            return {"owner": owner_id, **payload}
+
+    class Pending:
+        def __init__(self, name):
+            self.name = name
+
+        def list_pending(self, owner_id, *, limit=100, offset=0):
+            return {"owner": owner_id, "queue": self.name, "items": [], "limit": limit, "offset": offset}
+
+        def add(self, owner_id, payload):
+            return {"owner": owner_id, "queue": self.name, **payload}
+
+        def summary(self, owner_id):
+            return {"owner": owner_id, "queue": self.name, "total": 0}
+
+        def record_review(self, owner_id, pending_id, payload):
+            return {"owner": owner_id, "queue": self.name, "pending_id": pending_id, **payload}
+
+        def list_reviews(self, owner_id, pending_id):
+            return [{"owner": owner_id, "queue": self.name, "pending_id": pending_id}]
+
+    class FiscalFactory:
+        def __init__(self):
+            self.contexts = []
+            self.repositories = SimpleNamespace(
+                owner_id="opaque:tenant-a:alice",
+                reserve=Reserve(),
+                foreign_pending=Pending("foreign"),
+                domestic_pending=Pending("domestic"),
+            )
+
+        def remote_storage_ready(self):
+            return True
+
+        def get(self, context):
+            self.contexts.append((context.tenant_id, context.subject_id))
+            return self.repositories
+
+    runtime = FakeRuntime()
+    factory = FiscalFactory()
+    runtime.tenant_fiscal_store_factory = factory
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    auth = {
+        "remote_addr": "203.0.113.10",
+        "authorization": "Bearer shared-gateway-secret",
+        "identity_verified": True,
+        "remote_user": "alice",
+        "tenant_id": "tenant-a",
+    }
+    with patch.dict("os.environ", settings):
+        status_settings, body_settings = call_wsgi(
+            app, "/api/fiscal/settings", **auth
+        )
+        status_rates, body_rates = call_wsgi(
+            app, "/api/fiscal/settings", method="PUT",
+            body={"rates": {"BR_DAY_TRADE": 22.0}}, **auth
+        )
+        status_foreign, body_foreign = call_wsgi(
+            app, "/api/fiscal/pending/foreign?limit=25", **auth
+        )
+        status_domestic, body_domestic = call_wsgi(
+            app, "/api/fiscal/pending/domestic", method="POST",
+            body={"reference": "domestic-001", "instrument": "WIN",
+                  "occurred_on": "2026-11-29"}, **auth
+        )
+        status_entry, body_entry = call_wsgi(
+            app, "/api/fiscal/entries", method="POST",
+            body={"category": "BR_DAY_TRADE", "realized_result_brl": 100.0,
+                  "reference": "trade-001", "occurred_on": "2026-11-29"}, **auth
+        )
+        status_review, body_review = call_wsgi(
+            app, "/api/fiscal/pending/foreign/reviews", method="POST",
+            body={"pending_id": "foreign-001", "classification": "ETF",
+                  "notes": "reviewed"}, **auth
+        )
+
+    assert [status_settings, status_rates, status_foreign, status_domestic, status_entry, status_review] == [
+        "200 OK", "200 OK", "200 OK", "201 Created", "201 Created", "201 Created"
+    ]
+    assert body_settings["settings"]["owner"] == "opaque:tenant-a:alice"
+    assert body_rates["settings"]["BR_DAY_TRADE"] == 22.0
+    assert body_foreign["pending"]["queue"] == "foreign"
+    assert body_domestic["pending"]["queue"] == "domestic"
+    assert body_entry["entry"]["reference"] == "trade-001"
+    assert body_review["review"]["pending_id"] == "foreign-001"
+    assert all(body["scope"] == "TENANT_AND_SUBJECT" for body in (
+        body_settings, body_rates, body_foreign, body_domestic, body_entry, body_review
+    ))
+    assert factory.contexts == [("tenant-a", "alice")] * 6
+
+
+def test_remote_fiscal_queue_never_falls_back_when_storage_is_not_ready():
+    class FiscalFactory:
+        def remote_storage_ready(self):
+            return False
+
+        def get(self, context):
+            raise AssertionError("fiscal repositories must not be accessed without restore attestation")
+
+    runtime = FakeRuntime()
+    runtime.tenant_fiscal_store_factory = FiscalFactory()
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings):
+        status, body = call_wsgi(
+            app, "/api/fiscal/pending/foreign",
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+        )
+    assert status == "503 Service Unavailable"
+    assert body["state"] == "FISCAL_REMOTE_STORAGE_NOT_READY"

@@ -185,16 +185,6 @@ class StandaloneWSGIApplication:
 
     @staticmethod
     def _push_tenant_context(environ):
-        # A receipt ACK is authenticated by its short-lived encrypted,
-        # single-purpose capability and exact Origin, not by a foreground
-        # browser session or bearer token. Route only this endpoint before
-        # the normal request identity boundary; all other push routes remain
-        # behind _authorized below.
-        if path == "/api/push/receipts/ack" and self.push_subscription_app is not None:
-            push_response = self.push_subscription_app(environ, start_response)
-            if push_response is not None:
-                return push_response
-
         authorized, reason = _authorized(environ)
         if not authorized:
             return None
@@ -253,6 +243,13 @@ class StandaloneWSGIApplication:
             ]
             start_response("204 No Content", headers)
             return []
+
+        # Receipt ACKs use a short-lived scoped capability plus exact Origin;
+        # they intentionally bypass the foreground bearer/tenant identity flow.
+        if path == "/api/push/receipts/ack" and self.push_subscription_app is not None:
+            push_response = self.push_subscription_app(environ, start_response)
+            if push_response is not None:
+                return push_response
 
         webhook_prefix = "/api/webhooks/tradingview/"
         if method == "POST" and path.startswith(webhook_prefix):
@@ -1413,6 +1410,155 @@ class StandaloneWSGIApplication:
                     "learning_policy": "UNVERIFIED_OBSERVATIONS_ARE_INVESTIGATION_ONLY",
                     "execution_authorized": False,
                 },
+                request_id,
+            )
+
+        fiscal_review_parts = path.split("/")
+        is_fiscal_review_route = (
+            len(fiscal_review_parts) == 6
+            and fiscal_review_parts[:3] == ["", "api", "fiscal"]
+            and fiscal_review_parts[3] == "pending"
+            and fiscal_review_parts[5] == "reviews"
+            and fiscal_review_parts[4] in {"foreign", "domestic"}
+        )
+        fiscal_api_paths = {
+            "/api/fiscal/settings",
+            "/api/fiscal/entries",
+            "/api/fiscal/pending/foreign",
+            "/api/fiscal/pending/domestic",
+            "/api/fiscal/pending/summary",
+        }
+        if path in fiscal_api_paths or is_fiscal_review_route:
+            context = _tenant_context_for_request(environ, reason)
+            if context is None:
+                return _json_response(
+                    start_response, HTTPStatus.FORBIDDEN,
+                    {"error": "identidade tenant verificada necessária para acessar a Reserva Fiscal",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            try:
+                if reason == "trusted_identity":
+                    fiscal_factory = getattr(self.runtime, "tenant_fiscal_store_factory", None)
+                    if fiscal_factory is None or not callable(getattr(fiscal_factory, "remote_storage_ready", None)) or not fiscal_factory.remote_storage_ready():
+                        return _json_response(
+                            start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "armazenamento fiscal remoto sem atestado válido de durabilidade e restauração",
+                             "state": "FISCAL_REMOTE_STORAGE_NOT_READY",
+                             "execution_authorized": False},
+                            request_id,
+                        )
+                    repositories = fiscal_factory.get(context)
+                    owner_id = repositories.owner_id
+                    reserve = repositories.reserve
+                    foreign_pending = repositories.foreign_pending
+                    domestic_pending = repositories.domestic_pending
+                    scope = "TENANT_AND_SUBJECT"
+                else:
+                    # Preserve the existing local single-user repositories.
+                    owner_id = getattr(self.runtime, "fiscal_owner_id", None)
+                    reserve = getattr(self.runtime, "fiscal_reserve", None)
+                    foreign_pending = getattr(self.runtime, "foreign_pending", None)
+                    domestic_pending = getattr(self.runtime, "domestic_pending", None)
+                    scope = "LOCAL_SINGLE_USER"
+                    if not isinstance(owner_id, str) or not owner_id or any(
+                        item is None for item in (reserve, foreign_pending, domestic_pending)
+                    ):
+                        return _json_response(
+                            start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "repositórios fiscais locais não configurados",
+                             "state": "FISCAL_NOT_CONFIGURED",
+                             "execution_authorized": False},
+                            request_id,
+                        )
+
+                if path == "/api/fiscal/settings" and method == "GET":
+                    result = {"settings": reserve.settings(owner_id)}
+                    status = HTTPStatus.OK
+                elif path == "/api/fiscal/settings" and method == "PUT":
+                    payload = _read_json(environ)
+                    rates = payload.get("rates")
+                    if not isinstance(rates, dict):
+                        raise ValueError("rates deve ser um objeto por categoria fiscal")
+                    result = {"settings": reserve.update_rates(owner_id, rates)}
+                    status = HTTPStatus.OK
+                elif path == "/api/fiscal/entries" and method == "POST":
+                    payload = _read_json(environ)
+                    result = {"entry": reserve.record_realized_result(owner_id, payload)}
+                    status = HTTPStatus.CREATED
+                elif path == "/api/fiscal/pending/foreign" and method == "GET":
+                    params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
+                    limit = int(params.get("limit", ["100"])[-1])
+                    offset = int(params.get("offset", ["0"])[-1])
+                    result = {"pending": foreign_pending.list_pending(owner_id, limit=limit, offset=offset)}
+                    status = HTTPStatus.OK
+                elif path == "/api/fiscal/pending/foreign" and method == "POST":
+                    result = {"pending": foreign_pending.add(owner_id, _read_json(environ))}
+                    status = HTTPStatus.CREATED
+                elif path == "/api/fiscal/pending/domestic" and method == "GET":
+                    params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
+                    limit = int(params.get("limit", ["100"])[-1])
+                    offset = int(params.get("offset", ["0"])[-1])
+                    result = {"pending": domestic_pending.list_pending(owner_id, limit=limit, offset=offset)}
+                    status = HTTPStatus.OK
+                elif path == "/api/fiscal/pending/domestic" and method == "POST":
+                    result = {"pending": domestic_pending.add(owner_id, _read_json(environ))}
+                    status = HTTPStatus.CREATED
+                elif path == "/api/fiscal/pending/summary" and method == "GET":
+                    result = {
+                        "foreign": foreign_pending.summary(owner_id),
+                        "domestic": domestic_pending.summary(owner_id),
+                    }
+                    status = HTTPStatus.OK
+                elif is_fiscal_review_route and method == "GET":
+                    pending_id = fiscal_review_parts[4]
+                    queue = foreign_pending if fiscal_review_parts[4] == "foreign" else domestic_pending
+                    params = parse_qs(str(environ.get("QUERY_STRING") or ""), strict_parsing=False)
+                    record_id = params.get("pending_id", [""])[-1]
+                    if not record_id:
+                        raise ValueError("pending_id é obrigatório para consultar revisões")
+                    result = {"reviews": queue.list_reviews(owner_id, record_id)}
+                    status = HTTPStatus.OK
+                elif is_fiscal_review_route and method == "POST":
+                    payload = _read_json(environ)
+                    record_id = payload.pop("pending_id", None)
+                    if not isinstance(record_id, str) or not record_id.strip():
+                        raise ValueError("pending_id é obrigatório para registrar revisão")
+                    queue = foreign_pending if fiscal_review_parts[4] == "foreign" else domestic_pending
+                    result = {"review": queue.record_review(owner_id, record_id, payload)}
+                    status = HTTPStatus.CREATED
+                else:
+                    return _json_response(
+                        start_response, HTTPStatus.METHOD_NOT_ALLOWED,
+                        {"error": "método não permitido para esta rota fiscal",
+                         "execution_authorized": False},
+                        request_id,
+                    )
+            except PermissionError:
+                return _json_response(
+                    start_response, HTTPStatus.FORBIDDEN,
+                    {"error": "vínculo fiscal não corresponde à identidade verificada",
+                     "state": "FISCAL_OWNER_BINDING_DENIED",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            except (ValueError, TypeError, OverflowError, json.JSONDecodeError) as exc:
+                return _json_response(
+                    start_response, HTTPStatus.BAD_REQUEST,
+                    {"error": str(exc), "execution_authorized": False},
+                    request_id,
+                )
+            except Exception:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "serviço da Reserva Fiscal indisponível",
+                     "state": "FISCAL_REQUEST_FAILED",
+                     "execution_authorized": False},
+                    request_id,
+                )
+            return _json_response(
+                start_response, status,
+                {**result, "scope": scope, "execution_authorized": False},
                 request_id,
             )
 

@@ -834,7 +834,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             sink.deliveries[0][1],
             {"tenant_id": "tenant-dispatch", "subject_id": "subject-a"},
         )
-        self.assertEqual(outbox.status_counts(owner)["DELIVERED"], 1)
+        self.assertEqual(outbox.status_counts(owner)["PROVIDER_ACCEPTED"], 1)
+        self.assertEqual(outbox.status_counts(owner)["DELIVERED"], 0)
 
     def test_postgres_notification_outbox_is_atomic_and_tenant_scoped(self):
         outbox = PostgresTenantNotificationOutbox(self.factory)
@@ -848,17 +849,22 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(outbox.status_counts(owner_b)["PENDING"], 1)
 
     def test_concurrent_workers_claim_disjoint_notification_rows(self):
-        outbox = PostgresTenantNotificationOutbox(self.factory)
+        # Use two independent adapter instances to model separately supervised
+        # worker processes sharing only PostgreSQL, not in-process state.
+        publisher = PostgresTenantNotificationOutbox(self.factory)
+        worker_a = PostgresTenantNotificationOutbox(self.factory)
+        worker_b = PostgresTenantNotificationOutbox(self.factory)
         context = TenantContext("tenant-claims", "subject")
         for index in range(4):
-            self.assertTrue(outbox.publish(
+            self.assertTrue(publisher.publish(
                 context,
                 {"notification_id": f"event-{index}", "kind": "test"},
                 now=100.0,
             ))
 
-        def claim(_):
-            return outbox.claim_due(limit=2, now=100.0, lease_seconds=30.0)
+        workers = (worker_a, worker_b)
+        def claim(index):
+            return workers[index].claim_due(limit=2, now=100.0, lease_seconds=30.0)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             batches = list(pool.map(claim, range(2)))
@@ -869,17 +875,20 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(len(set(claimed_ids)), 4)
 
     def test_expired_lease_reclaim_fences_stale_worker_acknowledgement(self):
-        outbox = PostgresTenantNotificationOutbox(self.factory)
+        publisher = PostgresTenantNotificationOutbox(self.factory)
+        stale_worker = PostgresTenantNotificationOutbox(self.factory)
+        recovery_worker = PostgresTenantNotificationOutbox(self.factory)
         context = TenantContext("tenant-fence", "subject")
-        outbox.publish(
+        publisher.publish(
             context, {"notification_id": "fenced-event", "kind": "test"}, now=100.0
         )
-        first = outbox.claim_due(limit=1, now=100.0, lease_seconds=5.0)[0]
-        second = outbox.claim_due(limit=1, now=106.0, lease_seconds=5.0)[0]
+        first = stale_worker.claim_due(limit=1, now=100.0, lease_seconds=5.0)[0]
+        second = recovery_worker.claim_due(limit=1, now=106.0, lease_seconds=5.0)[0]
         self.assertNotEqual(first.lease_token, second.lease_token)
-        self.assertFalse(outbox.mark_delivered(first, now=107.0))
-        self.assertTrue(outbox.mark_delivered(second, now=107.0))
-        self.assertEqual(outbox.status_counts(context)["DELIVERED"], 1)
+        self.assertFalse(stale_worker.mark_delivered(first, now=107.0))
+        self.assertTrue(recovery_worker.mark_delivered(second, now=107.0))
+        self.assertEqual(recovery_worker.status_counts(context)["PROVIDER_ACCEPTED"], 1)
+        self.assertEqual(recovery_worker.status_counts(context)["DELIVERED"], 0)
 
 
     def test_postgres_oauth_state_is_single_use_and_tenant_scoped(self):

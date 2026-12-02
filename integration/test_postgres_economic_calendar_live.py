@@ -59,6 +59,20 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
         try:
             with connection.cursor() as cursor:
                 cursor.execute("SET ROLE controlador_calendar_ingester")
+                # Idempotent ON CONFLICT needs visibility of the unique key,
+                # but the ingest role must not read event payloads or mutate rows.
+                cursor.execute(
+                    "SELECT source_id, source_event_id, observed_at "
+                    "FROM controlador_economic_calendar_observations LIMIT 1"
+                )
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    cursor.execute(
+                        "SELECT payload_json FROM controlador_economic_calendar_observations LIMIT 1"
+                    )
+                # PostgreSQL marks the transaction aborted after a privilege error.
+                # Roll back, then re-establish the restricted role before testing UPDATE.
+                connection.rollback()
+                cursor.execute("SET ROLE controlador_calendar_ingester")
                 with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                     cursor.execute(
                         "UPDATE controlador_economic_calendar_observations "

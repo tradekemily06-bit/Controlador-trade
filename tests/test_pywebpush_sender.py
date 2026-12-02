@@ -17,6 +17,7 @@ def test_uses_secret_provider_vapid_claims_ttl_and_timeout():
         subject="mailto:push-ops@example.com",
         timeout_seconds=8,
         webpush_function=lambda **kwargs: calls.append(kwargs) or "accepted",
+        dns_resolver=lambda host, port, type: [(None, None, None, None, ("8.8.8.8", port))],
     )
     result = sender(
         _subscription(),
@@ -30,6 +31,9 @@ def test_uses_secret_provider_vapid_claims_ttl_and_timeout():
     assert calls[0]["timeout"] == 8
     assert calls[0]["verbose"] is False
     assert calls[0]["vapid_private_key"] == "A" * 48
+    assert calls[0]["requests_session"].trust_env is False
+    assert calls[0]["requests_session"].verify is True
+    assert calls[0]["requests_session"].get_adapter("https://").poolmanager._pinned_ip == "8.8.8.8"
 
 
 def test_rejects_missing_key_without_exposing_secret():
