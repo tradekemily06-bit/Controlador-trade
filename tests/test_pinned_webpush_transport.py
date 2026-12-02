@@ -175,10 +175,17 @@ def _start_local_tls_push_server(cert_path, key_path):
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def do_POST(self):
+            body_length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(body_length)
+            body = b"accepted"
             self.send_response(201)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(b"accepted")
+            self.wfile.write(body)
 
         def log_message(self, format, *args):
             return
