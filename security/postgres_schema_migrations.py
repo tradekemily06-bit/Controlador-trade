@@ -37,7 +37,7 @@ def _validate(migrations: Iterable[PostgresMigration]) -> tuple[PostgresMigratio
         raise TypeError("all migrations must be PostgresMigration instances")
     versions = [item.version for item in items]
     if versions != sorted(versions) or versions != list(range(1, len(versions) + 1)):
-        raise PostgresMigrationError("migration versions must be unique and complete from version 1")
+        raise PostgresMigrationError(f"migration versions must be unique and complete from version 1; received {versions!r}")
     return items
 
 
