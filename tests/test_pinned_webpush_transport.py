@@ -56,3 +56,42 @@ def test_transport_disables_ambient_proxy_and_uses_pinned_ip_adapter():
         assert adapter.poolmanager._pinned_ip == "1.1.1.1"
     finally:
         session.close()
+
+
+def test_https_connection_opens_socket_to_the_pinned_ip(monkeypatch):
+    from integration.pinned_webpush_transport import _PinnedHTTPSConnection
+
+    calls = []
+    sentinel = object()
+    monkeypatch.setattr(
+        "integration.pinned_webpush_transport.socket.create_connection",
+        lambda address, timeout, source_address=None: calls.append(
+            (address, timeout, source_address)
+        ) or sentinel,
+    )
+    connection = _PinnedHTTPSConnection(
+        host="updates.push.services.mozilla.com",
+        port=443,
+        pinned_ip="8.8.8.8",
+    )
+    assert connection._new_conn() is sentinel
+    assert calls[0][0] == ("8.8.8.8", 443)
+    assert connection.host == "updates.push.services.mozilla.com"
+
+
+def test_session_forces_redirects_off(monkeypatch):
+    import requests
+    from integration.pinned_webpush_transport import _NoRedirectSession
+
+    calls = []
+    monkeypatch.setattr(
+        requests.Session,
+        "post",
+        lambda self, url, *args, **kwargs: calls.append(kwargs) or object(),
+    )
+    session = _NoRedirectSession()
+    try:
+        session.post(ENDPOINT, data=b"encrypted")
+    finally:
+        session.close()
+    assert calls[0]["allow_redirects"] is False
