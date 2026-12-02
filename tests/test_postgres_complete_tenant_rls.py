@@ -253,10 +253,11 @@ def test_runtime_schema_verification_is_read_only_and_requires_restricted_role()
     report = PostgresTenantStorage(AppFactory()).verify_schema()
     assert report["schema_verified"] is True
     assert report["table_count"] == 35
-    assert report["discovered_schema_table_count"] == 36
-    assert report["classified_schema_table_count"] == 36
+    assert report["discovered_schema_table_count"] == 37
+    assert report["classified_schema_table_count"] == 37
     assert report["unclassified_schema_tables"] == []
     assert report["table_classification"]["controlador_schema_migrations"] == "infrastructure"
+    assert report["table_classification"]["controlador_backup_restore_attestation_uses"] == "infrastructure"
     assert report["forced_rls_table_count"] == 35
     assert report["lease_tables_scoped_by_tenant_subject"] is True
     assert report["signing_keys_hidden_from_runtime_role"] is True

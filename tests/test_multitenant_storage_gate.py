@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timedelta, timezone
+
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from security.backup_restore_attestation import canonical_attestation_bytes
 
 from integration.standalone_runtime import StandaloneRuntime
 from integration.multitenant_storage_gate import (
@@ -11,6 +17,85 @@ from integration.multitenant_storage_gate import (
 
 def test_local_simulation_does_not_require_remote_storage_adapters() -> None:
     validate_multi_tenant_storage_gate(required=False, configured_adapters={})
+
+
+def test_multi_tenant_gate_consumes_one_proof_once_for_shared_provider() -> None:
+    adapters = _fully_attested_adapters()
+    shared_provider = _SharedDurableProvider()
+
+    class ProviderWrapper:
+        def __init__(self, underlying):
+            self._connection_factory = underlying
+
+        @property
+        def shared_database(self):
+            return self._connection_factory.shared_database
+
+        @property
+        def production_durable(self):
+            return self._connection_factory.production_durable
+
+        @property
+        def backup_restore_attestation(self):
+            return self._connection_factory.backup_restore_attestation
+
+        @property
+        def backup_restore_public_keys(self):
+            return self._connection_factory.backup_restore_public_keys
+
+        def consume_backup_restore_attestation(self, verified):
+            return self._connection_factory.consume_backup_restore_attestation(verified)
+
+    for name, adapter in adapters.items():
+        if name == "economic_calendar_store":
+            adapter._read_connection_factory = ProviderWrapper(shared_provider)
+            adapter._ingest_connection_factory = ProviderWrapper(shared_provider)
+        else:
+            adapter._connection_factory = ProviderWrapper(shared_provider)
+
+    validate_multi_tenant_storage_gate(
+        required=True,
+        configured_adapters=adapters,
+    )
+    assert len(shared_provider._consumed_attestations) == 1
+
+
+def test_multi_tenant_gate_consumes_once_across_distinct_logins_to_same_database() -> None:
+    adapters = _fully_attested_adapters()
+    providers = []
+    canonical_proof = _SharedDurableProvider()
+    for adapter in adapters.values():
+        for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
+            provider = getattr(adapter, attribute, None)
+            if provider is not None:
+                provider.database_host = "shared-postgres.test"
+                provider.database_name = "controlador-test"
+                provider.backup_restore_attestation = canonical_proof.backup_restore_attestation
+                provider.backup_restore_public_keys = canonical_proof.backup_restore_public_keys
+                providers.append(provider)
+
+    validate_multi_tenant_storage_gate(
+        required=True,
+        configured_adapters=adapters,
+    )
+    # Each fake provider has its own in-memory test counter, but all represent
+    # the same host/database. Only one proof consumption is permitted per DB.
+    assert sum(len(provider._consumed_attestations) for provider in providers) == 1
+
+
+def test_multi_tenant_gate_rejects_conflicting_restore_proofs_for_same_database() -> None:
+    adapters = _fully_attested_adapters()
+    for adapter in adapters.values():
+        for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
+            provider = getattr(adapter, attribute, None)
+            if provider is not None:
+                provider.database_host = "shared-postgres.test"
+                provider.database_name = "controlador-test"
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
 
 
 def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
@@ -27,7 +112,42 @@ def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
 class _SharedDurableProvider:
     shared_database = True
     production_durable = True
-    backup_restore_verified = True
+
+    def __init__(self):
+        now = datetime.now(timezone.utc)
+        payload = {
+            "attestation_id": "test-restore-proof",
+            "backup_id": "test-backup",
+            "backup_object_version": "version-1",
+            "backup_sha256": "a" * 64,
+            "evidence_reference": "test://isolated-restore/evidence",
+            "evidence_sha256": "b" * 64,
+            "expires_at": (now + timedelta(days=1)).isoformat(),
+            "issued_at": (now - timedelta(minutes=1)).isoformat(),
+            "restore_completed_at": (now - timedelta(minutes=2)).isoformat(),
+            "restore_succeeded": True,
+            "restore_target_database_id": "isolated-test-restore",
+            "schema_version": "test-schema-v1",
+            "signer_key_id": "test-backup-key",
+            "source_database_id": "test-source-database",
+        }
+        private_key = Ed25519PrivateKey.generate()
+        signature = private_key.sign(canonical_attestation_bytes(payload))
+        self.backup_restore_attestation = {
+            "payload": payload,
+            "signature": base64.b64encode(signature).decode("ascii"),
+        }
+        self.backup_restore_public_keys = {
+            "test-backup-key": private_key.public_key()
+        }
+        self._consumed_attestations = set()
+
+    def consume_backup_restore_attestation(self, verified):
+        identity = (verified.attestation_id, verified.payload_sha256)
+        if any(item[0] == verified.attestation_id for item in self._consumed_attestations):
+            return False
+        self._consumed_attestations.add(identity)
+        return True
 
 
 class _AttestedAdapter:
@@ -97,9 +217,9 @@ def test_multi_tenant_gate_rejects_adapter_self_attestation_without_provider() -
         )
 
 
-def test_multi_tenant_gate_rejects_provider_without_verified_restore() -> None:
+def test_multi_tenant_gate_rejects_provider_with_invalid_signed_restore_proof() -> None:
     adapters = _fully_attested_adapters()
-    adapters["news_evidence_storage"]._connection_factory.backup_restore_verified = False
+    adapters["news_evidence_storage"]._connection_factory.backup_restore_attestation["signature"] = base64.b64encode(b"\x00" * 64).decode("ascii")
     with pytest.raises(RuntimeError, match="production-durability"):
         validate_multi_tenant_storage_gate(
             required=True,
@@ -114,7 +234,8 @@ def test_calendar_requires_both_read_and_ingest_providers_to_be_attested() -> No
             self._ingest_connection_factory = _SharedDurableProvider()
     adapters = _fully_attested_adapters()
     adapters["economic_calendar_store"] = CalendarAdapter()
-    adapters["economic_calendar_store"]._ingest_connection_factory.backup_restore_verified = False
+    provider = adapters["economic_calendar_store"]._ingest_connection_factory
+    provider.backup_restore_attestation["payload"]["restore_succeeded"] = False
     with pytest.raises(RuntimeError, match="production-durability"):
         validate_multi_tenant_storage_gate(
             required=True,

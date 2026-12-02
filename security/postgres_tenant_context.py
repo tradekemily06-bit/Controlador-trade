@@ -126,6 +126,20 @@ class PostgresTenantAssertionConnectionFactory:
     def backup_restore_verified(self) -> bool:
         return getattr(self._connection_factory, "backup_restore_verified", False) is True
 
+    @property
+    def backup_restore_attestation(self):
+        return getattr(self._connection_factory, "backup_restore_attestation", None)
+
+    @property
+    def backup_restore_public_keys(self):
+        return getattr(self._connection_factory, "backup_restore_public_keys", {})
+
+    def consume_backup_restore_attestation(self, verified) -> bool:
+        consume = getattr(self._connection_factory, "consume_backup_restore_attestation", None)
+        if not callable(consume):
+            raise RuntimeError("underlying PostgreSQL provider has no persistent anti-replay registry")
+        return consume(verified)
+
     def __call__(self) -> _ScopedConnection:
         assertion = current_postgres_tenant_assertion()
         if assertion is None:
@@ -187,6 +201,20 @@ class BoundPostgresTenantAssertionConnectionFactory:
     @property
     def backup_restore_verified(self) -> bool:
         return getattr(self._connection_factory, "backup_restore_verified", False) is True
+
+    @property
+    def backup_restore_attestation(self):
+        return getattr(self._connection_factory, "backup_restore_attestation", None)
+
+    @property
+    def backup_restore_public_keys(self):
+        return getattr(self._connection_factory, "backup_restore_public_keys", {})
+
+    def consume_backup_restore_attestation(self, verified) -> bool:
+        consume = getattr(self._connection_factory, "consume_backup_restore_attestation", None)
+        if not callable(consume):
+            raise RuntimeError("underlying PostgreSQL provider has no persistent anti-replay registry")
+        return consume(verified)
 
     def __call__(self) -> Any:
         assertion = self._signer.issue(

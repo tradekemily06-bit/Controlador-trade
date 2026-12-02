@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from os import fspath
 from typing import Any
 
+from security.backup_restore_attestation import verify_backup_restore_attestation
+
 
 REQUIRED_MULTI_TENANT_STORES = (
     "tenant_fiscal_storage",
@@ -50,6 +52,30 @@ def _attested_providers(name: str, adapter: Any) -> tuple[Any, ...]:
         if provider is not None:
             return (provider,)
     return ()
+
+
+def _attestation_provider_identity(provider: Any) -> tuple[str, ...]:
+    """Deduplicate wrappers and separate logins that target the same DB."""
+    current = provider
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        nested = next(
+            (
+                getattr(current, attribute, None)
+                for attribute in ("_connection_factory", "connection_factory", "_factory")
+                if getattr(current, attribute, None) is not None
+            ),
+            None,
+        )
+        if nested is None or id(nested) in visited:
+            break
+        current = nested
+    host = getattr(current, "database_host", None)
+    database = getattr(current, "database_name", None)
+    if isinstance(host, str) and host.strip() and isinstance(database, str) and database.strip():
+        return ("postgresql", host.strip().lower(), database.strip())
+    return ("object", str(id(current)))
 
 
 def _is_sqlite_fallback(adapter: Any, providers: tuple[Any, ...] = ()) -> bool:
@@ -109,6 +135,7 @@ def validate_multi_tenant_storage_gate(
         )
 
     invalid = []
+    consumed_provider_digests: dict[tuple[str, ...], str] = {}
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         providers = _attested_providers(name, adapter)
@@ -119,11 +146,37 @@ def validate_multi_tenant_storage_gate(
             getattr(provider, "shared_database", False) is True
             for provider in providers
         )
-        durable = bool(providers) and all(
-            getattr(provider, "production_durable", False) is True
-            and getattr(provider, "backup_restore_verified", False) is True
-            for provider in providers
-        )
+        durable = bool(providers)
+        if durable:
+            for provider in providers:
+                try:
+                    verified = verify_backup_restore_attestation(
+                        getattr(provider, "backup_restore_attestation", None),
+                        trusted_public_keys=getattr(provider, "backup_restore_public_keys", {}),
+                    )
+                    consume = getattr(provider, "consume_backup_restore_attestation", None)
+                    # One database provider may back many adapters. Consume its
+                    # deployment proof once per gate evaluation, not once per
+                    # adapter; a later process start must still be rejected by
+                    # the persistent PostgreSQL registry.
+                    provider_identity = _attestation_provider_identity(provider)
+                    previous_digest = consumed_provider_digests.get(provider_identity)
+                    if previous_digest is None:
+                        if not callable(consume) or consume(verified) is not True:
+                            durable = False
+                            break
+                        consumed_provider_digests[provider_identity] = verified.payload_sha256
+                    elif previous_digest != verified.payload_sha256:
+                        # Different proofs for the same physical database are
+                        # an inconsistent deployment, not a second valid use.
+                        durable = False
+                        break
+                except Exception:
+                    durable = False
+                    break
+                if getattr(provider, "production_durable", False) is not True:
+                    durable = False
+                    break
         if name == "tenant_membership_resolver":
             trusted = getattr(adapter, "trusted_membership", False) is True
         elif name == "tenant_connection_timeframe_storage":
@@ -144,6 +197,7 @@ def validate_multi_tenant_storage_gate(
     if invalid:
         raise RuntimeError(
             "multi-tenant startup blocked: adapters lack explicit shared "
-            "PostgreSQL, production-durability or trusted-membership "
+            "PostgreSQL or production-durability signed backup/restore "
+            "evidence or trusted-membership "
             "attestation (SQLite fallback forbidden): " + ", ".join(invalid)
         )
