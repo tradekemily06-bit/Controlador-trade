@@ -2525,7 +2525,7 @@ def test_timeframe_cycle_history_rejects_missing_identity_and_missing_store():
         "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
         "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
     }
-    with patch.dict("os.environ", settings):
+    with patch.dict("os.environ", settings, clear=True):
         denied_status, _ = call_wsgi(
             app, "/api/market-data/timeframe-cycles?source_id=x&symbol=EURUSD&timeframe=1m",
             remote_addr="203.0.113.10", authorization="Bearer shared-gateway-secret",
