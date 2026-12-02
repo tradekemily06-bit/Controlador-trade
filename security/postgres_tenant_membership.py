@@ -70,12 +70,16 @@ class PostgresTenantMembershipStore:
             self.connection_factory,
             schema_connection_factory=self.schema_connection_factory,
         )
-        # Identity logins are verification-only regardless of whether a
-        # backup/restore attestation exists. Durability never grants DDL rights.
-        storage.verify_schema(
-            connection_factory=self.connection_factory,
-            expected_role="controlador_identity_reader",
-        )
+        # A separately designated schema-migration identity may apply the
+        # versioned migrations. Runtime identity logins remain verification-only
+        # and must prove the deployed schema using their own restricted login.
+        if getattr(self.schema_connection_factory, "schema_migrations_allowed", False) is True:
+            storage.initialize_schema()
+        else:
+            storage.verify_schema(
+                connection_factory=self.connection_factory,
+                expected_role="controlador_identity_reader",
+            )
         self._ready = True
 
     @property
