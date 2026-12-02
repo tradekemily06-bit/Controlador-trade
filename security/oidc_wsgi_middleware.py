@@ -32,9 +32,11 @@ class OIDCIdentityMiddleware:
         if not isinstance(issuer, str) or not issuer or issuer != issuer.strip():
             raise ValueError("OIDC issuer is required")
         parsed_issuer = urlsplit(issuer)
+        issuer_port = parsed_issuer.port
         if (
             parsed_issuer.scheme != "https"
             or not parsed_issuer.hostname
+            or (issuer_port is not None and not 1 <= issuer_port <= 65535)
             or parsed_issuer.username is not None
             or parsed_issuer.password is not None
             or parsed_issuer.query
