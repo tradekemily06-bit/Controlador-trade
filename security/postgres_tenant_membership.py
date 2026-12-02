@@ -15,6 +15,8 @@ _ALLOWED_ROLES = frozenset({"admin", "member", "viewer", "operator"})
 class PostgresTenantMembershipStore:
     """Operator-provisioned OIDC issuer/tenant/subject membership directory."""
 
+    trusted_membership = True
+
     def __init__(
         self,
         identity_connection_factory: Callable[[], Any],
@@ -68,15 +70,29 @@ class PostgresTenantMembershipStore:
             self.connection_factory,
             schema_connection_factory=self.schema_connection_factory,
         )
-        if getattr(self.schema_connection_factory, "production_durable", False) is True:
+        # A separately designated schema-migration identity may apply the
+        # versioned migrations. Runtime identity logins remain verification-only
+        # and must prove the deployed schema using their own restricted login.
+        if getattr(self.schema_connection_factory, "schema_migrations_allowed", False) is True:
             storage.initialize_schema()
         else:
-            # Identity logins verify an externally migrated schema; they never run DDL.
             storage.verify_schema(
                 connection_factory=self.connection_factory,
                 expected_role="controlador_identity_reader",
             )
         self._ready = True
+
+    @property
+    def trusted_membership(self) -> bool:
+        # The resolver is trusted only after its restricted identity has
+        # verified the deployed membership schema. A configured DSN alone is
+        # not evidence that membership checks are usable.
+        return (
+            self._ready is True
+            and getattr(self.connection_factory, "shared_database", False) is True
+            and getattr(self.connection_factory, "production_durable", False) is True
+            and getattr(self.connection_factory, "backup_restore_verified", False) is True
+        )
 
     def _connect(self):
         if not self._ready:

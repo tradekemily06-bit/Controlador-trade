@@ -1,0 +1,149 @@
+"""Fail-closed storage contract for multi-tenant deployments.
+
+Local single-user SIMULAÇÃO is intentionally outside this gate. A remote
+multi-tenant deployment must inject every classified tenant/owner repository;
+a PostgreSQL adapter for only one module is not sufficient.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from os import fspath
+from typing import Any
+
+
+REQUIRED_MULTI_TENANT_STORES = (
+    "tenant_fiscal_storage",
+    "assistant_conversation_storage",
+    "tenant_market_snapshot_storage",
+    "tenant_strategy_trial_storage",
+    "tenant_operation_learning_storage",
+    "tenant_connection_timeframe_storage",
+    "market_timeframe_storage",
+    "economic_calendar_store",
+    "tenant_state_storage",
+    "tenant_provider_connection_storage",
+    "tenant_decision_memory_storage",
+    "tenant_timeframe_cycle_storage",
+    "news_evidence_storage",
+    "tenant_notification_outbox",
+    "tenant_oauth_state_storage",
+    "tenant_oauth_token_storage",
+    "tenant_mt5_relay_token_storage",
+    "tenant_tradingview_webhook_storage",
+    "tenant_tradingview_alert_storage",
+    "tenant_signal_evidence_storage",
+    "tenant_membership_resolver",
+)
+
+
+def _attested_providers(name: str, adapter: Any) -> tuple[Any, ...]:
+    """Return every backing provider that must be independently attested."""
+    if name == "economic_calendar_store":
+        # Calendar reads and ingestion use different PostgreSQL identities.
+        providers = (
+            getattr(adapter, "_read_connection_factory", None),
+            getattr(adapter, "_ingest_connection_factory", None),
+        )
+        return providers if all(provider is not None for provider in providers) else ()
+    for attribute in ("_connection_factory", "connection_factory", "_factory"):
+        provider = getattr(adapter, attribute, None)
+        if provider is not None:
+            return (provider,)
+    return ()
+
+
+def _is_sqlite_fallback(adapter: Any, providers: tuple[Any, ...] = ()) -> bool:
+    """Reject SQLite paths on adapters, wrappers, and their backing providers."""
+    pending = [adapter, *providers]
+    visited: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in visited:
+            continue
+        visited.add(id(current))
+        for attribute in ("database_path", "db_path", "_db_path", "path"):
+            value = getattr(current, attribute, None)
+            if value is None:
+                continue
+            try:
+                candidate = fspath(value)
+            except TypeError:
+                continue
+            if isinstance(candidate, str) and candidate.lower().endswith(
+                (".sqlite", ".sqlite3", ".db")
+            ):
+                return True
+        # Inspect only known connection-wrapper links; do not walk arbitrary
+        # object graphs or infer storage from unrelated application attributes.
+        for attribute in ("_connection_factory", "connection_factory", "_factory"):
+            nested = getattr(current, attribute, None)
+            if nested is not None and nested is not current:
+                pending.append(nested)
+    return False
+
+
+def validate_multi_tenant_storage_gate(
+    *,
+    required: bool,
+    configured_adapters: Mapping[str, Any] | None,
+) -> None:
+    """Reject remote startup unless every adapter proves shared durable storage.
+
+    Local single-user SIMULAÇÃO remains outside this gate. Remote adapters must
+    either expose the provider attestations themselves or retain the explicitly
+    attested connection factory used by the PostgreSQL adapter. Presence alone
+    is never treated as evidence of durability or tenant-safe shared storage.
+    """
+    if not required:
+        return
+
+    configured = configured_adapters or {}
+    missing = [
+        name for name in REQUIRED_MULTI_TENANT_STORES
+        if configured.get(name) is None
+    ]
+    if missing:
+        raise RuntimeError(
+            "multi-tenant startup blocked: missing explicit tenant/owner "
+            "storage adapters (SQLite fallback forbidden): " + ", ".join(missing)
+        )
+
+    invalid = []
+    for name in REQUIRED_MULTI_TENANT_STORES:
+        adapter = configured[name]
+        providers = _attested_providers(name, adapter)
+        # Trust every backing connection factory, not a wrapper's self-reported
+        # flags. The production factory derives durability from a signed
+        # backup/restore attestation, not from configuration presence.
+        shared = bool(providers) and all(
+            getattr(provider, "shared_database", False) is True
+            for provider in providers
+        )
+        durable = bool(providers) and all(
+            getattr(provider, "production_durable", False) is True
+            and getattr(provider, "backup_restore_verified", False) is True
+            for provider in providers
+        )
+        if name == "tenant_membership_resolver":
+            trusted = getattr(adapter, "trusted_membership", False) is True
+        elif name == "tenant_connection_timeframe_storage":
+            # The shared store is not production-ready until its separate
+            # restricted claim and data worker logins have passed live catalog
+            # and privilege verification during initialize_schema().
+            trusted = getattr(adapter, "ready_for_production", False) is True
+        else:
+            trusted = True
+        if (
+            not shared
+            or not durable
+            or not trusted
+            or _is_sqlite_fallback(adapter, providers)
+        ):
+            invalid.append(name)
+
+    if invalid:
+        raise RuntimeError(
+            "multi-tenant startup blocked: adapters lack explicit shared "
+            "PostgreSQL, production-durability or trusted-membership "
+            "attestation (SQLite fallback forbidden): " + ", ".join(invalid)
+        )
