@@ -140,7 +140,7 @@ def test_sink_issues_device_scoped_receipt_and_records_provider_acceptance():
             self.prepared = []
             self.accepted = []
 
-        def prepare(self, context, notification_id, device_id):
+        def prepare(self, context, notification_id, device_id, *, created_at=None):
             self.prepared.append((context.tenant_id, context.subject_id, notification_id, device_id))
             return "signed-device-capability"
 
