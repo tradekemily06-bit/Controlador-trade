@@ -118,8 +118,10 @@ class PostgresTenantNotificationOutbox:
             raise ValueError("inbox_key is invalid")
         if isinstance(inbox_limit, bool) or not isinstance(inbox_limit, int) or not 1 <= inbox_limit <= 2000:
             raise ValueError("inbox_limit must be between 1 and 2000")
-        encoded = self._encode(dict(notification))
         current = time.time() if now is None else _finite(now, "now")
+        persisted_notification = dict(notification)
+        persisted_notification.setdefault("_published_at", current)
+        encoded = self._encode(persisted_notification)
         connection = self._connection()
         cursor = None
         try:
