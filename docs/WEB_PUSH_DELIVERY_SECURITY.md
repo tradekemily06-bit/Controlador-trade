@@ -64,4 +64,4 @@ The acknowledgement route requires an exact configured HTTPS allowed origin. Its
 
 A service-worker acknowledgement still does not prove OS-level display, human visibility, or that a person read the notification. Do not present it as "seen" or "read". If the acknowledgement POST fails, the provider-accepted state remains provider-accepted; no device confirmation is inferred.
 
-The host must explicitly pass the factory's receipt service and exact frontend origin when mounting TenantPushSubscriptionWSGI. The repository does not automatically mount that WSGI component in the legacy app.py entry point. Production deployment wiring and a real-browser/device test remain required.
+The standalone host mounts TenantPushSubscriptionWSGI when a subscription registry is injected. The receipt route is enabled only when the runtime also receives the factory's receipt service and an exact HTTPS frontend origin (tenant_push_allowed_origin or CONTROLADOR_PUSH_RECEIPT_ALLOWED_ORIGIN). The legacy app.py entry point is not the standalone WSGI host. Production secret/backend configuration and a real-browser/device test remain required.
