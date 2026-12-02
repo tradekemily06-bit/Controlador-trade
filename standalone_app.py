@@ -179,10 +179,22 @@ class StandaloneWSGIApplication:
                 # CORS; it does not authenticate via ambient browser cookies.
                 mutation_authorizer=lambda environ: _authorized(environ)[0],
                 public_key_provider=getattr(runtime, "tenant_push_public_key_provider", None),
+                receipt_service=getattr(runtime, "tenant_push_receipt_service", None),
+                allowed_origin=getattr(runtime, "tenant_push_allowed_origin", None),
             )
 
     @staticmethod
     def _push_tenant_context(environ):
+        # A receipt ACK is authenticated by its short-lived encrypted,
+        # single-purpose capability and exact Origin, not by a foreground
+        # browser session or bearer token. Route only this endpoint before
+        # the normal request identity boundary; all other push routes remain
+        # behind _authorized below.
+        if path == "/api/push/receipts/ack" and self.push_subscription_app is not None:
+            push_response = self.push_subscription_app(environ, start_response)
+            if push_response is not None:
+                return push_response
+
         authorized, reason = _authorized(environ)
         if not authorized:
             return None

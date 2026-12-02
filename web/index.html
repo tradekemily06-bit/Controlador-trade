@@ -126,4 +126,4 @@ applyDefaultView((location.hash||'#painel').slice(1));
  await refreshMarketChart().catch(()=>{});
  await refresh().catch(e=>{$('reason').textContent='Falha ao carregar o ecossistema: '+e.message;$('engineStatus').textContent='Falha de conexão';$('headline').textContent='AGUARDAR';$('headline').className='signal wait';$('executionState').textContent='BLOQUEADA';});
 })();
-</script></body></html>
+</script><script src="/pwa-registration.js" defer></script><script src="/push-subscription.js" defer></script></body></html>

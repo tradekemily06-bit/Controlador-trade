@@ -31,6 +31,8 @@ class TenantPushSubscriptionWSGI:
         context_resolver: Callable[[dict[str, Any]], TenantContext | None],
         mutation_authorizer: Callable[[dict[str, Any]], bool],
         public_key_provider: Callable[[], str] | None = None,
+        receipt_service=None,
+        allowed_origin: str | None = None,
     ) -> None:
         if registry is None:
             raise ValueError("push subscription registry is required")
@@ -41,7 +43,33 @@ class TenantPushSubscriptionWSGI:
         self.registry = registry
         self.context_resolver = context_resolver
         self.mutation_authorizer = mutation_authorizer
+        if receipt_service is not None:
+            if not callable(getattr(receipt_service, "acknowledge", None)):
+                raise ValueError("receipt_service must implement acknowledge")
+            parsed_origin = urlsplit(allowed_origin or "")
+            try:
+                origin_port = parsed_origin.port
+            except ValueError as exc:
+                raise ValueError("an exact HTTPS allowed_origin is required for receipt acknowledgements") from exc
+            if (
+                parsed_origin.scheme != "https"
+                or not parsed_origin.hostname
+                or parsed_origin.username is not None
+                or parsed_origin.password is not None
+                or parsed_origin.path not in {"", "/"}
+                or parsed_origin.query
+                or parsed_origin.fragment
+            ):
+                raise ValueError("an exact HTTPS allowed_origin is required for receipt acknowledgements")
+            origin_host = parsed_origin.hostname.lower()
+            if ":" in origin_host and not origin_host.startswith("["):
+                origin_host = f"[{origin_host}]"
+            normalized_origin = f"https://{origin_host}" + (f":{origin_port}" if origin_port is not None else "")
+        else:
+            normalized_origin = None
         self.public_key_provider = public_key_provider
+        self.receipt_service = receipt_service
+        self.allowed_origin = normalized_origin
 
     @staticmethod
     def _response(start_response, status: HTTPStatus, payload: dict[str, Any]):
@@ -75,10 +103,31 @@ class TenantPushSubscriptionWSGI:
     def __call__(self, environ, start_response):
         method = str(environ.get("REQUEST_METHOD", "GET")).upper()
         path = urlsplit(str(environ.get("PATH_INFO", "/"))).path
-        if path not in {"/api/push/subscriptions", "/api/push/public-key"} and not _DEVICE_PATH.fullmatch(path):
+        if path not in {"/api/push/subscriptions", "/api/push/public-key", "/api/push/receipts/ack"} and not _DEVICE_PATH.fullmatch(path):
             return None
         if method not in {"GET", "POST", "DELETE"}:
             return self._response(start_response, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"})
+
+        if path == "/api/push/receipts/ack":
+            if method != "POST":
+                return self._response(start_response, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"})
+            if self.receipt_service is None or self.allowed_origin is None:
+                return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push receipt service is not configured"})
+            if environ.get("HTTP_ORIGIN") != self.allowed_origin:
+                return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt origin is not allowed"})
+            try:
+                payload = self._body(environ)
+                token = payload.get("token")
+                if not isinstance(token, str) or not token:
+                    raise ValueError("receipt token is required")
+                result = self.receipt_service.acknowledge(token)
+                return self._response(start_response, HTTPStatus.OK, result)
+            except PermissionError:
+                return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt token is invalid or expired"})
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                return self._response(start_response, HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            except Exception:
+                return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push receipt service unavailable"})
 
         try:
             context = self.context_resolver(environ)

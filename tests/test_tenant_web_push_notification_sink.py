@@ -131,3 +131,54 @@ def test_rejects_unsafe_persisted_endpoint_and_oversized_payload():
     huge["message"] = "x" * 4000
     with pytest.raises(ValueError, match="3500-byte"):
         sink.deliver("idem-1", {"tenant_id": "tenant-a", "subject_id": "alice"}, huge)
+
+
+
+def test_sink_issues_device_scoped_receipt_and_records_provider_acceptance():
+    class Receipts:
+        def __init__(self):
+            self.prepared = []
+            self.accepted = []
+
+        def prepare(self, context, notification_id, device_id, *, created_at=None):
+            self.prepared.append((context.tenant_id, context.subject_id, notification_id, device_id))
+            return "signed-device-capability"
+
+        def mark_provider_accepted(self, context, notification_id, device_id):
+            self.accepted.append((context.tenant_id, context.subject_id, notification_id, device_id))
+
+    receipts = Receipts()
+    sent = []
+    store = SecureStore([_record("phone-1"), _record("tablet-2")])
+
+    def sender(subscription, data, **kwargs):
+        sent.append((subscription["endpoint"], json.loads(data)))
+
+    sink = TenantWebPushNotificationSink(store, sender, receipt_service=receipts)
+    sink.deliver("idem-1", {"tenant_id": "tenant-a", "subject_id": "alice"}, _payload())
+
+    assert len(sent) == 2
+    assert all(item[1]["receipt_token"] == "signed-device-capability" for item in sent)
+    assert receipts.prepared == [
+        ("tenant-a", "alice", "event-1", "phone-1"),
+        ("tenant-a", "alice", "event-1", "tablet-2"),
+    ]
+    assert receipts.accepted == receipts.prepared
+
+
+
+def test_sink_skips_devices_already_acknowledged_on_outbox_retry():
+    class AlreadyAcknowledged:
+        def prepare(self, context, notification_id, device_id, *, created_at=None):
+            return None
+
+        def mark_provider_accepted(self, context, notification_id, device_id):
+            raise AssertionError("already acknowledged devices must not be resent")
+
+    store = SecureStore([_record("phone-1")])
+    sink = TenantWebPushNotificationSink(
+        store,
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("unexpected push send")),
+        receipt_service=AlreadyAcknowledged(),
+    )
+    sink.deliver("idem-1", {"tenant_id": "tenant-a", "subject_id": "alice"}, _payload())

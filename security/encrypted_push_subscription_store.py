@@ -28,6 +28,15 @@ class DurableTenantRecordBackend(Protocol):
     def list_keys(self, context: TenantContext, prefix: str) -> list[str]: ...
 
 
+class AtomicDurableTenantRecordBackend(DurableTenantRecordBackend, Protocol):
+    """Durable owner-scoped backend with transactionally unique list appends."""
+
+    def append_unique_list_item(
+        self, context: TenantContext, key: str, item: dict[str, Any],
+        *, unique_field: str, limit: int,
+    ) -> bool: ...
+
+
 class EncryptedTenantPushSubscriptionStore:
     """AES-GCM envelope encryption over a durable, tenant-scoped record backend.
 

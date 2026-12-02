@@ -260,6 +260,8 @@ class StandaloneRuntime:
         tenant_notification_sink=None,
         tenant_push_subscription_registry=None,
         tenant_push_public_key_provider=None,
+        tenant_push_receipt_service=None,
+        tenant_push_allowed_origin: str | None = None,
         provider_secret_resolver=None,
         provider_adapter_factories: Mapping[str, Any] | None = None,
         ctrader_oauth_cipher=None,
@@ -312,6 +314,17 @@ class StandaloneRuntime:
         self.process_lock.acquire()
         self.closed = False
         self.tenant_push_subscription_registry = tenant_push_subscription_registry
+        if tenant_push_receipt_service is not None and not callable(
+            getattr(tenant_push_receipt_service, "acknowledge", None)
+        ):
+            self.process_lock.release()
+            raise TypeError("tenant_push_receipt_service must implement acknowledge")
+        self.tenant_push_receipt_service = tenant_push_receipt_service
+        self.tenant_push_allowed_origin = (
+            tenant_push_allowed_origin
+            or os.getenv("CONTROLADOR_PUSH_RECEIPT_ALLOWED_ORIGIN", "").strip()
+            or None
+        )
         # Explicitly track injected persistence adapters. Presence is not proof
         # of durability, health, tenant isolation, or backup/restore coverage.
         self.injected_storage_adapters = {

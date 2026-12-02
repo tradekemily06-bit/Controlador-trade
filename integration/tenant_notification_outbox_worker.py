@@ -53,7 +53,7 @@ class TenantNotificationOutboxWorker:
                 result = self.outbox.dispatch_due(self.sink, limit=self.batch_size)
                 with self._lock:
                     self._last_result = {
-                        "claimed": result.claimed, "delivered": result.delivered,
+                        "claimed": result.claimed, "provider_accepted": result.provider_accepted,
                         "retried": result.retried, "dead_lettered": result.dead_lettered,
                     }
                     self._last_error = None

@@ -54,3 +54,17 @@ This document defines the production gate for enabling Web Push. It does not ena
 The repository now contains several code components: an allowlist-based HTTPS endpoint validator for known browser push hosts; tenant-scoped WSGI registration/list/revocation routes that require host-injected trusted identity and mutation authorization; an AES-GCM encrypted subscription-store adapter over an injected production-durable tenant backend; a pywebpush sender that obtains VAPID private material from an injected secret provider; and tenant notification sink/outbox components.
 
 These components are not, by themselves, a production-ready delivery system. The sender currently does not pin DNS resolution to a validated public IP, reject private/mixed DNS answers at send time, or prove redirect suppression. The repository does not prove that a production tenant backend, KMS/key rotation, VAPID secret, trusted identity/CSRF callbacks, hosted worker, and browser permission flow have been configured together in a live deployment. Physical-device tests while the app/browser is closed have not been performed. Therefore Push must remain disabled in production until every release gate above is implemented and demonstrated.
+
+
+## Provider acceptance versus service-worker acknowledgement
+
+The tenant outbox now uses PROVIDER_ACCEPTED (and provider_accepted_at) for the result of a successful push-provider send call. This is not device delivery. The per-device receipt service stores preparation, provider-acceptance and SERVICE_WORKER_ACKNOWLEDGED states as atomic append-only tenant events after the browser service worker receives the push, showNotification() resolves, and the service worker posts its encrypted, owner/device/notification-scoped capability to the same-origin acknowledgement route.
+
+The acknowledgement route requires an exact configured HTTPS allowed origin. Its token is a short-lived bearer capability for one receipt only; it is not a login token. The service worker never places it in notification click data. Repeated acknowledgements are idempotent.
+
+A service-worker acknowledgement still does not prove OS-level display, human visibility, or that a person read the notification. Do not present it as "seen" or "read". If the acknowledgement POST fails, the provider-accepted state remains provider-accepted; no device confirmation is inferred.
+
+The standalone host mounts TenantPushSubscriptionWSGI when a subscription registry is injected. The receipt route is enabled only when the runtime also receives the factory's receipt service and an exact HTTPS frontend origin (tenant_push_allowed_origin or CONTROLADOR_PUSH_RECEIPT_ALLOWED_ORIGIN). The legacy app.py entry point is not the standalone WSGI host. Production secret/backend configuration and a real-browser/device test remain required.
+
+
+Receipt event lists are append-only and bounded to three events per notification/device. A supervised maintenance task should call prune_expired with a verified TenantContext to remove records after the configured replay-retention window; cleanup is owner-scoped and never enumerates tenants. This cleanup task is exposed but not yet scheduled by the runtime.

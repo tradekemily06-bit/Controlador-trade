@@ -2668,3 +2668,49 @@ def test_remote_study_snapshot_replay_requires_durable_tenant_snapshot_store():
         )
     assert status == "503 Service Unavailable"
     assert body["state"] == "STUDY_SNAPSHOT_STORAGE_NOT_READY"
+
+
+
+def test_standalone_wsgi_mounts_receipt_service_with_configured_frontend_origin():
+    class ReceiptService:
+        def acknowledge(self, token):
+            return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": True}
+
+    runtime = FakeRuntime()
+    runtime.tenant_push_subscription_registry = object()
+    runtime.tenant_push_public_key_provider = lambda: "B" * 87
+    runtime.tenant_push_receipt_service = ReceiptService()
+    runtime.tenant_push_allowed_origin = "https://app.example.com"
+
+    app = StandaloneWSGIApplication(runtime)
+
+    assert app.push_subscription_app is not None
+    assert app.push_subscription_app.receipt_service is runtime.tenant_push_receipt_service
+    assert app.push_subscription_app.allowed_origin == "https://app.example.com"
+
+
+
+def test_service_worker_receipt_ack_does_not_require_foreground_bearer_session():
+    class ReceiptService:
+        def acknowledge(self, token):
+            assert token == "opaque-capability"
+            return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": True}
+
+    runtime = FakeRuntime()
+    runtime.tenant_push_subscription_registry = object()
+    runtime.tenant_push_receipt_service = ReceiptService()
+    runtime.tenant_push_allowed_origin = "https://app.example.com"
+    app = StandaloneWSGIApplication(runtime)
+
+    with patch("standalone_app._allowed_frontend_origins", return_value={"https://app.example.com"}):
+        status, body = call_wsgi(
+            app,
+            "/api/push/receipts/ack",
+            method="POST",
+            body={"token": "opaque-capability"},
+            origin="https://app.example.com",
+            scheme="https",
+        )
+
+    assert status == "200 OK"
+    assert body["status"] == "SERVICE_WORKER_ACKNOWLEDGED"

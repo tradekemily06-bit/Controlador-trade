@@ -42,7 +42,7 @@ def test_tenant_notification_worker_starts_delivers_and_stops(tmp_path):
     assert sink.deliveries[0][0] == {"tenant_id": "tenant-1", "subject_id": "subject-1"}
     assert status_running["running"] is True
     assert status_stopped["running"] is False
-    assert dispatcher.outbox.status_counts(owner)["DELIVERED"] == 1
+    assert dispatcher.outbox.status_counts(owner)["PROVIDER_ACCEPTED"] == 1
 
 
 
@@ -215,6 +215,51 @@ def test_tenant_outbox_old_worker_cannot_acknowledge_after_recovery(tmp_path):
     new_owner = dispatcher.outbox.claim_due(now=claim_time + 6.0, lease_seconds=30.0)[0]
     assert old_owner.lease_token != new_owner.lease_token
 
-    assert dispatcher.outbox._finish(old_owner, status="DELIVERED", now=claim_time + 7.0) is False
-    assert dispatcher.outbox._finish(new_owner, status="DELIVERED", now=claim_time + 7.0) is True
-    assert dispatcher.outbox.status_counts(owner)["DELIVERED"] == 1
+    assert dispatcher.outbox._finish(old_owner, status="PROVIDER_ACCEPTED", now=claim_time + 7.0) is False
+    assert dispatcher.outbox._finish(new_owner, status="PROVIDER_ACCEPTED", now=claim_time + 7.0) is True
+    assert dispatcher.outbox.status_counts(owner)["PROVIDER_ACCEPTED"] == 1
+
+
+
+def test_existing_sqlite_delivered_rows_migrate_to_provider_accepted(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "legacy-tenant-outbox.sqlite3"
+    storage = SQLiteTenantStorage(database)
+    with sqlite3.connect(database) as db:
+        db.execute("""
+            CREATE TABLE tenant_notification_outbox (
+                tenant_id TEXT NOT NULL,
+                subject_id TEXT NOT NULL,
+                notification_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('PENDING','IN_FLIGHT','DELIVERED','DEAD')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                available_at REAL NOT NULL,
+                lease_until REAL,
+                lease_token TEXT,
+                created_at REAL NOT NULL,
+                delivered_at REAL,
+                last_error TEXT,
+                PRIMARY KEY (tenant_id, subject_id, notification_id)
+            )
+        """)
+        db.execute("""
+            INSERT INTO tenant_notification_outbox
+            VALUES ('tenant-1','subject-1','legacy-event','{}','DELIVERED',
+                    1,100,NULL,NULL,90,101,NULL)
+        """)
+
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+    with sqlite3.connect(database) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(tenant_notification_outbox)")}
+        row = db.execute(
+            "SELECT status, provider_accepted_at FROM tenant_notification_outbox WHERE notification_id=?",
+            ("legacy-event",),
+        ).fetchone()
+
+    assert "provider_accepted_at" in columns
+    assert "delivered_at" not in columns
+    assert row == ("PROVIDER_ACCEPTED", 101.0)
+    counts = dispatcher.outbox.status_counts(TenantContext("tenant-1", "subject-1"))
+    assert counts["PROVIDER_ACCEPTED"] == 1

@@ -28,7 +28,7 @@ class Store:
         return self.rows.pop((context.tenant_id, context.subject_id, device_id), None) is not None
 
 
-def request(app, path, method="GET", payload=None, context=None, mutation=True):
+def request(app, path, method="GET", payload=None, context=None, mutation=True, origin=None):
     body = json.dumps(payload).encode() if payload is not None else b""
     captured = {}
 
@@ -42,6 +42,8 @@ def request(app, path, method="GET", payload=None, context=None, mutation=True):
         "CONTENT_LENGTH": str(len(body)),
         "wsgi.input": io.BytesIO(body),
     }
+    if origin is not None:
+        environ["HTTP_ORIGIN"] = origin
     app.context_resolver = lambda _: context
     app.mutation_authorizer = lambda _: mutation
     response = app(environ, start_response)
@@ -161,3 +163,54 @@ def test_public_key_endpoint_fails_closed_when_not_configured_or_malformed():
             context=TenantContext("tenant-a", "alice"),
         )
         assert captured["status"] == "503 Service Unavailable"
+
+
+
+def test_service_worker_receipt_route_uses_scoped_capability_and_exact_origin():
+    class ReceiptService:
+        def __init__(self):
+            self.tokens = []
+
+        def acknowledge(self, token):
+            self.tokens.append(token)
+            return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": True}
+
+    receipts = ReceiptService()
+    app = TenantPushSubscriptionWSGI(
+        TenantPushSubscriptionRegistry(Store()),
+        context_resolver=lambda _: None,
+        mutation_authorizer=lambda _: False,
+        receipt_service=receipts,
+        allowed_origin="https://app.example.com",
+    )
+
+    captured, body = request(
+        app, "/api/push/receipts/ack", method="POST",
+        payload={"token": "opaque-capability"},
+        origin="https://app.example.com",
+    )
+    assert captured["status"] == "200 OK"
+    assert json.loads(body)["status"] == "SERVICE_WORKER_ACKNOWLEDGED"
+    assert receipts.tokens == ["opaque-capability"]
+
+    denied, _ = request(
+        app, "/api/push/receipts/ack", method="POST",
+        payload={"token": "opaque-capability"},
+        origin="https://attacker.example",
+    )
+    assert denied["status"] == "403 Forbidden"
+
+
+def test_receipt_route_requires_explicit_https_origin_when_enabled():
+    try:
+        TenantPushSubscriptionWSGI(
+            TenantPushSubscriptionRegistry(Store()),
+            context_resolver=lambda _: None,
+            mutation_authorizer=lambda _: False,
+            receipt_service=object(),
+            allowed_origin="http://app.example.com",
+        )
+    except ValueError as exc:
+        assert "HTTPS allowed_origin" in str(exc)
+    else:
+        raise AssertionError("non-HTTPS receipt origin must be rejected")
