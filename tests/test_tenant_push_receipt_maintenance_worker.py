@@ -43,7 +43,7 @@ def test_maintenance_rejects_unverified_context_shapes_and_owner_overflow():
         lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
         max_owners_per_cycle=1,
     )
-    with pytest.raises((TypeError, ValueError)):
+    with pytest.raises(PermissionError, match="not authenticated"):
         worker.run_once()
 
     overflow = TenantPushReceiptMaintenanceWorker(
