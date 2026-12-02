@@ -29,9 +29,11 @@ def test_receipt_token_is_scoped_and_acknowledgement_is_idempotent():
     assert service.mark_provider_accepted(owner, "event-1", "phone-1", now=101)
     first = service.acknowledge(token, now=102)
     second = service.acknowledge(token, now=103)
+    repeated_after_expiry = service.acknowledge(token, now=500)
 
     assert first == {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": True}
     assert second == {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": False}
+    assert repeated_after_expiry == {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": False}
     assert backend.get(owner, service._record_key("event-1", "phone-1"))["provider_accepted_at"] == 101
 
 
