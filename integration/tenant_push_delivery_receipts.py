@@ -88,6 +88,8 @@ class TenantPushDeliveryReceiptService:
         if not (issued_at >= 0 and issued_at <= current + 60):
             raise ValueError("notification publication time is invalid")
         expires_at = int(issued_at + self.ttl_seconds)
+        if current >= expires_at:
+            raise ValueError("push receipt capability expired before dispatch")
         nonce_material = self._encode({
             "tenant_id": owner.tenant_id,
             "subject_id": owner.subject_id,
