@@ -95,6 +95,21 @@ def test_multi_tenant_gate_rejects_provider_without_verified_restore() -> None:
         )
 
 
+def test_calendar_requires_both_read_and_ingest_providers_to_be_attested() -> None:
+    class CalendarAdapter:
+        def __init__(self):
+            self._read_connection_factory = _SharedDurableProvider()
+            self._ingest_connection_factory = _SharedDurableProvider()
+    adapters = _fully_attested_adapters()
+    adapters["economic_calendar_store"] = CalendarAdapter()
+    adapters["economic_calendar_store"]._ingest_connection_factory.backup_restore_verified = False
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
 def test_multi_tenant_gate_rejects_untrusted_membership_resolver() -> None:
     adapters = _fully_attested_adapters()
     adapters["tenant_membership_resolver"] = _AttestedAdapter()
