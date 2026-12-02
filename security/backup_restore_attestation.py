@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 
 _REQUIRED_FIELDS = frozenset({
@@ -99,6 +99,34 @@ def canonical_attestation_bytes(payload: Mapping[str, Any]) -> bytes:
         ).encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise BackupRestoreAttestationError("attestation payload is not canonical JSON") from exc
+
+
+def sign_backup_restore_attestation(
+    payload: Mapping[str, Any],
+    *,
+    signing_key: Ed25519PrivateKey,
+) -> dict[str, Any]:
+    """Sign externally collected backup/restore claims for the deployment pipeline.
+
+    This helper performs no backup, restore, upload, or infrastructure action.
+    The private key must be injected only into the isolated backup/restore
+    pipeline; application runtimes receive the public key only.
+    """
+    if not isinstance(signing_key, Ed25519PrivateKey):
+        raise BackupRestoreAttestationError("an Ed25519 private signing key is required")
+    if not isinstance(payload, Mapping) or set(payload) != _REQUIRED_FIELDS:
+        raise BackupRestoreAttestationError("complete backup/restore claims are required")
+    signed_bytes = canonical_attestation_bytes(payload)
+    envelope = {
+        "payload": dict(payload),
+        "signature": base64.b64encode(signing_key.sign(signed_bytes)).decode("ascii"),
+    }
+    # Never emit an envelope that this same verifier would reject at issuance.
+    verify_backup_restore_attestation(
+        envelope,
+        trusted_public_keys={str(payload.get("signer_key_id", "")): signing_key.public_key()},
+    )
+    return envelope
 
 
 def verify_backup_restore_attestation(
