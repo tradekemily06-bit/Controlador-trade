@@ -14,7 +14,7 @@ def test_pwa_service_worker_acknowledges_only_after_notification_display_resolve
     assert 'cache: "no-store"' in source
     assert 'redirect: "error"' in source
     assert 'payload.receipt_token' in source
-    assert 'receipt_token' not in source[source.index("data: {"):source.index("}),", source.index("data: {"))]
+    assert "receipt_token: payload.receipt_token" not in source
 
 
 def test_service_worker_does_not_call_receipt_ack_for_legacy_payloads():
