@@ -53,7 +53,7 @@ def test_multi_tenant_gate_accepts_only_explicit_shared_durable_adapters() -> No
 
 def test_multi_tenant_gate_rejects_present_but_unattested_sqlite_adapters() -> None:
     adapters = _fully_attested_adapters()
-    adapters["tenant_news_evidence_storage"] = object()
+    adapters["news_evidence_storage"] = object()
     with pytest.raises(RuntimeError, match="shared PostgreSQL"):
         validate_multi_tenant_storage_gate(
             required=True,
