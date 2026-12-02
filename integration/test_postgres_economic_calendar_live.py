@@ -69,6 +69,10 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
                     cursor.execute(
                         "SELECT payload_json FROM controlador_economic_calendar_observations LIMIT 1"
                     )
+                # PostgreSQL marks the transaction aborted after a privilege error.
+                # Roll back, then re-establish the restricted role before testing UPDATE.
+                connection.rollback()
+                cursor.execute("SET ROLE controlador_calendar_ingester")
                 with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                     cursor.execute(
                         "UPDATE controlador_economic_calendar_observations "
