@@ -156,6 +156,9 @@ class TenantFiscalStoreFactory:
             ),
             "production_durable": durable,
             "backup_restore": "VERIFIED" if restored else "NOT_VERIFIED",
-            "production_ready": bool(durable and restored and remote_capable),
+            "remote_storage_attested": bool(durable and restored and remote_capable),
+            # Global readiness cannot prove that any particular tenant has an
+            # operator-provisioned owner binding; only a scoped request can.
+            "production_ready": False,
             "execution_authorized": False,
         }
