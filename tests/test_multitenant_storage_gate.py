@@ -130,9 +130,9 @@ def test_multi_tenant_gate_rejects_adapter_self_attestation_without_provider() -
         )
 
 
-def test_multi_tenant_gate_rejects_provider_without_verified_restore() -> None:
+def test_multi_tenant_gate_rejects_provider_with_invalid_signed_restore_proof() -> None:
     adapters = _fully_attested_adapters()
-    adapters["news_evidence_storage"]._connection_factory.backup_restore_verified = False
+    adapters["news_evidence_storage"]._connection_factory.backup_restore_attestation["signature"] = base64.b64encode(b"\x00" * 64).decode("ascii")
     with pytest.raises(RuntimeError, match="production-durability"):
         validate_multi_tenant_storage_gate(
             required=True,
