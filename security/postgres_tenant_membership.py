@@ -70,14 +70,12 @@ class PostgresTenantMembershipStore:
             self.connection_factory,
             schema_connection_factory=self.schema_connection_factory,
         )
-        if getattr(self.schema_connection_factory, "production_durable", False) is True:
-            storage.initialize_schema()
-        else:
-            # Identity logins verify an externally migrated schema; they never run DDL.
-            storage.verify_schema(
-                connection_factory=self.connection_factory,
-                expected_role="controlador_identity_reader",
-            )
+        # Identity logins are verification-only regardless of whether a
+        # backup/restore attestation exists. Durability never grants DDL rights.
+        storage.verify_schema(
+            connection_factory=self.connection_factory,
+            expected_role="controlador_identity_reader",
+        )
         self._ready = True
 
     @property
