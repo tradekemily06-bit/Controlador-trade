@@ -21,6 +21,7 @@ from integration.standalone_runtime import StandaloneRuntime
 from integration.standalone_foundation_status import standalone_storage_status
 from security.identity_boundary import IdentityPolicy
 from security.wsgi_identity import trusted_tenant_context_from_wsgi
+from security.wsgi_identity import trusted_identity_issuer_from_wsgi
 from security.tenant_context import TenantContext
 from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI
 from data.timeframes import list_supported_timeframes
@@ -57,7 +58,7 @@ def _origin_from_environ(environ) -> str:
     return str(environ.get("HTTP_ORIGIN") or "").strip().rstrip("/")
 
 
-def _authorized(environ) -> tuple[bool, str]:
+def _authorized(environ, runtime=None) -> tuple[bool, str]:
     client = str(environ.get("REMOTE_ADDR") or "")
     loopback = client in {"127.0.0.1", "::1"}
     remote_required = os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {
@@ -67,22 +68,42 @@ def _authorized(environ) -> tuple[bool, str]:
         return True, "local"
     if not remote_required:
         return False, "acesso remoto desabilitado; configure a fronteira de identidade antes de publicar o aplicativo"
-    # Remote access is authorized only by the in-process OIDC verifier. A
-    # shared bearer secret is not a user identity and is not accepted here.
+    # Authentication proves who signed in; membership separately proves that
+    # this subject is still authorized inside the requested tenant.
     tenant_context = trusted_tenant_context_from_wsgi(
         environ, middleware_enabled=True
     )
+    issuer = trusted_identity_issuer_from_wsgi(environ)
     identity_policy = IdentityPolicy()
     if (
         tenant_context is None
+        or issuer is None
         or not identity_policy.authorize_production_request(
             authenticated=True, tenant_id=tenant_context.tenant_id
         )
     ):
         return False, (
-            "identidade remota verificada e tenant são obrigatórios; "
+            "identidade OIDC verificada, emissor HTTPS e tenant são obrigatórios; "
             "token compartilhado sozinho não autentica um usuário"
         )
+
+    membership_resolver = getattr(runtime, "tenant_membership_resolver", None)
+    if membership_resolver is None or not callable(
+        getattr(membership_resolver, "is_active", None)
+    ):
+        return False, "membership PostgreSQL não está configurado; acesso remoto bloqueado"
+    try:
+        active = membership_resolver.is_active(
+            issuer=issuer,
+            tenant_id=tenant_context.tenant_id,
+            subject_id=tenant_context.subject_id,
+        )
+    except Exception:
+        # Membership lookup failure is an authorization failure. Do not expose
+        # database details or silently trust the token's tenant claim.
+        return False, "não foi possível confirmar a associação ativa; acesso remoto bloqueado"
+    if active is not True:
+        return False, "usuário sem associação ativa neste tenant; acesso remoto negado"
     return True, "trusted_identity"
 
 
@@ -177,15 +198,14 @@ class StandaloneWSGIApplication:
                 context_resolver=self._push_tenant_context,
                 # The standalone API uses bearer-token access plus exact-origin
                 # CORS; it does not authenticate via ambient browser cookies.
-                mutation_authorizer=lambda environ: _authorized(environ)[0],
+                mutation_authorizer=lambda environ: _authorized(environ, self.runtime)[0],
                 public_key_provider=getattr(runtime, "tenant_push_public_key_provider", None),
                 receipt_service=getattr(runtime, "tenant_push_receipt_service", None),
                 allowed_origin=getattr(runtime, "tenant_push_allowed_origin", None),
             )
 
-    @staticmethod
-    def _push_tenant_context(environ):
-        authorized, reason = _authorized(environ)
+    def _push_tenant_context(self, environ):
+        authorized, reason = _authorized(environ, self.runtime)
         if not authorized:
             return None
         return _tenant_context_for_request(environ, reason)
@@ -384,7 +404,7 @@ class StandaloneWSGIApplication:
                 return _json_response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "falha segura ao concluir OAuth cTrader", "execution_authorized": False}, request_id)
             return _json_response(start_response, HTTPStatus.OK, result, request_id)
 
-        authorized, reason = _authorized(environ)
+        authorized, reason = _authorized(environ, self.runtime)
         if not authorized:
             return _json_response(
                 start_response, HTTPStatus.SERVICE_UNAVAILABLE,
