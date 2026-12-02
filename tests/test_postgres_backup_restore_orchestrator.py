@@ -157,3 +157,21 @@ def test_orchestrator_rejects_restore_evidence_after_manifest_clock(tmp_path):
             clock=lambda: start + timedelta(minutes=2),
         )
     assert not path.exists()
+
+
+def test_orchestrator_rejects_same_database_name_on_another_host(tmp_path):
+    source = DatabaseIdentity("primary.db.internal", "controlador")
+    private_key = Ed25519PrivateKey.generate()
+    with pytest.raises(BackupRestoreOrchestrationError, match="different host and database"):
+        run_postgres_backup_restore_drill(
+            source=source,
+            restore_target=DatabaseIdentity("isolated-restore.internal", "controlador"),
+            dump_adapter=FakeDump(),
+            object_store=FakeObjectStore(),
+            restore_adapter=FakeRestore(datetime.now(timezone.utc)),
+            manifest_signer=FakeSigner(private_key),
+            manifest_public_key=private_key.public_key(),
+            manifest_path=tmp_path / "same-database.json",
+            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/kms-test",
+            signing_key_ref="arn:aws:kms:us-east-1:123456789012:key/signing-test",
+        )
