@@ -35,6 +35,17 @@ class DurableBackend:
             self.rows[owner_key] = [*current, dict(item)]
             return True
 
+    def delete(self, context, key):
+        with self.lock:
+            self.rows.pop((context.tenant_id, context.subject_id, key), None)
+
+    def list_keys(self, context, prefix):
+        with self.lock:
+            return [
+                key for tenant, subject, key in self.rows
+                if tenant == context.tenant_id and subject == context.subject_id and key.startswith(prefix)
+            ]
+
 
 def test_receipt_token_is_scoped_and_acknowledgement_is_idempotent():
     backend = DurableBackend()
@@ -155,3 +166,19 @@ def test_concurrent_provider_acceptance_cannot_overwrite_device_acknowledgement(
     assert "SERVICE_WORKER_ACKNOWLEDGED" in statuses
     assert len(events) <= 3
     assert first.is_alive() is False and second.is_alive() is False
+
+
+
+def test_expired_receipt_cleanup_is_scoped_to_the_supplied_owner():
+    backend = DurableBackend()
+    service = TenantPushDeliveryReceiptService(backend, lambda: b"k" * 32, ttl_seconds=60)
+    owner = TenantContext("tenant-a", "alice")
+    other_owner = TenantContext("tenant-b", "bob")
+    service.prepare(owner, "old-event", "phone-1", created_at=100, now=101)
+    service.prepare(other_owner, "other-event", "phone-2", created_at=100, now=101)
+
+    removed = service.prune_expired(owner, now=60 + 100 + 30 * 86400, retention_seconds=30 * 86400)
+
+    assert removed == 1
+    assert backend.list_keys(owner, "push-delivery-receipt:v1:") == []
+    assert len(backend.list_keys(other_owner, "push-delivery-receipt:v1:")) == 1
