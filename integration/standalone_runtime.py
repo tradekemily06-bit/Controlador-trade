@@ -263,6 +263,7 @@ class StandaloneRuntime:
         tenant_push_public_key_provider=None,
         tenant_push_receipt_service=None,
         tenant_push_receipt_context_provider=None,
+        tenant_push_receipt_context_validator=None,
         tenant_push_allowed_origin: str | None = None,
         provider_secret_resolver=None,
         provider_adapter_factories: Mapping[str, Any] | None = None,
@@ -324,7 +325,13 @@ class StandaloneRuntime:
         self.tenant_push_receipt_service = tenant_push_receipt_service
         if tenant_push_receipt_context_provider is not None and not callable(tenant_push_receipt_context_provider):
             self.process_lock.release()
-            raise TypeError("tenant_push_receipt_context_provider must be a trusted callable")
+            raise TypeError("tenant_push_receipt_context_provider must be callable")
+        if tenant_push_receipt_context_validator is not None and not callable(tenant_push_receipt_context_validator):
+            self.process_lock.release()
+            raise TypeError("tenant_push_receipt_context_validator must be a trusted callable")
+        if (tenant_push_receipt_context_provider is None) != (tenant_push_receipt_context_validator is None):
+            self.process_lock.release()
+            raise ValueError("receipt maintenance requires both owner provider and trusted validator")
         if tenant_push_receipt_context_provider is not None and tenant_push_receipt_service is None:
             self.process_lock.release()
             raise ValueError("receipt maintenance requires tenant_push_receipt_service")
@@ -656,6 +663,7 @@ class StandaloneRuntime:
                 self.tenant_push_receipt_maintenance_worker = TenantPushReceiptMaintenanceWorker(
                     tenant_push_receipt_service,
                     tenant_push_receipt_context_provider,
+                    tenant_push_receipt_context_validator,
                 )
                 self.tenant_push_receipt_maintenance_worker.start()
             self.notification_worker = None
