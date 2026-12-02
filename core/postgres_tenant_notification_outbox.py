@@ -256,7 +256,7 @@ class PostgresTenantNotificationOutbox:
             cursor.execute(
                 """
                 UPDATE controlador_tenant_notification_outbox
-                SET status=%s, delivered_at=%s, lease_until=NULL, lease_token=NULL, last_error=NULL
+                SET status=%s, provider_accepted_at=%s, lease_until=NULL, lease_token=NULL, last_error=NULL
                 WHERE tenant_id=%s AND subject_id=%s AND notification_id=%s
                   AND status='IN_FLIGHT' AND lease_token=%s AND lease_until > %s
                 """,
