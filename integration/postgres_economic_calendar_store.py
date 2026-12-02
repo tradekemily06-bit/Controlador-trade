@@ -35,6 +35,15 @@ class PostgresEconomicCalendarStore:
         connection.close()
 
     @staticmethod
+    def _activate_role(cursor: Any, expected_role: str) -> None:
+        if expected_role not in {"controlador_app", "controlador_calendar_ingester"}:
+            raise PermissionError("unsupported economic calendar database role")
+        # The application roles are NOLOGIN. The dedicated login must be a
+        # member and explicitly SET ROLE; membership alone does not change
+        # current_user when the login is NOINHERIT.
+        cursor.execute(f"SET ROLE {expected_role}")
+
+    @staticmethod
     def _verify_role(cursor: Any, expected_role: str) -> None:
         cursor.execute(
             """
@@ -64,6 +73,7 @@ class PostgresEconomicCalendarStore:
         cursor = None
         try:
             cursor = connection.cursor()
+            self._activate_role(cursor, "controlador_app")
             self._verify_role(cursor, "controlador_app")
             cursor.execute(
                 """
@@ -126,6 +136,7 @@ class PostgresEconomicCalendarStore:
         cursor = None
         try:
             cursor = connection.cursor()
+            self._activate_role(cursor, "controlador_calendar_ingester")
             self._verify_role(cursor, "controlador_calendar_ingester")
             cursor.executemany(
                 """
@@ -166,6 +177,7 @@ class PostgresEconomicCalendarStore:
         cursor = None
         try:
             cursor = connection.cursor()
+            self._activate_role(cursor, "controlador_app")
             self._verify_role(cursor, "controlador_app")
             cursor.execute(
                 """
