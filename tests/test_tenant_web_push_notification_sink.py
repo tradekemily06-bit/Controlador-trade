@@ -164,3 +164,21 @@ def test_sink_issues_device_scoped_receipt_and_records_provider_acceptance():
         ("tenant-a", "alice", "event-1", "tablet-2"),
     ]
     assert receipts.accepted == receipts.prepared
+
+
+
+def test_sink_skips_devices_already_acknowledged_on_outbox_retry():
+    class AlreadyAcknowledged:
+        def prepare(self, context, notification_id, device_id, *, created_at=None):
+            return None
+
+        def mark_provider_accepted(self, context, notification_id, device_id):
+            raise AssertionError("already acknowledged devices must not be resent")
+
+    store = SecureStore([_record("phone-1")])
+    sink = TenantWebPushNotificationSink(
+        store,
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("unexpected push send")),
+        receipt_service=AlreadyAcknowledged(),
+    )
+    sink.deliver("idem-1", {"tenant_id": "tenant-a", "subject_id": "alice"}, _payload())
