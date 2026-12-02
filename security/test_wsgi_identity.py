@@ -84,6 +84,8 @@ class TrustedWSGIIdentityTests(unittest.TestCase):
             "https://user:password@login.example",
             "https://login.example?tenant=attacker",
             "https://login.example#fragment",
+            "https://login.example:invalid",
+            "https://login.example:0",
             " https://login.example",
         ):
             self.assertIsNone(trusted_identity_issuer_from_wsgi({
