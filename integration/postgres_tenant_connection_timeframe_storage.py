@@ -216,7 +216,9 @@ class PostgresTenantConnectionTimeframeStorage:
             self._factory,
             schema_connection_factory=self._schema_factory,
         )
-        if getattr(self._schema_factory, "production_durable", False) is True:
+        if getattr(self._schema_factory, "schema_migrations_allowed", False) is True:
+            # Only a separately configured schema-owner identity may apply DDL.
+            # A backup/restore durability attestation is not a migration grant.
             storage.initialize_schema()
         else:
             # Runtime logins verify schema state; they never execute DDL.
