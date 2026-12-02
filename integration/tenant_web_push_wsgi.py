@@ -47,11 +47,29 @@ class TenantPushSubscriptionWSGI:
             if not callable(getattr(receipt_service, "acknowledge", None)):
                 raise ValueError("receipt_service must implement acknowledge")
             parsed_origin = urlsplit(allowed_origin or "")
-            if parsed_origin.scheme != "https" or not parsed_origin.netloc or parsed_origin.path not in {"", "/"} or parsed_origin.query or parsed_origin.fragment:
+            try:
+                origin_port = parsed_origin.port
+            except ValueError as exc:
+                raise ValueError("an exact HTTPS allowed_origin is required for receipt acknowledgements") from exc
+            if (
+                parsed_origin.scheme != "https"
+                or not parsed_origin.hostname
+                or parsed_origin.username is not None
+                or parsed_origin.password is not None
+                or parsed_origin.path not in {"", "/"}
+                or parsed_origin.query
+                or parsed_origin.fragment
+            ):
                 raise ValueError("an exact HTTPS allowed_origin is required for receipt acknowledgements")
+            origin_host = parsed_origin.hostname.lower()
+            if ":" in origin_host and not origin_host.startswith("["):
+                origin_host = f"[{origin_host}]"
+            normalized_origin = f"https://{origin_host}" + (f":{origin_port}" if origin_port is not None else "")
+        else:
+            normalized_origin = None
         self.public_key_provider = public_key_provider
         self.receipt_service = receipt_service
-        self.allowed_origin = allowed_origin
+        self.allowed_origin = normalized_origin
 
     @staticmethod
     def _response(start_response, status: HTTPStatus, payload: dict[str, Any]):
