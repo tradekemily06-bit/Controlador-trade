@@ -35,3 +35,33 @@ def trusted_tenant_context_from_wsgi(
         tenant_id=tenant_id,
         subject_id=subject_id,
     )
+
+
+
+def trusted_identity_issuer_from_wsgi(environ: Mapping[str, Any]) -> str | None:
+    """Read the OIDC issuer only from the trusted middleware namespace.
+
+    Client-controlled HTTP headers such as X-OIDC-Issuer are deliberately
+    ignored. The middleware must inject the issuer after validating the token.
+    """
+    from urllib.parse import urlsplit
+
+    issuer = environ.get("controlador.identity_issuer")
+    if not isinstance(issuer, str) or not issuer or issuer != issuer.strip():
+        return None
+    if len(issuer) > 512:
+        return None
+    try:
+        parsed = urlsplit(issuer)
+        if (
+            parsed.scheme != "https"
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            return None
+    except ValueError:
+        return None
+    return issuer
