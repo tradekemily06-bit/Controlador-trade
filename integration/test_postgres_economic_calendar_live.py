@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 
@@ -23,7 +23,11 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
         )
         self.store.initialize_schema()
 
-    def _event(self, suffix: str, observed_second: int = 1, status: CalendarStatus = CalendarStatus.SCHEDULED) -> EconomicCalendarEvent:
+    def _event(
+        self, suffix: str, observed_second: int = 1,
+        status: CalendarStatus = CalendarStatus.SCHEDULED,
+        observed_at: datetime | None = None,
+    ) -> EconomicCalendarEvent:
         return EconomicCalendarEvent(
             source_id="calendar-ci",
             source_event_id=f"event-{suffix}",
@@ -33,7 +37,7 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
             country_code="US",
             currency="USD",
             scheduled_at=datetime(2026, 12, 16, 19, 0, tzinfo=timezone.utc),
-            observed_at=datetime(2026, 12, 2, 12, 0, observed_second, tzinfo=timezone.utc),
+            observed_at=observed_at or datetime(2026, 12, 2, 12, 0, observed_second, tzinfo=timezone.utc),
             impact=CalendarImpact.HIGH,
             status=status,
         )
@@ -64,9 +68,17 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
             connection.close()
 
     def test_revision_is_append_only_and_latest_observation_wins(self):
-        first = self._event("revision", 1)
-        revised = self._event("revision", 2, CalendarStatus.REVISED)
-        self.assertEqual(self.store.append_batch([first, revised]), 2)
+        # Lexical ordering of offset-bearing ISO strings is not chronological.
+        # 09:00-05:00 is 14:00Z, later than 13:00+02:00 (11:00Z).
+        first = self._event(
+            "revision", status=CalendarStatus.REVISED,
+            observed_at=datetime(2026, 12, 2, 9, 0, tzinfo=timezone(timedelta(hours=-5))),
+        )
+        earlier = self._event(
+            "revision", status=CalendarStatus.SCHEDULED,
+            observed_at=datetime(2026, 12, 2, 13, 0, tzinfo=timezone(timedelta(hours=2))),
+        )
+        self.assertEqual(self.store.append_batch([earlier, first]), 2)
         records = self.store.list_latest(
             start_at="2026-12-16T00:00:00Z",
             end_at="2026-12-17T00:00:00Z",
