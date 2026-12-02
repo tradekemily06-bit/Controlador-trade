@@ -74,6 +74,12 @@ class PostgresTenantStorage(TenantStorageBoundary):
         return value
 
     def initialize_schema(self) -> None:
+        if getattr(self._schema_connection_factory, "schema_migrations_allowed", False) is not True:
+            # Runtime/request identities verify a pre-migrated schema only.
+            # Durability attestation is not permission to execute DDL.
+            self.verify_schema()
+            return
+
         from security.postgres_schema_migrations import (
             PostgresMigration,
             apply_postgres_migrations,
