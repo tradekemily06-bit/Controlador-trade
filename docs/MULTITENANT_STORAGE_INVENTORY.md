@@ -91,3 +91,17 @@ O envelope contém um payload JSON canônico e assinatura Ed25519 destacada. O v
 6. Executar a matriz das sete áreas em SIMULAÇÃO e registrar evidência por fluxo.
 
 **Este documento registra o que foi observado no código. Não afirma que os requisitos remotos estejam atendidos e não autoriza REAL, ordens, movimentações financeiras, migrações de produção ou criação de infraestrutura.**
+
+
+### Orquestrador de backup/restauração — camada de coordenação
+
+O módulo `security/postgres_backup_restore_orchestrator.py` adiciona uma sequência fail-closed que reutiliza o verificador `verify_postgres_durability_attestation()` já existente. Ele coordena quatro adaptadores injetados: dump PostgreSQL, armazenamento imutável, restauração isolada e assinatura Ed25519 externa. O módulo não contém credenciais, não provisiona AWS e não substitui os adaptadores operacionais.
+
+A sequência é:
+1. Executar o adaptador de dump e calcular localmente tamanho e SHA-256 do arquivo produzido.
+2. Enviar o artefato ao adaptador de armazenamento e exigir leitura posterior da versão exata S3, checksum coincidente, chave KMS esperada, Object Lock COMPLIANCE e retenção verificada.
+3. Restaurar essa versão exata em host e banco distintos e exigir evidência de `pg_restore`, integridade, isolamento e versão do schema.
+4. Construir o manifesto somente depois da restauração, assinar seu JSON canônico com signer externo, validar a assinatura com a chave pública confiável e gravar o arquivo atomicamente com permissão restrita.
+5. Reexecutar o verificador de durabilidade já usado pelo runtime antes de retornar sucesso.
+
+Os testes unitários adicionados usam adaptadores falsos e chaves efêmeras para validar o contrato, a ordem temporal, o modo COMPLIANCE, a separação do host e a rejeição de evidência inválida. **Eles não são prova de execução de pg_dump/pg_restore real, upload S3 real, retenção Object Lock real ou assinatura KMS real.** Ainda é necessário implementar e configurar os adaptadores concretos aprovados no ambiente de implantação, sem inserir credenciais no repositório. Até essa integração e um drill real verificável, o manifesto operacional não existe e o gate remoto continua bloqueado.
