@@ -2101,7 +2101,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 remote_user="bob", tenant_id="tenant-a",
             )
             self.assertEqual(status, "503 Service Unavailable")
-            self.assertIn("authenticated tenant identity required", bob.get("error", ""))
+            self.assertIn("identidade remota verificada e tenant são obrigatórios", bob.get("error", ""))
 
 
     def test_remote_notification_status_never_reads_unscoped_tenant_worker_counts(self):
