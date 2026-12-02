@@ -1050,6 +1050,31 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 raise RuntimeError(
                     "PostgreSQL identity lookup role has unexpected table/function privileges"
                 )
+            cursor.execute(
+                """
+                SELECT
+                    to_regclass(format('%I.%I', current_schema(),
+                        'controlador_backup_restore_attestation_uses')) IS NOT NULL,
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'INSERT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'SELECT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'UPDATE'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'DELETE')
+                """
+            )
+            replay_registry_flags = cursor.fetchone()
+            expected_replay_registry_flags = (
+                (True, True, False, False, False)
+                if expected_role == "controlador_app"
+                else (True, False, False, False, False)
+            )
+            if replay_registry_flags != expected_replay_registry_flags:
+                raise RuntimeError(
+                    "PostgreSQL backup/restore replay registry is missing or has unsafe privileges"
+                )
             connection.commit()
             return {
                 "schema_verified": True,
