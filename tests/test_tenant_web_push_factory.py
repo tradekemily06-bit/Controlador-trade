@@ -20,6 +20,16 @@ class DurableBackend:
     def delete(self, context, key):
         self.rows.pop((context.tenant_id, context.subject_id, key), None)
 
+    def append_unique_list_item(self, context, key, item, *, unique_field, limit):
+        owner_key = (context.tenant_id, context.subject_id, key)
+        current = self.rows.get(owner_key, [])
+        if any(existing.get(unique_field) == item.get(unique_field) for existing in current):
+            return False
+        if len(current) >= limit:
+            raise ValueError("atomic list limit reached")
+        self.rows[owner_key] = [*current, dict(item)]
+        return True
+
     def list_keys(self, context, prefix):
         return [
             key for tenant, subject, key in self.rows
