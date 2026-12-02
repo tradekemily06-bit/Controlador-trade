@@ -187,6 +187,6 @@ def test_remote_fiscal_readiness_does_not_infer_backup_restore_from_durability(t
     assert status["remote_request_wiring"] == "ENABLED_FAIL_CLOSED"
     assert status["production_durable"] is True
     assert status["backup_restore"] == "NOT_VERIFIED"
-    assert status["remote_storage_attested"] is True
+    assert status["remote_storage_attested"] is False
     assert status["production_ready"] is False
     assert factory.remote_storage_ready() is False
