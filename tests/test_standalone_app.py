@@ -2668,3 +2668,22 @@ def test_remote_study_snapshot_replay_requires_durable_tenant_snapshot_store():
         )
     assert status == "503 Service Unavailable"
     assert body["state"] == "STUDY_SNAPSHOT_STORAGE_NOT_READY"
+
+
+
+def test_standalone_wsgi_mounts_receipt_service_with_configured_frontend_origin():
+    class ReceiptService:
+        def acknowledge(self, token):
+            return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": True}
+
+    runtime = FakeRuntime()
+    runtime.tenant_push_subscription_registry = object()
+    runtime.tenant_push_public_key_provider = lambda: "B" * 87
+    runtime.tenant_push_receipt_service = ReceiptService()
+    runtime.tenant_push_allowed_origin = "https://app.example.com"
+
+    app = StandaloneWSGIApplication(runtime)
+
+    assert app.push_subscription_app is not None
+    assert app.push_subscription_app.receipt_service is runtime.tenant_push_receipt_service
+    assert app.push_subscription_app.allowed_origin == "https://app.example.com"
