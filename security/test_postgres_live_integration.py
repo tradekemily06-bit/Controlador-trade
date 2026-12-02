@@ -887,6 +887,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         class Factory:
             shared_database = True
             production_durable = True
+            backup_restore_verified = True
+            schema_migrations_allowed = True
 
             def __call__(_self):
                 return self.factory()
