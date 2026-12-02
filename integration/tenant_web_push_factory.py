@@ -8,7 +8,7 @@ from integration.pywebpush_sender import PyWebPushSender
 from integration.tenant_web_push_notification_sink import TenantWebPushNotificationSink
 from integration.tenant_push_delivery_receipts import TenantPushDeliveryReceiptService
 from security.encrypted_push_subscription_store import (
-    DurableTenantRecordBackend,
+    AtomicDurableTenantRecordBackend,
     EncryptedTenantPushSubscriptionStore,
 )
 from security.push_subscription_registry import TenantPushSubscriptionRegistry
@@ -25,7 +25,7 @@ class TenantWebPushComponents:
 
 
 def build_tenant_web_push_components(
-    backend: DurableTenantRecordBackend,
+    backend: AtomicDurableTenantRecordBackend,
     *,
     encryption_key_provider: Callable[[], bytes],
     vapid_private_key_provider: Callable[[], str],
