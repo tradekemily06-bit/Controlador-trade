@@ -114,3 +114,26 @@ def test_maintenance_worker_can_run_in_foreground_and_stop_from_supervisor():
     assert not process_thread.is_alive()
     assert worker.status()["running"] is False
 
+
+
+def test_foreground_worker_can_stop_itself_without_joining_its_own_thread():
+    service = _ReceiptService()
+    worker = None
+
+    def trusted_contexts():
+        worker.stop()
+        return [TenantContext("tenant-a", "alice")]
+
+    worker = TenantPushReceiptMaintenanceWorker(
+        service,
+        trusted_contexts,
+        lambda candidate: candidate if isinstance(candidate, TenantContext) else None,
+        interval_seconds=60,
+    )
+
+    worker.run_forever()
+
+    assert worker.status()["running"] is False
+    assert worker.status()["state"] == "STOPPED"
+    assert len(service.calls) == 1
+
