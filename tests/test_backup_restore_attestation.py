@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from security.backup_restore_attestation import (
     BackupRestoreAttestationError,
     canonical_attestation_bytes,
+    sign_backup_restore_attestation,
     verify_backup_restore_attestation,
 )
 
@@ -51,6 +52,21 @@ def _verify(envelope):
         trusted_public_keys={"backup-signer-v1": PUBLIC_BYTES},
         now=NOW,
     )
+
+
+def test_pipeline_signer_emits_envelope_accepted_by_runtime_verifier():
+    payload = _envelope()["payload"]
+    envelope = sign_backup_restore_attestation(payload, signing_key=PRIVATE_KEY)
+    verified = _verify(envelope)
+    assert verified.attestation_id == payload["attestation_id"]
+    assert envelope["payload"] == payload
+
+
+def test_pipeline_signer_rejects_missing_claims():
+    payload = _envelope()["payload"]
+    del payload["backup_sha256"]
+    with pytest.raises(BackupRestoreAttestationError, match="complete backup/restore claims"):
+        sign_backup_restore_attestation(payload, signing_key=PRIVATE_KEY)
 
 
 def test_valid_ed25519_attestation_returns_immutable_verified_evidence():
