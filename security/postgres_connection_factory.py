@@ -247,11 +247,12 @@ class EnvironmentPostgresConnectionFactory:
                     (attestation_id, payload_sha256, signer_key_id, issued_at, expires_at)
                 VALUES (%s, %s, %s, %s, %s)
                 ON CONFLICT (attestation_id) DO NOTHING
-                RETURNING attestation_id
                 """,
                 values,
             )
-            consumed = cursor.fetchone() is not None
+            # rowcount distinguishes insert from conflict without granting the
+            # runtime role SELECT on the append-only registry.
+            consumed = cursor.rowcount == 1
             connection.commit()
             return consumed
         except Exception:
