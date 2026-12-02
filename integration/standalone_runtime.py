@@ -663,13 +663,19 @@ class StandaloneRuntime:
                     self.tenant_notification_dispatcher.outbox, tenant_notification_sink
                 )
                 self.tenant_notification_worker.start()
+            self.tenant_push_receipt_maintenance_worker_external = (
+                os.getenv("CONTROLADOR_TENANT_PUSH_RECEIPT_MAINTENANCE_EXTERNAL", "")
+                .strip().lower() in {"1", "true", "yes"}
+            )
+            self.tenant_push_receipt_maintenance_worker = None
             if tenant_push_receipt_service is not None and tenant_push_receipt_context_provider is not None:
                 self.tenant_push_receipt_maintenance_worker = TenantPushReceiptMaintenanceWorker(
                     tenant_push_receipt_service,
                     tenant_push_receipt_context_provider,
                     tenant_push_receipt_context_validator,
                 )
-                self.tenant_push_receipt_maintenance_worker.start()
+                if not self.tenant_push_receipt_maintenance_worker_external:
+                    self.tenant_push_receipt_maintenance_worker.start()
             self.notification_worker = None
             if notification_sink is not None:
                 self.notification_worker = NotificationOutboxWorker(
