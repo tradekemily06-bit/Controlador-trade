@@ -244,6 +244,27 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertIn("associação ativa", body["error"])
         self.assertFalse(body["execution_authorized"])
 
+        class UnavailableMembership:
+            def is_active(self, **kwargs):
+                raise RuntimeError("database connection details must not escape")
+
+        runtime = FakeRuntime()
+        runtime.tenant_membership_resolver = UnavailableMembership()
+        with patch.dict("os.environ", settings):
+            status, body = call_wsgi(
+                StandaloneWSGIApplication(runtime),
+                "/api/market-data/providers",
+                remote_addr="203.0.113.40",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True,
+                remote_user="alice",
+                tenant_id="tenant-a",
+            )
+        self.assertEqual(status, "503 Service Unavailable")
+        self.assertIn("não foi possível confirmar", body["error"])
+        self.assertNotIn("database connection details", body["error"])
+        self.assertFalse(body["execution_authorized"])
+
     def test_market_data_provider_status_is_visible_to_local_operator(self):
         class Registry:
             def status(self, *, probe_account_mode=True):
