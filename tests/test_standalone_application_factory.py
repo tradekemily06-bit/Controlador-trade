@@ -566,18 +566,21 @@ def test_study_handler_prefers_verified_request_tenant_over_local_context():
 
 
 def test_six_visible_areas_share_one_read_only_simulation_facade():
-    from finance.fiscal_reserve import FiscalReserve
-    from finance.fiscal_pending_queue import FiscalPendingQueue
-    from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
-
     class FakeAssistant:
         def ask(self, **kwargs):
             return {"answer": "somente leitura", "execution_authorized": False}
 
-    reserve = FiscalReserve()
-    reserve.initialize_owner_defaults("simulation-owner")
-    foreign = FiscalPendingQueue()
-    domestic = FiscalDomesticPendingQueue()
+    class FakeReserve:
+        def summary(self, owner_id):
+            return {"owner": owner_id, "execution_authorized": False}
+
+    class FakePending:
+        def summary(self, owner_id):
+            return {"owner": owner_id, "total": 0, "execution_authorized": False}
+
+    reserve = FakeReserve()
+    foreign = FakePending()
+    domestic = FakePending()
     app = build_standalone_application(
         ecosystem_service=FakeService(),
         fiscal_reserve=reserve,
