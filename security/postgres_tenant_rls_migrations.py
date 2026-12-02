@@ -970,4 +970,32 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 """,
             ),
         ),
+        PostgresMigration(
+            version=24,
+            name="economic_calendar_ingester_conflict_key_visibility",
+            statements=(
+                """
+                DO $$
+                DECLARE target_schema TEXT := current_schema();
+                BEGIN
+                    -- ON CONFLICT with an explicit arbiter key requires SELECT
+                    -- visibility for the indexed columns. Keep the ingest role
+                    -- unable to read event payloads or mutate existing rows.
+                    EXECUTE format(
+                        'GRANT SELECT (source_id, source_event_id, observed_at) ON %I.%I TO controlador_calendar_ingester',
+                        target_schema, 'controlador_economic_calendar_observations'
+                    );
+                    EXECUTE format(
+                        'DROP POLICY IF EXISTS economic_calendar_ingest_key_select ON %I.%I',
+                        target_schema, 'controlador_economic_calendar_observations'
+                    );
+                    EXECUTE format(
+                        'CREATE POLICY economic_calendar_ingest_key_select ON %I.%I FOR SELECT TO controlador_calendar_ingester USING (TRUE)',
+                        target_schema, 'controlador_economic_calendar_observations'
+                    );
+                END
+                $$
+                """,
+            ),
+        ),
     )
