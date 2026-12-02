@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from security.backup_restore_attestation import (
+    BackupRestoreAttestationError,
+    canonical_attestation_bytes,
+    verify_backup_restore_attestation,
+)
+
+
+NOW = datetime(2026, 12, 2, 20, 0, tzinfo=timezone.utc)
+PRIVATE_KEY = Ed25519PrivateKey.generate()
+PUBLIC_KEY = PRIVATE_KEY.public_key()
+PUBLIC_BYTES = PUBLIC_KEY.public_bytes(
+    encoding=serialization.Encoding.Raw,
+    format=serialization.PublicFormat.Raw,
+)
+
+
+def _envelope(**overrides):
+    payload = {
+        "attestation_id": "restore-proof-2026-12-02-001",
+        "backup_id": "pg-backup-001",
+        "backup_object_version": "version-42",
+        "backup_sha256": "a" * 64,
+        "evidence_reference": "evidence://restore-run/001",
+        "evidence_sha256": "b" * 64,
+        "expires_at": "2026-12-04T20:00:00Z",
+        "issued_at": "2026-12-02T19:55:00Z",
+        "restore_completed_at": "2026-12-02T19:50:00Z",
+        "restore_succeeded": True,
+        "restore_target_database_id": "isolated-restore-db",
+        "schema_version": "migration-25",
+        "signer_key_id": "backup-signer-v1",
+        "source_database_id": "production-source-db",
+    }
+    payload.update(overrides)
+    signature = PRIVATE_KEY.sign(canonical_attestation_bytes(payload))
+    return {"payload": payload, "signature": base64.b64encode(signature).decode("ascii")}
+
+
+def _verify(envelope):
+    return verify_backup_restore_attestation(
+        envelope,
+        trusted_public_keys={"backup-signer-v1": PUBLIC_BYTES},
+        now=NOW,
+    )
+
+
+def test_valid_ed25519_attestation_returns_immutable_verified_evidence():
+    verified = _verify(_envelope())
+    assert verified.attestation_id == "restore-proof-2026-12-02-001"
+    assert verified.source_database_id == "production-source-db"
+    assert verified.restore_target_database_id == "isolated-restore-db"
+    assert verified.signer_key_id == "backup-signer-v1"
+    assert len(verified.payload_sha256) == 64
+
+
+def test_signature_rejects_payload_tampering():
+    envelope = _envelope()
+    envelope["payload"]["restore_succeeded"] = False
+    with pytest.raises(BackupRestoreAttestationError, match="signature is invalid"):
+        _verify(envelope)
+
+
+def test_signature_rejects_unknown_signer():
+    envelope = _envelope()
+    with pytest.raises(BackupRestoreAttestationError, match="not trusted"):
+        verify_backup_restore_attestation(
+            envelope, trusted_public_keys={"different-key": PUBLIC_BYTES}, now=NOW
+        )
+
+
+def test_signature_rejects_malformed_base64():
+    envelope = _envelope()
+    envelope["signature"] = "not-base64!"
+    with pytest.raises(BackupRestoreAttestationError, match="signature is invalid"):
+        _verify(envelope)
+
+
+def test_expired_attestation_is_rejected():
+    envelope = _envelope(expires_at="2026-12-02T19:59:59Z")
+    with pytest.raises(BackupRestoreAttestationError, match="expired"):
+        _verify(envelope)
+
+
+def test_attestation_with_excessive_validity_window_is_rejected():
+    envelope = _envelope(expires_at="2026-12-20T19:55:00Z")
+    with pytest.raises(BackupRestoreAttestationError, match="validity window"):
+        _verify(envelope)
+
+
+def test_old_attestation_is_rejected():
+    old = NOW - timedelta(days=8)
+    envelope = _envelope(
+        issued_at=(old).isoformat(),
+        restore_completed_at=(old - timedelta(minutes=5)).isoformat(),
+        expires_at=(old + timedelta(days=2)).isoformat(),
+    )
+    with pytest.raises(BackupRestoreAttestationError, match="expired|too old"):
+        _verify(envelope)
+
+
+def test_future_issued_attestation_is_rejected():
+    envelope = _envelope(
+        issued_at="2026-12-02T21:00:00Z",
+        restore_completed_at="2026-12-02T20:55:00Z",
+        expires_at="2026-12-03T21:00:00Z",
+    )
+    with pytest.raises(BackupRestoreAttestationError, match="future"):
+        _verify(envelope)
+
+
+def test_restore_must_be_explicitly_successful():
+    envelope = _envelope(restore_succeeded=False)
+    with pytest.raises(BackupRestoreAttestationError, match="not explicitly successful"):
+        _verify(envelope)
+
+
+def test_restore_target_must_differ_from_source():
+    envelope = _envelope(restore_target_database_id="production-source-db")
+    with pytest.raises(BackupRestoreAttestationError, match="isolated"):
+        _verify(envelope)
+
+
+def test_required_claims_cannot_be_omitted():
+    envelope = _envelope()
+    del envelope["payload"]["evidence_sha256"]
+    with pytest.raises(BackupRestoreAttestationError, match="fields mismatch"):
+        _verify(envelope)
+
+
+def test_unknown_claims_are_rejected():
+    envelope = _envelope(unreviewed_claim="must-not-be-ignored")
+    with pytest.raises(BackupRestoreAttestationError, match="fields mismatch"):
+        _verify(envelope)
+
+
+def test_naive_timestamps_are_rejected():
+    envelope = _envelope(issued_at="2026-12-02T19:55:00")
+    with pytest.raises(BackupRestoreAttestationError, match="timezone"):
+        _verify(envelope)
+
+
+def test_restore_completion_cannot_postdate_attestation():
+    envelope = _envelope(restore_completed_at="2026-12-02T20:01:00Z")
+    with pytest.raises(BackupRestoreAttestationError, match="after attestation"):
+        _verify(envelope)
+
+
+def test_untrusted_key_material_type_is_rejected():
+    envelope = _envelope()
+    with pytest.raises(BackupRestoreAttestationError, match="signature is invalid"):
+        verify_backup_restore_attestation(
+            envelope, trusted_public_keys={"backup-signer-v1": object()}, now=NOW
+        )
