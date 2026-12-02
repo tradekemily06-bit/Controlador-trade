@@ -2068,7 +2068,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
             self.assertEqual(status, "200 OK")
             self.assertTrue(revoked["device"]["revoked"])
 
-    def test_push_routes_use_verified_remote_tenant_and_deny_missing_identity(self):
+    def test_push_routes_reject_spoofed_remote_identity_and_deny_missing_identity(self):
         runtime = FakeRuntime()
         runtime.tenant_push_subscription_registry = TenantPushSubscriptionRegistry(self.Store())
         app = StandaloneWSGIApplication(runtime)
@@ -2092,7 +2092,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 authorization="Bearer shared-gateway-secret",
                 identity_verified=True, remote_user="alice", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "201 Created")
+            self.assertEqual(status, "401 Unauthorized")
 
             status, bob = call_wsgi(
                 app, "/api/push/subscriptions",
@@ -2100,8 +2100,8 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 authorization="Bearer shared-gateway-secret",
                 identity_verified=True, remote_user="bob", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "200 OK")
-            self.assertEqual(bob["devices"], [])
+            self.assertEqual(status, "401 Unauthorized")
+            self.assertIn("authenticated tenant identity required", bob.get("error", ""))
 
 
     def test_remote_notification_status_never_reads_unscoped_tenant_worker_counts(self):
