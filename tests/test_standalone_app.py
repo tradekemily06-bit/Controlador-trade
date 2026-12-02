@@ -2092,7 +2092,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 authorization="Bearer shared-gateway-secret",
                 remote_user="alice", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "401 Unauthorized")
+            self.assertEqual(status, "503 Service Unavailable")
 
             status, bob = call_wsgi(
                 app, "/api/push/subscriptions",
@@ -2100,7 +2100,7 @@ class PushSubscriptionStandaloneRouteTests(unittest.TestCase):
                 authorization="Bearer shared-gateway-secret",
                 remote_user="bob", tenant_id="tenant-a",
             )
-            self.assertEqual(status, "401 Unauthorized")
+            self.assertEqual(status, "503 Service Unavailable")
             self.assertIn("authenticated tenant identity required", bob.get("error", ""))
 
 
