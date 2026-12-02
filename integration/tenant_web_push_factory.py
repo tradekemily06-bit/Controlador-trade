@@ -37,11 +37,12 @@ def build_tenant_web_push_components(
 ) -> TenantWebPushComponents:
     """Build secure subscription registration and outbox delivery components.
 
-    The caller must supply real host-managed secrets and a backend whose
-    production_durable declaration is backed by operational evidence. This
-    factory never reads secrets from environment variables or starts workers.
-    Pass the returned notification_sink to StandaloneRuntime only after the
-    host has completed its own deployment readiness checks.
+    The caller must supply a durable owner-scoped backend and host-managed
+    encryption, VAPID and receipt-signing keys. The receipt signing key must
+    remain verifiable for the full receipt TTL. This factory never reads
+    secrets from environment variables or starts workers. The host must mount
+    TenantPushSubscriptionWSGI with the returned registry, receipt_service,
+    public_key_provider and its exact HTTPS frontend origin.
     """
     # Fail during composition rather than after the first user attempts to
     # subscribe. The key remains supplied by the host secret manager and is
