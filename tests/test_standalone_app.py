@@ -19,6 +19,16 @@ from security.push_subscription_registry import TenantPushSubscriptionRegistry
 class FakeRuntime:
     closed = False
 
+    class TenantMembershipResolver:
+        def is_active(self, *, issuer, tenant_id, subject_id):
+            return (
+                issuer == "https://identity.example"
+                and bool(tenant_id)
+                and bool(subject_id)
+            )
+
+    tenant_membership_resolver = TenantMembershipResolver()
+
     class Application:
         def architecture(self):
             return {
@@ -169,6 +179,8 @@ def call_wsgi(app, path, method="GET", body=None, remote_addr="127.0.0.1", origi
         environ["HTTP_AUTHORIZATION"] = authorization
     if identity_verified:
         environ["controlador.identity_verified"] = True
+        # Simulate the trusted OIDC middleware's verified issuer claim.
+        environ["controlador.identity_issuer"] = "https://identity.example"
     if remote_user is not None:
         environ["REMOTE_USER"] = remote_user
     if tenant_id is not None:
@@ -186,6 +198,52 @@ def call_wsgi(app, path, method="GET", body=None, remote_addr="127.0.0.1", origi
 
 
 class StandaloneWSGITests(unittest.TestCase):
+    def test_remote_requests_require_active_postgres_membership(self):
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+        }
+
+        runtime = FakeRuntime()
+        runtime.tenant_membership_resolver = None
+        with patch.dict("os.environ", settings):
+            status, body = call_wsgi(
+                StandaloneWSGIApplication(runtime),
+                "/api/market-data/providers",
+                remote_addr="203.0.113.40",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True,
+                remote_user="alice",
+                tenant_id="tenant-a",
+            )
+        self.assertEqual(status, "503 Service Unavailable")
+        self.assertIn("membership PostgreSQL", body["error"])
+        self.assertFalse(body["execution_authorized"])
+
+        class RevokedMembership:
+            def is_active(self, *, issuer, tenant_id, subject_id):
+                assert issuer == "https://identity.example"
+                assert tenant_id == "tenant-a"
+                assert subject_id == "alice"
+                return False
+
+        runtime = FakeRuntime()
+        runtime.tenant_membership_resolver = RevokedMembership()
+        with patch.dict("os.environ", settings):
+            status, body = call_wsgi(
+                StandaloneWSGIApplication(runtime),
+                "/api/market-data/providers",
+                remote_addr="203.0.113.40",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True,
+                remote_user="alice",
+                tenant_id="tenant-a",
+            )
+        self.assertEqual(status, "503 Service Unavailable")
+        self.assertIn("associação ativa", body["error"])
+        self.assertFalse(body["execution_authorized"])
+
     def test_market_data_provider_status_is_visible_to_local_operator(self):
         class Registry:
             def status(self, *, probe_account_mode=True):
