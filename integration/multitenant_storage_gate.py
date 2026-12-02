@@ -135,7 +135,7 @@ def validate_multi_tenant_storage_gate(
         )
 
     invalid = []
-    consumed_provider_ids: set[tuple[str, ...]] = set()
+    consumed_provider_digests: dict[tuple[str, ...], str] = {}
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         providers = _attested_providers(name, adapter)
@@ -160,11 +160,17 @@ def validate_multi_tenant_storage_gate(
                     # adapter; a later process start must still be rejected by
                     # the persistent PostgreSQL registry.
                     provider_identity = _attestation_provider_identity(provider)
-                    if provider_identity not in consumed_provider_ids:
+                    previous_digest = consumed_provider_digests.get(provider_identity)
+                    if previous_digest is None:
                         if not callable(consume) or consume(verified) is not True:
                             durable = False
                             break
-                        consumed_provider_ids.add(provider_identity)
+                        consumed_provider_digests[provider_identity] = verified.payload_sha256
+                    elif previous_digest != verified.payload_sha256:
+                        # Different proofs for the same physical database are
+                        # an inconsistent deployment, not a second valid use.
+                        durable = False
+                        break
                 except Exception:
                     durable = False
                     break
