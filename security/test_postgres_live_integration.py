@@ -10,7 +10,8 @@ or modifies the application's default schema.
 import os
 import unittest
 from datetime import date, datetime, timezone
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
 from uuid import uuid4
 
 _POSTGRES_DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN", "").strip()
@@ -59,6 +60,24 @@ from security.postgres_tenant_context import (
     PostgresTenantAssertionConnectionFactory,
     postgres_tenant_assertion_scope,
 )
+
+
+def _claim_notification_outbox_in_process(dsn: str, schema: str, limit: int, now: float, lease_seconds: float):
+    """Open a fresh PostgreSQL connection in a spawned worker process."""
+    import psycopg
+    from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+
+    class ProcessFactory:
+        def __call__(self):
+            return psycopg.connect(dsn, options=f"-c search_path={schema}")
+
+    outbox = PostgresTenantNotificationOutbox(ProcessFactory())
+    return [
+        item.notification_id
+        for item in outbox.claim_due(
+            limit=limit, now=now, lease_seconds=lease_seconds
+        )
+    ]
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -864,15 +883,26 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
                 now=100.0,
             ))
 
-        workers = (worker_a, worker_b)
-        def claim(index):
-            return workers[index].claim_due(limit=2, now=100.0, lease_seconds=30.0)
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            batches = list(pool.map(claim, range(2)))
-        claimed_ids = [
-            item.notification_id for batch in batches for item in batch
-        ]
+        # Spawn independent OS processes. Each process imports its own
+        # adapter instance and opens its own PostgreSQL connection; no Python
+        # object, thread lock or in-memory lease state is shared.
+        with ProcessPoolExecutor(
+            max_workers=2,
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as pool:
+            futures = [
+                pool.submit(
+                    _claim_notification_outbox_in_process,
+                    _POSTGRES_DSN,
+                    self.schema,
+                    2,
+                    100.0,
+                    30.0,
+                )
+                for _ in range(2)
+            ]
+            batches = [future.result(timeout=20) for future in futures]
+        claimed_ids = [notification_id for batch in batches for notification_id in batch]
         self.assertEqual(len(claimed_ids), 4)
         self.assertEqual(len(set(claimed_ids)), 4)
 
