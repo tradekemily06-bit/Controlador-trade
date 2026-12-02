@@ -227,8 +227,21 @@ class PostgresTenantConnectionTimeframeStorage:
         self.worker_lease_isolation_verified = False
         self.worker_readiness_error = None
         if self._worker_factory is not None and self._worker_data_raw_factory is not None:
-            readiness_stage = "claim_login"
+            readiness_stage = "worker_provider_attestation"
             try:
+                for label, provider in (
+                    ("claim worker", self._worker_factory),
+                    ("worker data", self._worker_data_raw_factory),
+                ):
+                    if (
+                        getattr(provider, "shared_database", False) is not True
+                        or getattr(provider, "production_durable", False) is not True
+                        or getattr(provider, "backup_restore_verified", False) is not True
+                    ):
+                        raise RuntimeError(
+                            f"{label} requires independently verified shared-database and backup/restore attestation"
+                        )
+                readiness_stage = "claim_login"
                 # Readiness must be side-effect free: calling a claim function
                 # here would reserve a real task and discard its lease/assertion.
                 # Verify catalog visibility, EXECUTE grants and role isolation only.
