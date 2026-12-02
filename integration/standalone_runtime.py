@@ -1125,6 +1125,11 @@ class StandaloneRuntime:
                 "remote access requires tenant-scoped durable PostgreSQL assistant history; "
                 "SQLite fallback is forbidden"
             )
+        if remote_required:
+            # Remote access is never a partial PostgreSQL rollout: every
+            # classified tenant store must be built from the same attested
+            # shared database, or startup is rejected by the storage gate.
+            selected = {key: True for key in storage_flags}
         provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
         if not remote_required and not any(selected.values()) and not provider_ids:
             validate_multi_tenant_storage_gate(
@@ -1255,6 +1260,53 @@ class StandaloneRuntime:
             # The app role performs catalog/policy verification only. DDL is
             # reserved for the separately controlled schema migration identity.
             shared_storage.initialize_schema()
+
+            # Reuse the existing PostgreSQL adapters for credentials,
+            # TradingView, signal evidence and notification delivery. Request
+            # data uses the tenant-assertion wrapper; schema verification uses
+            # the unwrapped application factory and never grants DDL rights.
+            from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
+            from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
+            from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
+            from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
+            from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
+            from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
+            from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+
+            remote_adapters = {
+                "tenant_oauth_state_storage": PostgresTenantOAuthStateStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_oauth_token_storage": PostgresTenantOAuthTokenStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_mt5_relay_token_storage": PostgresTenantMT5RelayTokenStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_tradingview_webhook_storage": PostgresTenantTradingViewWebhookStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_tradingview_alert_storage": PostgresTenantTradingViewAlertStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_signal_evidence_storage": PostgresTenantSignalEvidenceStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_notification_outbox": PostgresTenantNotificationOutbox(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+            }
+            for adapter in remote_adapters.values():
+                adapter.initialize_schema()
+            kwargs.update(remote_adapters)
+
             if selected["assistant_conversation_storage"]:
                 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
                 kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
@@ -1303,7 +1355,7 @@ class StandaloneRuntime:
                     kwargs, generic_tenant_storage, selected
                 )
         validate_multi_tenant_storage_gate(
-            required=multi_tenant_storage_required,
+            required=multi_tenant_storage_required or remote_required,
             configured_adapters=kwargs,
         )
         return cls(**kwargs)
