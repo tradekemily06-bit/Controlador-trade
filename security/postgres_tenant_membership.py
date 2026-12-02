@@ -80,6 +80,18 @@ class PostgresTenantMembershipStore:
             )
         self._ready = True
 
+    @property
+    def trusted_membership(self) -> bool:
+        # The resolver is trusted only after its restricted identity has
+        # verified the deployed membership schema. A configured DSN alone is
+        # not evidence that membership checks are usable.
+        return (
+            self._ready is True
+            and getattr(self.connection_factory, "shared_database", False) is True
+            and getattr(self.connection_factory, "production_durable", False) is True
+            and getattr(self.connection_factory, "backup_restore_verified", False) is True
+        )
+
     def _connect(self):
         if not self._ready:
             raise RuntimeError("tenant membership schema has not been initialized")
