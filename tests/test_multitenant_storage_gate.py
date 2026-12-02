@@ -63,12 +63,15 @@ def test_multi_tenant_gate_consumes_one_proof_once_for_shared_provider() -> None
 def test_multi_tenant_gate_consumes_once_across_distinct_logins_to_same_database() -> None:
     adapters = _fully_attested_adapters()
     providers = []
+    canonical_proof = _SharedDurableProvider()
     for adapter in adapters.values():
         for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
             provider = getattr(adapter, attribute, None)
             if provider is not None:
                 provider.database_host = "shared-postgres.test"
                 provider.database_name = "controlador-test"
+                provider.backup_restore_attestation = canonical_proof.backup_restore_attestation
+                provider.backup_restore_public_keys = canonical_proof.backup_restore_public_keys
                 providers.append(provider)
 
     validate_multi_tenant_storage_gate(
