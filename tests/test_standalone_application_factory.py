@@ -526,3 +526,39 @@ if __name__ == "__main__":
                 "robustness-assessment-1",
             )
             self.assertFalse(history["execution_authorized"])
+
+
+
+def test_study_handler_prefers_verified_request_tenant_over_local_context():
+    local_owner = TenantContext("local-single-user", "configured-user")
+    request_owner = TenantContext("tenant-remote", "subject-remote")
+
+    class Ledger:
+        storage = None
+
+        def __init__(self):
+            self.received = None
+
+        def list_experiment(self, context, experiment_id):
+            self.received = (context, experiment_id)
+            return [{"trial_id": "trial-remote"}]
+
+    ledger = Ledger()
+    app = build_standalone_application(
+        ecosystem_service=FakeService(),
+        strategy_trial_ledger=ledger,
+        strategy_trial_context=local_owner,
+    )
+    result = app.handle(
+        area=ApplicationArea.STUDY,
+        task="consultar ensaios",
+        context={
+            "operation": "strategy_trials",
+            "experiment_id": "exp-remote",
+            "tenant_context": request_owner,
+        },
+    )
+    assert result["status"] == "CONNECTED"
+    assert ledger.received == (request_owner, "exp-remote")
+    assert result["result"]["strategy_trials"] == [{"trial_id": "trial-remote"}]
+    assert result["execution_authorized"] is False
