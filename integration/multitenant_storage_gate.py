@@ -54,6 +54,26 @@ def _attested_providers(name: str, adapter: Any) -> tuple[Any, ...]:
     return ()
 
 
+def _attestation_provider_identity(provider: Any) -> int:
+    """Deduplicate wrappers by their underlying connection-provider identity."""
+    current = provider
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        nested = next(
+            (
+                getattr(current, attribute, None)
+                for attribute in ("_connection_factory", "connection_factory", "_factory")
+                if getattr(current, attribute, None) is not None
+            ),
+            None,
+        )
+        if nested is None or id(nested) in visited:
+            break
+        current = nested
+    return id(current)
+
+
 def _is_sqlite_fallback(adapter: Any, providers: tuple[Any, ...] = ()) -> bool:
     """Reject SQLite paths on adapters, wrappers, and their backing providers."""
     pending = [adapter, *providers]
@@ -135,7 +155,7 @@ def validate_multi_tenant_storage_gate(
                     # deployment proof once per gate evaluation, not once per
                     # adapter; a later process start must still be rejected by
                     # the persistent PostgreSQL registry.
-                    provider_identity = id(provider)
+                    provider_identity = _attestation_provider_identity(provider)
                     if provider_identity not in consumed_provider_ids:
                         if not callable(consume) or consume(verified) is not True:
                             durable = False
