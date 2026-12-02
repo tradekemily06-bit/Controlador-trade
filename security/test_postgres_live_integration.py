@@ -870,11 +870,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(outbox.status_counts(owner_b)["PENDING"], 1)
 
     def test_concurrent_workers_claim_disjoint_notification_rows(self):
-        # Use two independent adapter instances to model separately supervised
-        # worker processes sharing only PostgreSQL, not in-process state.
+        # Publish once in the test process; claim from independent OS workers.
         publisher = PostgresTenantNotificationOutbox(self.factory)
-        worker_a = PostgresTenantNotificationOutbox(self.factory)
-        worker_b = PostgresTenantNotificationOutbox(self.factory)
         context = TenantContext("tenant-claims", "subject")
         for index in range(4):
             self.assertTrue(publisher.publish(
