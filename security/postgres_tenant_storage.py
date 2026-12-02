@@ -653,7 +653,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     ),
                 ),
                 PostgresMigration(
-                    version=25,
+                    version=24,
                     name="economic_calendar_ingester_conflict_key_visibility",
                     statements=(
                         """
