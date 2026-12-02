@@ -29,11 +29,18 @@ Illustrative composition (the owner provider, validator, signer and base connect
 ```python
 from integration.tenant_notification_owner_outbox_worker import TenantNotificationOwnerOutboxWorker
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
-from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
+from security.postgres_tenant_context import (
+    BoundPostgresTenantAssertionConnectionFactory,
+    PostgresTenantAssertionConnectionFactory,
+)
+
+scoped_shared_connection_factory = PostgresTenantAssertionConnectionFactory(
+    shared_connection_factory
+)
 
 def outbox_for_owner(owner):
     bound = BoundPostgresTenantAssertionConnectionFactory(
-        shared_connection_factory,
+        scoped_shared_connection_factory,
         worker_assertion_signer,
         tenant_id=owner.tenant_id,
         subject_id=owner.subject_id,
