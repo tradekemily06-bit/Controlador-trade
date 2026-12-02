@@ -142,7 +142,7 @@ def _atomic_write_manifest(path: Path, manifest: dict[str, object]) -> None:
         raise BackupRestoreOrchestrationError("manifest destination directory must exist")
     encoded = (
         json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        + "\\n"
+        + "\n"
     ).encode("utf-8")
     fd, temporary_name = tempfile.mkstemp(prefix=".durability-manifest-", dir=parent)
     temporary = Path(temporary_name)
