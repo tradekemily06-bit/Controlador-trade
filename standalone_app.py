@@ -185,16 +185,6 @@ class StandaloneWSGIApplication:
 
     @staticmethod
     def _push_tenant_context(environ):
-        # A receipt ACK is authenticated by its short-lived encrypted,
-        # single-purpose capability and exact Origin, not by a foreground
-        # browser session or bearer token. Route only this endpoint before
-        # the normal request identity boundary; all other push routes remain
-        # behind _authorized below.
-        if path == "/api/push/receipts/ack" and self.push_subscription_app is not None:
-            push_response = self.push_subscription_app(environ, start_response)
-            if push_response is not None:
-                return push_response
-
         authorized, reason = _authorized(environ)
         if not authorized:
             return None
@@ -253,6 +243,13 @@ class StandaloneWSGIApplication:
             ]
             start_response("204 No Content", headers)
             return []
+
+        # Receipt ACKs use a short-lived scoped capability plus exact Origin;
+        # they intentionally bypass the foreground bearer/tenant identity flow.
+        if path == "/api/push/receipts/ack" and self.push_subscription_app is not None:
+            push_response = self.push_subscription_app(environ, start_response)
+            if push_response is not None:
+                return push_response
 
         webhook_prefix = "/api/webhooks/tradingview/"
         if method == "POST" and path.startswith(webhook_prefix):
