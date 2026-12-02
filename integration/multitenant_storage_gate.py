@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from os import fspath
 from typing import Any
 
+from security.backup_restore_attestation import verify_backup_restore_attestation
+
 
 REQUIRED_MULTI_TENANT_STORES = (
     "tenant_fiscal_storage",
@@ -119,11 +121,20 @@ def validate_multi_tenant_storage_gate(
             getattr(provider, "shared_database", False) is True
             for provider in providers
         )
-        durable = bool(providers) and all(
-            getattr(provider, "production_durable", False) is True
-            and getattr(provider, "backup_restore_verified", False) is True
-            for provider in providers
-        )
+        durable = bool(providers)
+        if durable:
+            for provider in providers:
+                try:
+                    verify_backup_restore_attestation(
+                        getattr(provider, "backup_restore_attestation", None),
+                        trusted_public_keys=getattr(provider, "backup_restore_public_keys", {}),
+                    )
+                except Exception:
+                    durable = False
+                    break
+                if getattr(provider, "production_durable", False) is not True:
+                    durable = False
+                    break
         if name == "tenant_membership_resolver":
             trusted = getattr(adapter, "trusted_membership", False) is True
         elif name == "tenant_connection_timeframe_storage":
@@ -144,6 +155,6 @@ def validate_multi_tenant_storage_gate(
     if invalid:
         raise RuntimeError(
             "multi-tenant startup blocked: adapters lack explicit shared "
-            "PostgreSQL, production-durability or trusted-membership "
+            "PostgreSQL, signed backup/restore durability or trusted-membership "
             "attestation (SQLite fallback forbidden): " + ", ".join(invalid)
         )
