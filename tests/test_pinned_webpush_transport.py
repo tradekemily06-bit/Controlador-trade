@@ -95,3 +95,145 @@ def test_session_forces_redirects_off(monkeypatch):
     finally:
         session.close()
     assert calls[0]["allow_redirects"] is False
+
+
+def _write_test_ca(tmp_path, name):
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, name),
+    ])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / f"{name}.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    return key, cert, cert_path
+
+
+def _write_test_server_certificate(tmp_path, ca_key, ca_cert):
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "push.test"),
+    ])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(ca_cert.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("push.test")]),
+            critical=False,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    key_path = tmp_path / "push-test-key.pem"
+    cert_path = tmp_path / "push-test-cert.pem"
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ))
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    return cert_path, key_path
+
+
+def _start_local_tls_push_server(cert_path, key_path):
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(201)
+            self.end_headers()
+            self.wfile.write(b"accepted")
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(cert_path), str(key_path))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def test_pinned_transport_performs_trusted_tls_handshake_and_rejects_untrusted_ca(tmp_path):
+    import requests
+    from integration.pinned_webpush_transport import _PinnedIPAdapter
+
+    trusted_key, trusted_ca, trusted_ca_path = _write_test_ca(tmp_path, "trusted-test-ca")
+    server_cert, server_key = _write_test_server_certificate(
+        tmp_path, trusted_key, trusted_ca
+    )
+    _, _, untrusted_ca_path = _write_test_ca(tmp_path, "untrusted-test-ca")
+    server, thread = _start_local_tls_push_server(server_cert, server_key)
+    endpoint = f"https://push.test:{server.server_port}/push/v1/test"
+
+    trusted = requests.Session()
+    trusted.trust_env = False
+    trusted.verify = str(trusted_ca_path)
+    trusted.mount("https://", _PinnedIPAdapter("127.0.0.1"))
+    try:
+        response = trusted.post(endpoint, data=b"encrypted-payload", timeout=3)
+        assert response.status_code == 201
+        assert response.content == b"accepted"
+    finally:
+        trusted.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+    # The same hostname and pinned TCP destination must fail when the issuing
+    # CA is not trusted. No verify=False path is permitted.
+    server, thread = _start_local_tls_push_server(server_cert, server_key)
+    untrusted = requests.Session()
+    untrusted.trust_env = False
+    untrusted.verify = str(untrusted_ca_path)
+    untrusted.mount("https://", _PinnedIPAdapter("127.0.0.1"))
+    try:
+        with pytest.raises(requests.exceptions.SSLError):
+            untrusted.post(
+                f"https://push.test:{server.server_port}/push/v1/test",
+                data=b"encrypted-payload",
+                timeout=3,
+            )
+    finally:
+        untrusted.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
