@@ -84,6 +84,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             shared_database = True
             production_durable = True
             backup_restore_verified = True
+            schema_migrations_allowed = True
 
             def __call__(_self):
                 # Schema is generated locally from hex; options cannot inject SQL.
