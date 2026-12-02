@@ -190,7 +190,7 @@ def run_postgres_backup_restore_drill(
     """
     source.validate("source")
     restore_target.validate("restore target")
-    if source == restore_target or source.host == restore_target.host:
+    if (\n        source == restore_target\n        or source.host == restore_target.host\n        or source.database == restore_target.database\n    ):
         raise BackupRestoreOrchestrationError(
             "restore target must use a different host and database from the source"
         )
