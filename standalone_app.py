@@ -985,9 +985,36 @@ class StandaloneWSGIApplication:
                         if getattr(news_evidence_correlator, "store", None) is not None
                         else "NOT_CONFIGURED"
                     ),
-                    "scope": "LOCAL_SINGLE_USER",
-                    "remote_multi_tenant": "NOT_CONFIGURED",
+                    "scope": (
+                        "SHARED_PUBLIC_MARKET_DATA_SERVICE"
+                        if getattr(self.runtime, "news_evidence_shared", False)
+                        else "LOCAL_SINGLE_USER"
+                    ),
+                    "remote_multi_tenant": (
+                        "CONFIGURED_SERVICE_IDENTITY"
+                        if getattr(self.runtime, "news_evidence_shared", False)
+                        else "NOT_CONFIGURED"
+                    ),
                     "fact_confirmation": "NOT_AUTOMATIC",
+                    "durability_attested": (
+                        getattr(
+                            getattr(
+                                getattr(news_evidence_correlator, "store", None),
+                                "connection_factory", None,
+                            ),
+                            "production_durable", False,
+                        ) is True
+                    ),
+                    "backup_restore": (
+                        "VERIFIED"
+                        if getattr(
+                            getattr(
+                                getattr(news_evidence_correlator, "store", None),
+                                "connection_factory", None,
+                            ),
+                            "backup_restore_verified", False,
+                        ) is True else "NOT_VERIFIED"
+                    ),
                     "execution_authorized": False,
                 },
                 "timeframe_cycles": (

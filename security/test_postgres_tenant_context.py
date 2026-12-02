@@ -5,6 +5,7 @@ import threading
 import pytest
 
 from security.postgres_tenant_context import (
+    BoundPostgresTenantAssertionConnectionFactory,
     PostgresTenantAssertionConnectionFactory,
     current_postgres_tenant_assertion,
     postgres_tenant_assertion_scope,
@@ -26,6 +27,15 @@ class FakeCursor:
         self.connection.statements.append((query, params))
         return self
 
+    def fetchone(self):
+        return self.connection.tenant_claims
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
     def close(self):
         pass
 
@@ -37,6 +47,7 @@ class FakeConnection:
         self.rollbacks = 0
         self.closed = False
         self.autocommit = False
+        self.tenant_claims = ("shared-news", "news-worker")
 
     def cursor(self, *args, **kwargs):
         return FakeCursor(self)
@@ -127,4 +138,66 @@ def test_connection_factory_rejects_autocommit_and_closes_connection():
     with postgres_tenant_assertion_scope("payload.signature"):
         with pytest.raises(RuntimeError, match="autocommit=False"):
             factory()
+    assert raw_connections[0].closed is True
+
+
+
+def test_bound_service_factory_signs_and_verifies_only_its_configured_identity():
+    class Signer:
+        def issue(self, *, tenant_id, subject_id):
+            assert tenant_id == "shared-news"
+            assert subject_id == "news-worker"
+            return "payload.signature"
+
+    raw_connections = []
+
+    def connect():
+        connection = FakeConnection()
+        raw_connections.append(connection)
+        return connection
+
+    connect.shared_database = True
+    connect.production_durable = True
+    connect.backup_restore_verified = True
+    scoped = PostgresTenantAssertionConnectionFactory(connect)
+    bound = BoundPostgresTenantAssertionConnectionFactory(
+        scoped, Signer(), tenant_id="shared-news", subject_id="news-worker"
+    )
+
+    connection = bound()
+    assert bound.shared_database is True
+    assert bound.production_durable is True
+    assert bound.backup_restore_verified is True
+    assert connection is not None
+    assert any(
+        "security.current_tenant_id(), security.current_subject_id()" in statement[0]
+        for statement in raw_connections[0].statements
+    )
+    assert "payload.signature" not in repr(bound)
+    assert "secret=[REDACTED]" in repr(bound)
+
+
+def test_bound_service_factory_closes_connection_when_database_identity_does_not_match():
+    class Signer:
+        def issue(self, *, tenant_id, subject_id):
+            return "payload.signature"
+
+    raw_connections = []
+
+    def connect():
+        connection = FakeConnection()
+        connection.tenant_claims = ("other-tenant", "other-subject")
+        raw_connections.append(connection)
+        return connection
+
+    connect.shared_database = True
+    connect.production_durable = True
+    bound = BoundPostgresTenantAssertionConnectionFactory(
+        PostgresTenantAssertionConnectionFactory(connect),
+        Signer(),
+        tenant_id="shared-news",
+        subject_id="news-worker",
+    )
+    with pytest.raises(PermissionError, match="service identity"):
+        bound()
     assert raw_connections[0].closed is True

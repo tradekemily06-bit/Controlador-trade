@@ -148,3 +148,72 @@ class PostgresTenantAssertionConnectionFactory:
             f"shared_database={self.shared_database!r}, "
             "request_scoped=True)"
         )
+
+
+
+class BoundPostgresTenantAssertionConnectionFactory:
+    """Bind a background service to one explicit tenant identity.
+
+    This is for public, service-owned data ingestion (for example shared market
+    news), not for impersonating request users. The identity and signing key
+    must be provisioned by an operator and remain separate from user claims.
+    """
+
+    def __init__(
+        self,
+        connection_factory: Any,
+        signer: Any,
+        *,
+        tenant_id: str,
+        subject_id: str,
+    ) -> None:
+        if not callable(connection_factory):
+            raise TypeError("connection_factory must be callable")
+        if not callable(getattr(signer, "issue", None)):
+            raise TypeError("a tenant assertion signer is required")
+        # Validate the configured service identity before the worker starts.
+        signer.issue(tenant_id=tenant_id, subject_id=subject_id)
+        self._connection_factory = connection_factory
+        self._signer = signer
+        self.tenant_id = tenant_id
+        self.subject_id = subject_id
+        self.shared_database = getattr(connection_factory, "shared_database", False)
+        self.schema_migrations_allowed = False
+
+    @property
+    def production_durable(self) -> bool:
+        return getattr(self._connection_factory, "production_durable", False) is True
+
+    @property
+    def backup_restore_verified(self) -> bool:
+        return getattr(self._connection_factory, "backup_restore_verified", False) is True
+
+    def __call__(self) -> Any:
+        assertion = self._signer.issue(
+            tenant_id=self.tenant_id, subject_id=self.subject_id
+        )
+        with postgres_tenant_assertion_scope(assertion):
+            connection = self._connection_factory()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT security.current_tenant_id(), security.current_subject_id()"
+                )
+                row = cursor.fetchone()
+            if row is None or (row[0], row[1]) != (self.tenant_id, self.subject_id):
+                raise PermissionError(
+                    "database did not verify the configured shared service identity"
+                )
+            return connection
+        except Exception:
+            try:
+                connection.close()
+            finally:
+                raise
+
+    def __repr__(self) -> str:
+        return (
+            "BoundPostgresTenantAssertionConnectionFactory("
+            f"shared_database={self.shared_database!r}, "
+            "service_identity_bound=True, secret=[REDACTED])"
+        )

@@ -365,6 +365,99 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(factory.readiness()["remote_storage_attested"])
         self.assertFalse(factory.readiness()["production_ready"])
 
+    def test_postgres_shared_public_news_evidence_uses_dedicated_service_identity(self):
+        from datetime import datetime, timezone
+
+        from analysis.news_evidence_corroboration import NewsEvidenceRecord
+        from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
+        from security.postgres_tenant_context import (
+            BoundPostgresTenantAssertionConnectionFactory,
+            PostgresTenantAssertionConnectionFactory,
+        )
+        from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
+
+        class ApplicationRoleFactory:
+            shared_database = True
+            production_durable = True
+            backup_restore_verified = True
+
+            def __call__(_self):
+                connection = self.factory()
+                try:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SET ROLE controlador_app")
+                except Exception:
+                    connection.close()
+                    raise
+                return connection
+
+        issuer = "https://identity.example"
+        key_id = "news-ci-" + self.schema[-16:]
+        secret = b"news-postgres-ci-signing-key-32-bytes"
+        signer = PostgresTenantAssertionSigner(
+            key_id=key_id, secret=secret,
+            audience="controlador-postgres-rls", issuer=issuer, ttl_seconds=60,
+        )
+        service_tenant = "system-market-news"
+        service_subject = "rss-ingestion-worker"
+        other_tenant = "system-market-news-other"
+
+        self.admin.execute(
+            """
+            INSERT INTO security.rls_signing_keys(key_id, secret, issuer, active)
+            VALUES (%s, %s, %s, TRUE)
+            """,
+            (key_id, secret, issuer),
+        )
+        self.addCleanup(
+            lambda: self.admin.execute(
+                "DELETE FROM security.rls_signing_keys WHERE key_id=%s", (key_id,)
+            )
+        )
+
+        scoped_factory = PostgresTenantAssertionConnectionFactory(ApplicationRoleFactory())
+        service_factory = BoundPostgresTenantAssertionConnectionFactory(
+            scoped_factory, signer,
+            tenant_id=service_tenant, subject_id=service_subject,
+        )
+        store = PostgresNewsEvidenceStore(
+            service_factory, tenant_id=service_tenant, subject_id=service_subject
+        )
+        store.initialize_schema()
+
+        now = datetime.now(timezone.utc)
+        record = NewsEvidenceRecord(
+            evidence_id="news-" + self.schema[-16:],
+            source_id="central-bank",
+            source_tier="OFFICIAL_PRIMARY",
+            source_host="centralbank.example",
+            title="Central bank publishes policy statement",
+            url="https://centralbank.example/press/policy-statement",
+            published_at=now,
+            ingested_at=now,
+            event_categories=("MONETARY_POLICY",),
+            affected_assets=("USD",),
+            fingerprint="f" * 64,
+            fact_status="UNVERIFIED_REPORT",
+            corroboration_status="SINGLE_SOURCE",
+            corroborating_source_ids=(),
+            limitations=("headline_and_feed_summary_only",),
+            summary="Public market information from a trusted feed",
+        )
+        self.assertTrue(store.append(record))
+        self.assertFalse(store.append(record))
+        self.assertEqual(store.load(limit=10), [record])
+
+        other_factory = BoundPostgresTenantAssertionConnectionFactory(
+            scoped_factory, signer,
+            tenant_id=other_tenant, subject_id=service_subject,
+        )
+        other_store = PostgresNewsEvidenceStore(
+            other_factory, tenant_id=other_tenant, subject_id=service_subject
+        )
+        other_store.initialize_schema()
+        self.assertEqual(other_store.load(limit=10), [])
+
     def test_postgres_economic_calendar_store_persists_deduplicated_append_only_observations(self):
         storage = PostgresTenantConnectionTimeframeStorage(self.factory)
         store = SQLiteEconomicCalendarStore(storage=storage)

@@ -84,3 +84,43 @@ def test_nested_hosts_cannot_be_assigned_to_ambiguous_publishers(tmp_path):
             subject_id="owner-a",
             raw_policies=raw,
         )
+
+
+
+def test_shared_public_news_store_uses_explicit_service_identity_not_local_user(tmp_path):
+    class ServiceStore:
+        tenant_id = "system-market-news"
+        subject_id = "rss-ingestion-worker"
+
+        def __init__(self):
+            self.initialized = False
+
+        def initialize_schema(self):
+            self.initialized = True
+
+        def append(self, record):
+            return True
+
+        def load(self, *, since=None, limit=5000):
+            return []
+
+    store = ServiceStore()
+    policies = json.dumps([
+        {
+            "source_id": "central-bank",
+            "source_tier": "OFFICIAL_PRIMARY",
+            "allowed_hosts": ["centralbank.example"],
+        }
+    ])
+    correlator = build_news_evidence_from_environment(
+        runtime_dir=tmp_path,
+        tenant_id=store.tenant_id,
+        subject_id=store.subject_id,
+        raw_policies=policies,
+        store_adapter=store,
+    )
+    assert correlator is not None
+    assert correlator.store is store
+    assert store.initialized is True
+    assert store.tenant_id != "local-single-user"
+    assert not (tmp_path / "news-evidence.sqlite3").exists()
