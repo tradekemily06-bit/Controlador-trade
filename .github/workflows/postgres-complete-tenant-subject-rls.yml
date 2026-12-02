@@ -88,6 +88,26 @@ jobs:
           PostgresTenantStorage(CIOnlySchemaFactory()).initialize_schema()
           PY
 
+      - name: Create dedicated restricted economic calendar logins
+        run: |
+          psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE controlador_calendar_app_login LOGIN PASSWORD 'calendar-app-test-password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE controlador_calendar_ingest_login LOGIN PASSWORD 'calendar-ingest-test-password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          GRANT controlador_app TO controlador_calendar_app_login;
+          GRANT controlador_calendar_ingester TO controlador_calendar_ingest_login;
+          GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_calendar_app_login;
+          GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_calendar_ingest_login;
+          GRANT USAGE ON SCHEMA public TO controlador_calendar_app_login, controlador_calendar_ingest_login;
+          SQL
+
+      - name: Test economic calendar with restricted PostgreSQL roles
+        env:
+          CONTROLADOR_TEST_CALENDAR_APP_DSN: postgresql://controlador_calendar_app_login:calendar-app-test-password@localhost:5432/controlador_rls_test
+          CONTROLADOR_TEST_CALENDAR_INGEST_DSN: postgresql://controlador_calendar_ingest_login:calendar-ingest-test-password@localhost:5432/controlador_rls_test
+        run: python -m pytest -q integration/test_postgres_economic_calendar_live.py
+
       - name: Grant restricted identity and worker logins their separate roles
         run: |
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
