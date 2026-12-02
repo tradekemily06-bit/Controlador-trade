@@ -687,7 +687,20 @@ class PostgresTenantStorage(TenantStorageBoundary):
                             attestation_id TEXT PRIMARY KEY
                                 CHECK (length(attestation_id) BETWEEN 1 AND 200),
                             payload_sha256 TEXT NOT NULL
-                                CHECK (payload_sha256 ~ '^[0-9a-f]{64}
+                                CHECK (length(payload_sha256) = 64),
+                            signer_key_id TEXT NOT NULL
+                                CHECK (length(signer_key_id) BETWEEN 1 AND 64),
+                            issued_at TIMESTAMPTZ NOT NULL,
+                            expires_at TIMESTAMPTZ NOT NULL,
+                            consumed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            CHECK (expires_at > issued_at)
+                        )
+                        """,
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM PUBLIC",
+                        "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_app",
+                        "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_calendar_ingester",
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
