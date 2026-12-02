@@ -74,3 +74,15 @@ def test_receipt_requires_durable_backend_and_strong_signing_key():
     service = TenantPushDeliveryReceiptService(DurableBackend(), lambda: b"short")
     with pytest.raises(RuntimeError, match="256 secret-managed bits"):
         service.prepare(TenantContext("tenant-a", "alice"), "event-4", "phone-4")
+
+
+
+def test_receipt_capability_is_stable_across_dispatch_retries():
+    backend = DurableBackend()
+    service = TenantPushDeliveryReceiptService(backend, lambda: b"k" * 32, ttl_seconds=300)
+    owner = TenantContext("tenant-a", "alice")
+
+    first = service.prepare(owner, "event-stable", "phone-1", created_at=100, now=101)
+    retry = service.prepare(owner, "event-stable", "phone-1", created_at=100, now=150)
+
+    assert first == retry
