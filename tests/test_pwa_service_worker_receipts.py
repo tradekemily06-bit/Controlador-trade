@@ -3,7 +3,7 @@ from pathlib import Path
 
 def _service_worker_source():
     return (
-        Path(__file__).resolve().parents[1] / "web" / "pwa" / "service-worker.js"
+        Path(__file__).resolve().parents[1] / "web" / "service-worker.js"
     ).read_text(encoding="utf-8")
 
 
