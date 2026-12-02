@@ -83,6 +83,10 @@ class _PinnedPoolManager(PoolManager):
     def __init__(self, *args: Any, pinned_ip: str, **kwargs: Any) -> None:
         self._pinned_ip = pinned_ip
         super().__init__(*args, **kwargs)
+        # PoolManager initializes an instance-level registry, so override that
+        # registry after its constructor rather than relying on a class attribute.
+        self.pool_classes_by_scheme = dict(_pool_classes_by_scheme)
+        self.pool_classes_by_scheme["https"] = _PinnedHTTPSConnectionPool
 
     def _new_pool(self, scheme: str, host: str, port: int, request_context=None):
         pool = super()._new_pool(scheme, host, port, request_context)
