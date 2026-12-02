@@ -37,6 +37,7 @@ class _AttestedTestFactory:
 
     shared_database = True
     production_durable = True
+    schema_migrations_allowed = True
 
     def __call__(self):
         return psycopg.connect(OWNER_DSN)
