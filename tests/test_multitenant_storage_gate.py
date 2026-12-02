@@ -27,6 +27,7 @@ def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
 class _SharedDurableProvider:
     shared_database = True
     production_durable = True
+    backup_restore_verified = True
 
 
 class _AttestedAdapter:
