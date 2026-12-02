@@ -138,7 +138,7 @@ class TenantPushReceiptMaintenanceWorker:
         self._stop.set()
         with self._lock:
             thread = self._thread
-        if thread is not None:
+        if thread is not None and thread is not threading.current_thread():
             thread.join(timeout_value)
             with self._lock:
                 if self._thread is thread and not thread.is_alive():
