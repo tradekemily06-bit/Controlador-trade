@@ -199,7 +199,7 @@ def build_standalone_application(
         request_context = context.get("tenant_context")
         tenant_trial_context = (
             request_context if isinstance(request_context, TenantContext)
-            else tenant_trial_context
+            else strategy_trial_context
         )
         learning = ecosystem_service.learning_summary()
         if operation == "evaluate_forecast_calibration":
