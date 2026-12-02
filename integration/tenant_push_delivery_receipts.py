@@ -109,6 +109,8 @@ class TenantPushDeliveryReceiptService:
         events = self._events(owner, key)
         prepared = self._event(events, "prepared")
         if self._event(events, "device-acknowledged") is not None:
+            if prepared is None:
+                raise RuntimeError("acknowledged push receipt has no preparation event")
             return None
 
         if prepared is not None and created_at is None:
