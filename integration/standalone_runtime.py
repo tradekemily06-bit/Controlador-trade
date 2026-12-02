@@ -1117,11 +1117,17 @@ class StandaloneRuntime:
                     raise RuntimeError(
                         "shared PostgreSQL news evidence requires trusted CONTROLADOR_NEWS_SOURCE_POLICIES"
                     )
+                try:
+                    news_secret = bytes.fromhex(news_secret_hex)
+                    oidc_secret_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
+                    oidc_secret = bytes.fromhex(oidc_secret_hex) if oidc_secret_hex else None
+                except (ValueError, TypeError) as exc:
+                    raise RuntimeError("shared news PostgreSQL assertion secret is invalid") from exc
                 if (
                     news_tenant_id == "local-single-user"
                     or news_subject_id == os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
                     or news_key_id == os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
-                    or news_secret_hex == os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
+                    or (oidc_secret is not None and news_secret == oidc_secret)
                 ):
                     raise RuntimeError(
                         "shared news evidence must use a separate system tenant, subject and signing key"
@@ -1129,7 +1135,7 @@ class StandaloneRuntime:
                 try:
                     news_signer = PostgresTenantAssertionSigner(
                         key_id=news_key_id,
-                        secret=bytes.fromhex(news_secret_hex),
+                        secret=news_secret,
                         audience="controlador-postgres-rls",
                         issuer=news_issuer,
                         ttl_seconds=60,
