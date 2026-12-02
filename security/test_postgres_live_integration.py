@@ -834,7 +834,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             sink.deliveries[0][1],
             {"tenant_id": "tenant-dispatch", "subject_id": "subject-a"},
         )
-        self.assertEqual(outbox.status_counts(owner)["DELIVERED"], 1)
+        self.assertEqual(outbox.status_counts(owner)["PROVIDER_ACCEPTED"], 1)
+        self.assertEqual(outbox.status_counts(owner)["DELIVERED"], 0)
 
     def test_postgres_notification_outbox_is_atomic_and_tenant_scoped(self):
         outbox = PostgresTenantNotificationOutbox(self.factory)
@@ -879,7 +880,8 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertNotEqual(first.lease_token, second.lease_token)
         self.assertFalse(outbox.mark_delivered(first, now=107.0))
         self.assertTrue(outbox.mark_delivered(second, now=107.0))
-        self.assertEqual(outbox.status_counts(context)["DELIVERED"], 1)
+        self.assertEqual(outbox.status_counts(context)["PROVIDER_ACCEPTED"], 1)
+        self.assertEqual(outbox.status_counts(context)["DELIVERED"], 0)
 
 
     def test_postgres_oauth_state_is_single_use_and_tenant_scoped(self):
