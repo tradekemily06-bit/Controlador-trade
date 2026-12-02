@@ -16,6 +16,7 @@ class PostgresEconomicCalendarStore:
     """Shared calendar store with separate read and insert-only identities."""
 
     TABLE = "controlador_economic_calendar_observations"
+    durable_store_name = "POSTGRES_SHARED_APPEND_ONLY"
 
     def __init__(
         self,
