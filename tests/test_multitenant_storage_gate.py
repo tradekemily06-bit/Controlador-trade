@@ -72,6 +72,29 @@ def test_multi_tenant_gate_rejects_non_durable_provider() -> None:
         )
 
 
+def test_multi_tenant_gate_rejects_adapter_self_attestation_without_provider() -> None:
+    adapters = _fully_attested_adapters()
+    class SpoofedAdapter:
+        shared_database = True
+        production_durable = True
+    adapters["news_evidence_storage"] = SpoofedAdapter()
+    with pytest.raises(RuntimeError, match="shared PostgreSQL"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_provider_without_verified_restore() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["news_evidence_storage"]._connection_factory.backup_restore_verified = False
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
 def test_multi_tenant_gate_rejects_untrusted_membership_resolver() -> None:
     adapters = _fully_attested_adapters()
     adapters["tenant_membership_resolver"] = _AttestedAdapter()
