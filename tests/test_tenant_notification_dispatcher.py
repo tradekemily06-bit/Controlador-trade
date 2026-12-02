@@ -96,7 +96,8 @@ def test_tenant_outbox_delivers_only_explicit_recipient_and_is_idempotent(tmp_pa
     assert result.delivered == 1
     assert sink.deliveries[0][1] == {"tenant_id": "tenant-a", "subject_id": "alice"}
     assert sink.deliveries[0][2]["notification_id"] == "private-alert-001"
-    assert dispatcher.outbox.status_counts(alice)["DELIVERED"] == 1
+    assert dispatcher.outbox.status_counts(alice)["PROVIDER_ACCEPTED"] == 1
+    assert dispatcher.outbox.status_counts(alice)["DELIVERED"] == 0
     assert dispatcher.outbox.status_counts(TenantContext("tenant-a", "bob"))["DELIVERED"] == 0
 
 
