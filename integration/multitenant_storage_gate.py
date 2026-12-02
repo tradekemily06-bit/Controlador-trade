@@ -91,13 +91,14 @@ def validate_multi_tenant_storage_gate(
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         provider = _attested_provider(adapter)
-        shared = (
-            getattr(adapter, "shared_database", False) is True
-            or getattr(provider, "shared_database", False) is True
-        )
+        # Trust the backing connection factory, not a wrapper's self-reported
+        # flags. The production factory derives these values from a signed
+        # backup/restore attestation, not from configuration presence.
+        shared = provider is not None and getattr(provider, "shared_database", False) is True
         durable = (
-            getattr(adapter, "production_durable", False) is True
-            or getattr(provider, "production_durable", False) is True
+            provider is not None
+            and getattr(provider, "production_durable", False) is True
+            and getattr(provider, "backup_restore_verified", False) is True
         )
         if name == "tenant_membership_resolver":
             trusted = getattr(adapter, "trusted_membership", False) is True
