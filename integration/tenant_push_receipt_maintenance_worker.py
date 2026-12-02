@@ -99,6 +99,21 @@ class TenantPushReceiptMaintenanceWorker:
             )
             self._thread.start()
 
+    def run_forever(self) -> None:
+        """Run the maintenance loop in the foreground of a dedicated process."""
+        current = threading.current_thread()
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive() and self._thread is not current:
+                raise RuntimeError("tenant push receipt maintenance worker is already running")
+            self._stop.clear()
+            self._thread = current
+        try:
+            self._run()
+        finally:
+            with self._lock:
+                if self._thread is current:
+                    self._thread = None
+
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
