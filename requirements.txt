@@ -7,3 +7,4 @@ PyJWT[crypto]>=2.10,<3
 boto3>=1.44.14,<2
 psycopg[binary]>=3.2,<4
 urllib3>=1.26,<3
+requests>=2.32,<3
