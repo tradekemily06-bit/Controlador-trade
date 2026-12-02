@@ -151,7 +151,7 @@ class PostgresEconomicCalendarStore:
                 (source_id, source_event_id, observed_at, scheduled_at, scheduled_date,
                  status, impact, payload_json)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (source_id, source_event_id, observed_at) DO NOTHING
+                ON CONFLICT DO NOTHING
                 """,
                 rows,
             )
