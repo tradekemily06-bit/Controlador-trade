@@ -82,3 +82,23 @@ A missing resolver, inactive/revoked membership, malformed issuer, or database l
 If the remote HTTP runtime is configured with a delivery sink, it must also receive the trusted owner provider, owner validator and owner-bound outbox factory. It refuses to fall back to the legacy single-outbox worker. The worker is required to be external/supervised for remote delivery. Local single-user SIMULAÇÃO retains its existing worker path when no owner-scoped dependencies are injected.
 
 The new `integration/tenant_notification_worker_service.py` entrypoint installs graceful SIGINT/SIGTERM handling and runs the owner-scoped worker in the foreground. The host still supplies the OIDC middleware, membership database, assertion signer, connection factories, encrypted subscription store and secret-manager callback. The service entrypoint is deployable code, not evidence that a production service or provider credentials have already been configured.
+
+
+## OIDC authentication boundary
+
+The standalone HTTP entrypoint wraps the WSGI application with the provider-neutral PyJWT verifier whenever `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`. Configure these deployment values before enabling remote access:
+
+```text
+CONTROLADOR_OIDC_ISSUER=https://your-identity-provider.example/issuer
+CONTROLADOR_OIDC_AUDIENCE=your-api-audience
+CONTROLADOR_OIDC_JWKS_URL=https://your-identity-provider.example/.well-known/jwks.json
+CONTROLADOR_OIDC_TENANT_CLAIM=tenant_id
+CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE=1
+CONTROLADOR_REMOTE_ACCESS_REQUIRED=1
+```
+
+The issuer, audience, JWKS URL and tenant claim name are deployment configuration, not user input. The JWKS URL and issuer must use HTTPS. The verifier accepts RS256 and ES256 signatures and requires `exp`, `iss`, `sub` and `aud`; signature, issuer, audience and time claims are checked by PyJWT. The tenant claim defaults to `tenant_id`; deployments whose provider uses another claim (for example, a tenant GUID claim) must explicitly configure its exact name.
+
+After signature verification, the middleware overwrites any pre-populated WSGI identity values with verified claims. The HTTP authorization boundary then independently checks the active PostgreSQL membership for that exact issuer + tenant + subject. A valid token without an active membership is denied.
+
+This is a generic OIDC/JWKS verifier, not a provider account configured by this repository. Before remote launch, the operator must supply the correct issuer, audience, JWKS endpoint and tenant claim mapping for the chosen provider, then validate them against that provider's real signing keys and a real token. The repository tests use a fake JWKS client; they do not prove a live provider handshake.
