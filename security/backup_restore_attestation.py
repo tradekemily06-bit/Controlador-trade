@@ -165,6 +165,13 @@ def create_backup_restore_attestation_from_durability_manifest(
         raise BackupRestoreAttestationError("verified durability manifest could not be read") from exc
     if not isinstance(manifest, dict):
         raise BackupRestoreAttestationError("verified durability manifest must be an object")
+    signed_manifest = {key: value for key, value in manifest.items() if key != "signature"}
+    canonical_manifest = json.dumps(
+        signed_manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    if hashlib.sha256(canonical_manifest).hexdigest() != verified_manifest["manifest_sha256"]:
+        raise BackupRestoreAttestationError("durability manifest changed after signature verification")
     restore_completed_at = manifest.get("restore_completed_at")
     if not isinstance(restore_completed_at, str) or not restore_completed_at.strip():
         raise BackupRestoreAttestationError(
