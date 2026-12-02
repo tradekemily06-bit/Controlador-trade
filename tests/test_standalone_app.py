@@ -2368,6 +2368,44 @@ class OperationLearningMemoryTests(unittest.TestCase):
             [("local-single-user", "local-memory-owner", 25)],
         )
 
+    def test_study_operation_learning_history_reuses_tenant_scoped_read_only_store(self):
+        class Store:
+            def __init__(self):
+                self.contexts = []
+
+            def list_for_owner(self, context, *, limit=100):
+                self.contexts.append((context.tenant_id, context.subject_id, limit))
+                return [{
+                    "cycle_id": "cycle-study-1",
+                    "learning_eligible": False,
+                    "record_class": "INVESTIGATION_ONLY_UNVERIFIED",
+                    "execution_authorized": False,
+                }]
+
+        runtime = FakeRuntime()
+        runtime.operation_learning_store = Store()
+        app = StandaloneWSGIApplication(runtime)
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+        }
+        with patch.dict("os.environ", settings, clear=True):
+            status, body = call_wsgi(
+                app, "/api/study/operation-learning?limit=25",
+                remote_addr="203.0.113.10",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+            )
+
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["scope"], "TENANT_AND_SUBJECT")
+        self.assertEqual(body["learning_policy"], "UNVERIFIED_OBSERVATIONS_ARE_INVESTIGATION_ONLY")
+        self.assertEqual(body["records"][0]["record_class"], "INVESTIGATION_ONLY_UNVERIFIED")
+        self.assertFalse(body["execution_authorized"])
+        self.assertEqual(runtime.operation_learning_store.contexts, [("tenant-a", "alice", 25)])
+
     def test_operation_learning_history_requires_store_and_valid_limit(self):
         runtime = FakeRuntime()
         app = StandaloneWSGIApplication(runtime)
