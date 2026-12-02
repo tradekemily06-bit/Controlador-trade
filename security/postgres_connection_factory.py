@@ -78,6 +78,8 @@ class EnvironmentPostgresConnectionFactory:
         self.connect_timeout = connect_timeout
         self.application_name = application_name
         self.shared_database = True
+        # Environment/runtime connections never receive schema-owner DDL authority.
+        self.schema_migrations_allowed = False
         self._durability_attestation_path: str | None = None
         self._durability_public_key: str | None = None
         self._durability_signing_key_ref: str | None = None
