@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import unittest
 
-from security.wsgi_identity import trusted_tenant_context_from_wsgi
+from security.wsgi_identity import (
+    trusted_identity_issuer_from_wsgi,
+    trusted_tenant_context_from_wsgi,
+)
 
 
 class TrustedWSGIIdentityTests(unittest.TestCase):
@@ -61,6 +64,32 @@ class TrustedWSGIIdentityTests(unittest.TestCase):
                 "REMOTE_USER": " ",
             }, middleware_enabled=True
         ))
+
+
+    def test_oidc_issuer_must_be_injected_by_trusted_middleware(self):
+        self.assertEqual(
+            trusted_identity_issuer_from_wsgi({
+                "controlador.identity_issuer": "https://login.example/tenant/v2.0",
+                "HTTP_X_OIDC_ISSUER": "https://attacker.example",
+            }),
+            "https://login.example/tenant/v2.0",
+        )
+        self.assertIsNone(trusted_identity_issuer_from_wsgi({
+            "HTTP_X_OIDC_ISSUER": "https://login.example/tenant/v2.0",
+        }))
+
+    def test_oidc_issuer_rejects_http_credentials_query_and_fragment(self):
+        for issuer in (
+            "http://login.example",
+            "https://user:password@login.example",
+            "https://login.example?tenant=attacker",
+            "https://login.example#fragment",
+            " https://login.example",
+        ):
+            self.assertIsNone(trusted_identity_issuer_from_wsgi({
+                "controlador.identity_issuer": issuer,
+            }))
+
 
 
 if __name__ == "__main__":
