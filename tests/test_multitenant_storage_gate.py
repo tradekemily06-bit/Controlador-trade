@@ -39,8 +39,15 @@ class _TrustedMembershipAdapter(_AttestedAdapter):
     trusted_membership = True
 
 
+class _AttestedCalendarAdapter:
+    def __init__(self):
+        self._read_connection_factory = _SharedDurableProvider()
+        self._ingest_connection_factory = _SharedDurableProvider()
+
+
 def _fully_attested_adapters():
     adapters = {name: _AttestedAdapter() for name in REQUIRED_MULTI_TENANT_STORES}
+    adapters["economic_calendar_store"] = _AttestedCalendarAdapter()
     adapters["tenant_membership_resolver"] = _TrustedMembershipAdapter()
     return adapters
 
