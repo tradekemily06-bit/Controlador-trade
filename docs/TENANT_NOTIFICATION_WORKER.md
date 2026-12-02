@@ -16,23 +16,37 @@ When this flag is enabled, `StandaloneRuntime` does not start its in-process `Te
 
 The service host must construct the worker from the same shared PostgreSQL outbox used by the HTTP process and the existing tenant-aware delivery sink, then call `run_forever()` in the foreground. The service manager (for example, systemd or the container orchestrator) owns process restart and shutdown.
 
+For multi-tenant PostgreSQL, do not use one unbound global claim connection. The owner worker iterates only contexts returned by a trusted owner provider, validates each owner, and creates a `PostgresTenantNotificationOutbox` whose `BoundPostgresTenantAssertionConnectionFactory` is bound to that exact tenant/subject. The existing RLS policy then scopes the existing `FOR UPDATE SKIP LOCKED` lease query to that owner. This avoids cross-tenant global claims and avoids a second queue.
+
 The composition must use:
-- `PostgresTenantNotificationOutbox` with its existing `FOR UPDATE SKIP LOCKED`, lease token and retry/dead-letter behavior;
-- the same shared database and durable-storage attestations required by that outbox;
+- `PostgresTenantNotificationOutbox` with its existing lease token, retry and dead-letter behavior;
+- one bound connection factory per verified owner, with shared database and durable-storage attestations;
 - the existing tenant-aware Web Push sink, encrypted subscription store and secret-manager callback;
 - no SQLite outbox and no duplicate queue.
 
-Illustrative composition (the factories are supplied by the deployment, not by HTTP request data):
+Illustrative composition (the owner provider, validator, signer and base connection factory are supplied by the deployment, not by HTTP request data):
 
 ```python
-from integration.tenant_notification_outbox_worker import TenantNotificationOutboxWorker
+from integration.tenant_notification_owner_outbox_worker import TenantNotificationOwnerOutboxWorker
+from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
 
-# outbox: existing PostgresTenantNotificationOutbox using the app's
-# shared PostgreSQL connection factory
-# sink: existing TenantWebPushNotificationSink using encrypted subscriptions
-# and a secret-manager-backed VAPID key provider
-worker = TenantNotificationOutboxWorker(outbox, sink)
+def outbox_for_owner(owner):
+    bound = BoundPostgresTenantAssertionConnectionFactory(
+        shared_connection_factory,
+        worker_assertion_signer,
+        tenant_id=owner.tenant_id,
+        subject_id=owner.subject_id,
+    )
+    return PostgresTenantNotificationOutbox(bound)
+
+worker = TenantNotificationOwnerOutboxWorker(
+    trusted_owner_provider,
+    verified_owner_validator,
+    outbox_for_owner,
+    existing_tenant_web_push_sink,
+)
 worker.run_forever()
 ```
 
-The deployment must not set `CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL=1` until the independent worker process is actually running and monitored. This repository change provides the foreground runner and HTTP-side switch; it does not create cloud resources, a service unit, a container deployment, or production credentials.
+The deployment must not set `CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL=1` until the independent worker process is actually running and monitored. This repository change provides the foreground runner and HTTP-side switch; it does not create cloud resources, a service unit, a container deployment, an owner registry, or production credentials.
