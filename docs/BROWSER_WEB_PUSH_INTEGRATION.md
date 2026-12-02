@@ -22,6 +22,6 @@ These assets alone do not enable delivery. Production still requires a concrete 
 
 ## Service-worker acknowledgement
 
-For each active device, the server includes a distinct encrypted receipt capability in that device's push payload. After the worker's showNotification() promise resolves, web/pwa/service-worker.js sends the token to the same-origin POST /api/push/receipts/ack route. The host must mount TenantPushSubscriptionWSGI with the factory's receipt service and an exact HTTPS allowed origin.
+For each active device, the server includes a distinct encrypted receipt capability in that device's push payload. After the worker's showNotification() promise resolves, web/pwa/service-worker.js sends the token to the same-origin POST /api/push/receipts/ack route. StandaloneWSGIApplication mounts TenantPushSubscriptionWSGI when the registry is injected; enable the ACK route by passing the factory's receipt service and exact HTTPS allowed origin through StandaloneRuntime.
 
 This acknowledgement proves service-worker handling only. It does not prove OS display or human visibility. If the receipt POST fails, the server must leave the receipt unacknowledged; it must not upgrade the provider's acceptance state.
