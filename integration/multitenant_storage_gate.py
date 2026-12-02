@@ -52,20 +52,33 @@ def _attested_providers(name: str, adapter: Any) -> tuple[Any, ...]:
     return ()
 
 
-def _is_sqlite_fallback(adapter: Any) -> bool:
-    """Reject adapters that expose a local SQLite file as their backing store."""
-    for attribute in ("database_path", "db_path", "_db_path", "path"):
-        value = getattr(adapter, attribute, None)
-        if value is None:
+def _is_sqlite_fallback(adapter: Any, providers: tuple[Any, ...] = ()) -> bool:
+    """Reject SQLite paths on adapters, wrappers, and their backing providers."""
+    pending = [adapter, *providers]
+    visited: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in visited:
             continue
-        try:
-            candidate = fspath(value)
-        except TypeError:
-            continue
-        if isinstance(candidate, str) and candidate.lower().endswith(
-            (".sqlite", ".sqlite3", ".db")
-        ):
-            return True
+        visited.add(id(current))
+        for attribute in ("database_path", "db_path", "_db_path", "path"):
+            value = getattr(current, attribute, None)
+            if value is None:
+                continue
+            try:
+                candidate = fspath(value)
+            except TypeError:
+                continue
+            if isinstance(candidate, str) and candidate.lower().endswith(
+                (".sqlite", ".sqlite3", ".db")
+            ):
+                return True
+        # Inspect only known connection-wrapper links; do not walk arbitrary
+        # object graphs or infer storage from unrelated application attributes.
+        for attribute in ("_connection_factory", "connection_factory", "_factory"):
+            nested = getattr(current, attribute, None)
+            if nested is not None and nested is not current:
+                pending.append(nested)
     return False
 
 
@@ -119,7 +132,7 @@ def validate_multi_tenant_storage_gate(
             not shared
             or not durable
             or not trusted
-            or _is_sqlite_fallback(adapter)
+            or _is_sqlite_fallback(adapter, providers)
         ):
             invalid.append(name)
 
