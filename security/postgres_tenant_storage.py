@@ -1342,27 +1342,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
             self._save_list(cursor, tenant_id, subject_id, normalized, current)
             return True
         return self._atomic(op)
-),
-                            signer_key_id TEXT NOT NULL
-                                CHECK (length(signer_key_id) BETWEEN 1 AND 64),
-                            issued_at TIMESTAMPTZ NOT NULL,
-                            expires_at TIMESTAMPTZ NOT NULL,
-                            consumed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                            CHECK (expires_at > issued_at)
-                        )
-                        """,
-                        """
-                        REVOKE ALL ON controlador_backup_restore_attestation_uses FROM PUBLIC
-                        """,
-                        """
-                        GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_app
-                        """,
-                    ),
-                ),
-            ),
-        )
-        self._schema_initialized = True
-
     def verify_schema(
         self,
         *,
