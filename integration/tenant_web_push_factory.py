@@ -31,14 +31,14 @@ def build_tenant_web_push_components(
     vapid_private_key_provider: Callable[[], str],
     vapid_public_key_provider: Callable[[], str],
     vapid_subject: str,
-    receipt_signing_key_provider: Callable[[], bytes],
+    receipt_encryption_key_provider: Callable[[], bytes],
     ttl_seconds: int = 300,
     timeout_seconds: float = 10.0,
 ) -> TenantWebPushComponents:
     """Build secure subscription registration and outbox delivery components.
 
     The caller must supply a durable owner-scoped backend and host-managed
-    encryption, VAPID and receipt-signing keys. The receipt signing key must
+    encryption, VAPID and receipt-signing keys. The receipt encryption key must
     remain verifiable for the full receipt TTL. This factory never reads
     secrets from environment variables or starts workers. The host must mount
     TenantPushSubscriptionWSGI with the returned registry, receipt_service,
@@ -55,11 +55,11 @@ def build_tenant_web_push_components(
     encryption_key = encryption_key_provider()
     if not isinstance(encryption_key, bytes) or len(encryption_key) != 32:
         raise RuntimeError("push subscription encryption key must be 32 secret-managed bytes")
-    if not callable(receipt_signing_key_provider):
-        raise RuntimeError("push receipt signing key must come from the host secret manager")
+    if not callable(receipt_encryption_key_provider):
+        raise RuntimeError("push receipt encryption key must come from the host secret manager")
     receipt_service = TenantPushDeliveryReceiptService(
         backend,
-        receipt_signing_key_provider,
+        receipt_encryption_key_provider,
     )
     store = EncryptedTenantPushSubscriptionStore(
         backend,
