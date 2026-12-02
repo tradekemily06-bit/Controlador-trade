@@ -25,23 +25,23 @@ class TenantPushDeliveryReceiptService:
     never authorize any other application action.
     """
 
-    def __init__(self, backend: Any, signing_key_provider: Callable[[], bytes],
+    def __init__(self, backend: Any, encryption_key_provider: Callable[[], bytes],
                  *, ttl_seconds: int = 7 * 24 * 60 * 60) -> None:
         if backend is None or getattr(backend, "production_durable", False) is not True:
             raise RuntimeError("production-durable tenant receipt storage is required")
         for method in ("get", "put"):
             if not callable(getattr(backend, method, None)):
                 raise ValueError(f"receipt backend must implement {method}")
-        if not callable(signing_key_provider):
-            raise ValueError("receipt signing key provider is required")
+        if not callable(encryption_key_provider):
+            raise ValueError("receipt encryption key provider is required")
         if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 30 * 86400:
             raise ValueError("receipt TTL must be between 60 seconds and 30 days")
         self.backend = backend
-        self._signing_key_provider = signing_key_provider
+        self._encryption_key_provider = encryption_key_provider
         self.ttl_seconds = ttl_seconds
 
     def _key(self) -> bytes:
-        key = self._signing_key_provider()
+        key = self._encryption_key_provider()
         if not isinstance(key, bytes) or len(key) != 32:
             raise RuntimeError("receipt encryption key must be exactly 256 secret-managed bits")
         return key
