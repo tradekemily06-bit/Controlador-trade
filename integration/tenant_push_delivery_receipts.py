@@ -5,7 +5,6 @@ import hashlib
 import hmac
 import json
 import re
-import secrets
 import time
 from typing import Any, Callable
 
@@ -77,30 +76,44 @@ class TenantPushDeliveryReceiptService:
         return payload + "." + signature
 
     def prepare(self, context: TenantContext, notification_id: str, device_id: str,
-                *, now: float | None = None) -> str:
+                *, created_at: float | None = None, now: float | None = None) -> str | None:
         owner = require_tenant_context(context)
         key = self._record_key(notification_id, device_id)
         current = time.time() if now is None else float(now)
+        issued_at = current if created_at is None else float(created_at)
+        if not (issued_at >= 0 and issued_at <= current + 60):
+            raise ValueError("notification publication time is invalid")
+        expires_at = int(issued_at + self.ttl_seconds)
+        nonce_material = self._encode({
+            "tenant_id": owner.tenant_id,
+            "subject_id": owner.subject_id,
+            "notification_id": notification_id,
+            "device_id": device_id,
+            "expires_at": expires_at,
+        })
+        nonce = self._b64(hmac.new(
+            self._key(), b"receipt-nonce:" + nonce_material, hashlib.sha256
+        ).digest())
         record = self.backend.get(owner, key)
-        if record is None or (
-            isinstance(record, dict)
-            and record.get("status") != "SERVICE_WORKER_ACKNOWLEDGED"
-            and current >= float(record.get("expires_at", 0))
-        ):
+        if record is None:
             record = {
                 "version": 1,
                 "notification_id": notification_id,
                 "device_id": device_id,
-                "nonce": secrets.token_urlsafe(24),
+                "nonce": nonce,
                 "status": "PENDING",
-                "created_at": current,
-                "expires_at": current + self.ttl_seconds,
+                "created_at": issued_at,
+                "expires_at": expires_at,
                 "provider_accepted_at": None,
                 "service_worker_acknowledged_at": None,
             }
             self.backend.put(owner, key, record)
         if not isinstance(record, dict) or record.get("notification_id") != notification_id or record.get("device_id") != device_id:
             raise RuntimeError("stored push receipt is invalid")
+        if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
+            return None
+        if record.get("expires_at") != expires_at or not hmac.compare_digest(str(record.get("nonce", "")), nonce):
+            raise ValueError("push receipt capability expired or publication identity changed")
         claims = {
             "v": 1,
             "tenant_id": owner.tenant_id,
@@ -157,7 +170,11 @@ class TenantPushDeliveryReceiptService:
         owner = TenantContext(tenant_id, subject_id)
         key = self._record_key(notification_id, device_id)
         record = self.backend.get(owner, key)
-        if not isinstance(record, dict) or not hmac.compare_digest(str(record.get("nonce", "")), nonce):
+        if (
+            not isinstance(record, dict)
+            or not hmac.compare_digest(str(record.get("nonce", "")), nonce)
+            or record.get("expires_at") != expires_at
+        ):
             raise PermissionError("receipt does not match a pending device delivery")
         if record.get("status") == "SERVICE_WORKER_ACKNOWLEDGED":
             return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": False}
