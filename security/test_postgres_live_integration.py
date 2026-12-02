@@ -145,11 +145,13 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
     def test_backup_restore_attestation_replay_is_rejected_across_connections(self):
         # Exercise the production PostgreSQL consumer using two independent
         # factory instances/connections against this isolated test schema.
+        class ReplayProvider(EnvironmentPostgresConnectionFactory):
+            def __call__(self):
+                return self.factory()
+
         def provider():
-            instance = object.__new__(EnvironmentPostgresConnectionFactory)
-            instance._dsn = _POSTGRES_DSN
-            instance.connect_timeout = 5
-            instance.application_name = "controlador-replay-test"
+            instance = object.__new__(ReplayProvider)
+            instance.factory = self.factory
             return instance
 
         proof = SimpleNamespace(
