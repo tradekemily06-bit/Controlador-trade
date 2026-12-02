@@ -27,7 +27,7 @@ The composition must use:
 Illustrative composition (the owner provider, validator, signer and base connection factory are supplied by the deployment, not by HTTP request data):
 
 ```python
-from integration.tenant_notification_owner_outbox_worker import TenantNotificationOwnerOutboxWorker
+from integration.tenant_notification_worker_service import run_tenant_notification_worker
 from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 from security.postgres_tenant_context import (
     BoundPostgresTenantAssertionConnectionFactory,
@@ -47,13 +47,12 @@ def outbox_for_owner(owner):
     )
     return PostgresTenantNotificationOutbox(bound)
 
-worker = TenantNotificationOwnerOutboxWorker(
-    trusted_owner_provider,
-    verified_owner_validator,
-    outbox_for_owner,
-    existing_tenant_web_push_sink,
+run_tenant_notification_worker(
+    owner_provider=trusted_owner_provider,
+    owner_validator=verified_owner_validator,
+    outbox_factory=outbox_for_owner,
+    sink=existing_tenant_web_push_sink,
 )
-worker.run_forever()
 ```
 
 The deployment must not set `CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL=1` until the independent worker process is actually running and monitored. This repository change provides the foreground runner and HTTP-side switch; it does not create cloud resources, a service unit, a container deployment, an owner registry, or production credentials.
@@ -69,3 +68,17 @@ CONTROLADOR_TENANT_PUSH_RECEIPT_MAINTENANCE_EXTERNAL=1
 
 When enabled, the HTTP runtime still constructs the maintenance worker if the deployment injects its receipt service, trusted owner-context provider and validator, but does not start its thread. The dedicated service host must construct the same worker with those trusted dependencies and call `run_forever()`; its supervisor owns restart and shutdown. Do not enable this flag until that separate process is deployed and monitored. The repository does not invent an owner provider, identity validator, signing key, secret manager, or deployment service.
 
+
+
+## Runtime authorization and owner worker selection
+
+When `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`, the HTTP authorization boundary now requires all of the following:
+- verified tenant and subject injected by trusted OIDC middleware;
+- the verified OIDC issuer injected as `environ["controlador.identity_issuer"]` (never copied from a client HTTP header);
+- an initialized PostgreSQL membership resolver whose `is_active(issuer, tenant_id, subject_id)` check succeeds.
+
+A missing resolver, inactive/revoked membership, malformed issuer, or database lookup failure denies the request. Authentication alone does not override tenant membership.
+
+If the remote HTTP runtime is configured with a delivery sink, it must also receive the trusted owner provider, owner validator and owner-bound outbox factory. It refuses to fall back to the legacy single-outbox worker. The worker is required to be external/supervised for remote delivery. Local single-user SIMULAÇÃO retains its existing worker path when no owner-scoped dependencies are injected.
+
+The new `integration/tenant_notification_worker_service.py` entrypoint installs graceful SIGINT/SIGTERM handling and runs the owner-scoped worker in the foreground. The host still supplies the OIDC middleware, membership database, assertion signer, connection factories, encrypted subscription store and secret-manager callback. The service entrypoint is deployable code, not evidence that a production service or provider credentials have already been configured.
