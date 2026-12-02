@@ -23,7 +23,7 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
         )
         self.store.initialize_schema()
 
-    def _event(self, suffix: str, observed_second: int = 1) -> EconomicCalendarEvent:
+    def _event(self, suffix: str, observed_second: int = 1, status: CalendarStatus = CalendarStatus.SCHEDULED) -> EconomicCalendarEvent:
         return EconomicCalendarEvent(
             source_id="calendar-ci",
             source_event_id=f"event-{suffix}",
@@ -35,7 +35,7 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
             scheduled_at=datetime(2026, 12, 16, 19, 0, tzinfo=timezone.utc),
             observed_at=datetime(2026, 12, 2, 12, 0, observed_second, tzinfo=timezone.utc),
             impact=CalendarImpact.HIGH,
-            status=CalendarStatus.SCHEDULED,
+            status=status,
         )
 
     def test_restricted_roles_can_insert_and_read_but_ingester_cannot_mutate(self):
@@ -65,10 +65,7 @@ class PostgresEconomicCalendarLiveTests(unittest.TestCase):
 
     def test_revision_is_append_only_and_latest_observation_wins(self):
         first = self._event("revision", 1)
-        revised = self._event("revision", 2)
-        revised = EconomicCalendarEvent(
-            **{**revised.to_dict(), "status": CalendarStatus.REVISED}
-        )
+        revised = self._event("revision", 2, CalendarStatus.REVISED)
         self.assertEqual(self.store.append_batch([first, revised]), 2)
         records = self.store.list_latest(
             start_at="2026-12-16T00:00:00Z",
