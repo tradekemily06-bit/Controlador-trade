@@ -1348,14 +1348,21 @@ class StandaloneWSGIApplication:
             if reason != "local":
                 tenant_context = _tenant_context_for_request(environ, reason)
                 fiscal_factory = getattr(self.runtime, "tenant_fiscal_store_factory", None)
-                if tenant_context is None or fiscal_factory is None:
+                if tenant_context is None:
                     return _json_response(
                         start_response, HTTPStatus.FORBIDDEN,
-                        {"error": "identidade tenant verificada e repositório fiscal não disponíveis",
+                        {"error": "identidade tenant verificada obrigatória",
                          "state": "FISCAL_TENANT_CONTEXT_REQUIRED", "execution_authorized": False},
                         request_id,
                     )
-                if not callable(getattr(fiscal_factory, "remote_storage_ready", None)) or not fiscal_factory.remote_storage_ready():
+                if fiscal_factory is None or not callable(getattr(fiscal_factory, "remote_storage_ready", None)):
+                    return _json_response(
+                        start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "armazenamento fiscal remoto não configurado",
+                         "state": "FISCAL_REMOTE_STORAGE_NOT_READY", "execution_authorized": False},
+                        request_id,
+                    )
+                if not fiscal_factory.remote_storage_ready():
                     return _json_response(
                         start_response, HTTPStatus.SERVICE_UNAVAILABLE,
                         {"error": "armazenamento fiscal remoto sem atestado válido de durabilidade e restauração",
