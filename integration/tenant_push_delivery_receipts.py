@@ -82,7 +82,11 @@ class TenantPushDeliveryReceiptService:
         key = self._record_key(notification_id, device_id)
         current = time.time() if now is None else float(now)
         record = self.backend.get(owner, key)
-        if record is None:
+        if record is None or (
+            isinstance(record, dict)
+            and record.get("status") != "SERVICE_WORKER_ACKNOWLEDGED"
+            and current >= float(record.get("expires_at", 0))
+        ):
             record = {
                 "version": 1,
                 "notification_id": notification_id,
