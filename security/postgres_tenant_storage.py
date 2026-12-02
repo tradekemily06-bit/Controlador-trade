@@ -658,6 +658,10 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     statements=(
                         """
                         ALTER TABLE controlador_tenant_notification_outbox
+                        RENAME COLUMN delivered_at TO provider_accepted_at
+                        """,
+                        """
+                        ALTER TABLE controlador_tenant_notification_outbox
                         DROP CONSTRAINT IF EXISTS controlador_tenant_notification_outbox_status_check
                         """,
                         """
