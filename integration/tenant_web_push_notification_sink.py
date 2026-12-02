@@ -134,6 +134,7 @@ class TenantWebPushNotificationSink:
         failures: list[BaseException] = []
         attempted = 0
         delivered = 0
+        already_acknowledged = 0
         for record in active:
             device_id = record.get("device_id")
             endpoint = record.get("endpoint")
@@ -153,8 +154,12 @@ class TenantWebPushNotificationSink:
             receipt_token = None
             if self.receipt_service is not None:
                 receipt_token = self.receipt_service.prepare(
-                    context, str(payload.get("notification_id")), device_id
+                    context, str(payload.get("notification_id")), device_id,
+                    created_at=payload.get("_published_at"),
                 )
+                if receipt_token is None:
+                    already_acknowledged += 1
+                    continue
             encoded_payload = self._public_payload(payload, idempotency_key, receipt_token)
             try:
                 self.sender(
@@ -175,6 +180,8 @@ class TenantWebPushNotificationSink:
                         context, str(payload.get("notification_id")), device_id
                     )
 
+        if attempted == 0 and already_acknowledged:
+            return
         if attempted == 0 or delivered == 0:
             raise NoActivePushSubscriptions("no active push subscription accepted the event")
         if failures:
