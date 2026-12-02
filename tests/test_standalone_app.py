@@ -2563,7 +2563,7 @@ def test_remote_study_route_passes_verified_context_to_existing_shared_handler()
     application = StudyApplication()
     runtime.application = application
     runtime.strategy_trial_ledger = SimpleNamespace(
-        storage=SimpleNamespace(production_durable=True)
+        storage=SimpleNamespace(shared_database=True, production_durable=True)
     )
     app = StandaloneWSGIApplication(runtime)
     settings = {
