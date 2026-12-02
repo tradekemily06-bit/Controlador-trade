@@ -24,6 +24,7 @@ from security.tenant_provider_connections import TenantProviderConnectionRegistr
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
+from integration.multitenant_storage_gate import validate_multi_tenant_storage_gate
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
@@ -1076,6 +1077,7 @@ class StandaloneRuntime:
     def from_environment(cls) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        multi_tenant_storage_required = enabled("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED")
         storage_flags = {
             "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
             "assistant_conversation_storage": "CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED",
@@ -1099,6 +1101,10 @@ class StandaloneRuntime:
             )
         provider_ids = os.getenv("CONTROLADOR_MARKET_DATA_PROVIDERS", "").strip()
         if not remote_required and not any(selected.values()) and not provider_ids:
+            validate_multi_tenant_storage_gate(
+                required=multi_tenant_storage_required,
+                configured_adapters={},
+            )
             return cls()
 
         kwargs: dict[str, Any] = {}
@@ -1270,6 +1276,10 @@ class StandaloneRuntime:
                 _inject_generic_postgres_tenant_stores(
                     kwargs, generic_tenant_storage, selected
                 )
+        validate_multi_tenant_storage_gate(
+            required=multi_tenant_storage_required,
+            configured_adapters=kwargs,
+        )
         return cls(**kwargs)
 
     def close(self) -> None:
