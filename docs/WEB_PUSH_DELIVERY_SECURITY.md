@@ -65,3 +65,6 @@ The acknowledgement route requires an exact configured HTTPS allowed origin. Its
 A service-worker acknowledgement still does not prove OS-level display, human visibility, or that a person read the notification. Do not present it as "seen" or "read". If the acknowledgement POST fails, the provider-accepted state remains provider-accepted; no device confirmation is inferred.
 
 The standalone host mounts TenantPushSubscriptionWSGI when a subscription registry is injected. The receipt route is enabled only when the runtime also receives the factory's receipt service and an exact HTTPS frontend origin (tenant_push_allowed_origin or CONTROLADOR_PUSH_RECEIPT_ALLOWED_ORIGIN). The legacy app.py entry point is not the standalone WSGI host. Production secret/backend configuration and a real-browser/device test remain required.
+
+
+Receipt event lists are append-only and bounded to three events per notification/device. A supervised maintenance task should call prune_expired with a verified TenantContext to remove records after the configured replay-retention window; cleanup is owner-scoped and never enumerates tenants. This cleanup task is exposed but not yet scheduled by the runtime.
