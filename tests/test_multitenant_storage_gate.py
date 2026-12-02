@@ -39,6 +39,10 @@ class _TrustedMembershipAdapter(_AttestedAdapter):
     trusted_membership = True
 
 
+class _ReadyWorkerAdapter(_AttestedAdapter):
+    ready_for_production = True
+
+
 class _AttestedCalendarAdapter:
     def __init__(self):
         self._read_connection_factory = _SharedDurableProvider()
@@ -48,6 +52,7 @@ class _AttestedCalendarAdapter:
 def _fully_attested_adapters():
     adapters = {name: _AttestedAdapter() for name in REQUIRED_MULTI_TENANT_STORES}
     adapters["economic_calendar_store"] = _AttestedCalendarAdapter()
+    adapters["tenant_connection_timeframe_storage"] = _ReadyWorkerAdapter()
     adapters["tenant_membership_resolver"] = _TrustedMembershipAdapter()
     return adapters
 
@@ -111,6 +116,16 @@ def test_calendar_requires_both_read_and_ingest_providers_to_be_attested() -> No
     adapters["economic_calendar_store"] = CalendarAdapter()
     adapters["economic_calendar_store"]._ingest_connection_factory.backup_restore_verified = False
     with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_unverified_independent_worker_logins() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["tenant_connection_timeframe_storage"].ready_for_production = False
+    with pytest.raises(RuntimeError, match="tenant_connection_timeframe_storage"):
         validate_multi_tenant_storage_gate(
             required=True,
             configured_adapters=adapters,
