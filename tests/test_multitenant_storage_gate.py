@@ -60,6 +60,24 @@ def test_multi_tenant_gate_consumes_one_proof_once_for_shared_provider() -> None
     assert len(shared_provider._consumed_attestations) == 1
 
 
+def test_multi_tenant_gate_consumes_once_across_distinct_logins_to_same_database() -> None:
+    adapters = _fully_attested_adapters()
+    providers = []
+    for adapter in adapters.values():
+        for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
+            provider = getattr(adapter, attribute, None)
+            if provider is not None:
+                providers.append(provider)
+
+    validate_multi_tenant_storage_gate(
+        required=True,
+        configured_adapters=adapters,
+    )
+    # Each fake provider has its own in-memory test counter, but all represent
+    # the same host/database. Only one proof consumption is permitted per DB.
+    assert sum(len(provider._consumed_attestations) for provider in providers) == 1
+
+
 def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
     with pytest.raises(RuntimeError, match="SQLite fallback forbidden") as error:
         validate_multi_tenant_storage_gate(
@@ -74,6 +92,8 @@ def test_multi_tenant_gate_rejects_missing_adapters_and_names_them() -> None:
 class _SharedDurableProvider:
     shared_database = True
     production_durable = True
+    database_host = "shared-postgres.test"
+    database_name = "controlador-test"
 
     def __init__(self):
         now = datetime.now(timezone.utc)
