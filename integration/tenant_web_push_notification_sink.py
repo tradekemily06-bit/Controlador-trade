@@ -180,7 +180,7 @@ class TenantWebPushNotificationSink:
                         context, str(payload.get("notification_id")), device_id
                     )
 
-        if attempted == 0 and already_acknowledged:
+        if already_acknowledged and delivered == 0 and not failures:
             return
         if attempted == 0 or delivered == 0:
             raise NoActivePushSubscriptions("no active push subscription accepted the event")
