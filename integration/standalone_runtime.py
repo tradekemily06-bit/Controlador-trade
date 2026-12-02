@@ -654,7 +654,11 @@ class StandaloneRuntime:
                 self.runtime_dir / "notification-outbox.sqlite3"
             )
             self.tenant_notification_worker = None
-            if tenant_notification_sink is not None:
+            self.tenant_notification_worker_external = (
+                os.getenv("CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL", "")
+                .strip().lower() in {"1", "true", "yes"}
+            )
+            if tenant_notification_sink is not None and not self.tenant_notification_worker_external:
                 self.tenant_notification_worker = TenantNotificationOutboxWorker(
                     self.tenant_notification_dispatcher.outbox, tenant_notification_sink
                 )
