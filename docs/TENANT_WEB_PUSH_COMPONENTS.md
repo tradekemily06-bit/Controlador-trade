@@ -11,7 +11,7 @@ Browser permission, service-worker subscription, authenticated POST/DELETE route
 
 ## Per-device service-worker receipts
 
-The factory also requires a host-managed receipt encryption key provider (at least 256 bits) and returns a receipt service. The sink creates one short-lived, owner- and device-scoped capability per notification/device, sends it only in that device's push payload, and records provider acceptance separately. The service worker posts the capability to /api/push/receipts/ack only after showNotification() resolves.
+The factory also requires a host-managed receipt encryption key provider (exactly 32 secret-managed bytes) and returns a receipt service. The sink creates one short-lived, owner- and device-scoped capability per notification/device, sends it only in that device's push payload, and records provider acceptance separately. The service worker posts the capability to /api/push/receipts/ack only after showNotification() resolves.
 
 The host must mount TenantPushSubscriptionWSGI with the returned receipt service and the exact HTTPS frontend allowed origin. This endpoint intentionally does not use a logged-in session: the encrypted capability is narrowly scoped to one receipt and cannot authorize other API actions. Do not expose it in app logs, URLs or notification click data.
 
