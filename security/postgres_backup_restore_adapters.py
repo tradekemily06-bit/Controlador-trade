@@ -130,7 +130,7 @@ class S3ObjectLockKMSAdapter:
     def __init__(self, s3_client: Any, *, bucket: str, key_prefix: str, source_region: str) -> None:
         if not bucket or not key_prefix or key_prefix.startswith("/") or ".." in Path(key_prefix).parts:
             raise ValueError("a bucket and safe object prefix are required")
-        for method in ("get_bucket_versioning", "get_bucket_location", "get_object_lock_configuration", "put_object", "head_object", "get_object"):
+        for method in ("get_bucket_versioning", "head_bucket", "get_object_lock_configuration", "put_object", "head_object", "get_object"):
             if not callable(getattr(s3_client, method, None)):
                 raise TypeError(f"S3 client must implement {method}")
         if not isinstance(source_region, str) or not source_region.strip():
@@ -161,8 +161,12 @@ class S3ObjectLockKMSAdapter:
             raise BackupRestoreOrchestrationError("backup artifact is unavailable or unsafe")
         if not kms_key_ref.startswith("arn:"):
             raise BackupRestoreOrchestrationError("a full KMS key ARN is required")
-        location = self.client.get_bucket_location(Bucket=self.bucket).get("LocationConstraint") or "us-east-1"
-        if location == self.source_region:
+        bucket_head = self.client.head_bucket(Bucket=self.bucket)
+        response_headers = bucket_head.get("ResponseMetadata", {}).get("HTTPHeaders", {})
+        location = next((value for key, value in response_headers.items() if str(key).lower() == "x-amz-bucket-region"), None)
+        if not isinstance(location, str) or not location.strip():
+            raise BackupRestoreOrchestrationError("S3 HeadBucket did not return the bucket region")
+        if location.strip().lower() == self.source_region.strip().lower():
             raise BackupRestoreOrchestrationError("S3 backup bucket must be in a different region from the PostgreSQL source")
         versioning = self.client.get_bucket_versioning(Bucket=self.bucket)
         if versioning.get("Status") != "Enabled":
