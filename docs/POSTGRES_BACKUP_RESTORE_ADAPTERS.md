@@ -4,7 +4,7 @@ The reusable coordinator remains \`security/postgres_backup_restore_orchestrator
 Concrete adapters live in \`security/postgres_backup_restore_adapters.py\`:
 
 - \`SubprocessPostgreSQLDumpAdapter\`: runs \`pg_dump --format=custom\`, with credentials supplied through an injected libpq environment resolver. It requires \`sslmode=verify-full\`, a trusted root certificate and a restricted \`PGPASSFILE\`; credentials are never command-line arguments.
-- \`S3ObjectLockKMSAdapter\`: requires an enabled versioned bucket with Object Lock, rejects a bucket in the same region as the source database, uploads using SSE-KMS and COMPLIANCE retention, then reads back the exact version, metadata, retention and complete object bytes before returning evidence.
+- \`S3ObjectLockKMSAdapter\`: requires an enabled versioned bucket with Object Lock, rejects a bucket in the same region as the source database using the `x-amz-bucket-region` response header from `HeadBucket`, uploads using SSE-KMS and COMPLIANCE retention, then reads back the exact version, metadata, retention and complete object bytes before returning evidence.
 - \`S3IsolatedPostgreSQLRestoreAdapter\`: downloads the exact S3 version, verifies SHA-256, runs \`pg_restore\` against the explicitly supplied target, connects to that target over verified TLS and requires deployment-supplied integrity and schema-version callbacks.
 - \`AWSKMSManifestSigner\`: signs canonical manifest bytes using an asymmetric Ed25519 KMS key (\`ECC_NIST_EDWARDS25519\`) and \`ED25519_SHA_512\` with \`MessageType=RAW\`. The KMS private key is never exported.
 
