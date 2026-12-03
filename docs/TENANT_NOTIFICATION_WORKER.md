@@ -143,7 +143,7 @@ The owner worker accepts two bounded operational settings:
 
 The PostgreSQL outbox uses `FOR UPDATE SKIP LOCKED`, a fresh random lease token on every claim, and conditional completion/failure updates requiring the current token and an unexpired lease. A worker that resumes after its lease expired cannot complete the row using its stale token. Delivery remains **at least once**: if a provider accepted a push but the worker died before recording that acceptance, a later worker may send again. The sink/provider must deduplicate using the deterministic idempotency key.
 
-There is no lease-renewal heartbeat in this implementation. Set the lease longer than the maximum bounded duration of one sink delivery call, including its network timeout and any synchronous work. Do not use an unbounded provider request. If the provider cannot guarantee a bounded call below the configured lease, this worker is not yet safe for that provider workload; implement and test renewal/fencing before enabling it. Increasing the lease reduces duplicate overlap but also delays recovery after a hard crash.
+The existing PostgreSQL outbox now renews each in-flight item's lease while its synchronous sink call is running. The heartbeat runs on a separate daemon thread, at roughly one third of the configured lease (capped at 30 seconds), and uses a fresh PostgreSQL connection. Renewal is fenced by tenant, subject, notification ID, current lease token, IN_FLIGHT state and an unexpired current lease. It cannot resurrect an expired lease or renew a row reclaimed by another worker. A heartbeat database error stops that item's renewal; final acceptance/failure remains conditional on the original live token and therefore fails closed. The heartbeat is stopped and joined after the sink call. Configure a finite provider/network timeout anyway: a stuck provider call occupies a worker slot and can delay shutdown even while its lease remains protected. Lease renewal reduces duplicate overlap but does not provide exactly-once delivery; provider idempotency remains mandatory.
 
 The foreground runner handles SIGINT/SIGTERM by requesting stop, waits up to its shutdown grace period, restores prior signal handlers and returns worker status. A synchronous provider call cannot be interrupted by the Python stop event. The host supervisor must therefore enforce a process termination grace period longer than the provider's configured request timeout, then force-kill only after that grace expires. The next process recovers the expired PostgreSQL lease; it must not acknowledge with the old token.
 
@@ -158,3 +158,17 @@ Before enabling external delivery, the deployment owner must verify:
 6. A real device subscription proves provider acceptance, service-worker ACK and durable receipt separately. Provider acceptance is not device display or human reading.
 
 This repository provides the foreground runner and worker status object, but does not include a selected host supervisor unit/task definition or an external health/alert adapter for the separately hosted worker. Those are deployment-specific integration gates, not completed by unit tests.
+
+
+### Supervisor health reporting contract
+
+`TenantNotificationOwnerOutboxWorker.status()` now exposes:
+- `healthy`: true only while the worker thread is running, the latest cycle succeeded, and the cycle age is within the stale threshold;
+- `state`: `STARTING`, `RUNNING`, `DEGRADED`, `STOPPING` or `STOPPED`;
+- `consecutive_failures`, `last_error`, `last_cycle_at`, `last_cycle_age_seconds` and `stale_after_seconds`.
+
+The foreground service accepts an optional `health_reporter(snapshot)` callback and polls it at a configurable interval (0.5–300 seconds). The deployment host should implement this callback using its approved monitoring channel (for example, an atomic heartbeat file with restrictive OS ACLs, a local authenticated health endpoint, or the organization's metrics agent). The callback must be bounded and must not block: if it raises, the service requests worker shutdown and returns the exception class as `health_reporter_error`. Do not publish notification payloads, recipient identifiers, tokens, credentials or exception messages in health telemetry.
+
+The worker status is a process-local observation, not by itself a host-level health check. The external supervisor/monitor must mark the service unhealthy when the heartbeat becomes stale or `healthy=false`, restart according to an explicit bounded policy, and alert after repeated failures. A process being alive is insufficient.
+
+The repository intentionally does not select or install a systemd unit, Windows Service wrapper, container orchestrator definition or monitoring backend. The host must bind the foreground entrypoint to exactly one service command, configure restart/backoff and termination grace, and prove a real kill/restart drill. Do not enable the HTTP external-worker switch until this independent service and its monitor are running and verified.
