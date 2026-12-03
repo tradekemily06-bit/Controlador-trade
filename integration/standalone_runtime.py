@@ -26,6 +26,7 @@ from integration.tenant_market_data_sessions import TenantMarketDataSessionRegis
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
 from integration.multitenant_storage_gate import validate_multi_tenant_storage_gate
+from integration.remote_runtime_storage_boundary import validate_remote_legacy_store_boundary
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
@@ -425,6 +426,16 @@ class StandaloneRuntime:
             if economic_calendar_store is not None
             else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
         )
+        remote_persistence_required = (
+            os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+            or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+        )
+        # The tenant adapters below do not yet replace the runtime's legacy
+        # global fiscal/state/decision/notification stores. Reject remote
+        # startup before creating directories, locks, SQLite files or workers.
+        validate_remote_legacy_store_boundary(required=remote_persistence_required)
         validate_multi_tenant_storage_gate(
             required=(
                 os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
