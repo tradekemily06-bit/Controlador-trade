@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import signal
 import threading
-from typing import Any, Callable, Iterable
+import math
+from typing import Any, Callable, Iterable, Mapping
 
 from integration.tenant_notification_owner_outbox_worker import (
     TenantNotificationOwnerOutboxWorker,
@@ -28,6 +29,8 @@ def run_tenant_notification_worker(
     max_owners_per_cycle: int = 500,
     lease_seconds: float = 60.0,
     failure_backoff_max_seconds: float = 300.0,
+    health_reporter: Callable[[Mapping[str, Any]], None] | None = None,
+    health_poll_interval_seconds: float = 5.0,
 ) -> dict[str, Any]:
     """Run the owner-scoped worker in the foreground until SIGINT/SIGTERM.
 
@@ -49,18 +52,51 @@ def run_tenant_notification_worker(
         lease_seconds=lease_seconds,
         failure_backoff_max_seconds=failure_backoff_max_seconds,
     )
+    if health_reporter is not None and not callable(health_reporter):
+        raise ValueError("health_reporter must be callable")
+    if isinstance(health_poll_interval_seconds, bool) or not isinstance(health_poll_interval_seconds, (int, float)):
+        raise ValueError("health_poll_interval_seconds must be finite and positive")
+    health_interval = float(health_poll_interval_seconds)
+    if not math.isfinite(health_interval) or not 0.5 <= health_interval <= 300:
+        raise ValueError("health_poll_interval_seconds must be between 0.5 and 300 seconds")
+
     previous_handlers = {}
+    health_stop = threading.Event()
+    health_failure: list[str] = []
 
     def request_stop(_signum, _frame):
         worker.stop(timeout=0)
 
+    def report_health():
+        while not health_stop.is_set():
+            try:
+                health_reporter(worker.status())
+            except Exception as exc:
+                health_failure.append(type(exc).__name__)
+                worker.stop(timeout=0)
+                return
+            health_stop.wait(health_interval)
+
+    reporter_thread = None
     try:
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous_handlers[signum] = signal.getsignal(signum)
             signal.signal(signum, request_stop)
+        if health_reporter is not None:
+            reporter_thread = threading.Thread(
+                target=report_health,
+                name="tenant-notification-health-reporter",
+                daemon=True,
+            )
+            reporter_thread.start()
         worker.run_forever()
     finally:
         worker.stop(timeout=5)
+        health_stop.set()
+        if reporter_thread is not None:
+            reporter_thread.join(timeout=max(1.0, health_interval + 1.0))
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
-    return worker.status()
+    result = worker.status()
+    result["health_reporter_error"] = health_failure[-1] if health_failure else None
+    return result
