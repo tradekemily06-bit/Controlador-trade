@@ -27,6 +27,9 @@ class FakeS3:
         self.lock_mode = lock_mode
         self.put = None
 
+    def get_bucket_location(self, **kwargs):
+        return {"LocationConstraint": "us-west-2"}
+
     def get_bucket_versioning(self, **kwargs):
         return {"Status": "Enabled"}
 
@@ -62,7 +65,7 @@ def test_s3_adapter_verifies_exact_version_content_lock_and_kms(tmp_path):
     retain_until = datetime.now(timezone.utc) + timedelta(days=35)
 
     evidence = S3ObjectLockKMSAdapter(
-        client, bucket="private-backups", key_prefix="controlador/postgres"
+        client, bucket="private-backups", key_prefix="controlador/postgres", source_region="us-east-1"
     ).upload_and_verify(
         artifact,
         kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
@@ -84,7 +87,7 @@ def test_s3_adapter_rejects_non_compliance_lock(tmp_path):
     client = FakeS3(payload, lock_mode="GOVERNANCE")
 
     with pytest.raises(BackupRestoreOrchestrationError, match="metadata read-back"):
-        S3ObjectLockKMSAdapter(client, bucket="private-backups", key_prefix="db").upload_and_verify(
+        S3ObjectLockKMSAdapter(client, bucket="private-backups", key_prefix="db", source_region="us-east-1").upload_and_verify(
             artifact,
             kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
             retain_until=datetime.now(timezone.utc) + timedelta(days=35),
@@ -100,7 +103,7 @@ def test_s3_adapter_rejects_bucket_without_versioning(tmp_path):
     path.write_bytes(b"dump")
     artifact = BackupArtifact(path, 4, __import__("hashlib").sha256(b"dump").hexdigest())
     with pytest.raises(BackupRestoreOrchestrationError, match="versioning"):
-        S3ObjectLockKMSAdapter(NoVersioning(b"dump"), bucket="private-backups", key_prefix="db").upload_and_verify(
+        S3ObjectLockKMSAdapter(NoVersioning(b"dump"), bucket="private-backups", key_prefix="db", source_region="us-east-1").upload_and_verify(
             artifact,
             kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
             retain_until=datetime.now(timezone.utc) + timedelta(days=35),
@@ -172,3 +175,22 @@ def test_pg_dump_rejects_unverified_tls_before_running(tmp_path):
     )
     with pytest.raises(BackupRestoreOrchestrationError, match="verify-full"):
         adapter.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "dump")
+
+
+def test_s3_adapter_rejects_same_region_bucket(tmp_path):
+    class SameRegion(FakeS3):
+        def get_bucket_location(self, **kwargs):
+            return {"LocationConstraint": "us-east-1"}
+
+    payload = b"dump"
+    path = tmp_path / "backup.dump"
+    path.write_bytes(payload)
+    artifact = BackupArtifact(path, len(payload), __import__("hashlib").sha256(payload).hexdigest())
+    with pytest.raises(BackupRestoreOrchestrationError, match="different region"):
+        S3ObjectLockKMSAdapter(
+            SameRegion(payload), bucket="private-backups", key_prefix="db", source_region="us-east-1"
+        ).upload_and_verify(
+            artifact,
+            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+            retain_until=datetime.now(timezone.utc) + timedelta(days=35),
+        )
