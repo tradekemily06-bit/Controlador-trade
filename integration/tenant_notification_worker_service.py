@@ -26,6 +26,8 @@ def run_tenant_notification_worker(
     poll_interval_seconds: float = 2.0,
     batch_size: int = 50,
     max_owners_per_cycle: int = 500,
+    lease_seconds: float = 60.0,
+    failure_backoff_max_seconds: float = 300.0,
 ) -> dict[str, Any]:
     """Run the owner-scoped worker in the foreground until SIGINT/SIGTERM.
 
@@ -44,6 +46,8 @@ def run_tenant_notification_worker(
         poll_interval_seconds=poll_interval_seconds,
         batch_size=batch_size,
         max_owners_per_cycle=max_owners_per_cycle,
+        lease_seconds=lease_seconds,
+        failure_backoff_max_seconds=failure_backoff_max_seconds,
     )
     previous_handlers = {}
 
