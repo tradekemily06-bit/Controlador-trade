@@ -147,7 +147,9 @@ Before the drill:
 - deploy the HTTP process and independently supervised delivery worker;
 - use the same durable PostgreSQL outbox and tenant-scoped owner contexts;
 - configure the real HTTPS frontend origin, VAPID public/private key handling,
-  encrypted subscription storage and secret resolver;
+  encrypted subscription storage and secret resolver; if TLS terminates at a
+  proxy, set `CONTROLADOR_TRUST_PROXY_TLS=1` and restrict
+  `CONTROLADOR_TRUSTED_PROXY_CIDRS` to the actual proxy peer networks;
 - verify the receipt backend is durable and the receipt signing/encryption key
   is available;
 - confirm the browser has granted notification permission.
