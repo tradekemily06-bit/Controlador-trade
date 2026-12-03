@@ -126,14 +126,24 @@ def migrate_fiscal_schema(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             ).fetchall()
         }
-        # A partial rebuild must never silently reassign rows that already
-        # carry an owner. Legacy rows without owner_id can be adopted only when
-        # no persisted owner identity exists in the fiscal tables.
+        # Historical records without owner_id have no trustworthy ownership
+        # evidence. Never infer ownership from the currently configured user:
+        # only an explicit, independently verified reconciliation process may
+        # authorize such a migration. Empty legacy tables remain safe to rebuild.
         for table in TABLES:
             if table not in existing:
                 continue
             columns = {row["name"] for row in db.execute(f'PRAGMA table_info("{table}")')}
             if "owner_id" not in columns:
+                legacy_rows = int(db.execute(
+                    f'SELECT COUNT(*) FROM "{table}"'
+                ).fetchone()[0])
+                if legacy_rows:
+                    raise RuntimeError(
+                        f"A tabela fiscal {table} contém {legacy_rows} registros históricos "
+                        "sem coluna owner_id; atribuição automática bloqueada. "
+                        "Exija reconciliação explícita e evidência de propriedade antes da migração."
+                    )
                 continue
             null_owners = int(db.execute(
                 f'SELECT COUNT(*) FROM "{table}" WHERE owner_id IS NULL'
