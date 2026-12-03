@@ -1,6 +1,7 @@
 param(
     [string]$RuntimeDir = (Join-Path $env:ProgramData 'ControladorTrade\notification-worker'),
     [string]$TaskPrefix = 'ControladorTrading',
+    [string]$ServiceAccount = 'NT AUTHORITY\\LOCAL SERVICE',
     [int]$TimeoutSeconds = 180,
     [switch]$ForceRestartDrill
 )
