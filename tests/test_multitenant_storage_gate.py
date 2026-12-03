@@ -102,3 +102,13 @@ def test_gate_rejects_worker_without_restricted_login_verification():
     adapters["tenant_connection_timeframe_storage"].ready_for_production = False
     with pytest.raises(RuntimeError, match="tenant_connection_timeframe_storage"):
         validate_multi_tenant_storage_gate(required=True, configured_adapters=adapters)
+
+
+def test_direct_runtime_constructor_cannot_bypass_enabled_storage_gate(monkeypatch, tmp_path):
+    from integration.standalone_runtime import StandaloneRuntime
+
+    monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "local-test-user")
+    monkeypatch.setenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "1")
+    with pytest.raises(RuntimeError, match="multi-tenant startup blocked"):
+        StandaloneRuntime(runtime_dir=tmp_path)
+    assert list(tmp_path.iterdir()) == []
