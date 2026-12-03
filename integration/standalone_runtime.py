@@ -455,8 +455,12 @@ class StandaloneRuntime:
         )
 
         _validate_push_delivery_gate(
-            required=os.getenv("CONTROLADOR_PUSH_DELIVERY_REQUIRED", "").strip().lower()
-            in {"1", "true", "yes"},
+            required=(
+                os.getenv("CONTROLADOR_PUSH_DELIVERY_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+                or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+            ),
             notification_sink=tenant_notification_sink,
             owner_provider=tenant_notification_owner_provider,
             owner_validator=tenant_notification_owner_validator,
@@ -1253,6 +1257,16 @@ class StandaloneRuntime:
         *,
         provider_secret_resolver: Any | None = None,
         provider_adapter_factories: Mapping[str, Any] | None = None,
+        tenant_notification_sink: Any | None = None,
+        tenant_notification_owner_provider: Any | None = None,
+        tenant_notification_owner_validator: Any | None = None,
+        tenant_notification_owner_outbox_factory: Any | None = None,
+        tenant_push_subscription_registry: Any | None = None,
+        tenant_push_public_key_provider: Any | None = None,
+        tenant_push_receipt_service: Any | None = None,
+        tenant_push_receipt_context_provider: Any | None = None,
+        tenant_push_receipt_context_validator: Any | None = None,
+        tenant_push_allowed_origin: str | None = None,
     ) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
@@ -1319,6 +1333,19 @@ class StandaloneRuntime:
             kwargs["provider_secret_resolver"] = provider_secret_resolver
         if provider_adapter_factories is not None:
             kwargs["provider_adapter_factories"] = provider_adapter_factories
+        push_injections = {
+            "tenant_notification_sink": tenant_notification_sink,
+            "tenant_notification_owner_provider": tenant_notification_owner_provider,
+            "tenant_notification_owner_validator": tenant_notification_owner_validator,
+            "tenant_notification_owner_outbox_factory": tenant_notification_owner_outbox_factory,
+            "tenant_push_subscription_registry": tenant_push_subscription_registry,
+            "tenant_push_public_key_provider": tenant_push_public_key_provider,
+            "tenant_push_receipt_service": tenant_push_receipt_service,
+            "tenant_push_receipt_context_provider": tenant_push_receipt_context_provider,
+            "tenant_push_receipt_context_validator": tenant_push_receipt_context_validator,
+            "tenant_push_allowed_origin": tenant_push_allowed_origin,
+        }
+        kwargs.update({name: value for name, value in push_injections.items() if value is not None})
         if provider_ids:
             from integration.standalone_market_data_providers import (
                 build_configured_market_data_providers,
