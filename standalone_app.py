@@ -22,7 +22,6 @@ from integration.standalone_foundation_status import standalone_storage_status
 from security.identity_boundary import IdentityPolicy
 from security.wsgi_identity import trusted_tenant_context_from_wsgi
 from security.wsgi_identity import trusted_identity_issuer_from_wsgi
-from security.oidc_wsgi_middleware import build_oidc_identity_middleware_from_environment
 from security.tenant_context import TenantContext
 from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI
 from data.timeframes import list_supported_timeframes
@@ -2514,29 +2513,25 @@ def create_application(runtime: StandaloneRuntime | None = None):
     ).strip().lower() in {"1", "true", "yes"}
     if remote_required:
         from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
-        from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
 
         resolver = getattr(owned_runtime, "tenant_membership_resolver", None)
         issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
-        secret_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
-        key_id = os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
-        if not issuer or not secret_hex or not key_id:
+        signer_factory = getattr(owned_runtime, "postgres_assertion_signer_factory", None)
+        if not issuer or not callable(signer_factory):
             raise RuntimeError(
-                "remote OIDC requires CONTROLADOR_OIDC_ISSUER, "
-                "CONTROLADOR_POSTGRES_RLS_KEY_ID and a secret-managed "
-                "CONTROLADOR_POSTGRES_RLS_SECRET_HEX"
+                "remote OIDC requires CONTROLADOR_OIDC_ISSUER and a host-injected "
+                "PostgreSQL assertion signer factory backed by the deployment secret manager"
             )
         try:
-            signing_secret = bytes.fromhex(secret_hex)
-            assertion_signer = PostgresTenantAssertionSigner(
-                key_id=key_id,
-                secret=signing_secret,
-                audience="controlador-postgres-rls",
-                issuer=issuer,
-                ttl_seconds=60,
-            )
-        except (ValueError, TypeError) as exc:
-            raise RuntimeError("PostgreSQL RLS signing key configuration is invalid") from exc
+            assertion_signer = signer_factory()
+        except Exception as exc:
+            raise RuntimeError("host-managed PostgreSQL assertion signer is unavailable") from exc
+        if (
+            not callable(getattr(assertion_signer, "issue", None))
+            or getattr(assertion_signer, "issuer", None) != issuer
+            or getattr(assertion_signer, "audience", None) != "controlador-postgres-rls"
+        ):
+            raise RuntimeError("host-managed PostgreSQL assertion signer has an invalid trust contract")
         return OIDCPostgresTenantBoundary(
             application,
             issuer=issuer,
@@ -2624,8 +2619,10 @@ def main() -> None:
     runtime = _runtime_from_environment()
     server = None
     try:
+        # create_application already installs the complete OIDC + active-membership
+        # + PostgreSQL assertion boundary for remote access. Do not verify the
+        # same bearer token again in a second, weaker middleware layer.
         application = create_application(runtime)
-        application = build_oidc_identity_middleware_from_environment(application)
         port = int(os.getenv("CONTROLADOR_BIND_PORT", "8765"))
         server = make_server(host, port, application, server_class=ThreadingWSGIServer)
         server.serve_forever()
