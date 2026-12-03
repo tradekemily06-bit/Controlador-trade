@@ -18,7 +18,7 @@ from core.senior_module_expertise import SeniorModuleExpertiseRegistry
 
 
 class ApplicationArea(str, Enum):
-    """Visible routes plus the legacy internal memory capability."""
+    """The seven user-facing areas of the standalone ecosystem."""
 
     COMMAND_CABIN = "command_cabin"
     ANALYSIS = "analysis"
@@ -33,6 +33,7 @@ VISIBLE_APPLICATION_AREAS = (
     ApplicationArea.COMMAND_CABIN,
     ApplicationArea.ANALYSIS,
     ApplicationArea.STUDY,
+    ApplicationArea.MEMORY,
     ApplicationArea.TAX_RESERVE,
     ApplicationArea.ECOSYSTEM_ASSISTANT,
     ApplicationArea.CONTROL_CENTER,
