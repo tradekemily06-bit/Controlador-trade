@@ -312,9 +312,9 @@ def test_rebuild_preserves_signed_results_in_partially_migrated_owner_schema(tmp
     # legacy shape, forcing the atomic rebuild path for all four tables.
     db.execute("DROP TABLE fiscal_reserve_settings")
     db.execute(
-        "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
+        "CREATE TABLE fiscal_reserve_settings(owner_id TEXT NOT NULL, category TEXT NOT NULL, rate REAL NOT NULL, rate_source TEXT NOT NULL DEFAULT 'LEGACY_UNKNOWN', PRIMARY KEY(owner_id, category))"
     )
-    db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE',20)")
+    db.execute("INSERT INTO fiscal_reserve_settings(owner_id,category,rate) VALUES(?, 'BR_DAY_TRADE',20)", (owner,))
     db.commit()
     db.close()
 
