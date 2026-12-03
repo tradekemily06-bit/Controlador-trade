@@ -105,3 +105,15 @@ A sequência é:
 5. Reexecutar o verificador de durabilidade já usado pelo runtime antes de retornar sucesso.
 
 Os testes unitários adicionados usam adaptadores falsos e chaves efêmeras para validar o contrato, a ordem temporal, o modo COMPLIANCE, a separação do host e a rejeição de evidência inválida. **Eles não são prova de execução de pg_dump/pg_restore real, upload S3 real, retenção Object Lock real ou assinatura KMS real.** Ainda é necessário implementar e configurar os adaptadores concretos aprovados no ambiente de implantação, sem inserir credenciais no repositório. Até essa integração e um drill real verificável, o manifesto operacional não existe e o gate remoto continua bloqueado.
+
+### Adaptadores operacionais concretos — implementação no repositório
+
+O módulo `security/postgres_backup_restore_adapters.py` agora fornece implementações concretas e injetáveis para:
+- executar `pg_dump` em formato custom, sem colocar credenciais nos argumentos do processo;
+- enviar o artefato para uma versão S3 específica com SSE-KMS e Object Lock COMPLIANCE, depois ler essa mesma versão de volta e recalcular o SHA-256;
+- baixar a versão exata, conferir o hash e executar `pg_restore` no destino isolado, exigindo verificadores de integridade e versão do schema;
+- solicitar assinatura Ed25519 ao AWS KMS sem exportar a chave privada.
+
+Os testes adicionados usam clientes e executores falsos para validar argumentos, versionamento, leitura de volta, retenção, checksum, verificação do destino e chamada de assinatura. **Eles não são uma execução real de pg_dump/pg_restore, S3, Object Lock, KMS ou de uma restauração isolada.**
+
+O verificador de localização externa (`offsite_verifier`), as credenciais PostgreSQL, os clientes AWS, os verificadores de integridade/schema e o destino isolado continuam sendo dependências confiáveis fornecidas pelo ambiente. Não foram criados buckets, chaves, usuários, bancos, segredos ou custos. O modo remoto continua bloqueado até um ensaio operacional real gerar e validar o manifesto.
