@@ -24,6 +24,7 @@ from security.tenant_provider_connections import TenantProviderConnectionRegistr
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
+from integration.multitenant_storage_gate import validate_multi_tenant_storage_gate
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
@@ -356,6 +357,41 @@ class StandaloneRuntime:
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
+
+        # This check runs before runtime directories, locks, SQLite files or
+        # workers are created, and also covers direct constructor callers.
+        economic_calendar_adapter = (
+            economic_calendar_store
+            if economic_calendar_store is not None
+            else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
+        )
+        validate_multi_tenant_storage_gate(
+            required=os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"},
+            configured_adapters={
+                "tenant_fiscal_storage": tenant_fiscal_storage,
+                "assistant_conversation_storage": assistant_conversation_storage,
+                "tenant_market_snapshot_storage": tenant_market_snapshot_storage,
+                "tenant_strategy_trial_storage": tenant_strategy_trial_storage,
+                "tenant_operation_learning_storage": tenant_operation_learning_storage,
+                "tenant_connection_timeframe_storage": tenant_connection_timeframe_storage,
+                "market_timeframe_storage": market_timeframe_storage,
+                "economic_calendar_store": economic_calendar_adapter,
+                "tenant_state_storage": tenant_state_storage,
+                "tenant_provider_connection_storage": tenant_provider_connection_storage,
+                "tenant_decision_memory_storage": tenant_decision_memory_storage,
+                "tenant_timeframe_cycle_storage": tenant_timeframe_cycle_storage,
+                "news_evidence_storage": news_evidence_storage,
+                "tenant_notification_outbox": tenant_notification_outbox,
+                "tenant_oauth_state_storage": tenant_oauth_state_storage,
+                "tenant_oauth_token_storage": tenant_oauth_token_storage,
+                "tenant_mt5_relay_token_storage": tenant_mt5_relay_token_storage,
+                "tenant_tradingview_webhook_storage": tenant_tradingview_webhook_storage,
+                "tenant_tradingview_alert_storage": tenant_tradingview_alert_storage,
+                "tenant_signal_evidence_storage": tenant_signal_evidence_storage,
+                "tenant_membership_resolver": tenant_membership_resolver,
+            },
+        )
 
         # The current runtime uses local SQLite and process-local adapters.
         # Fail closed when the deployment declares multiple replicas; readiness
