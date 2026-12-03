@@ -84,24 +84,25 @@ If the remote HTTP runtime is configured with a delivery sink, it must also rece
 The new `integration/tenant_notification_worker_service.py` entrypoint installs graceful SIGINT/SIGTERM handling and runs the owner-scoped worker in the foreground. The host still supplies the OIDC middleware, membership database, assertion signer, connection factories, encrypted subscription store and secret-manager callback. The service entrypoint is deployable code, not evidence that a production service or provider credentials have already been configured.
 
 
-## OIDC authentication boundary
+## OIDC authentication and PostgreSQL assertion boundary
 
-The standalone HTTP entrypoint wraps the WSGI application with the provider-neutral PyJWT verifier whenever `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`. Configure these deployment values before enabling remote access:
+When `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`, `create_application()` installs the canonical `OIDCPostgresTenantBoundary`. Do not wrap it in a second OIDC middleware: the canonical boundary already verifies the token, checks active PostgreSQL membership and scopes the request with a signed PostgreSQL tenant assertion.
+
+Configure these non-secret deployment values for the chosen identity provider:
 
 ```text
 CONTROLADOR_OIDC_ISSUER=https://your-identity-provider.example/issuer
 CONTROLADOR_OIDC_AUDIENCE=your-api-audience
 CONTROLADOR_OIDC_JWKS_URL=https://your-identity-provider.example/.well-known/jwks.json
 CONTROLADOR_OIDC_TENANT_CLAIM=tenant_id
-CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE=1
 CONTROLADOR_REMOTE_ACCESS_REQUIRED=1
 ```
 
-The issuer, audience, JWKS URL and tenant claim name are deployment configuration, not user input. The JWKS URL and issuer must use HTTPS. The verifier accepts RS256 and ES256 signatures and requires `exp`, `iss`, `sub` and `aud`; signature, issuer, audience and time claims are checked by PyJWT. The tenant claim defaults to `tenant_id`; deployments whose provider uses another claim (for example, a tenant GUID claim) must explicitly configure its exact name.
+The issuer, audience, JWKS URL and tenant claim name are deployment configuration, not user input. The issuer and JWKS URL must use HTTPS. The verifier accepts RS256 and ES256 signatures and requires `exp`, `iat`, `iss`, `sub` and `aud`. A valid token without an active membership for the exact issuer + tenant + subject is denied.
 
-After signature verification, the middleware overwrites any pre-populated WSGI identity values with verified claims. The HTTP authorization boundary then independently checks the active PostgreSQL membership for that exact issuer + tenant + subject. A valid token without an active membership is denied.
+The PostgreSQL RLS assertion signer is injected by the host through `postgres_assertion_signer_factory` on `StandaloneRuntime`. The factory must return a signer whose issuer and audience match the configured trust contract and whose `issue` method signs short-lived assertions. The host factory can use the selected secret manager/KMS and implement key rotation; `CONTROLADOR_POSTGRES_RLS_SECRET_HEX` is not accepted as a secret source. If the factory is missing or invalid, remote application startup fails closed. See [REMOTE_OIDC_AND_SECRET_MANAGER_INTEGRATION.md](REMOTE_OIDC_AND_SECRET_MANAGER_INTEGRATION.md).
 
-This is a generic OIDC/JWKS verifier, not a provider account configured by this repository. Before remote launch, the operator must supply the correct issuer, audience, JWKS endpoint and tenant claim mapping for the chosen provider, then validate them against that provider's real signing keys and a real token. The repository tests use a fake JWKS client; they do not prove a live provider handshake.
+This repository does not configure a provider account. Before remote launch, the operator must supply the correct issuer, audience, JWKS endpoint and tenant claim mapping, then validate them against real signing keys and a real token. Repository tests use fake JWKS clients/signers and do not prove a live provider handshake or real secret-manager rotation.
 
 
 ## Prova de recuperação após encerramento abrupto
