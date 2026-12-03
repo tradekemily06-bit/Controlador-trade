@@ -414,7 +414,10 @@ class StandaloneRuntime:
         tenant_timeframe_cycle_storage=None,
         tenant_fiscal_storage=None,
         tenant_membership_resolver=None,
+        postgres_assertion_signer_factory=None,
     ) -> None:
+        if postgres_assertion_signer_factory is not None and not callable(postgres_assertion_signer_factory):
+            raise TypeError("postgres_assertion_signer_factory must be a trusted callable")
         # This check runs before runtime directories, locks, SQLite files or
         # workers are created, and also covers direct constructor callers.
         economic_calendar_adapter = (
@@ -489,6 +492,9 @@ class StandaloneRuntime:
         self.process_lock = RuntimeProcessLock(self.runtime_dir / "standalone-app.lock")
         self.process_lock.acquire()
         self.closed = False
+        # Host-owned factory keeps PostgreSQL RLS signing material outside the runtime.
+        # It may return a rotating signer backed by the deployment secret manager.
+        self.postgres_assertion_signer_factory = postgres_assertion_signer_factory
         self.tenant_push_subscription_registry = tenant_push_subscription_registry
         if tenant_push_receipt_service is not None and not callable(
             getattr(tenant_push_receipt_service, "acknowledge", None)
@@ -1267,6 +1273,7 @@ class StandaloneRuntime:
         tenant_push_receipt_context_provider: Any | None = None,
         tenant_push_receipt_context_validator: Any | None = None,
         tenant_push_allowed_origin: str | None = None,
+        postgres_assertion_signer_factory: Any | None = None,
     ) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
@@ -1333,6 +1340,8 @@ class StandaloneRuntime:
             kwargs["provider_secret_resolver"] = provider_secret_resolver
         if provider_adapter_factories is not None:
             kwargs["provider_adapter_factories"] = provider_adapter_factories
+        if postgres_assertion_signer_factory is not None:
+            kwargs["postgres_assertion_signer_factory"] = postgres_assertion_signer_factory
         push_injections = {
             "tenant_notification_sink": tenant_notification_sink,
             "tenant_notification_owner_provider": tenant_notification_owner_provider,
