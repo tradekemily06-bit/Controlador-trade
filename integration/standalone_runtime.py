@@ -872,12 +872,15 @@ class StandaloneRuntime:
                 )
                 if not self.tenant_push_receipt_maintenance_worker_external:
                     self.tenant_push_receipt_maintenance_worker.start()
+            # The legacy global outbox is retained read-only for historical
+            # inspection/backup. New events use the tenant dispatcher above;
+            # never start a second delivery worker that could replay duplicates.
             self.notification_worker = None
-            if notification_sink is not None:
-                self.notification_worker = NotificationOutboxWorker(
-                    self.notification_outbox, notification_sink
-                )
-                self.notification_worker.start()
+            self.legacy_notification_worker_status = (
+                "DISABLED_TENANT_OUTBOX_IS_CANONICAL"
+                if notification_sink is not None
+                else "NOT_CONFIGURED"
+            )
             self.backup_scheduler = None
             backup_enabled = os.getenv(
                 "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
