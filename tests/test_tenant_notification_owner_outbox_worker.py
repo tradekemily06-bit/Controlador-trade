@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+import threading
+import time
 
 import pytest
 
@@ -159,3 +161,31 @@ def test_owner_worker_uses_interruptible_exponential_backoff_on_cycle_failures()
     assert waits == [2.0, 4.0, 8.0, 10.0]
     assert worker.status()["state"] == "STOPPED"
     assert worker.status()["last_error"] == "ConnectionError"
+
+
+
+def test_worker_status_is_not_healthy_until_a_recent_successful_cycle():
+    cycled = threading.Event()
+    worker = TenantNotificationOwnerOutboxWorker(
+        lambda: (cycled.set() or []),
+        lambda candidate: None,
+        lambda owner: None,
+        _Sink(),
+        poll_interval_seconds=1,
+    )
+    worker.start()
+    try:
+        assert cycled.wait(2)
+        deadline = time.monotonic() + 2
+        snapshot = worker.status()
+        while not snapshot["healthy"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+            snapshot = worker.status()
+        assert snapshot["running"] is True
+        assert snapshot["state"] == "RUNNING"
+        assert snapshot["healthy"] is True
+        assert snapshot["consecutive_failures"] == 0
+    finally:
+        worker.stop(timeout=2)
+    assert worker.status()["state"] == "STOPPED"
+    assert worker.status()["healthy"] is False
