@@ -133,3 +133,28 @@ Use \`mount_tenant_push_routes(existing_wsgi_application, push_routes)\` to moun
 The ACK endpoint is a narrow bearer-capability endpoint: the receipt token is encrypted/authenticated by the receipt service and identifies its owner; tenant IDs from request JSON or headers are never trusted. The endpoint accepts only JSON POSTs from the exact configured Origin, returns no-store responses, and never accepts cookie credentials as proof of owner identity. Subscription creation/deletion still require the host's authenticated tenant context and mutation authorization callback.
 
 The existing standalone WSGI dispatch, optional mount helper and route tests prove dispatch, origin/content-type checks and fail-closed behavior with test doubles. They do not prove a real browser subscription, operating-system delivery, user visibility, or a persisted acknowledgement in the production PostgreSQL backend. Those require the host to mount this component and an actual browser/device to receive a push and complete the ACK round trip.
+
+
+## Worker lifecycle, lease sizing and recovery
+
+The owner worker accepts two bounded operational settings:
+- `lease_seconds` (default 60, maximum 3600): PostgreSQL claim lease passed to the existing `PostgresTenantNotificationOutbox.dispatch_due`; it does not create a new lease table or queue.
+- `failure_backoff_max_seconds` (default 300): consecutive worker-level failures use interruptible exponential polling backoff, reset after a successful owner cycle. Item-level delivery failures continue to use the outbox's existing attempt counter, retry schedule and DEAD state.
+
+The PostgreSQL outbox uses `FOR UPDATE SKIP LOCKED`, a fresh random lease token on every claim, and conditional completion/failure updates requiring the current token and an unexpired lease. A worker that resumes after its lease expired cannot complete the row using its stale token. Delivery remains **at least once**: if a provider accepted a push but the worker died before recording that acceptance, a later worker may send again. The sink/provider must deduplicate using the deterministic idempotency key.
+
+There is no lease-renewal heartbeat in this implementation. Set the lease longer than the maximum bounded duration of one sink delivery call, including its network timeout and any synchronous work. Do not use an unbounded provider request. If the provider cannot guarantee a bounded call below the configured lease, this worker is not yet safe for that provider workload; implement and test renewal/fencing before enabling it. Increasing the lease reduces duplicate overlap but also delays recovery after a hard crash.
+
+The foreground runner handles SIGINT/SIGTERM by requesting stop, waits up to its shutdown grace period, restores prior signal handlers and returns worker status. A synchronous provider call cannot be interrupted by the Python stop event. The host supervisor must therefore enforce a process termination grace period longer than the provider's configured request timeout, then force-kill only after that grace expires. The next process recovers the expired PostgreSQL lease; it must not acknowledge with the old token.
+
+### Host supervisor acceptance checklist
+
+Before enabling external delivery, the deployment owner must verify:
+1. Exactly one intended service command starts the foreground runner; the HTTP runtime has `CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL=1` and does not start a duplicate remote worker.
+2. The service account can access only the approved secret manager and tenant-bound PostgreSQL path; it cannot assume an administrative database role.
+3. Startup failure prevents the service from being marked healthy. Repeated owner-provider/database failures are visible as a degraded worker status and are alerted; a live PID alone is not health.
+4. SIGTERM requests graceful stop; the supervisor waits the documented grace period and records forced termination separately.
+5. A kill/restart drill proves lease expiry, new lease token, stale-token rejection and successful recovery using two independent processes.
+6. A real device subscription proves provider acceptance, service-worker ACK and durable receipt separately. Provider acceptance is not device display or human reading.
+
+This repository provides the foreground runner and worker status object, but does not include a selected host supervisor unit/task definition or an external health/alert adapter for the separately hosted worker. Those are deployment-specific integration gates, not completed by unit tests.
