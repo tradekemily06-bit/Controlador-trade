@@ -684,7 +684,15 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertFalse(body["execution_authorized"])
 
     def test_architecture_endpoint_is_read_only(self):
-        app = StandaloneWSGIApplication(FakeRuntime())
+        runtime = FakeRuntime()
+
+        class Architecture:
+            def architecture(self):
+                from core.unified_intelligence import UnifiedIntelligence
+                return UnifiedIntelligence().architecture_status()
+
+        runtime.application = Architecture()
+        app = StandaloneWSGIApplication(runtime)
         status, body = call_wsgi(app, "/api/intelligence/architecture")
         self.assertEqual(status, "200 OK")
         self.assertEqual(len(body["application_areas"]), 7)
