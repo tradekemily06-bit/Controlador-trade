@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from http import HTTPStatus
 from typing import Any, Callable
@@ -116,6 +117,13 @@ class TenantPushSubscriptionWSGI:
                 return self._response(start_response, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"})
             if self.receipt_service is None or self.allowed_origin is None:
                 return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push receipt service is not configured"})
+            direct_tls = str(environ.get("wsgi.url_scheme", "")).lower() == "https"
+            trusted_proxy_tls = (
+                os.getenv("CONTROLADOR_TRUST_PROXY_TLS", "").strip().lower() in {"1", "true", "yes"}
+                and str(environ.get("HTTP_X_FORWARDED_PROTO", "")).lower() == "https"
+            )
+            if not (direct_tls or trusted_proxy_tls):
+                return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt ACK requires HTTPS"})
             if environ.get("HTTP_ORIGIN") != self.allowed_origin:
                 return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt origin is not allowed"})
             try:
