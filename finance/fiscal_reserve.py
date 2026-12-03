@@ -109,7 +109,7 @@ class FiscalReserve:
         # trigger the no-automatic-adoption guard.
         from finance.fiscal_schema import migrate_fiscal_schema
 
-        migrate_fiscal_schema(self.database_path)
+        migrate_fiscal_schema(self._memory_uri or self.database_path)
 
     @staticmethod
     def _category(value: Any) -> str:
