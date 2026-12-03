@@ -73,8 +73,16 @@ class EcosystemService:
         self.learning_attempts: list[LearningAttempt] = learning_state.get('attempts', [])
         self.notification_state_store = notification_state_store
         self.notification_outbox = notification_outbox
+        self.tenant_notification_dispatcher = tenant_notification_dispatcher
         self.notifications = notification_center or EcosystemNotificationCenter()
-        if self.notification_state_store is not None:
+        if self.tenant_notification_dispatcher is not None:
+            if self.default_tenant_context is None:
+                raise ValueError("tenant notification dispatcher requires a trusted default tenant context")
+            tenant_state = getattr(self.tenant_notification_dispatcher, "state", None)
+            if not callable(getattr(tenant_state, "load_notifications", None)):
+                raise TypeError("tenant notification dispatcher state cannot restore notifications")
+            self.notifications.restore(tenant_state.load_notifications(self.default_tenant_context))
+        elif self.notification_state_store is not None:
             self.notifications.restore(self.notification_state_store.load_notifications())
         self.senior_context = SeniorContextOrchestrator()
         self.automation = ControlledAutomationService(
@@ -85,13 +93,31 @@ class EcosystemService:
         return isinstance(item, EcosystemNotification)
 
     def _persist_notifications(self) -> None:
+        if self.tenant_notification_dispatcher is not None:
+            return
         if self.notification_state_store is not None:
             self.notification_state_store.save_notifications([
                 asdict(item) | {"kind": item.kind.value, "severity": item.severity.value}
                 for item in self.notifications.all()
             ])
 
+    def publish_tenant_notification(
+        self, context: TenantContext, notification: EcosystemNotification
+    ) -> EcosystemNotification:
+        if self.tenant_notification_dispatcher is None:
+            raise RuntimeError("tenant notification dispatcher is not configured")
+        if not isinstance(context, TenantContext):
+            raise PermissionError("trusted tenant context is required")
+        self.tenant_notification_dispatcher.publish(context, notification)
+        if self.default_tenant_context == context:
+            return self.notifications.publish(notification)
+        return notification
+
     def publish_notification(self, notification: EcosystemNotification) -> EcosystemNotification:
+        if self.tenant_notification_dispatcher is not None:
+            if self.default_tenant_context is None:
+                raise PermissionError("trusted default tenant context is required")
+            return self.publish_tenant_notification(self.default_tenant_context, notification)
         published = self.notifications.publish(notification)
         self._persist_notifications()
         if self.notification_outbox is not None:
@@ -114,9 +140,19 @@ class EcosystemService:
         return {
             "total": len(self.notifications.all()),
             "by_severity": counts,
-            "persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY",
-            "external_delivery": "OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED",
-            "outbox": self.notification_outbox.status_counts() if self.notification_outbox is not None else None,
+            "persistence": (
+                "TENANT_SCOPED" if self.tenant_notification_dispatcher is not None
+                else "SQLITE" if self.notification_state_store is not None else "IN_MEMORY"
+            ),
+            "external_delivery": (
+                "TENANT_OUTBOX" if self.tenant_notification_dispatcher is not None
+                else "OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED"
+            ),
+            "outbox": (
+                self.tenant_notification_dispatcher.outbox.status_counts()
+                if self.tenant_notification_dispatcher is not None
+                else self.notification_outbox.status_counts() if self.notification_outbox is not None else None
+            ),
         }
 
     def _persist_learning_state(self) -> None:
