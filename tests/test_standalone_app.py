@@ -687,7 +687,20 @@ class StandaloneWSGITests(unittest.TestCase):
         app = StandaloneWSGIApplication(FakeRuntime())
         status, body = call_wsgi(app, "/api/intelligence/architecture")
         self.assertEqual(status, "200 OK")
-        self.assertEqual(len(body["application_areas"]), 6)
+        self.assertEqual(len(body["application_areas"]), 7)
+        self.assertEqual(
+            [area["name"] for area in body["application_areas"]],
+            [
+                "Cabine de Comando",
+                "Análise",
+                "Estudo",
+                "Memória",
+                "Reserva Fiscal",
+                "Assistente do Ecossistema",
+                "Central",
+            ],
+        )
+        self.assertTrue(all(area["execution_authorized"] is False for area in body["application_areas"]))
 
     def test_unknown_order_endpoint_does_not_exist(self):
         app = StandaloneWSGIApplication(FakeRuntime())
