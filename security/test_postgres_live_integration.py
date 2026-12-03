@@ -68,6 +68,9 @@ def _claim_notification_outbox_in_process(dsn: str, schema: str, limit: int, now
     from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
 
     class ProcessFactory:
+        shared_database = True
+        production_durable = True
+
         def __call__(self):
             return psycopg.connect(dsn, options=f"-c search_path={schema}")
 
@@ -78,6 +81,26 @@ def _claim_notification_outbox_in_process(dsn: str, schema: str, limit: int, now
             limit=limit, now=now, lease_seconds=lease_seconds
         )
     ]
+
+
+def _claim_notification_and_hold_after_commit(
+    dsn: str, schema: str, now: float, lease_seconds: float, ready, hold
+):
+    """Claim one row in a child process and stay alive until the parent kills it."""
+    import psycopg
+    from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+
+    class ProcessFactory:
+        shared_database = True
+        production_durable = True
+
+        def __call__(self):
+            return psycopg.connect(dsn, options=f"-c search_path={schema}")
+
+    outbox = PostgresTenantNotificationOutbox(ProcessFactory())
+    claimed = outbox.claim_due(limit=1, now=now, lease_seconds=lease_seconds)
+    ready.put(claimed[0] if claimed else None)
+    hold.wait(120)
 
 
 @unittest.skipUnless(_POSTGRES_DSN and psycopg is not None,
@@ -1322,6 +1345,48 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(restored.subscriptions(owner)[0]["last_signal"], "COMPRA")
         self.assertFalse(restored.status(owner)["execution_authorized"])
+
+
+    def test_worker_process_crash_recovers_expired_postgres_lease(self):
+        publisher = PostgresTenantNotificationOutbox(self.factory)
+        recovery_worker = PostgresTenantNotificationOutbox(self.factory)
+        context = TenantContext("tenant-process-crash", "subject")
+        self.assertTrue(publisher.publish(
+            context,
+            {"notification_id": "crash-recovery-event", "kind": "test"},
+            now=100.0,
+        ))
+
+        process_context = multiprocessing.get_context("spawn")
+        ready = process_context.Queue()
+        hold = process_context.Event()
+        process = process_context.Process(
+            target=_claim_notification_and_hold_after_commit,
+            args=(_POSTGRES_DSN, self.schema, 100.0, 5.0, ready, hold),
+        )
+        process.start()
+        try:
+            stale_item = ready.get(timeout=30)
+            self.assertIsNotNone(stale_item, "child worker did not claim the pending row")
+        finally:
+            if process.is_alive():
+                process.terminate()
+            process.join(timeout=15)
+            ready.close()
+            ready.join_thread()
+
+        self.assertFalse(process.is_alive(), "crashed worker process did not terminate")
+        self.assertIsNotNone(process.exitcode)
+
+        # The child committed its lease and then died. A separate connection
+        # can reclaim it only after the lease deadline.
+        reclaimed = recovery_worker.claim_due(limit=1, now=106.0, lease_seconds=30.0)
+        self.assertEqual(len(reclaimed), 1)
+        self.assertEqual(reclaimed[0].notification_id, "crash-recovery-event")
+        self.assertNotEqual(reclaimed[0].lease_token, stale_item.lease_token)
+        self.assertFalse(recovery_worker.mark_provider_accepted(stale_item, now=107.0))
+        self.assertTrue(recovery_worker.mark_provider_accepted(reclaimed[0], now=107.0))
+        self.assertEqual(recovery_worker.status_counts(context)["PROVIDER_ACCEPTED"], 1)
 
 
 if __name__ == "__main__":
