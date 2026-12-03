@@ -364,3 +364,36 @@ def test_device_push_delivery_gate_rejects_missing_real_device_dependencies(monk
     monkeypatch.setenv("CONTROLADOR_PUSH_DELIVERY_REQUIRED", "1")
     with pytest.raises(RuntimeError, match="device push delivery blocked"):
         StandaloneRuntime()
+
+
+def test_device_push_gate_accepts_only_durable_receipt_and_explicit_owner_callbacks():
+    from integration.standalone_runtime import _validate_push_delivery_gate
+
+    class Sink:
+        def send(self, notification):
+            return {"provider_accepted": True}
+
+    class SubscriptionRegistry:
+        production_durable = True
+
+    class ReceiptService:
+        def verify_readiness(self):
+            return {
+                "backend_durable": True,
+                "encryption_key_available": True,
+            }
+
+    callback = lambda *args, **kwargs: True
+    _validate_push_delivery_gate(
+        required=True,
+        notification_sink=Sink(),
+        owner_provider=callback,
+        owner_validator=callback,
+        owner_outbox_factory=callback,
+        subscription_registry=SubscriptionRegistry(),
+        public_key_provider=lambda: "public-key",
+        receipt_service=ReceiptService(),
+        receipt_context_provider=callback,
+        receipt_context_validator=callback,
+        allowed_origin="https://app.example.test",
+    )
