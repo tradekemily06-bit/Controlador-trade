@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - depends on optional integration enviro
 
 from security.postgres_schema_migrations import PostgresMigrationError
 from security.postgres_tenant_storage import PostgresTenantStorage
+from security.postgres_connection_factory import EnvironmentPostgresConnectionFactory
 from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
 from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
 from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
@@ -158,6 +159,37 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
             cursor.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
                 sql.Identifier(self.schema)
             ))
+
+    def test_backup_restore_attestation_replay_is_rejected_across_connections(self):
+        # Exercise the production PostgreSQL consumer using independent
+        # provider instances/connections against this isolated test schema.
+        class ReplayProvider(EnvironmentPostgresConnectionFactory):
+            def __call__(self):
+                return self.factory()
+
+        def provider():
+            instance = object.__new__(ReplayProvider)
+            instance.factory = self.factory
+            return instance
+
+        now = datetime.now(timezone.utc)
+        proof = SimpleNamespace(
+            attestation_id="restore-proof-replay-test",
+            payload_sha256="a" * 64,
+            signer_key_id="test-signer-v1",
+            issued_at=now,
+            expires_at=now.replace(year=now.year + 1),
+        )
+        self.assertTrue(provider().consume_backup_restore_attestation(proof))
+        self.assertFalse(provider().consume_backup_restore_attestation(proof))
+        altered = SimpleNamespace(
+            attestation_id=proof.attestation_id,
+            payload_sha256="b" * 64,
+            signer_key_id=proof.signer_key_id,
+            issued_at=proof.issued_at,
+            expires_at=proof.expires_at,
+        )
+        self.assertFalse(provider().consume_backup_restore_attestation(altered))
 
     def test_real_database_enforces_tenant_and_subject_scope(self):
         owner_a = TenantContext("tenant-a", "subject-a")
