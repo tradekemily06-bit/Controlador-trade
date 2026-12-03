@@ -11,9 +11,8 @@ OWNER = configured_fiscal_owner_id()
 
 def make_reserve(path):
     os.environ["CONTROLADOR_SINGLE_USER_IDENTITY"] = "test-owner"
-    reserve = FiscalReserve(str(path))
     migrate_fiscal_schema(str(path))
-    return reserve
+    return FiscalReserve(str(path))
 
 
 def test_defaults_are_separate_and_configurable(tmp_path):
