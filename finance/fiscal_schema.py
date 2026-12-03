@@ -601,20 +601,20 @@ def inspect_fiscal_database_readonly(database_path: str) -> dict[str, object]:
                 {row["name"] for row in db.execute(f'PRAGMA table_info("{parent}")')}
                 if parent in table_names else set()
             )
-            if not {"owner_id", "pending_id"}.issubset(child_columns) or not {
-                "owner_id", "pending_id"
-            }.issubset(parent_columns):
+            if parent not in table_names:
                 findings.append({
-                    "code": "REVIEW_RELATION_INCOMPLETE",
+                    "code": "REVIEW_PARENT_MISSING",
                     "severity": "BLOCKER",
                     "table": child,
                     "related_table": parent,
                     "record_count": int(tables[child]["row_count"]),
                 })
                 continue
-            if parent not in table_names:
+            if not {"owner_id", "pending_id"}.issubset(child_columns) or not {
+                "owner_id", "pending_id"
+            }.issubset(parent_columns):
                 findings.append({
-                    "code": "REVIEW_PARENT_MISSING",
+                    "code": "REVIEW_RELATION_INCOMPLETE",
                     "severity": "BLOCKER",
                     "table": child,
                     "related_table": parent,
