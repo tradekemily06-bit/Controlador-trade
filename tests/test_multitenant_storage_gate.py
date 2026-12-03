@@ -323,3 +323,12 @@ def test_direct_runtime_constructor_cannot_bypass_multi_tenant_gate(monkeypatch,
     with pytest.raises(RuntimeError, match="multi-tenant startup blocked"):
         StandaloneRuntime(runtime_dir=tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_remote_access_flag_alone_cannot_bypass_multi_tenant_storage_gate(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "local-test-user")
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "1")
+    monkeypatch.delenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", raising=False)
+    with pytest.raises(RuntimeError, match="multi-tenant startup blocked"):
+        StandaloneRuntime(runtime_dir=tmp_path)
+    assert list(tmp_path.iterdir()) == []
