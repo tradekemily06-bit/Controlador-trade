@@ -35,8 +35,8 @@ class _Outbox:
         )
         self.calls = []
 
-    def dispatch_due(self, sink, *, limit):
-        self.calls.append((sink, limit))
+    def dispatch_due(self, sink, *, limit, lease_seconds=60.0):
+        self.calls.append((sink, limit, lease_seconds))
         return SimpleNamespace(claimed=1, provider_accepted=1, retried=0, dead_lettered=0)
 
 
@@ -64,7 +64,7 @@ def test_owner_worker_dispatches_each_verified_owner_with_matching_bound_outbox(
         "retried": 0, "dead_lettered": 0,
     }
     assert set(outboxes) == {alice.key, bob.key}
-    assert all(outbox.calls[0][1] == 7 for outbox in outboxes.values())
+    assert all(outbox.calls[0][1:] == (7, 60.0) for outbox in outboxes.values())
 
 
 def test_owner_worker_rejects_unverified_or_mismatched_owner_context():
@@ -101,3 +101,35 @@ def test_owner_worker_rejects_non_bound_or_non_durable_outbox():
     )
     with pytest.raises(PermissionError, match="bound PostgreSQL"):
         bad.run_once()
+
+
+
+@pytest.mark.parametrize("lease", [0, -1, 3601, float("inf"), float("nan"), True])
+def test_owner_worker_rejects_invalid_lease_duration(lease):
+    with pytest.raises(ValueError, match="lease_seconds"):
+        TenantNotificationOwnerOutboxWorker(
+            lambda: [], lambda candidate: None, lambda owner: None, _Sink(),
+            lease_seconds=lease,
+        )
+
+
+def test_owner_worker_passes_configured_lease_to_existing_outbox():
+    owner = TenantContext("tenant-lease", "subject")
+    outbox = _Outbox(owner)
+    worker = TenantNotificationOwnerOutboxWorker(
+        lambda: [owner],
+        lambda candidate: candidate,
+        lambda context: outbox,
+        _Sink(),
+        lease_seconds=180,
+    )
+    worker.run_once()
+    assert outbox.calls[0][1:] == (50, 180.0)
+
+
+def test_owner_worker_rejects_backoff_shorter_than_poll_interval():
+    with pytest.raises(ValueError, match="failure_backoff_max_seconds"):
+        TenantNotificationOwnerOutboxWorker(
+            lambda: [], lambda candidate: None, lambda owner: None, _Sink(),
+            poll_interval_seconds=10, failure_backoff_max_seconds=5,
+        )
