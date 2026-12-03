@@ -30,8 +30,17 @@ $check = "import importlib; m,a='$($HostFactory.Split(':')[0])','$($HostFactory.
 if ($LASTEXITCODE -ne 0) { throw 'A fábrica do host não pôde ser importada. Nenhuma tarefa foi registrada.' }
 
 New-Item -ItemType Directory -Force -Path $RuntimeDir | Out-Null
-& icacls.exe $ProjectRoot /grant "$($ServiceAccount):(OI)(CI)RX" /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Não foi possível conceder leitura/execução mínima do código ao serviço.' }
+# Do not recursively grant access to the whole repository: it may contain local
+# configuration or developer-only files. Install code and Python in an approved
+# read-only shared location already readable by the selected service identity.
+$userProfilePrefix = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') + '\'
+if ($ProjectRoot.StartsWith($userProfilePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'ProjectRoot está dentro do perfil do usuário. Instale o código em uma pasta compartilhada protegida (por exemplo, Program Files) e conceda somente leitura à conta de serviço.'
+}
+$pythonProfilePrefix = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') + '\'
+if ($PythonExe.StartsWith($pythonProfilePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Python está dentro do perfil do usuário. Use uma instalação compartilhada acessível à conta de serviço.'
+}
 & icacls.exe $RuntimeDir /inheritance:r /grant "$($ServiceAccount):(OI)(CI)M" 'SYSTEM:(OI)(CI)F' 'BUILTIN\Administrators:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Não foi possível aplicar ACL restrita ao diretório de runtime.' }
 
