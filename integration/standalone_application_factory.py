@@ -205,6 +205,33 @@ def build_standalone_application(
             ecosystem_service.learning_summary()
             if operation in {"overview", "attempts"} else {}
         )
+        if operation in {"decision_history", "decision_memory_history"}:
+            if strategy_trial_context is None:
+                return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "records": [], "execution_authorized": False}
+            limit = context.get("limit", 100)
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+                raise ValueError("limit must be an integer from 1 to 2000")
+            return _plain({
+                "records": ecosystem_service.tenant_memory_view(strategy_trial_context, limit=limit),
+                "statistics": ecosystem_service.statistics(),
+                "execution_authorized": False,
+            })
+        if operation == "record_decision_outcome":
+            if strategy_trial_context is None:
+                return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
+            decision_id = context.get("decision_id")
+            outcome = context.get("outcome")
+            if not isinstance(decision_id, str) or not decision_id.strip():
+                raise ValueError("decision_id is required")
+            updated = ecosystem_service.record_tenant_outcome(
+                strategy_trial_context, decision_id, outcome
+            )
+            return _plain({
+                "record": updated,
+                "statistics": ecosystem_service.statistics(),
+                "execution_authorized": False,
+                "outcome_source": "MANUAL_STUDY",
+            })
         if operation == "evaluate_forecast_calibration":
             result = evaluate_forecast_calibration(
                 forecasts=context.get("forecasts"),
