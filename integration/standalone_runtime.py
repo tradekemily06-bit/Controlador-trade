@@ -1192,6 +1192,11 @@ class StandaloneRuntime:
             # Remote access is never a partial PostgreSQL rollout: build every
             # classified tenant repository or fail closed at the storage gate.
             selected = {key: True for key in storage_flags}
+        if remote_required and not os.getenv("CONTROLADOR_POSTGRES_DSN", "").strip():
+            raise RuntimeError(
+                "remote access requires tenant-scoped durable PostgreSQL storage; "
+                "SQLite fallback is forbidden"
+            )
         if remote_required and not selected["assistant_conversation_storage"]:
             raise RuntimeError(
                 "remote access requires tenant-scoped durable PostgreSQL assistant history; "
