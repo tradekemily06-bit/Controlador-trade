@@ -38,6 +38,11 @@ class PostgresTenantMembershipStore:
         self.schema_connection_factory = schema_connection_factory or identity_connection_factory
         self._ready = False
 
+    @property
+    def trusted_membership(self) -> bool:
+        """True only after the deployed membership schema was verified."""
+        return self._ready is True
+
     @staticmethod
     def _value(value: Any, field: str, *, https: bool = False) -> str:
         if not isinstance(value, str) or not value.strip() or value != value.strip():
