@@ -107,13 +107,16 @@ class SubprocessPostgreSQLDumpAdapter:
 class S3ObjectLockKMSAdapter:
     """Upload an exact version with COMPLIANCE retention and verify it by read-back."""
 
-    def __init__(self, s3_client: Any, *, bucket: str, key_prefix: str) -> None:
+    def __init__(self, s3_client: Any, *, bucket: str, key_prefix: str, source_region: str) -> None:
         if not bucket or not key_prefix or key_prefix.startswith("/") or ".." in Path(key_prefix).parts:
             raise ValueError("a bucket and safe object prefix are required")
-        for method in ("get_bucket_versioning", "get_object_lock_configuration", "put_object", "head_object", "get_object"):
+        for method in ("get_bucket_versioning", "get_bucket_location", "get_object_lock_configuration", "put_object", "head_object", "get_object"):
             if not callable(getattr(s3_client, method, None)):
                 raise TypeError(f"S3 client must implement {method}")
+        if not isinstance(source_region, str) or not source_region.strip():
+            raise ValueError("the PostgreSQL source region is required to prove offsite storage")
         self.client = s3_client
+        self.source_region = source_region
         self.bucket = bucket
         self.key_prefix = key_prefix.rstrip("/")
 
@@ -138,6 +141,9 @@ class S3ObjectLockKMSAdapter:
             raise BackupRestoreOrchestrationError("backup artifact is unavailable or unsafe")
         if not kms_key_ref.startswith("arn:"):
             raise BackupRestoreOrchestrationError("a full KMS key ARN is required")
+        location = self.client.get_bucket_location(Bucket=self.bucket).get("LocationConstraint") or "us-east-1"
+        if location == self.source_region:
+            raise BackupRestoreOrchestrationError("S3 backup bucket must be in a different region from the PostgreSQL source")
         versioning = self.client.get_bucket_versioning(Bucket=self.bucket)
         if versioning.get("Status") != "Enabled":
             raise BackupRestoreOrchestrationError("S3 bucket versioning must be enabled")
@@ -268,7 +274,17 @@ class S3IsolatedPostgreSQLRestoreAdapter:
             ]
             _run_command(args, env=env, timeout_seconds=self.timeout_seconds, runner=self.runner)
             import psycopg
-            with psycopg.connect("") as connection:
+            connection_kwargs = {
+                "host": target.host,
+                "dbname": target.database,
+                "user": env.get("PGUSER"),
+                "port": env.get("PGPORT"),
+                "passfile": env["PGPASSFILE"],
+                "sslmode": env["PGSSLMODE"],
+                "sslrootcert": env["PGSSLROOTCERT"],
+            }
+            connection_kwargs = {key: value for key, value in connection_kwargs.items() if value is not None}
+            with psycopg.connect(**connection_kwargs) as connection:
                 connection.execute("SELECT 1").fetchone()
                 if self.integrity_verifier(connection, expected_sha256) is not True:
                     raise BackupRestoreOrchestrationError("restored database integrity verification failed")
