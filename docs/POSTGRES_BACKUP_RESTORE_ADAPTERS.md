@@ -13,7 +13,7 @@ Concrete adapters live in \`security/postgres_backup_restore_adapters.py\`:
 The deployment must inject:
 - PostgreSQL environment resolver keyed by the exact \`DatabaseIdentity\`; it must return matching \`PGHOST\` and \`PGDATABASE\`, \`PGSSLMODE=verify-full\`, \`PGSSLROOTCERT\`, and a restricted \`PGPASSFILE\`;
 - S3 and KMS clients built from the deployment's approved AWS identity/region;
-- a source region distinct from the S3 bucket region;
+- a source region distinct from the S3 bucket region; the symmetric SSE-KMS encryption key ARN must be in the bucket region (the Ed25519 manifest-signing key is a separate asymmetric key);
 - an isolated restore target with a different host and database from the source;
 - application-specific integrity and schema-version callbacks for the restored database;
 - trusted Ed25519 public keys for manifest verification.
