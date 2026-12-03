@@ -1201,6 +1201,7 @@ class StandaloneRuntime:
                 domestic_pending=self.domestic_pending,
                 assistant=self.assistant,
                 trusted_identity=configured_identity,
+                trusted_tenant_context=self.local_tenant_context,
                 intelligence=self.intelligence,
                 market_analyzer=self.market_analysis_service,
                 market_data_registry=self.market_data_registry,
