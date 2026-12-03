@@ -73,15 +73,25 @@ class PostgresTenantMembershipStore:
             self.connection_factory,
             schema_connection_factory=self.schema_connection_factory,
         )
-        if getattr(self.schema_connection_factory, "production_durable", False) is True:
+        # Only a separately designated migration identity may apply DDL.
+        # Runtime identity logins verify the deployed schema with restricted grants.
+        if getattr(self.schema_connection_factory, "schema_migrations_allowed", False) is True:
             storage.initialize_schema()
         else:
-            # Identity logins verify an externally migrated schema; they never run DDL.
             storage.verify_schema(
                 connection_factory=self.connection_factory,
                 expected_role="controlador_identity_reader",
             )
         self._ready = True
+
+    @property
+    def trusted_membership(self) -> bool:
+        return (
+            self._ready is True
+            and getattr(self.connection_factory, "shared_database", False) is True
+            and getattr(self.connection_factory, "production_durable", False) is True
+            and getattr(self.connection_factory, "backup_restore_verified", False) is True
+        )
 
     def _connect(self):
         if not self._ready:
