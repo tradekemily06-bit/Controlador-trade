@@ -1171,6 +1171,7 @@ class StandaloneRuntime:
     def from_environment(cls) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        multi_tenant_storage_required = enabled("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED")
         storage_flags = {
             "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
             "assistant_conversation_storage": "CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED",
@@ -1187,6 +1188,10 @@ class StandaloneRuntime:
             "news_evidence_storage": "CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
+        if remote_required:
+            # Remote access is never a partial PostgreSQL rollout: build every
+            # classified tenant repository or fail closed at the storage gate.
+            selected = {key: True for key in storage_flags}
         if remote_required and not selected["assistant_conversation_storage"]:
             raise RuntimeError(
                 "remote access requires tenant-scoped durable PostgreSQL assistant history; "
@@ -1318,6 +1323,53 @@ class StandaloneRuntime:
             # The app role performs catalog/policy verification only. DDL is
             # reserved for the separately controlled schema migration identity.
             shared_storage.initialize_schema()
+
+            # Reuse the existing PostgreSQL adapters for credentials,
+            # TradingView, signal evidence and tenant notification delivery.
+            # Schema verification uses the unwrapped application identity;
+            # request operations continue through the tenant assertion wrapper.
+            from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
+            from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
+            from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
+            from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
+            from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
+            from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
+            from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+
+            remote_adapters = {
+                "tenant_oauth_state_storage": PostgresTenantOAuthStateStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_oauth_token_storage": PostgresTenantOAuthTokenStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_mt5_relay_token_storage": PostgresTenantMT5RelayTokenStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_tradingview_webhook_storage": PostgresTenantTradingViewWebhookStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_tradingview_alert_storage": PostgresTenantTradingViewAlertStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_signal_evidence_storage": PostgresTenantSignalEvidenceStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_notification_outbox": PostgresTenantNotificationOutbox(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+            }
+            for adapter in remote_adapters.values():
+                adapter.initialize_schema()
+            kwargs.update(remote_adapters)
+
             if selected["assistant_conversation_storage"]:
                 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
                 kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(
@@ -1365,6 +1417,10 @@ class StandaloneRuntime:
                 _inject_generic_postgres_tenant_stores(
                     kwargs, generic_tenant_storage, selected
                 )
+        validate_multi_tenant_storage_gate(
+            required=multi_tenant_storage_required or remote_required,
+            configured_adapters=kwargs,
+        )
         return cls(**kwargs)
 
     def close(self) -> None:
