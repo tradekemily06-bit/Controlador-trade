@@ -1,4 +1,4 @@
-"""One shared intelligence core for the six visible application areas.
+"""One shared intelligence core for the seven visible application areas.
 
 This is an integration/orchestration layer over verified ecosystem capabilities.
 It is not a claim of AGI/ASI and it does not provide execution authority.
