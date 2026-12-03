@@ -249,6 +249,38 @@ class PostgresTenantNotificationOutbox:
                 cursor.close()
             connection.close()
 
+    def renew_lease(self, item: PostgresTenantOutboxItem, *, lease_seconds: float,
+                    now: float | None = None) -> bool:
+        """Extend only a still-live lease owned by this exact fencing token."""
+        current = time.time() if now is None else _finite(now, "now")
+        lease = _finite(lease_seconds, "lease_seconds", positive=True)
+        if lease > 3600:
+            raise ValueError("lease_seconds exceeds one hour")
+        connection = self._connection()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                UPDATE controlador_tenant_notification_outbox
+                SET lease_until=GREATEST(lease_until, %s)
+                WHERE tenant_id=%s AND subject_id=%s AND notification_id=%s
+                  AND status='IN_FLIGHT' AND lease_token=%s AND lease_until > %s
+                """,
+                (current + lease, item.tenant_id, item.subject_id,
+                 item.notification_id, item.lease_token, current),
+            )
+            renewed = cursor.rowcount == 1
+            connection.commit()
+            return renewed
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
     def mark_provider_accepted(self, item: PostgresTenantOutboxItem, *, now: float | None = None) -> bool:
         current = time.time() if now is None else _finite(now, "now")
         return self._finish(item, status="PROVIDER_ACCEPTED", now=current)
@@ -339,9 +371,32 @@ class PostgresTenantNotificationOutbox:
         delivered = retried = dead = 0
         for item in items:
             recipient = {"tenant_id": item.tenant_id, "subject_id": item.subject_id}
+            heartbeat_stop = threading.Event()
+            heartbeat_thread = None
+            if not deterministic_clock:
+                interval = max(0.25, min(float(lease_seconds) / 3.0, 30.0))
+
+                def renew_while_delivering():
+                    while not heartbeat_stop.wait(interval):
+                        try:
+                            if not self.renew_lease(item, lease_seconds=lease_seconds):
+                                return
+                        except Exception:
+                            # Fenced completion below fails closed if renewal fails.
+                            return
+
+                heartbeat_thread = threading.Thread(
+                    target=renew_while_delivering,
+                    name="tenant-notification-lease-renewal",
+                    daemon=True,
+                )
+                heartbeat_thread.start()
             try:
                 sink.deliver(item.idempotency_key, recipient, item.payload)
             except Exception as exc:
+                heartbeat_stop.set()
+                if heartbeat_thread is not None:
+                    heartbeat_thread.join(timeout=max(1.0, min(float(lease_seconds), 30.0)))
                 try:
                     status = self.mark_failed(
                         item, exc, now=claim_time if deterministic_clock else time.time()
@@ -353,6 +408,9 @@ class PostgresTenantNotificationOutbox:
                 else:
                     retried += 1
             else:
+                heartbeat_stop.set()
+                if heartbeat_thread is not None:
+                    heartbeat_thread.join(timeout=max(1.0, min(float(lease_seconds), 30.0)))
                 receipt_time = claim_time if deterministic_clock else time.time()
                 if self.mark_provider_accepted(item, now=receipt_time):
                     delivered += 1
