@@ -193,6 +193,9 @@ def test_study_reads_and_updates_only_trusted_tenant_decision_memory(tmp_path):
         ecosystem_service=service,
         strategy_trial_context=context,
     )
+    architecture = app.architecture()
+    assert architecture["all_area_handlers_connected"] is True
+    assert len(architecture["area_handler_status"]) == 7
 
     history = app.handle(
         area="study",
