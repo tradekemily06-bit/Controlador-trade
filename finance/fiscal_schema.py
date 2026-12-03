@@ -447,3 +447,115 @@ def migrate_fiscal_schema(
         raise
     finally:
         db.close()
+
+FISCAL_EXPECTED_TABLES = frozenset({
+    *TABLES,
+    "fiscal_reserve_pending_domestic",
+    "fiscal_domestic_pending_reviews",
+})
+
+
+def inspect_fiscal_database_readonly(database_path: str) -> dict[str, object]:
+    """Inventory fiscal schema and ownership shape without exposing records or mutating the DB.
+
+    This deliberately does not infer which tenant owns a legacy owner_id. The
+    report contains only counts, column/index/FK metadata and schema names.
+    """
+    path = Path(database_path).expanduser().resolve(strict=True)
+    if not path.is_file():
+        raise ValueError("fiscal inventory requires an existing database file")
+    uri = path.as_uri() + "?mode=ro"
+    db = sqlite3.connect(uri, uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN")
+        schema_version = int(db.execute("PRAGMA schema_version").fetchone()[0])
+        table_names = {
+            str(row[0]) for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'fiscal_%' ORDER BY name"
+            ).fetchall()
+        }
+        tables: dict[str, object] = {}
+        for table in sorted(table_names):
+            # Table names originate from sqlite_master, not request input.
+            quoted = '"' + table.replace('"', '""') + '"'
+            columns = db.execute(f"PRAGMA table_info({quoted})").fetchall()
+            column_names = {str(row["name"]) for row in columns}
+            row_count = int(db.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
+            owner_id_distinct_count = None
+            owner_id_null_count = None
+            if "owner_id" in column_names:
+                owner_stats = db.execute(
+                    f"SELECT COUNT(DISTINCT owner_id), SUM(CASE WHEN owner_id IS NULL THEN 1 ELSE 0 END) FROM {quoted}"
+                ).fetchone()
+                owner_id_distinct_count = int(owner_stats[0] or 0)
+                owner_id_null_count = int(owner_stats[1] or 0)
+            foreign_keys = [
+                {
+                    "id": int(row["id"]),
+                    "sequence": int(row["seq"]),
+                    "referenced_table": str(row["table"]),
+                    "from_column": str(row["from"]),
+                    "to_column": str(row["to"]),
+                    "on_update": str(row["on_update"]),
+                    "on_delete": str(row["on_delete"]),
+                }
+                for row in db.execute(f"PRAGMA foreign_key_list({quoted})").fetchall()
+            ]
+            indexes = []
+            for index in db.execute(f"PRAGMA index_list({quoted})").fetchall():
+                index_name = str(index["name"])
+                index_quoted = '"' + index_name.replace('"', '""') + '"'
+                indexes.append({
+                    "name": index_name,
+                    "unique": bool(index["unique"]),
+                    "partial": bool(index["partial"]),
+                    "columns": [
+                        str(item["name"])
+                        for item in db.execute(f"PRAGMA index_info({index_quoted})").fetchall()
+                    ],
+                })
+            triggers = [
+                str(row[0]) for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+                    (table,),
+                ).fetchall()
+            ]
+            tables[table] = {
+                "classification": (
+                    "KNOWN_FISCAL_TABLE_REQUIRES_OWNER_MAPPING"
+                    if table in FISCAL_EXPECTED_TABLES
+                    else "UNCLASSIFIED_FISCAL_TABLE_REQUIRES_REVIEW"
+                ),
+                "row_count": row_count,
+                "columns": [
+                    {
+                        "name": str(row["name"]),
+                        "type": str(row["type"]),
+                        "not_null": bool(row["notnull"]),
+                        "primary_key_position": int(row["pk"]),
+                    }
+                    for row in columns
+                ],
+                "owner_id_column_present": "owner_id" in column_names,
+                "owner_id_distinct_count": owner_id_distinct_count,
+                "owner_id_null_count": owner_id_null_count,
+                "foreign_keys": foreign_keys,
+                "indexes": indexes,
+                "triggers": triggers,
+            }
+        db.rollback()
+        return {
+            "status": "READ_ONLY_FISCAL_INVENTORY",
+            "database_exists": True,
+            "schema_version": schema_version,
+            "tables": tables,
+            "unclassified_tables": sorted(table_names - FISCAL_EXPECTED_TABLES),
+            "owner_identifiers_exposed": False,
+            "tenant_assignments_inferred": False,
+            "migration_performed": False,
+            "writes_performed": False,
+        }
+    finally:
+        db.close()
