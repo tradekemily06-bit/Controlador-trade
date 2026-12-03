@@ -286,6 +286,7 @@ def test_restore_adapter_downloads_exact_version_and_verifies_restored_database(
     assert evidence.isolated_restore_verified is True
     assert evidence.schema_version == "26"
     assert "--exit-on-error" in seen["restore_args"]
+    assert "--single-transaction" in seen["restore_args"]
     assert seen["connect_kwargs"]["host"] == "restore.internal"
     assert seen["connect_kwargs"]["passfile"] == str(passfile)
     assert seen["connect_kwargs"]["sslmode"] == "verify-full"
