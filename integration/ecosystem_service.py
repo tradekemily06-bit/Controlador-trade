@@ -34,14 +34,24 @@ from security.identity_boundary import IdentityPolicy
 from security.production_operation_gate import ProductionOperationGate
 from security.request_context import ProductionRequestContext, require_production_context
 from storage.production_boundary import ProductionStoragePolicy
+from security.tenant_context import TenantContext
+from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 
 
 class EcosystemService:
     """Application orchestration; broker execution remains outside this layer."""
 
-    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None) -> None:
+    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, default_tenant_context: TenantContext | None = None, tenant_notification_dispatcher: Any | None = None) -> None:
         self.engine = engine or SignalEngine()
         self.store = decision_store or DecisionStore()
+        if tenant_decision_memory is not None and not isinstance(tenant_decision_memory, TenantScopedDecisionMemory):
+            raise TypeError("TenantScopedDecisionMemory is required")
+        if default_tenant_context is not None and not isinstance(default_tenant_context, TenantContext):
+            raise TypeError("default_tenant_context must be a trusted TenantContext")
+        if default_tenant_context is not None and tenant_decision_memory is None:
+            raise ValueError("default tenant context requires tenant decision memory")
+        self.tenant_decision_memory = tenant_decision_memory
+        self.default_tenant_context = default_tenant_context
         self.memory: list[DecisionRecord] = self.store.load()
         self.risk = RiskManager()
         self.news = news_provider if news_provider is not None else RSSNewsProvider.from_environment()
@@ -63,8 +73,16 @@ class EcosystemService:
         self.learning_attempts: list[LearningAttempt] = learning_state.get('attempts', [])
         self.notification_state_store = notification_state_store
         self.notification_outbox = notification_outbox
+        self.tenant_notification_dispatcher = tenant_notification_dispatcher
         self.notifications = notification_center or EcosystemNotificationCenter()
-        if self.notification_state_store is not None:
+        if self.tenant_notification_dispatcher is not None:
+            if self.default_tenant_context is None:
+                raise ValueError("tenant notification dispatcher requires a trusted default tenant context")
+            tenant_state = getattr(self.tenant_notification_dispatcher, "state", None)
+            if not callable(getattr(tenant_state, "load_notifications", None)):
+                raise TypeError("tenant notification dispatcher state cannot restore notifications")
+            self.notifications.restore(tenant_state.load_notifications(self.default_tenant_context))
+        elif self.notification_state_store is not None:
             self.notifications.restore(self.notification_state_store.load_notifications())
         self.senior_context = SeniorContextOrchestrator()
         self.automation = ControlledAutomationService(
@@ -75,13 +93,31 @@ class EcosystemService:
         return isinstance(item, EcosystemNotification)
 
     def _persist_notifications(self) -> None:
+        if self.tenant_notification_dispatcher is not None:
+            return
         if self.notification_state_store is not None:
             self.notification_state_store.save_notifications([
                 asdict(item) | {"kind": item.kind.value, "severity": item.severity.value}
                 for item in self.notifications.all()
             ])
 
+    def publish_tenant_notification(
+        self, context: TenantContext, notification: EcosystemNotification
+    ) -> EcosystemNotification:
+        if self.tenant_notification_dispatcher is None:
+            raise RuntimeError("tenant notification dispatcher is not configured")
+        if not isinstance(context, TenantContext):
+            raise PermissionError("trusted tenant context is required")
+        self.tenant_notification_dispatcher.publish(context, notification)
+        if self.default_tenant_context == context:
+            return self.notifications.publish(notification)
+        return notification
+
     def publish_notification(self, notification: EcosystemNotification) -> EcosystemNotification:
+        if self.tenant_notification_dispatcher is not None:
+            if self.default_tenant_context is None:
+                raise PermissionError("trusted default tenant context is required")
+            return self.publish_tenant_notification(self.default_tenant_context, notification)
         published = self.notifications.publish(notification)
         self._persist_notifications()
         if self.notification_outbox is not None:
@@ -104,9 +140,19 @@ class EcosystemService:
         return {
             "total": len(self.notifications.all()),
             "by_severity": counts,
-            "persistence": "SQLITE" if self.notification_state_store is not None else "IN_MEMORY",
-            "external_delivery": "OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED",
-            "outbox": self.notification_outbox.status_counts() if self.notification_outbox is not None else None,
+            "persistence": (
+                "TENANT_SCOPED" if self.tenant_notification_dispatcher is not None
+                else "SQLITE" if self.notification_state_store is not None else "IN_MEMORY"
+            ),
+            "external_delivery": (
+                "TENANT_OUTBOX" if self.tenant_notification_dispatcher is not None
+                else "OUTBOX_ONLY_NO_PROVIDER" if self.notification_outbox is not None else "NOT_CONFIGURED"
+            ),
+            "outbox": (
+                self.tenant_notification_dispatcher.outbox.status_counts()
+                if self.tenant_notification_dispatcher is not None
+                else self.notification_outbox.status_counts() if self.notification_outbox is not None else None
+            ),
         }
 
     def _persist_learning_state(self) -> None:
@@ -131,6 +177,8 @@ class EcosystemService:
         return self.operational_runtime.market_data.update(snapshot, now=now, expected_interval_seconds=expected_interval_seconds)
 
     def analyze(self, payload: dict[str, Any]) -> DecisionRecord:
+        if self.default_tenant_context is not None:
+            return self.analyze_for_tenant(payload, self.default_tenant_context)
         result = self.engine.evaluate(score=payload.get("score", 50), confirmed=payload.get("confirmed", False), filters_ok=payload.get("filters_ok", True), symbol=payload.get("symbol"), timeframe=payload.get("timeframe"))
         record = DecisionRecord.from_analysis(result)
         self.memory.append(record)
@@ -179,7 +227,58 @@ class EcosystemService:
             results.append({"step": index, **record.to_dict()})
         return results
 
+    def analyze_for_tenant(self, payload: dict[str, Any], context: TenantContext) -> DecisionRecord:
+        """Analyze and persist one decision under the explicitly authorized subject.
+
+        This request-scoped path never reads or writes the legacy global DecisionStore
+        or the service-wide memory list.
+        """
+        if self.tenant_decision_memory is None:
+            raise RuntimeError("tenant decision memory is not configured")
+        if not isinstance(context, TenantContext):
+            raise PermissionError("trusted tenant context is required")
+        if not isinstance(payload, dict):
+            raise ValueError("analysis payload must be an object")
+        result = self.engine.evaluate(
+            score=payload.get("score", 50),
+            confirmed=payload.get("confirmed", False),
+            filters_ok=payload.get("filters_ok", True),
+            symbol=payload.get("symbol"),
+            timeframe=payload.get("timeframe"),
+        )
+        record = DecisionRecord.from_analysis(result)
+        self.tenant_decision_memory.save(context, record)
+        return record
+
+    def tenant_memory_view(
+        self, context: TenantContext, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """Read only the decision history addressed by the supplied context."""
+        if self.tenant_decision_memory is None:
+            raise RuntimeError("tenant decision memory is not configured")
+        if not isinstance(context, TenantContext):
+            raise PermissionError("trusted tenant context is required")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+            raise ValueError("limit must be an integer between 1 and 2000")
+        return [
+            item.to_dict()
+            for item in reversed(self.tenant_decision_memory.load(context, limit=limit))
+        ]
+
+    def record_tenant_outcome(
+        self, context: TenantContext, decision_id: str, outcome: str
+    ) -> DecisionRecord:
+        """Update a manual study outcome without touching another subject's history."""
+        if self.tenant_decision_memory is None:
+            raise RuntimeError("tenant decision memory is not configured")
+        if not isinstance(context, TenantContext):
+            raise PermissionError("trusted tenant context is required")
+        return self.tenant_decision_memory.record_outcome(
+            context, decision_id, outcome
+        )
     def record_outcome(self, decision_id: str, outcome: str) -> DecisionRecord:
+        if self.default_tenant_context is not None:
+            return self.record_tenant_outcome(self.default_tenant_context, decision_id, outcome)
         for index, record in enumerate(self.memory):
             if record.decision_id == decision_id:
                 updated = record.with_outcome(outcome, source="MANUAL_STUDY")
@@ -188,20 +287,30 @@ class EcosystemService:
                 return updated
         raise ValueError("decision_id não encontrado")
 
+    def _decision_records(self, *, limit: int = 2000) -> list[DecisionRecord]:
+        if self.default_tenant_context is not None:
+            if self.tenant_decision_memory is None:
+                raise RuntimeError("tenant decision memory is not configured")
+            return self.tenant_decision_memory.load(self.default_tenant_context, limit=limit)
+        return self.memory[-limit:]
+
     def statistics(self) -> dict[str, Any]:
-        breakdowns = summarize_breakdowns(self.memory)
-        return {**asdict(summarize(self.memory)), "periods": summarize_periods(self.memory), "breakdowns": {**breakdowns, "by_symbol": breakdowns["symbols"], "by_timeframe": breakdowns["timeframes"], "by_signal": breakdowns["signals"], "by_score_band": breakdowns["score_bands"]}}
+        records = self._decision_records()
+        breakdowns = summarize_breakdowns(records)
+        return {**asdict(summarize(records)), "periods": summarize_periods(records), "breakdowns": {**breakdowns, "by_symbol": breakdowns["symbols"], "by_timeframe": breakdowns["timeframes"], "by_signal": breakdowns["signals"], "by_score_band": breakdowns["score_bands"]}}
 
     def decision_report(self, *, limit: int = 1000) -> dict[str, Any]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit deve ser um inteiro de 1 a 1000")
-        records = self.memory[-limit:]
+        records = self._decision_records(limit=limit)
         report = build_decision_report(records, self.statistics())
         return {**report, "export_json": export_decision_report(report)}
 
     def memory_view(self, limit: int = 50) -> list[dict[str, Any]]:
-        if limit < 1:
-            raise ValueError("limit deve ser maior que zero")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit deve ser um inteiro maior que zero")
+        if self.default_tenant_context is not None:
+            return self.tenant_memory_view(self.default_tenant_context, limit=limit)
         return [item.to_dict() for item in self.memory[-limit:]][::-1]
 
     def screen_learning_source(self, payload: dict[str, Any]) -> LearningSource:

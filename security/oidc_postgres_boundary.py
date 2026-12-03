@@ -142,7 +142,15 @@ class OIDCPostgresTenantBoundary:
             return None
 
     def __call__(self, environ: dict[str, Any], start_response: Callable) -> Iterable[bytes]:
-        if environ.get("REQUEST_METHOD") == "OPTIONS":
+        method = str(environ.get("REQUEST_METHOD", "GET")).upper()
+        path = str(environ.get("PATH_INFO", "/"))
+        if method == "OPTIONS":
+            return self.app(environ, start_response)
+        # The service-worker ACK is authenticated by its short-lived, owner-bound
+        # receipt capability and exact HTTPS Origin inside TenantPushSubscriptionWSGI.
+        # It intentionally has no foreground Bearer token. Keep this exception
+        # restricted to the one POST route; every other request uses OIDC below.
+        if method == "POST" and path == "/api/push/receipts/ack":
             return self.app(environ, start_response)
         identity = self._authenticate(environ.get("HTTP_AUTHORIZATION"))
         if identity is None:

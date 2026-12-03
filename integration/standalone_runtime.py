@@ -26,6 +26,7 @@ from integration.tenant_market_data_sessions import TenantMarketDataSessionRegis
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
 from integration.multitenant_storage_gate import validate_multi_tenant_storage_gate
+from integration.remote_runtime_storage_boundary import validate_remote_legacy_store_boundary
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
@@ -414,7 +415,10 @@ class StandaloneRuntime:
         tenant_timeframe_cycle_storage=None,
         tenant_fiscal_storage=None,
         tenant_membership_resolver=None,
+        postgres_assertion_signer_factory=None,
     ) -> None:
+        if postgres_assertion_signer_factory is not None and not callable(postgres_assertion_signer_factory):
+            raise TypeError("postgres_assertion_signer_factory must be a trusted callable")
         # This check runs before runtime directories, locks, SQLite files or
         # workers are created, and also covers direct constructor callers.
         economic_calendar_adapter = (
@@ -422,6 +426,16 @@ class StandaloneRuntime:
             if economic_calendar_store is not None
             else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
         )
+        remote_persistence_required = (
+            os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+            or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+        )
+        # The tenant adapters below do not yet replace the runtime's legacy
+        # global fiscal/state/decision/notification stores. Reject remote
+        # startup before creating directories, locks, SQLite files or workers.
+        validate_remote_legacy_store_boundary(required=remote_persistence_required)
         validate_multi_tenant_storage_gate(
             required=(
                 os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
@@ -489,6 +503,9 @@ class StandaloneRuntime:
         self.process_lock = RuntimeProcessLock(self.runtime_dir / "standalone-app.lock")
         self.process_lock.acquire()
         self.closed = False
+        # Host-owned factory keeps PostgreSQL RLS signing material outside the runtime.
+        # It may return a rotating signer backed by the deployment secret manager.
+        self.postgres_assertion_signer_factory = postgres_assertion_signer_factory
         self.tenant_push_subscription_registry = tenant_push_subscription_registry
         if tenant_push_receipt_service is not None and not callable(
             getattr(tenant_push_receipt_service, "acknowledge", None)
@@ -712,7 +729,7 @@ class StandaloneRuntime:
                     ),
                     requires_attention=True,
                 )
-                self.tenant_notification_dispatcher.publish(context, notification)
+                self.ecosystem_service.publish_tenant_notification(context, notification)
 
             self.tenant_tradingview_alert_inbox = TenantTradingViewAlertInbox(
                 None if tenant_tradingview_alert_storage is not None
@@ -855,12 +872,15 @@ class StandaloneRuntime:
                 )
                 if not self.tenant_push_receipt_maintenance_worker_external:
                     self.tenant_push_receipt_maintenance_worker.start()
+            # The legacy global outbox is retained read-only for historical
+            # inspection/backup. New events use the tenant dispatcher above;
+            # never start a second delivery worker that could replay duplicates.
             self.notification_worker = None
-            if notification_sink is not None:
-                self.notification_worker = NotificationOutboxWorker(
-                    self.notification_outbox, notification_sink
-                )
-                self.notification_worker.start()
+            self.legacy_notification_worker_status = (
+                "DISABLED_TENANT_OUTBOX_IS_CANONICAL"
+                if notification_sink is not None
+                else "NOT_CONFIGURED"
+            )
             self.backup_scheduler = None
             backup_enabled = os.getenv(
                 "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
@@ -952,6 +972,9 @@ class StandaloneRuntime:
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
                 news_evidence_correlator=news_evidence_correlator,
+                tenant_decision_memory=self.tenant_decision_memory,
+                default_tenant_context=self.local_tenant_context,
+                tenant_notification_dispatcher=self.tenant_notification_dispatcher,
             )
             self.news_provider = self.ecosystem_service.news
             calendar_context_provider = CachedEconomicCalendarContextProvider(
@@ -1066,7 +1089,7 @@ class StandaloneRuntime:
                     )
                     # Deliver only to the owner bound to this subscription.
                     # Never write a remote user's event to the legacy global inbox.
-                    self.tenant_notification_dispatcher.publish(
+                    self.ecosystem_service.publish_tenant_notification(
                         event["tenant_context"], notification
                     )
 
@@ -1133,7 +1156,7 @@ class StandaloneRuntime:
                     ),
                     requires_attention=True,
                 )
-                self.tenant_notification_dispatcher.publish(
+                self.ecosystem_service.publish_tenant_notification(
                     event["tenant_context"], notification
                 )
 
@@ -1178,6 +1201,7 @@ class StandaloneRuntime:
                 domestic_pending=self.domestic_pending,
                 assistant=self.assistant,
                 trusted_identity=configured_identity,
+                trusted_tenant_context=self.local_tenant_context,
                 intelligence=self.intelligence,
                 market_analyzer=self.market_analysis_service,
                 market_data_registry=self.market_data_registry,
@@ -1219,9 +1243,6 @@ class StandaloneRuntime:
                     # Persist in the existing single-user notification center
                     # consumed by the current app/API, and in the tenant inbox/
                     # outbox used by the owner-scoped delivery boundary.
-                    self.tenant_notification_dispatcher.publish(
-                        self.local_tenant_context, notification
-                    )
                     self.ecosystem_service.publish_notification(notification)
 
                 self.news_polling_worker = NewsPollingWorker(
@@ -1267,6 +1288,7 @@ class StandaloneRuntime:
         tenant_push_receipt_context_provider: Any | None = None,
         tenant_push_receipt_context_validator: Any | None = None,
         tenant_push_allowed_origin: str | None = None,
+        postgres_assertion_signer_factory: Any | None = None,
     ) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
@@ -1333,6 +1355,8 @@ class StandaloneRuntime:
             kwargs["provider_secret_resolver"] = provider_secret_resolver
         if provider_adapter_factories is not None:
             kwargs["provider_adapter_factories"] = provider_adapter_factories
+        if postgres_assertion_signer_factory is not None:
+            kwargs["postgres_assertion_signer_factory"] = postgres_assertion_signer_factory
         push_injections = {
             "tenant_notification_sink": tenant_notification_sink,
             "tenant_notification_owner_provider": tenant_notification_owner_provider,

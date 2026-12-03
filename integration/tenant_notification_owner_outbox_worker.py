@@ -28,6 +28,8 @@ class TenantNotificationOwnerOutboxWorker:
         poll_interval_seconds: float = 2.0,
         batch_size: int = 50,
         max_owners_per_cycle: int = 500,
+        lease_seconds: float = 60.0,
+        failure_backoff_max_seconds: float = 300.0,
     ) -> None:
         if not callable(owner_provider) or not callable(owner_validator) or not callable(outbox_factory):
             raise ValueError("trusted owner provider, validator and bound outbox factory are required")
@@ -42,6 +44,12 @@ class TenantNotificationOwnerOutboxWorker:
             raise ValueError("batch size must be between 1 and 1000")
         if isinstance(max_owners_per_cycle, bool) or not isinstance(max_owners_per_cycle, int) or not 1 <= max_owners_per_cycle <= 10000:
             raise ValueError("owner limit must be between 1 and 10000")
+        lease = float(lease_seconds) if not isinstance(lease_seconds, bool) and isinstance(lease_seconds, (int, float)) else float("nan")
+        if not math.isfinite(lease) or not 1 <= lease <= 3600:
+            raise ValueError("lease_seconds must be finite and between 1 and 3600")
+        backoff_max = float(failure_backoff_max_seconds) if not isinstance(failure_backoff_max_seconds, bool) and isinstance(failure_backoff_max_seconds, (int, float)) else float("nan")
+        if not math.isfinite(backoff_max) or not interval <= backoff_max <= 3600:
+            raise ValueError("failure_backoff_max_seconds must be finite, at least the poll interval and at most 3600")
         self.owner_provider = owner_provider
         self.owner_validator = owner_validator
         self.outbox_factory = outbox_factory
@@ -49,6 +57,9 @@ class TenantNotificationOwnerOutboxWorker:
         self.poll_interval_seconds = interval
         self.batch_size = batch_size
         self.max_owners_per_cycle = max_owners_per_cycle
+        self.lease_seconds = lease
+        self.failure_backoff_max_seconds = backoff_max
+        self._consecutive_failures = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -84,7 +95,11 @@ class TenantNotificationOwnerOutboxWorker:
             dispatch = getattr(outbox, "dispatch_due", None)
             if not callable(dispatch):
                 raise TypeError("owner outbox must implement dispatch_due")
-            result = dispatch(self.sink, limit=self.batch_size)
+            result = dispatch(
+                self.sink,
+                limit=self.batch_size,
+                lease_seconds=self.lease_seconds,
+            )
             for name in ("claimed", "provider_accepted", "retried", "dead_lettered"):
                 value = getattr(result, name, None)
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -107,7 +122,6 @@ class TenantNotificationOwnerOutboxWorker:
         with self._lock:
             if self._thread is not None and self._thread.is_alive() and self._thread is not current:
                 raise RuntimeError("tenant notification owner worker is already running")
-            self._stop.clear()
             self._thread = current
         try:
             self._run()
@@ -121,14 +135,25 @@ class TenantNotificationOwnerOutboxWorker:
             try:
                 result = self.run_once()
                 error = None
+                with self._lock:
+                    self._consecutive_failures = 0
+                wait_seconds = self.poll_interval_seconds
             except Exception as exc:
                 result = {"owners": 0, "claimed": 0, "provider_accepted": 0, "retried": 0, "dead_lettered": 0}
                 error = type(exc).__name__
+                with self._lock:
+                    self._consecutive_failures += 1
+                    failures = self._consecutive_failures
+                exponent = min(max(0, failures - 1), 10)
+                wait_seconds = min(
+                    self.poll_interval_seconds * (2 ** exponent),
+                    self.failure_backoff_max_seconds,
+                )
             with self._lock:
                 self._last_result = result
                 self._last_error = error
                 self._last_cycle_at = time.time()
-            self._stop.wait(self.poll_interval_seconds)
+            self._stop.wait(wait_seconds)
 
     def stop(self, timeout: float = 5.0) -> None:
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
@@ -153,14 +178,24 @@ class TenantNotificationOwnerOutboxWorker:
             result = dict(self._last_result) if self._last_result is not None else None
             last_cycle_at = self._last_cycle_at
         age = None if last_cycle_at is None else max(0.0, time.time() - last_cycle_at)
-        state = "STOPPED" if not running else (
+        stop_requested = self._stop.is_set()
+        stale_after = max(30.0, self.poll_interval_seconds * 5)
+        state = "STOPPED" if not running and stop_requested else (
+            "STOPPING" if running and stop_requested else
+            "STOPPED" if not running else
             "DEGRADED" if last_error is not None else
             "STARTING" if last_cycle_at is None else
-            "DEGRADED" if age is not None and age > max(30.0, self.poll_interval_seconds * 5) else
+            "DEGRADED" if age is not None and age > stale_after else
             "RUNNING"
         )
+        healthy = state == "RUNNING" and last_error is None and age is not None and age <= stale_after
+        with self._lock:
+            consecutive_failures = self._consecutive_failures
         return {
-            "configured": True, "running": running, "state": state,
+            "configured": True, "running": running, "healthy": healthy,
+            "state": state, "stop_requested": stop_requested,
+            "consecutive_failures": consecutive_failures,
             "last_error": last_error, "last_result": result,
             "last_cycle_at": last_cycle_at, "last_cycle_age_seconds": age,
+            "stale_after_seconds": stale_after,
         }
