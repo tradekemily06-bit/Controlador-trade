@@ -170,6 +170,7 @@ def call_wsgi(app, path, method="GET", body=None, remote_addr="127.0.0.1", origi
         "QUERY_STRING": parsed_path.query,
         "REMOTE_ADDR": remote_addr,
         "CONTENT_LENGTH": str(len(raw)),
+        "CONTENT_TYPE": "application/json" if method.upper() == "POST" else "",
         "wsgi.input": io.BytesIO(raw),
         "wsgi.url_scheme": scheme,
     }
