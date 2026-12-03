@@ -15,8 +15,9 @@ Foreground remote WSGI requests use `create_application()` and the existing
 The one narrow exception is `POST /api/push/receipts/ack`: the service worker
 does not possess the user's foreground Bearer token. This route is allowed
 through the OIDC wrapper only for that exact method and path; the push WSGI
-handler then requires the exact configured HTTPS Origin, JSON content type and
-a short-lived receipt capability whose owner is resolved by the receipt service.
+handler then requires HTTPS transport (direct TLS or an explicitly trusted TLS
+proxy), the exact configured HTTPS Origin, JSON content type and a short-lived
+receipt capability whose owner is resolved by the receipt service.
 Subscription listing/creation/revocation and every other application route
 remain behind OIDC and active-membership checks.
 
