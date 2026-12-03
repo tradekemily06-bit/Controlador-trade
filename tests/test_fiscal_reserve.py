@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import pytest
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
