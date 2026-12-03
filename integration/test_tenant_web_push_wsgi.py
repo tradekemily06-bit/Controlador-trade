@@ -144,6 +144,7 @@ def test_receipt_ack_endpoint_requires_json_content_type():
         "CONTENT_TYPE": "text/plain",
         "CONTENT_LENGTH": str(len(raw)),
         "HTTP_ORIGIN": "https://app.example.com",
+        "wsgi.url_scheme": "https",
         "wsgi.input": io.BytesIO(raw),
     }
     payload = json.loads(b"".join(app(environ, start_response)))
