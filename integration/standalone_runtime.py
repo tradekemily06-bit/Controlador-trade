@@ -1215,6 +1215,20 @@ class StandaloneRuntime:
                 "remote access requires a host-injected secret manager resolver and "
                 "trusted provider adapter factories; no vendor is selected by this runtime"
             )
+        if remote_required:
+            missing_oidc = [
+                name for name in (
+                    "CONTROLADOR_OIDC_ISSUER",
+                    "CONTROLADOR_OIDC_AUDIENCE",
+                    "CONTROLADOR_OIDC_JWKS_URL",
+                )
+                if not os.getenv(name, "").strip()
+            ]
+            if missing_oidc:
+                raise RuntimeError(
+                    "remote access requires verified OIDC issuer, audience and JWKS configuration: "
+                    + ", ".join(missing_oidc)
+                )
         if remote_required and not selected["assistant_conversation_storage"]:
             raise RuntimeError(
                 "remote access requires tenant-scoped durable PostgreSQL assistant history; "
