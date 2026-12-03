@@ -555,6 +555,97 @@ def inspect_fiscal_database_readonly(database_path: str) -> dict[str, object]:
                 "indexes": indexes,
                 "triggers": triggers,
             }
+
+        # Emit only aggregate findings. Never include owner IDs, financial
+        # values, row payloads, or natural keys in this sanitized report.
+        findings: list[dict[str, object]] = []
+        for table, info in tables.items():
+            row_count = int(info["row_count"])
+            if row_count and not info["owner_id_column_present"]:
+                findings.append({
+                    "code": "OWNER_COLUMN_MISSING",
+                    "severity": "BLOCKER",
+                    "table": table,
+                    "record_count": row_count,
+                })
+            if int(info["owner_id_null_count"] or 0):
+                findings.append({
+                    "code": "OWNER_ID_NULL",
+                    "severity": "BLOCKER",
+                    "table": table,
+                    "record_count": int(info["owner_id_null_count"]),
+                })
+            if int(info["owner_id_distinct_count"] or 0) > 1:
+                findings.append({
+                    "code": "MULTIPLE_OWNERS",
+                    "severity": "RECONCILIATION_REQUIRED",
+                    "table": table,
+                    "distinct_owner_count": int(info["owner_id_distinct_count"]),
+                })
+
+        relation_specs = (
+            ("fiscal_pending_reviews", "fiscal_reserve_pending_foreign",
+             _has_composite_review_foreign_key),
+            ("fiscal_domestic_pending_reviews", "fiscal_reserve_pending_domestic",
+             lambda connection: _has_composite_foreign_key(
+                 connection, "fiscal_domestic_pending_reviews",
+                 "fiscal_reserve_pending_domestic",
+                 (("owner_id", "owner_id"), ("pending_id", "pending_id")),
+             )),
+        )
+        for child, parent, constraint_check in relation_specs:
+            if child not in table_names:
+                continue
+            child_columns = {row["name"] for row in db.execute(f'PRAGMA table_info("{child}")')}
+            parent_columns = (
+                {row["name"] for row in db.execute(f'PRAGMA table_info("{parent}")')}
+                if parent in table_names else set()
+            )
+            if not {"owner_id", "pending_id"}.issubset(child_columns) or not {
+                "owner_id", "pending_id"
+            }.issubset(parent_columns):
+                findings.append({
+                    "code": "REVIEW_RELATION_INCOMPLETE",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": int(tables[child]["row_count"]),
+                })
+                continue
+            if parent not in table_names:
+                findings.append({
+                    "code": "REVIEW_PARENT_MISSING",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": int(tables[child]["row_count"]),
+                })
+                continue
+            child_q = '"' + child.replace('"', '""') + '"'
+            parent_q = '"' + parent.replace('"', '""') + '"'
+            orphan_count = int(db.execute(
+                f"SELECT COUNT(*) FROM {child_q} AS c "
+                f"WHERE c.owner_id IS NULL OR c.pending_id IS NULL OR NOT EXISTS "
+                f"(SELECT 1 FROM {parent_q} AS p "
+                "WHERE p.owner_id = c.owner_id AND p.pending_id = c.pending_id)"
+            ).fetchone()[0])
+            if orphan_count:
+                findings.append({
+                    "code": "ORPHAN_REVIEW_RECORDS",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": orphan_count,
+                })
+            if not constraint_check(db):
+                findings.append({
+                    "code": "COMPOSITE_OWNER_FOREIGN_KEY_MISSING",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": int(tables[child]["row_count"]),
+                })
+
         db.rollback()
         return {
             "status": "READ_ONLY_FISCAL_INVENTORY",
@@ -562,6 +653,11 @@ def inspect_fiscal_database_readonly(database_path: str) -> dict[str, object]:
             "schema_version": schema_version,
             "tables": tables,
             "unclassified_tables": sorted(table_names - FISCAL_EXPECTED_TABLES),
+            "findings": findings,
+            "requires_manual_reconciliation": any(
+                item["severity"] in {"BLOCKER", "RECONCILIATION_REQUIRED"}
+                for item in findings
+            ),
             "owner_identifiers_exposed": False,
             "tenant_assignments_inferred": False,
             "migration_performed": False,
