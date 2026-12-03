@@ -1,6 +1,8 @@
 """Atomic migration of all fiscal tables to the configured single owner."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -466,6 +468,35 @@ FISCAL_EXPECTED_TABLES = frozenset({
 })
 
 
+def _review_history_digest(
+    db: sqlite3.Connection, table: str, column_names: list[str]
+) -> str:
+    """Return a deterministic digest of review history without exposing rows."""
+    quoted_table = '"' + table.replace('"', '""') + '"'
+    quoted_columns = [ '"' + name.replace('"', '""') + '"' for name in column_names ]
+    ordering = ", ".join(quoted_columns)
+    digest = hashlib.sha256()
+    digest.update(json.dumps(column_names, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    for row in db.execute(f"SELECT * FROM {quoted_table} ORDER BY {ordering}").fetchall():
+        canonical = []
+        for value in row:
+            if isinstance(value, bytes):
+                canonical.append({"type": "bytes", "value": value.hex()})
+            elif value is None:
+                canonical.append({"type": "null", "value": None})
+            elif isinstance(value, bool):
+                canonical.append({"type": "bool", "value": value})
+            elif isinstance(value, int):
+                canonical.append({"type": "int", "value": value})
+            elif isinstance(value, float):
+                canonical.append({"type": "float", "value": value.hex()})
+            else:
+                canonical.append({"type": "text", "value": str(value)})
+        digest.update(b"\\n")
+        digest.update(json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return digest.hexdigest()
+
+
 def inspect_fiscal_database_readonly(database_path: str) -> dict[str, object]:
     """Inventory fiscal schema and ownership shape without exposing records or mutating the DB.
 
@@ -540,6 +571,13 @@ def inspect_fiscal_database_readonly(database_path: str) -> dict[str, object]:
                     else "UNCLASSIFIED_FISCAL_TABLE_REQUIRES_REVIEW"
                 ),
                 "row_count": row_count,
+                **({
+                    "review_history_sha256": _review_history_digest(
+                        db, table, [str(row["name"]) for row in columns]
+                    )
+                } if table in {
+                    "fiscal_pending_reviews", "fiscal_domestic_pending_reviews"
+                } else {}),
                 "columns": [
                     {
                         "name": str(row["name"]),
