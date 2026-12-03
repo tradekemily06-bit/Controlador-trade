@@ -35,6 +35,12 @@ def test_rate_origin_distinguishes_default_user_configured_and_legacy_unknown(tm
     assert configured["rate_source"] == "USER_CONFIGURED"
 
     legacy = make_reserve(tmp_path / "legacy-rate-origin.sqlite3")
+    with sqlite3.connect(legacy.database_path) as db:
+        db.execute(
+            "UPDATE fiscal_reserve_settings SET rate_source='LEGACY_UNKNOWN' "
+            "WHERE owner_id=? AND category='BR_DAY_TRADE'",
+            (OWNER,),
+        )
     legacy_summary = legacy.summary(OWNER)
     assert legacy_summary["categories"]["BR_DAY_TRADE"]["rate_source"] == "LEGACY_UNKNOWN"
 
