@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import io
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from security.postgres_backup_restore_adapters import (
+    AWSKMSManifestSigner,
+    S3ObjectLockKMSAdapter,
+    SubprocessPostgreSQLDumpAdapter,
+)
+from security.postgres_backup_restore_orchestrator import (
+    BackupArtifact,
+    BackupRestoreOrchestrationError,
+    DatabaseIdentity,
+)
+
+
+class FakeS3:
+    def __init__(self, payload: bytes, *, version: str = "v-123", lock_mode: str = "COMPLIANCE"):
+        self.payload = payload
+        self.version = version
+        self.lock_mode = lock_mode
+        self.put = None
+
+    def get_bucket_versioning(self, **kwargs):
+        return {"Status": "Enabled"}
+
+    def get_object_lock_configuration(self, **kwargs):
+        return {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled"}}
+
+    def put_object(self, **kwargs):
+        self.put = kwargs
+        return {"VersionId": self.version}
+
+    def head_object(self, **kwargs):
+        return {
+            "VersionId": kwargs["VersionId"],
+            "ServerSideEncryption": "aws:kms",
+            "SSEKMSKeyId": self.put["SSEKMSKeyId"],
+            "ObjectLockMode": self.lock_mode,
+            "ObjectLockRetainUntilDate": self.put["ObjectLockRetainUntilDate"],
+            "Metadata": {"sha256": self.put["Metadata"]["sha256"]},
+            "ContentLength": len(self.payload),
+        }
+
+    def get_object(self, **kwargs):
+        assert kwargs["VersionId"] == self.version
+        return {"Body": io.BytesIO(self.payload)}
+
+
+def test_s3_adapter_verifies_exact_version_content_lock_and_kms(tmp_path):
+    payload = b"realistic custom format dump"
+    path = tmp_path / "backup.dump"
+    path.write_bytes(payload)
+    artifact = BackupArtifact(path, len(payload), __import__("hashlib").sha256(payload).hexdigest())
+    client = FakeS3(payload)
+    retain_until = datetime.now(timezone.utc) + timedelta(days=35)
+
+    evidence = S3ObjectLockKMSAdapter(
+        client, bucket="private-backups", key_prefix="controlador/postgres"
+    ).upload_and_verify(
+        artifact,
+        kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+        retain_until=retain_until,
+    )
+
+    assert evidence.object_ref.endswith("?versionId=v-123")
+    assert evidence.object_lock_mode == "COMPLIANCE"
+    assert evidence.backup_sha256 == artifact.sha256
+    assert client.put["ServerSideEncryption"] == "aws:kms"
+    assert client.put["ObjectLockMode"] == "COMPLIANCE"
+
+
+def test_s3_adapter_rejects_non_compliance_lock(tmp_path):
+    payload = b"dump"
+    path = tmp_path / "backup.dump"
+    path.write_bytes(payload)
+    artifact = BackupArtifact(path, len(payload), __import__("hashlib").sha256(payload).hexdigest())
+    client = FakeS3(payload, lock_mode="GOVERNANCE")
+
+    with pytest.raises(BackupRestoreOrchestrationError, match="metadata read-back"):
+        S3ObjectLockKMSAdapter(client, bucket="private-backups", key_prefix="db").upload_and_verify(
+            artifact,
+            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+            retain_until=datetime.now(timezone.utc) + timedelta(days=35),
+        )
+
+
+def test_s3_adapter_rejects_bucket_without_versioning(tmp_path):
+    class NoVersioning(FakeS3):
+        def get_bucket_versioning(self, **kwargs):
+            return {"Status": "Suspended"}
+
+    path = tmp_path / "backup.dump"
+    path.write_bytes(b"dump")
+    artifact = BackupArtifact(path, 4, __import__("hashlib").sha256(b"dump").hexdigest())
+    with pytest.raises(BackupRestoreOrchestrationError, match="versioning"):
+        S3ObjectLockKMSAdapter(NoVersioning(b"dump"), bucket="private-backups", key_prefix="db").upload_and_verify(
+            artifact,
+            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+            retain_until=datetime.now(timezone.utc) + timedelta(days=35),
+        )
+
+
+def test_kms_signer_uses_raw_ed25519_and_returns_base64_signature():
+    class KMS:
+        def sign(self, **kwargs):
+            assert kwargs["MessageType"] == "RAW"
+            assert kwargs["SigningAlgorithm"] == "ED25519_SHA_512"
+            assert kwargs["Message"] == b"canonical"
+            return {"Signature": b"s" * 64}
+
+    signer = AWSKMSManifestSigner(
+        KMS(), key_arn="arn:aws:kms:us-east-1:123456789012:key/signing"
+    )
+    import base64
+    assert base64.b64decode(signer.sign_ed25519(b"canonical")) == b"s" * 64
+
+
+def test_pg_dump_uses_verified_tls_and_injected_passfile(tmp_path):
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("db.internal:5432:controlador:backup:secret\n", encoding="utf-8")
+    if os.name != "nt":
+        passfile.chmod(0o600)
+    cert = tmp_path / "root.crt"
+    cert.write_text("test certificate placeholder", encoding="utf-8")
+    destination = tmp_path / "dump.custom"
+    seen = {}
+
+    def runner(args, **kwargs):
+        seen["args"] = args
+        seen["env"] = kwargs["env"]
+        Path(args[args.index("--file") + 1]).write_bytes(b"custom dump")
+        return SimpleNamespace(returncode=0)
+
+    adapter = SubprocessPostgreSQLDumpAdapter(
+        lambda identity: {
+            "PGHOST": identity.host,
+            "PGDATABASE": identity.database,
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": str(cert),
+            "PGPASSFILE": str(passfile),
+        },
+        runner=runner,
+    )
+    adapter.dump(DatabaseIdentity("db.internal", "controlador"), destination)
+
+    assert destination.read_bytes() == b"custom dump"
+    assert "--format=custom" in seen["args"]
+    assert "--no-owner" in seen["args"]
+    assert "PGPASSFILE" in seen["env"]
+
+
+def test_pg_dump_rejects_unverified_tls_before_running(tmp_path):
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("secret", encoding="utf-8")
+    if os.name != "nt":
+        passfile.chmod(0o600)
+    adapter = SubprocessPostgreSQLDumpAdapter(
+        lambda identity: {
+            "PGHOST": identity.host,
+            "PGDATABASE": identity.database,
+            "PGSSLMODE": "require",
+            "PGPASSFILE": str(passfile),
+        },
+        runner=lambda *args, **kwargs: pytest.fail("command must not run"),
+    )
+    with pytest.raises(BackupRestoreOrchestrationError, match="verify-full"):
+        adapter.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "dump")
