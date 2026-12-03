@@ -16,6 +16,13 @@ def test_offline_inventory_hashes_database_and_sidecars_without_mutation(tmp_pat
         db.execute(
             "INSERT INTO fiscal_reserve_entries VALUES ('private-id', 'private-owner', 9876.54)"
         )
+        db.execute(
+            "CREATE TABLE fiscal_pending_reviews "
+            "(review_id TEXT PRIMARY KEY, owner_id TEXT, pending_id TEXT, reviewer_name TEXT)"
+        )
+        db.execute(
+            "INSERT INTO fiscal_pending_reviews VALUES ('review-private', 'private-owner', 'pending-private', 'Private Reviewer')"
+        )
 
     before_bytes = database.read_bytes()
     report = build_offline_inventory(str(database), closed_copy_confirmed=True)
@@ -24,12 +31,17 @@ def test_offline_inventory_hashes_database_and_sidecars_without_mutation(tmp_pat
     assert report["input_policy"]["database_and_sidecars_unchanged"] is True
     assert report["file_manifest"][database.name]["sha256"]
     assert report["inventory"]["tables"]["fiscal_reserve_entries"]["row_count"] == 1
+    review_table = report["inventory"]["tables"]["fiscal_pending_reviews"]
+    assert review_table["row_count"] == 1
+    assert len(review_table["review_history_sha256"]) == 64
     assert report["migration_gate"]["ready"] is False
     assert report["migration_gate"]["automatic_owner_assignment"] is False
     assert database.read_bytes() == before_bytes
     rendered = json.dumps(report)
     assert "private-owner" not in rendered
     assert "private-id" not in rendered
+    assert "review-private" not in rendered
+    assert "Private Reviewer" not in rendered
     assert "9876.54" not in rendered
 
 
