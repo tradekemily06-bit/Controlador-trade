@@ -4,7 +4,7 @@ import io
 import json
 from http import HTTPStatus
 
-from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI
+from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI, mount_tenant_push_routes
 from security.tenant_context import TenantContext
 
 
@@ -121,3 +121,49 @@ def test_receipt_ack_endpoint_rejects_wrong_method():
 
     assert response["status"] == "405 Method Not Allowed"
     assert payload["error"] == "method not allowed"
+
+
+
+def test_receipt_ack_endpoint_requires_json_content_type():
+    service = FakeReceiptService()
+    app = build_app(service)
+    raw = b'{"token":"opaque-receipt-token"}'
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+
+    environ = {
+        "PATH_INFO": "/api/push/receipts/ack",
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": "text/plain",
+        "CONTENT_LENGTH": str(len(raw)),
+        "HTTP_ORIGIN": "https://app.example.com",
+        "wsgi.input": io.BytesIO(raw),
+    }
+    payload = json.loads(b"".join(app(environ, start_response)))
+    assert captured["status"] == "400 Bad Request"
+    assert payload["error"] == "content type must be application/json"
+    assert service.tokens == []
+
+
+def test_mount_helper_routes_push_paths_and_preserves_existing_application():
+    receipt_service = FakeReceiptService()
+    push_routes = build_app(receipt_service)
+    fallback_calls = []
+
+    def fallback(environ, start_response):
+        fallback_calls.append(environ["PATH_INFO"])
+        start_response("200 OK", [("Content-Type", "text/plain")])
+        return [b"fallback"]
+
+    mounted = mount_tenant_push_routes(fallback, push_routes)
+    response, payload = call_wsgi(mounted, payload={"token": "opaque-receipt-token"})
+    assert response["status"] == "200 OK"
+    assert payload["acknowledged"] is True
+    assert fallback_calls == []
+
+    response, raw = call_wsgi(mounted, path="/existing", method="GET", payload={})
+    assert response["status"] == "200 OK"
+    assert raw == "fallback"
+    assert fallback_calls == ["/existing"]
