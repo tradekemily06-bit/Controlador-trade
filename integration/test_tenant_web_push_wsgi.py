@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+import io
+import json
+from http import HTTPStatus
+
+from integration.tenant_web_push_wsgi import TenantPushSubscriptionWSGI
+from security.tenant_context import TenantContext
+
+
+class FakeRegistry:
+    def list_devices(self, owner):
+        return []
+
+    def register(self, owner, device_id, subscription):
+        return {"device_id": device_id, "status": "ACTIVE"}
+
+    def revoke(self, owner, device_id):
+        return {"device_id": device_id, "status": "REVOKED"}
+
+
+class FakeReceiptService:
+    def __init__(self):
+        self.tokens = []
+
+    def acknowledge(self, token):
+        self.tokens.append(token)
+        return {"status": "SERVICE_WORKER_ACKNOWLEDGED", "acknowledged": True}
+
+
+def call_wsgi(app, *, path="/api/push/receipts/ack", method="POST", payload=None, origin="https://app.example.com"):
+    raw = json.dumps(payload or {}).encode("utf-8")
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    environ = {
+        "PATH_INFO": path,
+        "REQUEST_METHOD": method,
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(raw)),
+        "HTTP_ORIGIN": origin,
+        "wsgi.input": io.BytesIO(raw),
+    }
+    response = b"".join(app(environ, start_response) or [])
+    return captured, json.loads(response)
+
+
+def build_app(receipts):
+    return TenantPushSubscriptionWSGI(
+        FakeRegistry(),
+        context_resolver=lambda environ: TenantContext("tenant-a", "subject-a"),
+        mutation_authorizer=lambda environ: True,
+        public_key_provider=lambda: "A" * 87,
+        receipt_service=receipts,
+        allowed_origin="https://app.example.com",
+    )
+
+
+def test_receipt_ack_endpoint_accepts_only_exact_allowed_origin():
+    service = FakeReceiptService()
+    app = build_app(service)
+
+    response, payload = call_wsgi(app, payload={"token": "opaque-receipt-token"})
+
+    assert response["status"] == "200 OK"
+    assert response["headers"]["Cache-Control"] == "no-store"
+    assert payload["acknowledged"] is True
+    assert service.tokens == ["opaque-receipt-token"]
+
+
+def test_receipt_ack_endpoint_rejects_wrong_origin_without_consuming_token():
+    service = FakeReceiptService()
+    app = build_app(service)
+
+    response, payload = call_wsgi(
+        app,
+        payload={"token": "opaque-receipt-token"},
+        origin="https://attacker.example",
+    )
+
+    assert response["status"] == "403 Forbidden"
+    assert payload["error"] == "receipt origin is not allowed"
+    assert service.tokens == []
+
+
+def test_receipt_ack_endpoint_fails_closed_when_receipt_service_missing():
+    app = build_app(None)
+
+    response, payload = call_wsgi(app, payload={"token": "opaque-receipt-token"})
+
+    assert response["status"] == "503 Service Unavailable"
+    assert payload["error"] == "push receipt service is not configured"
+
+
+def test_receipt_ack_endpoint_rejects_missing_token():
+    service = FakeReceiptService()
+    app = build_app(service)
+
+    response, payload = call_wsgi(app, payload={})
+
+    assert response["status"] == "400 Bad Request"
+    assert payload["error"] == "receipt token is required"
+
+
+def test_receipt_ack_endpoint_maps_invalid_capability_to_forbidden():
+    class InvalidReceiptService:
+        def acknowledge(self, token):
+            raise PermissionError("invalid token")
+
+    response, payload = call_wsgi(build_app(InvalidReceiptService()), payload={"token": "bad"})
+
+    assert response["status"] == "403 Forbidden"
+    assert payload["error"] == "receipt token is invalid or expired"
+
+
+def test_receipt_ack_endpoint_rejects_wrong_method():
+    response, payload = call_wsgi(build_app(FakeReceiptService()), method="GET")
+
+    assert response["status"] == "405 Method Not Allowed"
+    assert payload["error"] == "method not allowed"
