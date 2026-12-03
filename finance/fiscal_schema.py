@@ -112,9 +112,10 @@ def migrate_fiscal_schema(
             raise ValueError("identidade fiscal tenant inválida; use somente chave opaca confiável")
         owner_id = trusted_owner_id
     path = str(database_path)
-    if path != ":memory:":
+    is_uri = path.startswith("file:")
+    if path != ":memory:" and not is_uri:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=20)
+    db = sqlite3.connect(path, timeout=20, uri=is_uri)
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA busy_timeout = 20000")
