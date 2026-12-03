@@ -69,7 +69,7 @@ def test_s3_adapter_verifies_exact_version_content_lock_and_kms(tmp_path):
         client, bucket="private-backups", key_prefix="controlador/postgres", source_region="us-east-1"
     ).upload_and_verify(
         artifact,
-        kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+        kms_key_ref="arn:aws:kms:us-west-2:123456789012:key/encryption",
         retain_until=retain_until,
     )
 
@@ -90,7 +90,7 @@ def test_s3_adapter_rejects_non_compliance_lock(tmp_path):
     with pytest.raises(BackupRestoreOrchestrationError, match="metadata read-back"):
         S3ObjectLockKMSAdapter(client, bucket="private-backups", key_prefix="db", source_region="us-east-1").upload_and_verify(
             artifact,
-            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+            kms_key_ref="arn:aws:kms:us-west-2:123456789012:key/encryption",
             retain_until=datetime.now(timezone.utc) + timedelta(days=35),
         )
 
@@ -106,7 +106,7 @@ def test_s3_adapter_rejects_bucket_without_versioning(tmp_path):
     with pytest.raises(BackupRestoreOrchestrationError, match="versioning"):
         S3ObjectLockKMSAdapter(NoVersioning(b"dump"), bucket="private-backups", key_prefix="db", source_region="us-east-1").upload_and_verify(
             artifact,
-            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+            kms_key_ref="arn:aws:kms:us-west-2:123456789012:key/encryption",
             retain_until=datetime.now(timezone.utc) + timedelta(days=35),
         )
 
@@ -192,7 +192,7 @@ def test_s3_adapter_rejects_same_region_bucket(tmp_path):
             SameRegion(payload), bucket="private-backups", key_prefix="db", source_region="us-east-1"
         ).upload_and_verify(
             artifact,
-            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+            kms_key_ref="arn:aws:kms:us-west-2:123456789012:key/encryption",
             retain_until=datetime.now(timezone.utc) + timedelta(days=35),
         )
 
@@ -356,6 +356,22 @@ def test_s3_adapter_fails_closed_without_region_header(tmp_path):
     with pytest.raises(BackupRestoreOrchestrationError, match="did not return the bucket region"):
         S3ObjectLockKMSAdapter(
             MissingRegion(payload), bucket="private-backups", key_prefix="db", source_region="us-east-1"
+        ).upload_and_verify(
+            artifact,
+            kms_key_ref="arn:aws:kms:us-west-2:123456789012:key/encryption",
+            retain_until=datetime.now(timezone.utc) + timedelta(days=35),
+        )
+
+
+def test_s3_adapter_rejects_encryption_key_in_different_region(tmp_path):
+    payload = b"dump"
+    path = tmp_path / "backup.dump"
+    path.write_bytes(payload)
+    artifact = BackupArtifact(path, len(payload), __import__("hashlib").sha256(payload).hexdigest())
+    client = FakeS3(payload)
+    with pytest.raises(BackupRestoreOrchestrationError, match="same region"):
+        S3ObjectLockKMSAdapter(
+            client, bucket="private-backups", key_prefix="db", source_region="us-east-1"
         ).upload_and_verify(
             artifact,
             kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
