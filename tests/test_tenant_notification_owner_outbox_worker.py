@@ -217,3 +217,18 @@ def test_worker_reports_stopping_until_inflight_cycle_really_exits():
     worker.stop(timeout=2)
     assert worker.status()["state"] == "STOPPED"
     assert worker.status()["running"] is False
+
+
+
+def test_foreground_worker_does_not_clear_a_stop_requested_before_loop_start():
+    calls = []
+    worker = TenantNotificationOwnerOutboxWorker(
+        lambda: calls.append("cycle") or [],
+        lambda candidate: None,
+        lambda owner: None,
+        _Sink(),
+    )
+    worker.stop(timeout=0)
+    worker.run_forever()
+    assert calls == []
+    assert worker.status()["state"] == "STOPPED"
