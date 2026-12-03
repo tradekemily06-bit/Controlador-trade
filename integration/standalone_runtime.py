@@ -971,6 +971,7 @@ class StandaloneRuntime:
                 news_evidence_correlator=news_evidence_correlator,
                 tenant_decision_memory=self.tenant_decision_memory,
                 default_tenant_context=self.local_tenant_context,
+                tenant_notification_dispatcher=self.tenant_notification_dispatcher,
             )
             self.news_provider = self.ecosystem_service.news
             calendar_context_provider = CachedEconomicCalendarContextProvider(
@@ -1085,7 +1086,7 @@ class StandaloneRuntime:
                     )
                     # Deliver only to the owner bound to this subscription.
                     # Never write a remote user's event to the legacy global inbox.
-                    self.tenant_notification_dispatcher.publish(
+                    self.ecosystem_service.publish_tenant_notification(
                         event["tenant_context"], notification
                     )
 
@@ -1152,7 +1153,7 @@ class StandaloneRuntime:
                     ),
                     requires_attention=True,
                 )
-                self.tenant_notification_dispatcher.publish(
+                self.ecosystem_service.publish_tenant_notification(
                     event["tenant_context"], notification
                 )
 
@@ -1238,9 +1239,6 @@ class StandaloneRuntime:
                     # Persist in the existing single-user notification center
                     # consumed by the current app/API, and in the tenant inbox/
                     # outbox used by the owner-scoped delivery boundary.
-                    self.tenant_notification_dispatcher.publish(
-                        self.local_tenant_context, notification
-                    )
                     self.ecosystem_service.publish_notification(notification)
 
                 self.news_polling_worker = NewsPollingWorker(
