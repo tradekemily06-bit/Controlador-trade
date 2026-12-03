@@ -47,6 +47,7 @@ def build_standalone_application(
     domestic_pending: FiscalDomesticPendingQueue | None = None,
     assistant: EcosystemAssistant | None = None,
     trusted_identity: str | None = None,
+    trusted_tenant_context: TenantContext | None = None,
     intelligence: UnifiedIntelligence | None = None,
     market_analyzer: Any | None = None,
     market_data_registry: Any | None = None,
@@ -67,6 +68,15 @@ def build_standalone_application(
         not isinstance(fiscal_owner_id, str) or not fiscal_owner_id.strip()
     ):
         raise ValueError("fiscal_owner_id must come from trusted server configuration")
+    if trusted_tenant_context is not None:
+        if not isinstance(trusted_tenant_context, TenantContext):
+            raise TypeError("trusted_tenant_context must be a verified TenantContext")
+        if (
+            trusted_tenant_context.tenant_id != "local-single-user"
+            or not isinstance(trusted_identity, str)
+            or trusted_tenant_context.subject_id.casefold() != trusted_identity.strip().casefold()
+        ):
+            raise PermissionError("local assistant context must match the server-configured single-user identity")
 
     senior_context = getattr(ecosystem_service, "senior_context", None)
     intelligence = intelligence or (UnifiedIntelligence(senior_context=senior_context) if senior_context is not None else UnifiedIntelligence())
@@ -566,7 +576,7 @@ def build_standalone_application(
         )
         architecture = shared.architecture_status()
         result = assistant.ask(
-            identity=trusted_identity,
+            identity=(trusted_tenant_context or trusted_identity),
             message=task,
             fiscal_owner_id=fiscal_owner_id,
             cid=context.get("conversation_id"),
