@@ -214,3 +214,47 @@ def test_study_reads_and_updates_only_trusted_tenant_decision_memory(tmp_path):
     )
     assert updated["result"]["record"]["outcome"] == "WIN"
     assert service.tenant_memory_view(context)[0]["outcome"] == "WIN"
+
+
+
+def test_assistant_receives_verified_runtime_tenant_context_not_request_identity():
+    context = TenantContext("local-single-user", "configured-subject")
+
+    class AssistantSpy:
+        def ask(self, **kwargs):
+            self.kwargs = kwargs
+            return {
+                "conversation_id": "conversation-1",
+                "answer": "Contexto local validado.",
+                "read_only": True,
+                "execution_allowed": False,
+            }
+
+    assistant = AssistantSpy()
+    service = EcosystemService()
+    app = build_standalone_application(
+        ecosystem_service=service,
+        assistant=assistant,
+        trusted_identity="configured-subject",
+        trusted_tenant_context=context,
+        fiscal_owner_id="single:server-derived-owner",
+    )
+
+    response = app.handle(
+        area="ecosystem_assistant",
+        task="Resuma minha situação atual.",
+        context={"tenant_context": TenantContext("tenant-attacker", "attacker")},
+    )
+
+    assert response["result"]["answer"] == "Contexto local validado."
+    assert assistant.kwargs["identity"] == context
+    assert assistant.kwargs["fiscal_owner_id"] == "single:server-derived-owner"
+
+
+def test_assistant_factory_rejects_context_not_bound_to_configured_local_identity():
+    with pytest.raises(PermissionError, match="single-user identity"):
+        build_standalone_application(
+            ecosystem_service=EcosystemService(),
+            trusted_identity="configured-subject",
+            trusted_tenant_context=TenantContext("local-single-user", "different-subject"),
+        )
