@@ -354,10 +354,6 @@ class StandaloneRuntime:
         tenant_fiscal_storage=None,
         tenant_membership_resolver=None,
     ) -> None:
-        configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
-        if not configured_identity:
-            raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
-
         # This check runs before runtime directories, locks, SQLite files or
         # workers are created, and also covers direct constructor callers.
         economic_calendar_adapter = (
@@ -392,6 +388,10 @@ class StandaloneRuntime:
                 "tenant_membership_resolver": tenant_membership_resolver,
             },
         )
+
+        configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
+        if not configured_identity:
+            raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
 
         # The current runtime uses local SQLite and process-local adapters.
         # Fail closed when the deployment declares multiple replicas; readiness
