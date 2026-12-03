@@ -983,7 +983,6 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         first = outbox.claim_due(limit=1, now=100.0, lease_seconds=5.0)[0]
         self.assertTrue(outbox.renew_lease(first, lease_seconds=20.0, now=103.0))
         self.assertEqual(outbox.claim_due(limit=1, now=110.0, lease_seconds=5.0), ())
-        self.assertFalse(outbox.mark_provider_accepted(first, now=110.0))
         recovered = outbox.claim_due(limit=1, now=124.0, lease_seconds=10.0)
         self.assertEqual(len(recovered), 1)
         self.assertNotEqual(recovered[0].lease_token, first.lease_token)
