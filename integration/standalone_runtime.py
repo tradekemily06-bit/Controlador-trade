@@ -729,7 +729,7 @@ class StandaloneRuntime:
                     ),
                     requires_attention=True,
                 )
-                self.tenant_notification_dispatcher.publish(context, notification)
+                self.ecosystem_service.publish_tenant_notification(context, notification)
 
             self.tenant_tradingview_alert_inbox = TenantTradingViewAlertInbox(
                 None if tenant_tradingview_alert_storage is not None
