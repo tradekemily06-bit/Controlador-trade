@@ -179,14 +179,24 @@ class TenantNotificationOwnerOutboxWorker:
             result = dict(self._last_result) if self._last_result is not None else None
             last_cycle_at = self._last_cycle_at
         age = None if last_cycle_at is None else max(0.0, time.time() - last_cycle_at)
-        state = "STOPPED" if not running else (
+        stop_requested = self._stop.is_set()
+        stale_after = max(30.0, self.poll_interval_seconds * 5)
+        state = "STOPPED" if not running and stop_requested else (
+            "STOPPING" if running and stop_requested else
+            "STOPPED" if not running else
             "DEGRADED" if last_error is not None else
             "STARTING" if last_cycle_at is None else
-            "DEGRADED" if age is not None and age > max(30.0, self.poll_interval_seconds * 5) else
+            "DEGRADED" if age is not None and age > stale_after else
             "RUNNING"
         )
+        healthy = state == "RUNNING" and last_error is None and age is not None and age <= stale_after
+        with self._lock:
+            consecutive_failures = self._consecutive_failures
         return {
-            "configured": True, "running": running, "state": state,
+            "configured": True, "running": running, "healthy": healthy,
+            "state": state, "stop_requested": stop_requested,
+            "consecutive_failures": consecutive_failures,
             "last_error": last_error, "last_result": result,
             "last_cycle_at": last_cycle_at, "last_cycle_age_seconds": age,
+            "stale_after_seconds": stale_after,
         }
