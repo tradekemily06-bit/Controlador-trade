@@ -358,3 +358,9 @@ def test_remote_startup_requires_oidc_issuer_audience_and_jwks(monkeypatch):
             provider_secret_resolver=SecretResolver(),
             provider_adapter_factories={"host-provider": lambda credentials: object()},
         )
+
+
+def test_device_push_delivery_gate_rejects_missing_real_device_dependencies(monkeypatch):
+    monkeypatch.setenv("CONTROLADOR_PUSH_DELIVERY_REQUIRED", "1")
+    with pytest.raises(RuntimeError, match="device push delivery blocked"):
+        StandaloneRuntime()
