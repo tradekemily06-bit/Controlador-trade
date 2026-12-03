@@ -27,6 +27,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from security.postgres_durability_attestation import (
     verify_postgres_durability_attestation,
 )
+from security.backup_restore_attestation import (
+    create_backup_restore_attestation_from_durability_manifest,
+    verify_backup_restore_attestation,
+)
 
 
 class BackupRestoreOrchestrationError(RuntimeError):
@@ -179,6 +183,9 @@ def run_postgres_backup_restore_drill(
     signing_key_ref: str,
     clock: Callable[[], datetime] | None = None,
     retention_days: int = 35,
+    runtime_attestation_path: str | Path | None = None,
+    runtime_signer_key_id: str | None = None,
+    runtime_public_key: Ed25519PublicKey | None = None,
 ) -> dict[str, object]:
     """Run dump -> immutable upload/read-back -> isolated restore -> signed manifest.
 
@@ -317,7 +324,49 @@ def run_postgres_backup_restore_drill(
         except Exception:
             destination.unlink(missing_ok=True)
             raise
-        return verified
+        result: dict[str, object] = dict(verified)
+        if runtime_attestation_path is not None or runtime_signer_key_id is not None:
+            if runtime_attestation_path is None or not isinstance(runtime_signer_key_id, str) or not runtime_signer_key_id.strip():
+                destination.unlink(missing_ok=True)
+                raise BackupRestoreOrchestrationError(
+                    "runtime attestation path and signer key ID must be configured together"
+                )
+            runtime_destination = Path(runtime_attestation_path)
+            if runtime_destination.resolve() == destination.resolve():
+                destination.unlink(missing_ok=True)
+                raise BackupRestoreOrchestrationError(
+                    "runtime attestation must be stored separately from the durability manifest"
+                )
+            trusted_runtime_key = runtime_public_key or manifest_public_key
+            try:
+                envelope = create_backup_restore_attestation_from_durability_manifest(
+                    destination,
+                    durability_public_key_b64=base64.b64encode(
+                        manifest_public_key.public_bytes(
+                            encoding=serialization.Encoding.Raw,
+                            format=serialization.PublicFormat.Raw,
+                        )
+                    ).decode("ascii"),
+                    expected_host=source.host,
+                    expected_database=source.database,
+                    expected_signing_key_ref=signing_key_ref,
+                    signer_key_id=runtime_signer_key_id,
+                    signer=manifest_signer,
+                    trusted_public_key=trusted_runtime_key,
+                )
+                _atomic_write_manifest(runtime_destination, envelope)
+                persisted = json.loads(runtime_destination.read_text(encoding="utf-8"))
+                verified_runtime = verify_backup_restore_attestation(
+                    persisted,
+                    trusted_public_keys={runtime_signer_key_id: trusted_runtime_key},
+                )
+            except Exception:
+                runtime_destination.unlink(missing_ok=True)
+                destination.unlink(missing_ok=True)
+                raise
+            result["runtime_attestation_path"] = str(runtime_destination)
+            result["runtime_attestation_id"] = verified_runtime.attestation_id
+        return result
     except BackupRestoreOrchestrationError:
         raise
     except Exception as exc:
