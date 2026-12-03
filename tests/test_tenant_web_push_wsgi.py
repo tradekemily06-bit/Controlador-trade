@@ -40,6 +40,7 @@ def request(app, path, method="GET", payload=None, context=None, mutation=True, 
         "PATH_INFO": path,
         "REQUEST_METHOD": method,
         "CONTENT_LENGTH": str(len(body)),
+        "CONTENT_TYPE": "application/json" if method.upper() == "POST" else "",
         "wsgi.input": io.BytesIO(body),
     }
     if origin is not None:
