@@ -152,7 +152,11 @@ jobs:
             'start_mt5_runtime.ps1',
             'validate_windows_runtime.ps1',
             'install_windows_autostart.ps1',
-            'bootstrap_windows_runtime.ps1'
+            'bootstrap_windows_runtime.ps1',
+            'run_windows_tenant_notification_worker.ps1',
+            'monitor_windows_tenant_notification_worker.ps1',
+            'install_windows_tenant_notification_worker.ps1',
+            'stop_windows_tenant_notification_worker.ps1'
           )
           foreach ($relative in $paths) {
             $path = Join-Path $deployment $relative
