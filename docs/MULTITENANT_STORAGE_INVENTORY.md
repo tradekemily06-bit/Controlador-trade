@@ -91,3 +91,29 @@ O envelope contém um payload JSON canônico e assinatura Ed25519 destacada. O v
 6. Executar a matriz das sete áreas em SIMULAÇÃO e registrar evidência por fluxo.
 
 **Este documento registra o que foi observado no código. Não afirma que os requisitos remotos estejam atendidos e não autoriza REAL, ordens, movimentações financeiras, migrações de produção ou criação de infraestrutura.**
+
+
+### Orquestrador de backup/restauração — camada de coordenação
+
+O módulo `security/postgres_backup_restore_orchestrator.py` adiciona uma sequência fail-closed que reutiliza o verificador `verify_postgres_durability_attestation()` já existente. Ele coordena quatro adaptadores injetados: dump PostgreSQL, armazenamento imutável, restauração isolada e assinatura Ed25519 externa. O módulo não contém credenciais, não provisiona AWS e não substitui os adaptadores operacionais.
+
+A sequência é:
+1. Executar o adaptador de dump e calcular localmente tamanho e SHA-256 do arquivo produzido.
+2. Enviar o artefato ao adaptador de armazenamento e exigir leitura posterior da versão exata S3, checksum coincidente, chave KMS esperada, Object Lock COMPLIANCE e retenção verificada.
+3. Restaurar essa versão exata em host e banco distintos e exigir evidência de `pg_restore`, integridade, isolamento e versão do schema.
+4. Construir o manifesto somente depois da restauração, assinar seu JSON canônico com signer externo, validar a assinatura com a chave pública confiável e gravar o arquivo atomicamente com permissão restrita.
+5. Reexecutar o verificador de durabilidade já usado pelo runtime antes de retornar sucesso.
+
+Os testes unitários adicionados usam adaptadores falsos e chaves efêmeras para validar o contrato, a ordem temporal, o modo COMPLIANCE, a separação do host e a rejeição de evidência inválida. **Eles não são prova de execução de pg_dump/pg_restore real, upload S3 real, retenção Object Lock real ou assinatura KMS real.** Ainda é necessário implementar e configurar os adaptadores concretos aprovados no ambiente de implantação, sem inserir credenciais no repositório. Até essa integração e um drill real verificável, o manifesto operacional não existe e o gate remoto continua bloqueado.
+
+### Adaptadores operacionais concretos — implementação no repositório
+
+O módulo `security/postgres_backup_restore_adapters.py` agora fornece implementações concretas e injetáveis para:
+- executar `pg_dump` em formato custom, sem colocar credenciais nos argumentos do processo;
+- enviar o artefato para uma versão S3 específica com SSE-KMS e Object Lock COMPLIANCE, depois ler essa mesma versão de volta e recalcular o SHA-256;
+- baixar a versão exata, conferir o hash e executar `pg_restore` no destino isolado, exigindo verificadores de integridade e versão do schema;
+- solicitar assinatura Ed25519 ao AWS KMS sem exportar a chave privada.
+
+Os testes adicionados usam clientes e executores falsos para validar argumentos, versionamento, leitura de volta, retenção, checksum, verificação do destino e chamada de assinatura. **Eles não são uma execução real de pg_dump/pg_restore, S3, Object Lock, KMS ou de uma restauração isolada.**
+
+O verificador de localização externa (`offsite_verifier`), as credenciais PostgreSQL, os clientes AWS, os verificadores de integridade/schema e o destino isolado continuam sendo dependências confiáveis fornecidas pelo ambiente. Não foram criados buckets, chaves, usuários, bancos, segredos ou custos. O modo remoto continua bloqueado até um ensaio operacional real gerar e validar o manifesto.
