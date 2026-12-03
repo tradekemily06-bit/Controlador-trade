@@ -1172,7 +1172,12 @@ class StandaloneRuntime:
             raise
 
     @classmethod
-    def from_environment(cls) -> "StandaloneRuntime":
+    def from_environment(
+        cls,
+        *,
+        provider_secret_resolver: Any | None = None,
+        provider_adapter_factories: Mapping[str, Any] | None = None,
+    ) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         multi_tenant_storage_required = enabled("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED")
@@ -1201,6 +1206,15 @@ class StandaloneRuntime:
                 "remote access requires tenant-scoped durable PostgreSQL storage; "
                 "SQLite fallback is forbidden"
             )
+        if remote_required and (
+            not callable(getattr(provider_secret_resolver, "resolve", None))
+            or not isinstance(provider_adapter_factories, Mapping)
+            or not provider_adapter_factories
+        ):
+            raise RuntimeError(
+                "remote access requires a host-injected secret manager resolver and "
+                "trusted provider adapter factories; no vendor is selected by this runtime"
+            )
         if remote_required and not selected["assistant_conversation_storage"]:
             raise RuntimeError(
                 "remote access requires tenant-scoped durable PostgreSQL assistant history; "
@@ -1211,6 +1225,10 @@ class StandaloneRuntime:
             return cls()
 
         kwargs: dict[str, Any] = {}
+        if provider_secret_resolver is not None:
+            kwargs["provider_secret_resolver"] = provider_secret_resolver
+        if provider_adapter_factories is not None:
+            kwargs["provider_adapter_factories"] = provider_adapter_factories
         if provider_ids:
             from integration.standalone_market_data_providers import (
                 build_configured_market_data_providers,
