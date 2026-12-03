@@ -1,4 +1,4 @@
-"""Read-only HTTP API for the independent six-area analyst application.
+"""Read-only HTTP API for the independent seven-area analyst application.
 
 The approved Lovable UI can consume this API without changing its design.
 No broker-order or money-movement endpoint is defined here.
