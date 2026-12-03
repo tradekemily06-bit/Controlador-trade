@@ -969,6 +969,8 @@ class StandaloneRuntime:
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
                 news_evidence_correlator=news_evidence_correlator,
+                tenant_decision_memory=self.tenant_decision_memory,
+                default_tenant_context=self.local_tenant_context,
             )
             self.news_provider = self.ecosystem_service.news
             calendar_context_provider = CachedEconomicCalendarContextProvider(
