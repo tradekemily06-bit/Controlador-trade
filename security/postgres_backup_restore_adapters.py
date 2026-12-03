@@ -11,6 +11,7 @@ import hashlib
 import os
 import subprocess
 import tempfile
+import stat
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -64,6 +65,19 @@ def _safe_environment(provider: EnvironmentProvider, identity: DatabaseIdentity)
     values = provider(identity)
     if not isinstance(values, Mapping):
         raise BackupRestoreOrchestrationError("database environment provider must return a mapping")
+    if "PGPASSWORD" in values:
+        raise BackupRestoreOrchestrationError(
+            "PGPASSWORD is forbidden; use a short-lived PGPASSFILE or certificate-based authentication"
+        )
+    passfile = values.get("PGPASSFILE")
+    if passfile is not None:
+        if not isinstance(passfile, str):
+            raise BackupRestoreOrchestrationError("PGPASSFILE must be a filesystem path")
+        passfile_path = Path(passfile)
+        if passfile_path.is_symlink() or not passfile_path.is_file():
+            raise BackupRestoreOrchestrationError("PGPASSFILE must be an existing regular file")
+        if os.name != "nt" and stat.S_IMODE(passfile_path.stat().st_mode) & 0o077:
+            raise BackupRestoreOrchestrationError("PGPASSFILE permissions must be restricted to its owner")
     env = os.environ.copy()
     for key, value in values.items():
         if not isinstance(key, str) or not key.startswith("PG") or not isinstance(value, str):
