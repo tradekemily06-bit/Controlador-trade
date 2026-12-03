@@ -683,7 +683,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     name="economic_calendar_ingester_conflict_key_visibility",
                     statements=(
                         """
-                        DO $$
+                        DO $
                         DECLARE target_schema TEXT := current_schema();
                         BEGIN
                             EXECUTE format(
@@ -699,8 +699,31 @@ class PostgresTenantStorage(TenantStorageBoundary):
                                 target_schema, 'controlador_economic_calendar_observations'
                             );
                         END
-                        $$
+                        $
                         """,
+                    ),
+                ),
+                PostgresMigration(
+                    version=26,
+                    name="single_use_backup_restore_attestation_registry",
+                    statements=(
+                        """
+                        CREATE TABLE IF NOT EXISTS controlador_backup_restore_attestation_uses (
+                            attestation_id TEXT PRIMARY KEY
+                                CHECK (length(attestation_id) BETWEEN 1 AND 200),
+                            payload_sha256 TEXT NOT NULL
+                                CHECK (length(payload_sha256) = 64),
+                            signer_key_id TEXT NOT NULL
+                                CHECK (length(signer_key_id) BETWEEN 1 AND 64),
+                            issued_at TIMESTAMPTZ NOT NULL,
+                            expires_at TIMESTAMPTZ NOT NULL,
+                            consumed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            CHECK (expires_at > issued_at)
+                        )
+                        """,
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM PUBLIC",
+                        "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_app",
+                        "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_calendar_ingester",
                     ),
                 ),
             ),
@@ -787,6 +810,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
         # in this schema. Any other newly-created table must be classified before
         # runtime readiness can pass.
         table_classification["controlador_schema_migrations"] = "infrastructure"
+
+        table_classification["controlador_backup_restore_attestation_uses"] = "infrastructure"
 
         connection = factory()
         cursor = None
@@ -1050,6 +1075,31 @@ class PostgresTenantStorage(TenantStorageBoundary):
             ):
                 raise RuntimeError(
                     "PostgreSQL identity lookup role has unexpected table/function privileges"
+                )
+            cursor.execute(
+                """
+                SELECT
+                    to_regclass(format('%I.%I', current_schema(),
+                        'controlador_backup_restore_attestation_uses')) IS NOT NULL,
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'INSERT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'SELECT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'UPDATE'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'DELETE')
+                """
+            )
+            replay_registry_flags = cursor.fetchone()
+            expected_replay_registry_flags = (
+                (True, True, False, False, False)
+                if expected_role == "controlador_app"
+                else (True, False, False, False, False)
+            )
+            if replay_registry_flags != expected_replay_registry_flags:
+                raise RuntimeError(
+                    "PostgreSQL backup/restore replay registry is missing or has unsafe privileges"
                 )
             connection.commit()
             return {
