@@ -1,7 +1,7 @@
 param(
     [string]$RuntimeDir = (Join-Path $env:ProgramData 'ControladorTrade\notification-worker'),
     [string]$TaskPrefix = 'ControladorTrading',
-    [string]$ServiceAccount = 'NT AUTHORITY\\LOCAL SERVICE',
+    [string]$ServiceAccount = 'NT AUTHORITY\LOCAL SERVICE',
     [int]$TimeoutSeconds = 180,
     [switch]$ForceRestartDrill
 )
@@ -20,7 +20,7 @@ $monitor = Get-ScheduledTask -TaskName $monitorName -ErrorAction SilentlyContinu
 Add-Check 'worker-task-registered' ($null -ne $worker) $workerName
 Add-Check 'monitor-task-registered' ($null -ne $monitor) $monitorName
 if ($null -ne $worker) {
-    $principalOk = $worker.Principal.UserId -eq 'NT AUTHORITY\LOCAL SERVICE' -and $worker.Principal.RunLevel -eq 'Limited'
+    $principalOk = $worker.Principal.UserId -eq $ServiceAccount -and $worker.Principal.RunLevel -eq 'Limited'
     Add-Check 'worker-least-privilege-principal' $principalOk "$($worker.Principal.UserId) / $($worker.Principal.RunLevel)"
     $startupOk = @($worker.Triggers | Where-Object { $_.CimClass.CimClassName -match 'BootTrigger' }).Count -gt 0
     Add-Check 'worker-starts-at-boot' $startupOk 'AtStartup trigger'
