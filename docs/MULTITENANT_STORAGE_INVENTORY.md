@@ -44,3 +44,12 @@ Os wrappers tenant-scoped propagam o envelope, as chaves públicas e o consumido
 A migração do registro anti-replay é a versão 26 nesta linha, preservando a migração 25 existente do calendário econômico. O schema verifier classifica o registro como infraestrutura e valida os privilégios exatos dos logins restritos.
 
 **Limite:** o código implementa a verificação e o consumidor persistente, mas não existe prova operacional enquanto o manifesto e a chave pública reais não forem fornecidos pelo host e a migração 26 não for aplicada por uma identidade de migração autorizada.
+
+
+## Orquestração e adaptadores de backup/restauração
+
+`security/postgres_backup_restore_orchestrator.py` coordena dump PostgreSQL, upload imutável, leitura da versão exata, restauração em host/banco distintos, checagem de integridade/schema e manifesto assinado. `security/postgres_backup_restore_adapters.py` implementa adaptadores injetáveis para `pg_dump`, S3 versionado com SSE-KMS/Object Lock COMPLIANCE, `pg_restore` e assinatura KMS Ed25519.
+
+Credenciais PostgreSQL não são aceitas em `PGPASSWORD`; o adaptador exige `PGPASSFILE` com permissões restritas no host POSIX ou autenticação por certificado/identidade. Clientes AWS, credenciais, verificador independente de offsite, alvo isolado e checadores de integridade/schema são fornecidos pelo host.
+
+Os testes atuais usam fakes para validar contratos e falhas; não executam AWS real nem restauram uma base de produção. A etapa de produção exige o host aprovado executar o drill, gerar o manifesto assinado, converter esse manifesto em envelope runtime Ed25519 confiável, configurar a chave pública no ambiente e provar a migração/consumo anti-replay em PostgreSQL isolado. Sem isso, remote readiness permanece bloqueado.
