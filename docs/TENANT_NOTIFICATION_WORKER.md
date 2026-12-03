@@ -102,3 +102,10 @@ The issuer, audience, JWKS URL and tenant claim name are deployment configuratio
 After signature verification, the middleware overwrites any pre-populated WSGI identity values with verified claims. The HTTP authorization boundary then independently checks the active PostgreSQL membership for that exact issuer + tenant + subject. A valid token without an active membership is denied.
 
 This is a generic OIDC/JWKS verifier, not a provider account configured by this repository. Before remote launch, the operator must supply the correct issuer, audience, JWKS endpoint and tenant claim mapping for the chosen provider, then validate them against that provider's real signing keys and a real token. The repository tests use a fake JWKS client; they do not prove a live provider handshake.
+
+
+## Prova de recuperação após encerramento abrupto
+
+O teste live PostgreSQL `test_worker_process_crash_recovers_expired_postgres_lease` inicia um processo filho independente, faz esse processo adquirir e confirmar uma lease, encerra o processo abruptamente e usa uma segunda conexão para recuperar a notificação após a expiração. O teste verifica que o token da lease muda, que o worker antigo não consegue confirmar com o token vencido e que o worker recuperador consegue registrar a aceitação do provedor.
+
+Esse teste demonstra recuperação da lease no PostgreSQL de integração; não demonstra que um serviço systemd, Windows Service ou orquestrador de containers esteja implantado ou supervisionado em produção. Também não prova exibição em dispositivo. A implantação real e o ACK do dispositivo continuam sendo verificações externas obrigatórias.
