@@ -76,8 +76,10 @@ class PostgresTenantStorage(TenantStorageBoundary):
     def initialize_schema(self) -> None:
         if getattr(self._schema_connection_factory, "schema_migrations_allowed", False) is not True:
             # Runtime/request identities verify a pre-migrated schema only.
-            # Durability attestation is not permission to execute DDL.
-            self.verify_schema()
+            # Use the unwrapped restricted application connection for catalog
+            # checks; the request-scoped factory requires a tenant assertion
+            # and must never be called during process startup.
+            self.verify_schema(connection_factory=self._schema_connection_factory)
             return
 
         from security.postgres_schema_migrations import (
