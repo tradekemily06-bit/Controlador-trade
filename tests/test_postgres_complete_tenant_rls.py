@@ -665,9 +665,15 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                     "SELECT security.issue_worker_assertion('tenant-a','user-a','forged')"
                 )
 
+    app_dsn_parts = psycopg.conninfo.conninfo_to_dict(APP_DSN)
+    worker_dsn_parts = psycopg.conninfo.conninfo_to_dict(WORKER_DSN)
+    worker_data_dsn_parts = psycopg.conninfo.conninfo_to_dict(WORKER_DATA_DSN)
+
     class AppFactory:
         shared_database = True
         production_durable = False
+        database_host = app_dsn_parts.get("host")
+        database_name = app_dsn_parts.get("dbname")
 
         def __call__(self):
             return psycopg.connect(APP_DSN)
@@ -675,6 +681,8 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
     class WorkerFactory:
         shared_database = True
         production_durable = False
+        database_host = worker_dsn_parts.get("host")
+        database_name = worker_dsn_parts.get("dbname")
 
         def __call__(self):
             return psycopg.connect(WORKER_DSN)
@@ -682,6 +690,8 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
     class WorkerDataFactory:
         shared_database = True
         production_durable = False
+        database_host = worker_data_dsn_parts.get("host")
+        database_name = worker_data_dsn_parts.get("dbname")
 
         def __call__(self):
             return psycopg.connect(WORKER_DATA_DSN)
