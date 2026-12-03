@@ -6,6 +6,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Mapping
 
 from analysis.decision_store import DecisionStore
@@ -292,6 +293,66 @@ def _build_tenant_notification_worker(
     return worker
 
 
+def _validate_push_delivery_gate(
+    *,
+    required: bool,
+    notification_sink: Any,
+    owner_provider: Any,
+    owner_validator: Any,
+    owner_outbox_factory: Any,
+    subscription_registry: Any,
+    public_key_provider: Any,
+    receipt_service: Any,
+    receipt_context_provider: Any,
+    receipt_context_validator: Any,
+    allowed_origin: str | None,
+) -> None:
+    if not required:
+        return
+    required_callables = {
+        "tenant_notification_owner_provider": owner_provider,
+        "tenant_notification_owner_validator": owner_validator,
+        "tenant_notification_owner_outbox_factory": owner_outbox_factory,
+        "tenant_push_public_key_provider": public_key_provider,
+        "tenant_push_receipt_context_provider": receipt_context_provider,
+        "tenant_push_receipt_context_validator": receipt_context_validator,
+    }
+    missing = [name for name, value in required_callables.items() if not callable(value)]
+    if notification_sink is None or not (
+        callable(notification_sink) or callable(getattr(notification_sink, "send", None))
+    ):
+        missing.append("tenant_notification_sink")
+    if subscription_registry is None or getattr(
+        subscription_registry, "production_durable", False
+    ) is not True:
+        missing.append("production-durable tenant_push_subscription_registry")
+    readiness = getattr(receipt_service, "verify_readiness", None)
+    if not callable(readiness):
+        missing.append("tenant_push_receipt_service.verify_readiness")
+    else:
+        try:
+            proof = readiness()
+        except Exception:
+            proof = None
+        if not isinstance(proof, Mapping) or (
+            proof.get("backend_durable") is not True
+            or proof.get("encryption_key_available") is not True
+        ):
+            missing.append("secret-managed durable device receipt storage")
+    parsed = urlsplit(allowed_origin or "")
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+    ):
+        missing.append("HTTPS tenant_push_allowed_origin")
+    if missing:
+        raise RuntimeError(
+            "device push delivery blocked: missing or unverified dependencies: "
+            + ", ".join(missing)
+        )
+
+
 class StandaloneRuntime:
     """Owns one durable single-user runtime and its process-exclusive lock.
 
@@ -391,6 +452,21 @@ class StandaloneRuntime:
                 "tenant_signal_evidence_storage": tenant_signal_evidence_storage,
                 "tenant_membership_resolver": tenant_membership_resolver,
             },
+        )
+
+        _validate_push_delivery_gate(
+            required=os.getenv("CONTROLADOR_PUSH_DELIVERY_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"},
+            notification_sink=tenant_notification_sink,
+            owner_provider=tenant_notification_owner_provider,
+            owner_validator=tenant_notification_owner_validator,
+            owner_outbox_factory=tenant_notification_owner_outbox_factory,
+            subscription_registry=tenant_push_subscription_registry,
+            public_key_provider=tenant_push_public_key_provider,
+            receipt_service=tenant_push_receipt_service,
+            receipt_context_provider=tenant_push_receipt_context_provider,
+            receipt_context_validator=tenant_push_receipt_context_validator,
+            allowed_origin=tenant_push_allowed_origin,
         )
 
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
