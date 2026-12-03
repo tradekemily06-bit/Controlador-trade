@@ -801,6 +801,12 @@ def test_readonly_fiscal_inventory_reports_ownership_shape_without_mutating(tmp_
     assert inventory["tables"]["fiscal_reserve_entries"]["owner_id_distinct_count"] == 2
     assert inventory["tables"]["fiscal_reserve_entries"]["owner_id_null_count"] == 0
     assert inventory["unclassified_tables"] == ["fiscal_legacy_custom"]
+    assert any(
+        item["code"] == "MULTIPLE_OWNERS"
+        and item["table"] == "fiscal_reserve_entries"
+        for item in inventory["findings"]
+    )
+    assert inventory["requires_manual_reconciliation"] is True
     assert "legacy-owner-secret-a" not in repr(inventory)
     assert "do-not-expose" not in repr(inventory)
 
@@ -812,3 +818,41 @@ def test_readonly_fiscal_inventory_reports_ownership_shape_without_mutating(tmp_
 def test_readonly_fiscal_inventory_refuses_missing_database(tmp_path):
     with pytest.raises(FileNotFoundError):
         inspect_fiscal_database_readonly(str(tmp_path / "does-not-exist.sqlite3"))
+
+
+
+def test_readonly_inventory_reports_ownerless_rows_and_orphan_reviews_without_values(tmp_path):
+    path = tmp_path / "fiscal-findings.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE fiscal_reserve_entries (
+                entry_id TEXT PRIMARY KEY,
+                realized_result_brl REAL NOT NULL
+            );
+            INSERT INTO fiscal_reserve_entries VALUES ('private-entry-id', 1234.56);
+            CREATE TABLE fiscal_reserve_pending_foreign (
+                owner_id TEXT NOT NULL,
+                pending_id TEXT NOT NULL,
+                PRIMARY KEY(owner_id, pending_id)
+            );
+            INSERT INTO fiscal_reserve_pending_foreign VALUES ('private-owner-id', 'pending-1');
+            CREATE TABLE fiscal_pending_reviews (
+                review_id TEXT PRIMARY KEY,
+                owner_id TEXT,
+                pending_id TEXT
+            );
+            INSERT INTO fiscal_pending_reviews VALUES ('private-review-id', 'private-owner-id', 'missing-pending');
+        """)
+
+    inventory = inspect_fiscal_database_readonly(str(path))
+    codes = {item["code"] for item in inventory["findings"]}
+
+    assert "OWNER_COLUMN_MISSING" in codes
+    assert "ORPHAN_REVIEW_RECORDS" in codes
+    assert "COMPOSITE_OWNER_FOREIGN_KEY_MISSING" in codes
+    assert inventory["requires_manual_reconciliation"] is True
+    rendered = repr(inventory)
+    assert "private-owner-id" not in rendered
+    assert "private-entry-id" not in rendered
+    assert "private-review-id" not in rendered
+    assert "1234.56" not in rendered
