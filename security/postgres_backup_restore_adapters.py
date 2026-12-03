@@ -31,6 +31,8 @@ def _checked_pg_environment(
 ) -> dict[str, str]:
     identity.validate("PostgreSQL")
     values = dict(resolver(identity))
+    if "PGPASSWORD" in values:
+        raise BackupRestoreOrchestrationError("database passwords must be supplied only through a restricted PGPASSFILE")
     if values.get("PGHOST") != identity.host or values.get("PGDATABASE") != identity.database:
         raise BackupRestoreOrchestrationError("PostgreSQL credential resolver returned a different database")
     if values.get("PGSSLMODE") != "verify-full":
@@ -46,7 +48,16 @@ def _checked_pg_environment(
         raise BackupRestoreOrchestrationError("PostgreSQL passfile is unavailable or unsafe")
     if os.name != "nt" and pass_path.stat().st_mode & 0o077:
         raise BackupRestoreOrchestrationError("PostgreSQL passfile permissions must be 0600 or stricter")
-    return {**os.environ, **values}
+    minimal_environment = {
+        "PATH": os.environ.get("PATH", ""),
+        "LANG": os.environ.get("LANG", "C"),
+        "LC_ALL": os.environ.get("LC_ALL", "C"),
+    }
+    if os.name == "nt":
+        for name in ("SYSTEMROOT", "COMSPEC", "TEMP", "TMP"):
+            if name in os.environ:
+                minimal_environment[name] = os.environ[name]
+    return {**minimal_environment, **values}
 
 
 def _run_command(
