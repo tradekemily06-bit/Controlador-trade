@@ -33,6 +33,15 @@ def _checked_pg_environment(
     values = dict(resolver(identity))
     if "PGPASSWORD" in values:
         raise BackupRestoreOrchestrationError("database passwords must be supplied only through a restricted PGPASSFILE")
+    allowed_environment = {
+        "PGHOST", "PGDATABASE", "PGSSLMODE", "PGSSLROOTCERT", "PGPASSFILE",
+        "PGUSER", "PGPORT", "PGAPPNAME", "PGCONNECT_TIMEOUT",
+    }
+    unsupported = set(values) - allowed_environment
+    if unsupported:
+        raise BackupRestoreOrchestrationError(
+            "PostgreSQL resolver returned unsupported environment keys: " + ", ".join(sorted(unsupported))
+        )
     if values.get("PGHOST") != identity.host or values.get("PGDATABASE") != identity.database:
         raise BackupRestoreOrchestrationError("PostgreSQL credential resolver returned a different database")
     if values.get("PGSSLMODE") != "verify-full":
