@@ -2,7 +2,8 @@
 
 The deployment supplies a trusted factory via
 CONTROLADOR_TENANT_NOTIFICATION_HOST_FACTORY=package.module:callable.
-The factory must return owner_provider, owner_validator, outbox_factory and sink.
+The factory must return only the owner-scoped worker dependencies. It must not
+construct StandaloneRuntime or start the HTTP application/other workers.
 No credentials, identity providers, database connections or tenant registry are
 invented by this adapter.
 """
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 import os
 import tempfile
 import time
@@ -20,6 +22,13 @@ from integration.tenant_notification_worker_service import run_tenant_notificati
 
 
 _REQUIRED = ("owner_provider", "owner_validator", "outbox_factory", "sink")
+_NUMERIC_LIMITS = {
+    "poll_interval_seconds": (0.1, 60.0, 2.0),
+    "batch_size": (1, 500, 50),
+    "max_owners_per_cycle": (1, 5000, 500),
+    "lease_seconds": (5.0, 3600.0, 60.0),
+    "failure_backoff_max_seconds": (1.0, 3600.0, 300.0),
+}
 
 
 def _load_factory(spec: str):
@@ -33,6 +42,35 @@ def _load_factory(spec: str):
     if not callable(factory):
         raise RuntimeError("host factory callable is unavailable")
     return factory
+
+
+def _validated_dependencies(dependencies: Any) -> tuple[dict[str, Any], dict[str, float | int]]:
+    """Reject partial or full-runtime compositions before starting a worker."""
+    if not isinstance(dependencies, Mapping):
+        raise RuntimeError("host factory must return a mapping of trusted worker dependencies")
+    forbidden = {"runtime", "standalone_runtime", "application", "http_application"}
+    if forbidden.intersection(dependencies):
+        raise RuntimeError("worker factory must not return or wrap the full application runtime")
+    missing = [name for name in _REQUIRED if name not in dependencies]
+    if missing:
+        raise RuntimeError("host factory omitted required worker dependencies: " + ",".join(missing))
+    for name in ("owner_provider", "owner_validator", "outbox_factory"):
+        if not callable(dependencies[name]):
+            raise RuntimeError("host factory dependency must be callable: " + name)
+    sink = dependencies["sink"]
+    if not (callable(sink) or callable(getattr(sink, "send", None))):
+        raise RuntimeError("host factory sink must be callable or implement send")
+    options: dict[str, float | int] = {}
+    for name, (minimum, maximum, default) in _NUMERIC_LIMITS.items():
+        raw = dependencies.get(name, default)
+        try:
+            value = float(raw) if isinstance(default, float) else int(raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise RuntimeError("invalid worker setting: " + name) from exc
+        if isinstance(raw, bool) or not math.isfinite(float(value)) or not minimum <= value <= maximum:
+            raise RuntimeError("worker setting outside safe bounds: " + name)
+        options[name] = value
+    return dict(dependencies), options
 
 
 def _write_health(path: Path, snapshot: Mapping[str, Any]) -> None:
@@ -51,9 +89,9 @@ def _write_health(path: Path, snapshot: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
             json.dump(payload, stream, separators=(",", ":"), allow_nan=False)
-            stream.write("\n")
+            stream.write("\\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -78,12 +116,7 @@ def main() -> int:
     _write_health(health_path, {"state": "STARTING", "healthy": False, "running": False})
     stop_path.unlink(missing_ok=True)
 
-    dependencies = _load_factory(factory_spec)()
-    if not isinstance(dependencies, Mapping):
-        raise RuntimeError("host factory must return a mapping of trusted dependencies")
-    missing = [name for name in _REQUIRED if name not in dependencies]
-    if missing:
-        raise RuntimeError("host factory omitted required worker dependencies: " + ",".join(missing))
+    dependencies, options = _validated_dependencies(_load_factory(factory_spec)())
 
     def report(snapshot: Mapping[str, Any]) -> None:
         _write_health(health_path, snapshot)
@@ -96,11 +129,11 @@ def main() -> int:
         owner_validator=dependencies["owner_validator"],
         outbox_factory=dependencies["outbox_factory"],
         sink=dependencies["sink"],
-        poll_interval_seconds=float(dependencies.get("poll_interval_seconds", 2.0)),
-        batch_size=int(dependencies.get("batch_size", 50)),
-        max_owners_per_cycle=int(dependencies.get("max_owners_per_cycle", 500)),
-        lease_seconds=float(dependencies.get("lease_seconds", 60.0)),
-        failure_backoff_max_seconds=float(dependencies.get("failure_backoff_max_seconds", 300.0)),
+        poll_interval_seconds=options["poll_interval_seconds"],
+        batch_size=options["batch_size"],
+        max_owners_per_cycle=options["max_owners_per_cycle"],
+        lease_seconds=options["lease_seconds"],
+        failure_backoff_max_seconds=options["failure_backoff_max_seconds"],
         health_reporter=report,
         health_poll_interval_seconds=2.0,
         stop_requested=stop_requested,
