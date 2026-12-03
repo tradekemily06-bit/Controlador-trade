@@ -235,8 +235,12 @@ class S3IsolatedPostgreSQLRestoreAdapter:
         runner: Callable[..., Any] = subprocess.run,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
+        if not callable(environment_resolver):
+            raise ValueError("PostgreSQL environment resolver is required")
         if not callable(integrity_verifier) or not callable(schema_version_provider):
             raise ValueError("database integrity and schema-version verifiers are mandatory")
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or timeout_seconds < 1:
+            raise ValueError("timeout_seconds must be a positive integer")
         self.client = s3_client
         self.environment_resolver = environment_resolver
         self.integrity_verifier = integrity_verifier
