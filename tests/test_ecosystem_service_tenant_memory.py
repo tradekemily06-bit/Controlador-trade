@@ -11,6 +11,7 @@ from core.ecosystem_notifications import (
 from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 from integration.ecosystem_service import EcosystemService
+from integration.standalone_application_factory import build_standalone_application
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
@@ -176,3 +177,39 @@ def test_default_runtime_notifications_use_one_tenant_inbox_and_outbox(tmp_path)
     )
     assert len(reopened.notification_items(include_info=True)) == 1
     assert reopened.notification_items(include_info=True)[0].notification_id == "news:evidence-123"
+
+
+
+def test_study_reads_and_updates_only_trusted_tenant_decision_memory(tmp_path):
+    context = TenantContext("tenant-a", "subject-a")
+    memory = TenantScopedDecisionMemory(SQLiteTenantStorage(tmp_path / "study.sqlite3"))
+    service = EcosystemService(
+        tenant_decision_memory=memory,
+        default_tenant_context=context,
+    )
+    record = service.analyze({"score": 84, "symbol": "EURUSD", "timeframe": "M1"})
+    app = build_standalone_application(
+        ecosystem_service=service,
+        strategy_trial_context=context,
+    )
+
+    history = app.handle(
+        area="study",
+        task="decision_history",
+        context={"operation": "decision_history"},
+    )
+    assert history["result"]["records"][0]["decision_id"] == record.decision_id
+    assert history["result"]["statistics"]["total"] == 1
+
+    updated = app.handle(
+        area="study",
+        task="record_decision_outcome",
+        context={
+            "operation": "record_decision_outcome",
+            "decision_id": record.decision_id,
+            "outcome": "WIN",
+            "tenant_context": TenantContext("tenant-b", "attacker"),
+        },
+    )
+    assert updated["result"]["record"]["outcome"] == "WIN"
+    assert service.tenant_memory_view(context)[0]["outcome"] == "WIN"
