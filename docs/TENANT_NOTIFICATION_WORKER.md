@@ -116,3 +116,19 @@ Esse teste demonstra recuperação da lease no PostgreSQL de integração; não 
 A flag `CONTROLADOR_PUSH_DELIVERY_REQUIRED` (e também o modo remoto) exige que o host injete: sink de entrega, provider/validator de proprietário, factory de outbox, registry de subscriptions durável, provider da chave pública, receipt service, provider/validator de contexto do ACK e uma origem HTTPS exata. O receipt service expõe `verify_readiness()`, que consulta a chave de 256 bits pelo resolver secreto e confirma que o backend de recibos declara durabilidade.
 
 Isso valida as dependências de inicialização, não prova que um navegador/celular recebeu e exibiu a notificação. A comprovação final exige um subscription real, envio ao endpoint real, callback de ACK do service worker no dispositivo e consulta do recibo persistido com a identidade tenant/subject correta. A aplicação continua sem declarar entrega humana ou leitura com base apenas na aceitação do provedor.
+
+
+## Mounting the browser subscription and ACK routes
+
+The existing \`integration/tenant_web_push_wsgi.py\` implements the three routes already called by \`web/push-subscription.js\` and \`web/service-worker.js\`:
+
+- \`GET /api/push/public-key\`
+- \`POST /api/push/subscriptions\` and \`GET /api/push/subscriptions\`
+- \`DELETE /api/push/subscriptions/{device_id}\`
+- \`POST /api/push/receipts/ack\`
+
+Use \`mount_tenant_push_routes(existing_wsgi_application, push_routes)\` to mount the routes before the existing application. The host must construct \`TenantPushSubscriptionWSGI\` with the durable tenant-owned registry, the same durable receipt service used by the delivery sink, trusted context resolver, mutation authorization callback, VAPID public-key provider and exact HTTPS frontend origin.
+
+The ACK endpoint is a narrow bearer-capability endpoint: the receipt token is encrypted/authenticated by the receipt service and identifies its owner; tenant IDs from request JSON or headers are never trusted. The endpoint accepts only JSON POSTs from the exact configured Origin, returns no-store responses, and never accepts cookie credentials as proof of owner identity. Subscription creation/deletion still require the host's authenticated tenant context and mutation authorization callback.
+
+The WSGI mount helper and route tests prove dispatch, origin/content-type checks and fail-closed behavior with test doubles. They do not prove a real browser subscription, operating-system delivery, user visibility, or a persisted acknowledgement in the production PostgreSQL backend. Those require the host to mount this component and an actual browser/device to receive a push and complete the ACK round trip.
