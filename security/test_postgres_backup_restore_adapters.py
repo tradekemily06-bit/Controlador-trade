@@ -28,8 +28,8 @@ class FakeS3:
         self.lock_mode = lock_mode
         self.put = None
 
-    def get_bucket_location(self, **kwargs):
-        return {"LocationConstraint": "us-west-2"}
+    def head_bucket(self, **kwargs):
+        return {"ResponseMetadata": {"HTTPHeaders": {"x-amz-bucket-region": "us-west-2"}}}
 
     def get_bucket_versioning(self, **kwargs):
         return {"Status": "Enabled"}
@@ -180,8 +180,8 @@ def test_pg_dump_rejects_unverified_tls_before_running(tmp_path):
 
 def test_s3_adapter_rejects_same_region_bucket(tmp_path):
     class SameRegion(FakeS3):
-        def get_bucket_location(self, **kwargs):
-            return {"LocationConstraint": "us-east-1"}
+        def head_bucket(self, **kwargs):
+            return {"ResponseMetadata": {"HTTPHeaders": {"x-amz-bucket-region": "us-east-1"}}}
 
     payload = b"dump"
     path = tmp_path / "backup.dump"
@@ -342,3 +342,22 @@ def test_pg_dump_rejects_unrecognized_environment_values(tmp_path):
     )
     with pytest.raises(BackupRestoreOrchestrationError, match="unsupported environment keys"):
         adapter.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "dump")
+
+
+def test_s3_adapter_fails_closed_without_region_header(tmp_path):
+    class MissingRegion(FakeS3):
+        def head_bucket(self, **kwargs):
+            return {"ResponseMetadata": {"HTTPHeaders": {}}}
+
+    payload = b"dump"
+    path = tmp_path / "backup.dump"
+    path.write_bytes(payload)
+    artifact = BackupArtifact(path, len(payload), __import__("hashlib").sha256(payload).hexdigest())
+    with pytest.raises(BackupRestoreOrchestrationError, match="did not return the bucket region"):
+        S3ObjectLockKMSAdapter(
+            MissingRegion(payload), bucket="private-backups", key_prefix="db", source_region="us-east-1"
+        ).upload_and_verify(
+            artifact,
+            kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
+            retain_until=datetime.now(timezone.utc) + timedelta(days=35),
+        )
