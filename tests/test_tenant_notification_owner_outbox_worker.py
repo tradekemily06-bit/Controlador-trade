@@ -189,3 +189,31 @@ def test_worker_status_is_not_healthy_until_a_recent_successful_cycle():
         worker.stop(timeout=2)
     assert worker.status()["state"] == "STOPPED"
     assert worker.status()["healthy"] is False
+
+
+
+def test_worker_reports_stopping_until_inflight_cycle_really_exits():
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_owner_provider():
+        entered.set()
+        release.wait(5)
+        return []
+
+    worker = TenantNotificationOwnerOutboxWorker(
+        blocked_owner_provider,
+        lambda candidate: None,
+        lambda owner: None,
+        _Sink(),
+        poll_interval_seconds=1,
+    )
+    worker.start()
+    assert entered.wait(2)
+    worker.stop(timeout=0)
+    assert worker.status()["state"] == "STOPPING"
+    assert worker.status()["running"] is True
+    release.set()
+    worker.stop(timeout=2)
+    assert worker.status()["state"] == "STOPPED"
+    assert worker.status()["running"] is False
