@@ -340,3 +340,21 @@ def test_remote_startup_requires_provider_neutral_secret_manager_injection(monke
     monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
     with pytest.raises(RuntimeError, match="host-injected secret manager resolver"):
         StandaloneRuntime.from_environment()
+
+
+def test_remote_startup_requires_oidc_issuer_audience_and_jwks(monkeypatch):
+    class SecretResolver:
+        def resolve(self, context, reference):
+            raise AssertionError("secret resolution must not occur during startup")
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "1")
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DSN", "host=placeholder dbname=controlador user=app sslmode=verify-full")
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
+    monkeypatch.delenv("CONTROLADOR_OIDC_ISSUER", raising=False)
+    monkeypatch.delenv("CONTROLADOR_OIDC_AUDIENCE", raising=False)
+    monkeypatch.delenv("CONTROLADOR_OIDC_JWKS_URL", raising=False)
+    with pytest.raises(RuntimeError, match="verified OIDC issuer, audience and JWKS"):
+        StandaloneRuntime.from_environment(
+            provider_secret_resolver=SecretResolver(),
+            provider_adapter_factories={"host-provider": lambda credentials: object()},
+        )
