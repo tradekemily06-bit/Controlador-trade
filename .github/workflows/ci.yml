@@ -156,7 +156,8 @@ jobs:
             'run_windows_tenant_notification_worker.ps1',
             'monitor_windows_tenant_notification_worker.ps1',
             'install_windows_tenant_notification_worker.ps1',
-            'stop_windows_tenant_notification_worker.ps1'
+            'stop_windows_tenant_notification_worker.ps1',
+            'validate_windows_tenant_notification_worker.ps1'
           )
           foreach ($relative in $paths) {
             $path = Join-Path $deployment $relative
