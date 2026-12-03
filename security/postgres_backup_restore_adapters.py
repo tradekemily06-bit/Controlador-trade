@@ -14,7 +14,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from security.postgres_backup_restore_orchestrator import (
     BackupArtifact,
@@ -197,7 +197,7 @@ class S3ObjectLockImmutableStoreAdapter:
             self._bucket, self._region, self._expected_bucket_owner
         ) is True
         return StoredBackupEvidence(
-            object_ref=f"s3://{self._bucket}/{key}?versionId={version_id}",
+            object_ref=f"s3://{self._bucket}/{key}?versionId={quote(version_id, safe='')}",
             kms_key_ref=str(kms_key_read or ""),
             backup_sha256=read_digest.hexdigest(),
             offsite_verified=offsite_verified,
