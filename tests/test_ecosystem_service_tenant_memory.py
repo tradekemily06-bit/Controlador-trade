@@ -55,3 +55,41 @@ def test_ecosystem_service_tenant_memory_requires_tenant_store(tmp_path):
         service.analyze_for_tenant(
             {"score": 50}, TenantContext("tenant-a", "subject-a")
         )
+
+def test_ecosystem_service_tenant_memory_isolated_across_tenants_and_survives_reopen(tmp_path):
+    database = tmp_path / "tenant.sqlite3"
+    storage = SQLiteTenantStorage(database)
+    service = EcosystemService(
+        tenant_decision_memory=TenantScopedDecisionMemory(storage)
+    )
+    tenant_a = TenantContext("tenant-a", "subject-a")
+    tenant_b = TenantContext("tenant-b", "subject-a")
+
+    record = service.analyze_for_tenant(
+        {"score": 76, "confirmed": True, "filters_ok": True,
+         "symbol": "EURUSD", "timeframe": "M1"},
+        tenant_a,
+    )
+
+    assert service.tenant_memory_view(tenant_b) == []
+
+    reopened = EcosystemService(
+        tenant_decision_memory=TenantScopedDecisionMemory(
+            SQLiteTenantStorage(database)
+        )
+    )
+    restored = reopened.tenant_memory_view(tenant_a)
+    assert len(restored) == 1
+    assert restored[0]["decision_id"] == record.decision_id
+    assert restored[0]["timeframe"] == "M1"
+    assert reopened.tenant_memory_view(tenant_b) == []
+
+
+def test_ecosystem_service_tenant_memory_rejects_invalid_manual_outcome(tmp_path):
+    memory = TenantScopedDecisionMemory(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    service = EcosystemService(tenant_decision_memory=memory)
+    owner = TenantContext("tenant-a", "subject-a")
+    record = service.analyze_for_tenant({"score": 80}, owner)
+
+    with pytest.raises(ValueError):
+        service.record_tenant_outcome(owner, record.decision_id, "PROFIT GUARANTEED")
