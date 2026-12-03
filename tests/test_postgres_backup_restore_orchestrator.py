@@ -216,5 +216,5 @@ def test_orchestrator_emits_runtime_signed_attestation_after_restore(tmp_path):
     )
     assert verified.source_database_id == "primary.db.internal/controlador"
     assert verified.restore_target_database_id == "isolated-restore.internal/controlador_restore"
-    assert verified.schema_version == "26"
+    assert verified.schema_version == "2"  # durability manifest schema version, not DB migration version
 
