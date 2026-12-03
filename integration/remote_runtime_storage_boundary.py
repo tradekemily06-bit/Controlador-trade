@@ -22,8 +22,8 @@ def validate_remote_legacy_store_boundary(*, required: bool) -> None:
     if not required:
         return
     raise RuntimeError(
-        "remote runtime blocked: legacy single-runtime stores are still wired "
-        "and are not tenant/subject scoped: "
+        "multi-tenant startup blocked: remote runtime blocked because legacy "
+        "single-runtime stores are still wired and are not tenant/subject scoped: "
         + ", ".join(REMOTE_LEGACY_STORE_BLOCKERS)
         + ". Local SIMULAÇÃO remains supported; remote access requires these "
         "existing services to be rebound to authorized tenant-scoped storage."
