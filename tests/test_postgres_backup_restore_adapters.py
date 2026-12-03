@@ -48,6 +48,13 @@ class FakeS3:
         return {"Body": io.BytesIO(self.payload)}
 
 
+def _secure_passfile(tmp_path):
+    path = tmp_path / "pgpass"
+    path.write_text("db.internal:5432:*:restricted:test-secret\\n", encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
 def test_pg_dump_uses_custom_format_and_does_not_put_password_in_arguments(tmp_path):
     destination = tmp_path / "backup.dump"
     calls = []
@@ -58,7 +65,7 @@ def test_pg_dump_uses_custom_format_and_does_not_put_password_in_arguments(tmp_p
         return SimpleNamespace(returncode=0)
 
     adapter = SubprocessPostgreSQLDumpAdapter(
-        lambda identity: {"PGPASSWORD": "secret", "PGUSER": "restricted"},
+        lambda identity: {"PGPASSFILE": str(_secure_passfile(tmp_path)), "PGUSER": "restricted"},
         runner=runner,
     )
     adapter.dump(DatabaseIdentity("db.internal", "controller"), destination)
@@ -67,7 +74,7 @@ def test_pg_dump_uses_custom_format_and_does_not_put_password_in_arguments(tmp_p
     assert "--format=custom" in command
     assert "--no-owner" in command and "--no-acl" in command
     assert "secret" not in " ".join(command)
-    assert kwargs["env"]["PGPASSWORD"] == "secret"
+    assert kwargs["env"]["PGPASSFILE"].endswith("pgpass")
     assert destination.read_bytes() == b"dump bytes"
 
 
@@ -137,8 +144,8 @@ def test_pg_restore_downloads_exact_version_and_checks_target(tmp_path):
     target = DatabaseIdentity("isolated.internal", "controller_restore")
     adapter = SubprocessPostgreSQLRestoreAdapter(
         s3,
-        lambda identity: {"PGPASSWORD": "restore-secret"},
-        integrity_checker=lambda identity, env: identity == target and env["PGPASSWORD"] == "restore-secret",
+        lambda identity: {"PGPASSFILE": str(_secure_passfile(tmp_path))},
+        integrity_checker=lambda identity, env: identity == target and env["PGPASSFILE"].endswith("pgpass"),
         schema_version_reader=lambda identity, env: "25",
         runner=runner,
         clock=lambda: datetime(2026, 12, 3, 12, tzinfo=timezone.utc),
@@ -152,7 +159,7 @@ def test_pg_restore_downloads_exact_version_and_checks_target(tmp_path):
     assert "--exit-on-error" in command
     assert "--no-owner" in command and "--no-acl" in command
     assert "restore-secret" not in " ".join(command)
-    assert kwargs["env"]["PGPASSWORD"] == "restore-secret"
+    assert kwargs["env"]["PGPASSFILE"].endswith("pgpass")
     assert evidence.pg_restore_verified is True
     assert evidence.integrity_verified is True
     assert evidence.isolated_restore_verified is True
@@ -190,3 +197,11 @@ def test_kms_manifest_signer_uses_ed25519_without_exporting_private_key():
     assert kms.request["SigningAlgorithm"] == "EDDSA"
     assert kms.request["MessageType"] == "RAW"
     assert kms.request["Message"] == b"canonical manifest"
+
+
+def test_database_environment_rejects_inline_pgpassword(tmp_path):
+    adapter = SubprocessPostgreSQLDumpAdapter(
+        lambda identity: {"PGPASSWORD": "must-not-be-in-process-environment"}
+    )
+    with pytest.raises(BackupRestoreOrchestrationError, match="PGPASSWORD is forbidden"):
+        adapter.dump(DatabaseIdentity("db.internal", "controller"), tmp_path / "backup.dump")
