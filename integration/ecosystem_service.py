@@ -46,7 +46,12 @@ class EcosystemService:
         self.store = decision_store or DecisionStore()
         if tenant_decision_memory is not None and not isinstance(tenant_decision_memory, TenantScopedDecisionMemory):
             raise TypeError("TenantScopedDecisionMemory is required")
+        if default_tenant_context is not None and not isinstance(default_tenant_context, TenantContext):
+            raise TypeError("default_tenant_context must be a trusted TenantContext")
+        if default_tenant_context is not None and tenant_decision_memory is None:
+            raise ValueError("default tenant context requires tenant decision memory")
         self.tenant_decision_memory = tenant_decision_memory
+        self.default_tenant_context = default_tenant_context
         self.memory: list[DecisionRecord] = self.store.load()
         self.risk = RiskManager()
         self.news = news_provider if news_provider is not None else RSSNewsProvider.from_environment()
@@ -136,6 +141,8 @@ class EcosystemService:
         return self.operational_runtime.market_data.update(snapshot, now=now, expected_interval_seconds=expected_interval_seconds)
 
     def analyze(self, payload: dict[str, Any]) -> DecisionRecord:
+        if self.default_tenant_context is not None:
+            return self.analyze_for_tenant(payload, self.default_tenant_context)
         result = self.engine.evaluate(score=payload.get("score", 50), confirmed=payload.get("confirmed", False), filters_ok=payload.get("filters_ok", True), symbol=payload.get("symbol"), timeframe=payload.get("timeframe"))
         record = DecisionRecord.from_analysis(result)
         self.memory.append(record)
@@ -234,6 +241,8 @@ class EcosystemService:
             context, decision_id, outcome
         )
     def record_outcome(self, decision_id: str, outcome: str) -> DecisionRecord:
+        if self.default_tenant_context is not None:
+            return self.record_tenant_outcome(self.default_tenant_context, decision_id, outcome)
         for index, record in enumerate(self.memory):
             if record.decision_id == decision_id:
                 updated = record.with_outcome(outcome, source="MANUAL_STUDY")
@@ -242,20 +251,30 @@ class EcosystemService:
                 return updated
         raise ValueError("decision_id não encontrado")
 
+    def _decision_records(self, *, limit: int = 2000) -> list[DecisionRecord]:
+        if self.default_tenant_context is not None:
+            if self.tenant_decision_memory is None:
+                raise RuntimeError("tenant decision memory is not configured")
+            return self.tenant_decision_memory.load(self.default_tenant_context, limit=limit)
+        return self.memory[-limit:]
+
     def statistics(self) -> dict[str, Any]:
-        breakdowns = summarize_breakdowns(self.memory)
-        return {**asdict(summarize(self.memory)), "periods": summarize_periods(self.memory), "breakdowns": {**breakdowns, "by_symbol": breakdowns["symbols"], "by_timeframe": breakdowns["timeframes"], "by_signal": breakdowns["signals"], "by_score_band": breakdowns["score_bands"]}}
+        records = self._decision_records()
+        breakdowns = summarize_breakdowns(records)
+        return {**asdict(summarize(records)), "periods": summarize_periods(records), "breakdowns": {**breakdowns, "by_symbol": breakdowns["symbols"], "by_timeframe": breakdowns["timeframes"], "by_signal": breakdowns["signals"], "by_score_band": breakdowns["score_bands"]}}
 
     def decision_report(self, *, limit: int = 1000) -> dict[str, Any]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit deve ser um inteiro de 1 a 1000")
-        records = self.memory[-limit:]
+        records = self._decision_records(limit=limit)
         report = build_decision_report(records, self.statistics())
         return {**report, "export_json": export_decision_report(report)}
 
     def memory_view(self, limit: int = 50) -> list[dict[str, Any]]:
-        if limit < 1:
-            raise ValueError("limit deve ser maior que zero")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit deve ser um inteiro maior que zero")
+        if self.default_tenant_context is not None:
+            return self.tenant_memory_view(self.default_tenant_context, limit=limit)
         return [item.to_dict() for item in self.memory[-limit:]][::-1]
 
     def screen_learning_source(self, payload: dict[str, Any]) -> LearningSource:
