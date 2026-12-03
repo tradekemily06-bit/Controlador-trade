@@ -103,61 +103,13 @@ class FiscalReserve:
     def _initialize(self) -> None:
         if self.storage is not None:
             return
-        with self._connect() as db:
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(fiscal_reserve_settings)")}
-            if "owner_id" in columns:
-                return
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS fiscal_reserve_settings (
-                    category TEXT PRIMARY KEY,
-                    rate REAL NOT NULL CHECK(rate >= 0 AND rate <= 100)
-                )
-            """)
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS fiscal_reserve_entries (
-                    entry_id TEXT PRIMARY KEY,
-                    category TEXT NOT NULL,
-                    entry_type TEXT NOT NULL,
-                    realized_result_brl REAL NOT NULL,
-                    reserve_rate REAL NOT NULL,
-                    reserve_amount_brl REAL NOT NULL,
-                    reference TEXT NOT NULL,
-                    occurred_on TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    notes TEXT NOT NULL
-                )
-            """)
-            duplicates = db.execute(
-                """SELECT category, reference, COUNT(*) AS total
-                FROM fiscal_reserve_entries
-                GROUP BY category, reference
-                HAVING COUNT(*) > 1
-                LIMIT 10"""
-            ).fetchall()
-            if duplicates:
-                details = ", ".join(
-                    f"{row['category']}:{row['reference']} ({row['total']})"
-                    for row in duplicates
-                )
-                raise RuntimeError(
-                    "Referências fiscais duplicadas encontradas; revisar os registros "
-                    f"antes de ativar a proteção de unicidade: {details}"
-                )
-            db.execute(
-                """CREATE UNIQUE INDEX IF NOT EXISTS
-                ux_fiscal_reserve_category_reference
-                ON fiscal_reserve_entries(category, reference)"""
-            )
-            # Remove the obsolete generic foreign percentage from settings.
-            # Historical ledger rows are deliberately preserved for audit.
-            db.execute(
-                "DELETE FROM fiscal_reserve_settings WHERE category = 'FOREIGN_FINANCIAL_ASSET'"
-            )
-            for category, rate in DEFAULT_RATES.items():
-                db.execute(
-                    "INSERT OR IGNORE INTO fiscal_reserve_settings(category, rate) VALUES (?, ?)",
-                    (category, rate),
-                )
+        # Initialize through the owner-scoped schema path. Creating legacy
+        # ownerless settings here would make the subsequent secure migration
+        # indistinguishable from historical financial records and correctly
+        # trigger the no-automatic-adoption guard.
+        from finance.fiscal_schema import migrate_fiscal_schema
+
+        migrate_fiscal_schema(self.database_path)
 
     @staticmethod
     def _category(value: Any) -> str:
