@@ -102,5 +102,6 @@ def run_tenant_notification_worker(
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
     result = worker.status()
-    result["health_reporter_error"] = health_failure[-1] if health_failure else None
+    if health_reporter is not None:
+        result["health_reporter_error"] = health_failure[-1] if health_failure else None
     return result
