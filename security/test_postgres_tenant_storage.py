@@ -123,7 +123,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
         storage = PostgresTenantStorage(RuntimeFactory(connection))
         with patch.object(storage, "verify_schema") as verify:
             storage.initialize_schema()
-        verify.assert_called_once_with()
+        verify.assert_called_once_with(connection_factory=storage._schema_connection_factory)
         self.assertEqual(connection.statements, [])
         self.assertEqual(connection.commits, 0)
 
