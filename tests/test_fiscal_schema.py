@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from finance.fiscal_schema import migrate_fiscal_schema
+from finance.fiscal_schema import inspect_fiscal_database_readonly, migrate_fiscal_schema
 
 
 def _legacy_db(path):
@@ -767,3 +767,48 @@ def test_database_rejects_negative_or_out_of_range_foreign_cost_evidence(tmp_pat
                 pass
             else:
                 raise AssertionError(f"database must reject out-of-range {field}")
+
+
+
+def test_readonly_fiscal_inventory_reports_ownership_shape_without_mutating(tmp_path):
+    path = tmp_path / "legacy-fiscal.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE fiscal_reserve_entries (
+                entry_id TEXT PRIMARY KEY,
+                owner_id TEXT,
+                realized_result_brl REAL NOT NULL
+            );
+            INSERT INTO fiscal_reserve_entries VALUES
+                ('entry-a', 'legacy-owner-secret-a', 100.0),
+                ('entry-b', 'legacy-owner-secret-b', 50.0);
+            CREATE TABLE fiscal_legacy_custom (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL
+            );
+            INSERT INTO fiscal_legacy_custom VALUES ('x', 'do-not-expose');
+        """)
+        schema_before = db.execute("PRAGMA schema_version").fetchone()[0]
+
+    inventory = inspect_fiscal_database_readonly(str(path))
+
+    assert inventory["status"] == "READ_ONLY_FISCAL_INVENTORY"
+    assert inventory["migration_performed"] is False
+    assert inventory["writes_performed"] is False
+    assert inventory["tenant_assignments_inferred"] is False
+    assert inventory["owner_identifiers_exposed"] is False
+    assert inventory["tables"]["fiscal_reserve_entries"]["row_count"] == 2
+    assert inventory["tables"]["fiscal_reserve_entries"]["owner_id_distinct_count"] == 2
+    assert inventory["tables"]["fiscal_reserve_entries"]["owner_id_null_count"] == 0
+    assert inventory["unclassified_tables"] == ["fiscal_legacy_custom"]
+    assert "legacy-owner-secret-a" not in repr(inventory)
+    assert "do-not-expose" not in repr(inventory)
+
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA schema_version").fetchone()[0] == schema_before
+        assert db.execute("SELECT COUNT(*) FROM fiscal_reserve_entries").fetchone()[0] == 2
+
+
+def test_readonly_fiscal_inventory_refuses_missing_database(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        inspect_fiscal_database_readonly(str(tmp_path / "does-not-exist.sqlite3"))
