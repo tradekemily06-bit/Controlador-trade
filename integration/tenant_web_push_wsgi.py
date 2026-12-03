@@ -85,6 +85,9 @@ class TenantPushSubscriptionWSGI:
 
     @staticmethod
     def _body(environ: dict[str, Any]) -> dict[str, Any]:
+        content_type = str(environ.get("CONTENT_TYPE", "")).split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise ValueError("content type must be application/json")
         raw_length = environ.get("CONTENT_LENGTH") or "0"
         try:
             length = int(raw_length)
@@ -190,3 +193,23 @@ class TenantPushSubscriptionWSGI:
         except Exception:
             # Keep cryptographic/storage/provider internals out of HTTP responses.
             return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push subscription service unavailable"})
+
+
+
+def mount_tenant_push_routes(application, push_routes: TenantPushSubscriptionWSGI):
+    """Mount tenant push routes before the existing WSGI application.
+
+    The host remains responsible for constructing push_routes with trusted
+    identity, mutation authorization, durable registry/receipt storage, secret
+    providers and the exact HTTPS frontend origin.
+    """
+    if not callable(application) or not callable(push_routes):
+        raise TypeError("WSGI application and push routes are required")
+
+    def mounted(environ, start_response):
+        response = push_routes(environ, start_response)
+        if response is not None:
+            return response
+        return application(environ, start_response)
+
+    return mounted
