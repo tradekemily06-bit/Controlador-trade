@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -13,6 +14,27 @@ from security.tenant_storage import require_tenant_context
 
 
 _MAX_PUSH_BODY = 8192
+def _request_uses_verified_https(environ: dict[str, Any]) -> bool:
+    if str(environ.get("wsgi.url_scheme", "")).lower() == "https":
+        return True
+    if (
+        os.getenv("CONTROLADOR_TRUST_PROXY_TLS", "").strip().lower()
+        not in {"1", "true", "yes"}
+        or str(environ.get("HTTP_X_FORWARDED_PROTO", "")).strip().lower() != "https"
+    ):
+        return False
+    peer = str(environ.get("REMOTE_ADDR", "")).strip()
+    configured = os.getenv("CONTROLADOR_TRUSTED_PROXY_CIDRS", "")
+    networks = [item.strip() for item in configured.split(",") if item.strip()]
+    if not peer or not networks:
+        return False
+    try:
+        address = ipaddress.ip_address(peer)
+        return any(address in ipaddress.ip_network(item, strict=False) for item in networks)
+    except ValueError:
+        return False
+
+
 _DEVICE_PATH = re.compile(r"^/api/push/subscriptions/([A-Za-z0-9._:-]{1,128})$")
 
 
@@ -117,12 +139,7 @@ class TenantPushSubscriptionWSGI:
                 return self._response(start_response, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"})
             if self.receipt_service is None or self.allowed_origin is None:
                 return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push receipt service is not configured"})
-            direct_tls = str(environ.get("wsgi.url_scheme", "")).lower() == "https"
-            trusted_proxy_tls = (
-                os.getenv("CONTROLADOR_TRUST_PROXY_TLS", "").strip().lower() in {"1", "true", "yes"}
-                and str(environ.get("HTTP_X_FORWARDED_PROTO", "")).lower() == "https"
-            )
-            if not (direct_tls or trusted_proxy_tls):
+            if not _request_uses_verified_https(environ):
                 return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt ACK requires HTTPS"})
             if environ.get("HTTP_ORIGIN") != self.allowed_origin:
                 return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt origin is not allowed"})
