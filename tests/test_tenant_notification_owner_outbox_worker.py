@@ -133,3 +133,29 @@ def test_owner_worker_rejects_backoff_shorter_than_poll_interval():
             lambda: [], lambda candidate: None, lambda owner: None, _Sink(),
             poll_interval_seconds=10, failure_backoff_max_seconds=5,
         )
+
+
+
+def test_owner_worker_uses_interruptible_exponential_backoff_on_cycle_failures():
+    worker = TenantNotificationOwnerOutboxWorker(
+        lambda: (_ for _ in ()).throw(ConnectionError("database unavailable")),
+        lambda candidate: None,
+        lambda owner: None,
+        _Sink(),
+        poll_interval_seconds=2,
+        failure_backoff_max_seconds=10,
+    )
+    waits = []
+
+    def controlled_wait(delay):
+        waits.append(delay)
+        if len(waits) >= 4:
+            worker._stop.set()
+        return worker._stop.is_set()
+
+    worker._stop.wait = controlled_wait
+    worker.run_forever()
+
+    assert waits == [2.0, 4.0, 8.0, 10.0]
+    assert worker.status()["state"] == "STOPPED"
+    assert worker.status()["last_error"] == "ConnectionError"
