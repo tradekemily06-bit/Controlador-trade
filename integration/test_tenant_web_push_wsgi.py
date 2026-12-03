@@ -42,6 +42,7 @@ def call_wsgi(app, *, path="/api/push/receipts/ack", method="POST", payload=None
         "CONTENT_TYPE": "application/json",
         "CONTENT_LENGTH": str(len(raw)),
         "HTTP_ORIGIN": origin,
+        "wsgi.url_scheme": "https",
         "wsgi.input": io.BytesIO(raw),
     }
     response = b"".join(app(environ, start_response) or [])
@@ -171,3 +172,28 @@ def test_mount_helper_routes_push_paths_and_preserves_existing_application():
     assert response["status"] == "200 OK"
     assert raw == "fallback"
     assert fallback_calls == ["/existing"]
+
+
+def test_receipt_ack_endpoint_rejects_insecure_transport_even_with_https_origin():
+    service = FakeReceiptService()
+    app = build_app(service)
+    raw = json.dumps({"token": "opaque-receipt-token"}).encode("utf-8")
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+
+    environ = {
+        "PATH_INFO": "/api/push/receipts/ack",
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(raw)),
+        "HTTP_ORIGIN": "https://app.example.com",
+        "wsgi.url_scheme": "http",
+        "wsgi.input": io.BytesIO(raw),
+    }
+    payload = json.loads(b"".join(app(environ, start_response)))
+    assert captured["status"] == "403 Forbidden"
+    assert payload["error"] == "receipt ACK requires HTTPS"
+    assert service.tokens == []
+
