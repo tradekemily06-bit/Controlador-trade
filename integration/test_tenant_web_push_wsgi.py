@@ -45,7 +45,11 @@ def call_wsgi(app, *, path="/api/push/receipts/ack", method="POST", payload=None
         "wsgi.input": io.BytesIO(raw),
     }
     response = b"".join(app(environ, start_response) or [])
-    return captured, json.loads(response)
+    try:
+        decoded = json.loads(response)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        decoded = response.decode("utf-8")
+    return captured, decoded
 
 
 def build_app(receipts):
