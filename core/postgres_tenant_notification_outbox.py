@@ -376,10 +376,10 @@ class PostgresTenantNotificationOutbox:
             if not deterministic_clock:
                 interval = max(0.25, min(float(lease_seconds) / 3.0, 30.0))
 
-                def renew_while_delivering():
+                def renew_while_delivering(claimed_item=item):
                     while not heartbeat_stop.wait(interval):
                         try:
-                            if not self.renew_lease(item, lease_seconds=lease_seconds):
+                            if not self.renew_lease(claimed_item, lease_seconds=lease_seconds):
                                 return
                         except Exception:
                             # Fenced completion below fails closed if renewal fails.
