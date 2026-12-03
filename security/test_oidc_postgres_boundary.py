@@ -67,7 +67,7 @@ class FakeConnection:
         pass
 
 
-class OIDCPostgresBoundaryTests:
+class TestOIDCPostgresBoundary:
     def setup_method(self):
         self.membership = FakeMembership()
         self.raw_connections = []
