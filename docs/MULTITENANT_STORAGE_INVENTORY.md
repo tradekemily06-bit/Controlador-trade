@@ -31,3 +31,16 @@ A barreira não cria nem fabrica atestados. Os atributos de durabilidade só sã
 Permanecem necessários: ensaio real de backup/restauração isolada; OIDC/JWKS e secret manager configurados no host; supervisor externo para workers; ACK em dispositivo real; e matriz end-to-end das sete áreas em SIMULAÇÃO.
 
 **Nenhum recurso AWS, credencial, migração de produção, merge ou ativação REAL é criado por esta implementação.**
+
+
+## Atestação criptográfica e anti-replay persistente
+
+A barreira usa `security.backup_restore_attestation.verify_backup_restore_attestation()` para validar um envelope Ed25519. As chaves públicas confiáveis são configuradas fora do próprio envelope. O verificador exige claims exatos, IDs distintos para origem e destino, versão de objeto, hashes, schema, restore bem-sucedido, timestamps timezone-aware, validade curta e signer conhecido.
+
+Depois da verificação, o gate consome o identificador no PostgreSQL em `controlador_backup_restore_attestation_uses`. A tabela é infraestrutura, sem RLS tenant, com chave primária no identificador e grant de INSERT apenas para `controlador_app` e o login de ingestão do calendário. O papel de identidade só verifica que a tabela e os grants estão corretos; não pode consumir provas. O INSERT usa `ON CONFLICT DO NOTHING` e rowcount, sem conceder SELECT, UPDATE ou DELETE ao runtime.
+
+Os wrappers tenant-scoped propagam o envelope, as chaves públicas e o consumidor para o provider PostgreSQL subjacente. O gate deduplica wrappers/logins pelo host e database, consome a prova uma única vez por banco durante o startup e rejeita claims divergentes para o mesmo banco. Uma inicialização posterior encontra o ID já consumido e falha fechada.
+
+A migração do registro anti-replay é a versão 26 nesta linha, preservando a migração 25 existente do calendário econômico. O schema verifier classifica o registro como infraestrutura e valida os privilégios exatos dos logins restritos.
+
+**Limite:** o código implementa a verificação e o consumidor persistente, mas não existe prova operacional enquanto o manifesto e a chave pública reais não forem fornecidos pelo host e a migração 26 não for aplicada por uma identidade de migração autorizada.
