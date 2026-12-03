@@ -69,8 +69,12 @@ def run_tenant_notification_worker(
 
     def report_health():
         while not health_stop.is_set():
+            snapshot = worker.status()
+            if not snapshot.get("running"):
+                health_stop.wait(min(0.25, health_interval))
+                continue
             try:
-                health_reporter(worker.status())
+                health_reporter(snapshot)
             except Exception as exc:
                 health_failure.append(type(exc).__name__)
                 worker.stop(timeout=0)
