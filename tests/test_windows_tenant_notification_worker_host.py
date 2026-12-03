@@ -43,3 +43,58 @@ def test_factory_loader_requires_explicit_callable(monkeypatch):
         host._load_factory("test_notification_worker_factory:missing")
     with pytest.raises(RuntimeError):
         host._load_factory("not-a-reference")
+
+
+
+def test_worker_factory_requires_complete_owner_scoped_dependencies():
+    with pytest.raises(RuntimeError, match="omitted required"):
+        host._validated_dependencies({"owner_provider": lambda: []})
+
+    with pytest.raises(RuntimeError, match="full application runtime"):
+        host._validated_dependencies({
+            "owner_provider": lambda: [],
+            "owner_validator": lambda *_: True,
+            "outbox_factory": lambda *_: object(),
+            "sink": lambda *_: None,
+            "standalone_runtime": object(),
+        })
+
+
+def test_worker_factory_rejects_invalid_dependencies_and_unsafe_settings():
+    valid = {
+        "owner_provider": lambda: [],
+        "owner_validator": lambda *_: True,
+        "outbox_factory": lambda *_: object(),
+        "sink": lambda *_: None,
+    }
+    with pytest.raises(RuntimeError, match="must be callable"):
+        host._validated_dependencies({**valid, "owner_validator": None})
+    with pytest.raises(RuntimeError, match="outside safe bounds"):
+        host._validated_dependencies({**valid, "lease_seconds": 0})
+    with pytest.raises(RuntimeError, match="outside safe bounds"):
+        host._validated_dependencies({**valid, "batch_size": 100000})
+    with pytest.raises(RuntimeError, match="outside safe bounds"):
+        host._validated_dependencies({**valid, "poll_interval_seconds": float("inf")})
+
+
+def test_worker_factory_accepts_bounded_owner_scoped_dependencies():
+    valid = {
+        "owner_provider": lambda: [],
+        "owner_validator": lambda *_: True,
+        "outbox_factory": lambda *_: object(),
+        "sink": type("Sink", (), {"send": lambda self, *_: None})(),
+        "poll_interval_seconds": 1.5,
+        "batch_size": 25,
+        "max_owners_per_cycle": 100,
+        "lease_seconds": 90,
+        "failure_backoff_max_seconds": 120,
+    }
+    dependencies, options = host._validated_dependencies(valid)
+    assert dependencies["owner_provider"] is valid["owner_provider"]
+    assert options == {
+        "poll_interval_seconds": 1.5,
+        "batch_size": 25,
+        "max_owners_per_cycle": 100,
+        "lease_seconds": 90.0,
+        "failure_backoff_max_seconds": 120.0,
+    }
