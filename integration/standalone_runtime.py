@@ -362,8 +362,12 @@ class StandaloneRuntime:
             else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
         )
         validate_multi_tenant_storage_gate(
-            required=os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
-            in {"1", "true", "yes"},
+            required=(
+                os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+                or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+            ),
             configured_adapters={
                 "tenant_fiscal_storage": tenant_fiscal_storage,
                 "assistant_conversation_storage": assistant_conversation_storage,
