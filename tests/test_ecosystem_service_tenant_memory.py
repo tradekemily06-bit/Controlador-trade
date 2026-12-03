@@ -3,6 +3,13 @@ from __future__ import annotations
 import pytest
 
 from analysis.decision_store import DecisionStore
+from core.ecosystem_notifications import (
+    EcosystemNotification,
+    NotificationKind,
+    NotificationSeverity,
+)
+from integration.tenant_notification_dispatcher import TenantNotificationDispatcher
+from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 from integration.ecosystem_service import EcosystemService
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
@@ -127,3 +134,45 @@ def test_default_runtime_analysis_memory_statistics_and_outcomes_use_tenant_stor
     assert reopened.memory_view()[0]["outcome"] == "WIN"
     assert reopened.statistics()["total"] == 1
     assert reopened.statistics()["wins"] == 1
+
+
+
+def test_default_runtime_notifications_use_one_tenant_inbox_and_outbox(tmp_path):
+    database = tmp_path / "tenant-notifications.sqlite3"
+    storage = SQLiteTenantStorage(database)
+    context = TenantContext("local-single-user", "verified-local-subject")
+    state = TenantScopedEcosystemState(storage)
+    dispatcher = TenantNotificationDispatcher(state)
+    service = EcosystemService(
+        tenant_decision_memory=TenantScopedDecisionMemory(storage),
+        default_tenant_context=context,
+        tenant_notification_dispatcher=dispatcher,
+    )
+    notification = EcosystemNotification(
+        notification_id="news:evidence-123",
+        kind=NotificationKind.MARKET,
+        severity=NotificationSeverity.IMPORTANT,
+        title="Notícia de alto impacto",
+        message="Triagem automática; ainda não é fato verificado.",
+        requires_attention=True,
+    )
+
+    service.publish_notification(notification)
+    service.publish_notification(notification)
+
+    persisted = state.load_notifications(context)
+    assert len(persisted) == 1
+    assert persisted[0]["notification_id"] == "news:evidence-123"
+    assert len(service.notification_items(include_info=True)) == 1
+    assert service.notification_summary()["persistence"] == "TENANT_SCOPED"
+    assert service.notification_summary()["external_delivery"] == "TENANT_OUTBOX"
+
+    reopened_storage = SQLiteTenantStorage(database)
+    reopened_state = TenantScopedEcosystemState(reopened_storage)
+    reopened = EcosystemService(
+        tenant_decision_memory=TenantScopedDecisionMemory(reopened_storage),
+        default_tenant_context=context,
+        tenant_notification_dispatcher=TenantNotificationDispatcher(reopened_state),
+    )
+    assert len(reopened.notification_items(include_info=True)) == 1
+    assert reopened.notification_items(include_info=True)[0].notification_id == "news:evidence-123"
