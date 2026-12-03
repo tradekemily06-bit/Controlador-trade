@@ -17,6 +17,9 @@ $PythonExe = [System.IO.Path]::GetFullPath($PythonExe)
 $RuntimeDir = [System.IO.Path]::GetFullPath($RuntimeDir)
 if (-not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) { throw "ProjectRoot não encontrado: $ProjectRoot" }
 if (-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) { throw "Python não encontrado: $PythonExe" }
+if ([string]::IsNullOrWhiteSpace($ServiceAccount) -or $ServiceAccount -in @('SYSTEM', 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'Administrators')) {
+    throw 'A conta do worker deve ser uma identidade de serviço não administrativa (LOCAL SERVICE por padrão ou identidade de serviço aprovada).'
+}
 if ($HostFactory -notmatch '^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$') { throw 'HostFactory deve ser module.path:callable.' }
 $runner = Join-Path $ProjectRoot 'deployment\run_windows_tenant_notification_worker.ps1'
 $monitor = Join-Path $ProjectRoot 'deployment\monitor_windows_tenant_notification_worker.ps1'
@@ -33,13 +36,11 @@ New-Item -ItemType Directory -Force -Path $RuntimeDir | Out-Null
 # Do not recursively grant access to the whole repository: it may contain local
 # configuration or developer-only files. Install code and Python in an approved
 # read-only shared location already readable by the selected service identity.
-$userProfilePrefix = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') + '\'
-if ($ProjectRoot.StartsWith($userProfilePrefix, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'ProjectRoot está dentro do perfil do usuário. Instale o código em uma pasta compartilhada protegida (por exemplo, Program Files) e conceda somente leitura à conta de serviço.'
+if ($ProjectRoot -match '^[A-Za-z]:\\Users\\[^\\]+(\\|$)' -or $ProjectRoot -match '^[A-Za-z]:\\Documents and Settings\\[^\\]+(\\|$)') {
+    throw 'ProjectRoot está dentro de um perfil de usuário. Instale o código em uma pasta compartilhada protegida (por exemplo, Program Files).'
 }
-$pythonProfilePrefix = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') + '\'
-if ($PythonExe.StartsWith($pythonProfilePrefix, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Python está dentro do perfil do usuário. Use uma instalação compartilhada acessível à conta de serviço.'
+if ($PythonExe -match '^[A-Za-z]:\\Users\\[^\\]+(\\|$)' -or $PythonExe -match '^[A-Za-z]:\\Documents and Settings\\[^\\]+(\\|$)') {
+    throw 'Python está dentro de um perfil de usuário. Use uma instalação compartilhada acessível à conta de serviço.'
 }
 & icacls.exe $RuntimeDir /inheritance:r /grant "$($ServiceAccount):(OI)(CI)M" 'SYSTEM:(OI)(CI)F' 'BUILTIN\Administrators:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Não foi possível aplicar ACL restrita ao diretório de runtime.' }
