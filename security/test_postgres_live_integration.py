@@ -971,6 +971,7 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertFalse(stale_worker.mark_delivered(first, now=107.0))
         self.assertTrue(recovery_worker.mark_delivered(second, now=107.0))
         self.assertEqual(recovery_worker.status_counts(context)["PROVIDER_ACCEPTED"], 1)
+        self.assertEqual(recovery_worker.status_counts(context)["DELIVERED"], 0)
 
     def test_notification_lease_renewal_extends_only_current_live_fence(self):
         outbox = PostgresTenantNotificationOutbox(self.factory)
@@ -1006,7 +1007,6 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(result.provider_accepted, 1)
         self.assertEqual(outbox.claim_due(limit=1, lease_seconds=5.0), ())
         self.assertEqual(outbox.status_counts(context)["PROVIDER_ACCEPTED"], 1)
-        self.assertEqual(recovery_worker.status_counts(context)["DELIVERED"], 0)
 
 
     def test_postgres_oauth_state_is_single_use_and_tenant_scoped(self):
