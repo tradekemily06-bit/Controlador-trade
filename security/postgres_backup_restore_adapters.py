@@ -293,7 +293,7 @@ class S3IsolatedPostgreSQLRestoreAdapter:
             if digest.hexdigest() != expected_sha256:
                 raise BackupRestoreOrchestrationError("downloaded S3 version checksum does not match the manifest")
             args = [
-                self.executable, "--exit-on-error", "--no-owner", "--no-acl",
+                self.executable, "--exit-on-error", "--single-transaction", "--no-owner", "--no-acl",
                 "--host", target.host, "--dbname", target.database, str(dump_path),
             ]
             _run_command(args, env=env, timeout_seconds=self.timeout_seconds, runner=self.runner)
