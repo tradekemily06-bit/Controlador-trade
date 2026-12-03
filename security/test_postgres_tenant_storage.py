@@ -119,13 +119,21 @@ class PostgresTenantStorageTests(unittest.TestCase):
         class RuntimeFactory(AttestedFactory):
             schema_migrations_allowed = False
 
-        connection = FakeConnection()
-        storage = PostgresTenantStorage(RuntimeFactory(connection))
+        request_connection = FakeConnection()
+        schema_connection = FakeConnection()
+        request_factory = RuntimeFactory(request_connection)
+        schema_factory = RuntimeFactory(schema_connection)
+        storage = PostgresTenantStorage(
+            request_factory,
+            schema_connection_factory=schema_factory,
+        )
         with patch.object(storage, "verify_schema") as verify:
             storage.initialize_schema()
-        verify.assert_called_once_with()
-        self.assertEqual(connection.statements, [])
-        self.assertEqual(connection.commits, 0)
+        verify.assert_called_once_with(connection_factory=schema_factory)
+        self.assertEqual(request_connection.statements, [])
+        self.assertEqual(request_connection.commits, 0)
+        self.assertEqual(schema_connection.statements, [])
+        self.assertEqual(schema_connection.commits, 0)
 
     def test_schema_discovery_requires_explicit_table_classification(self):
         discovered = {

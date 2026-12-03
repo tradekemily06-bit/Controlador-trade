@@ -42,6 +42,16 @@ class TenantPushDeliveryReceiptService:
         self._encryption_key_provider = encryption_key_provider
         self.ttl_seconds = ttl_seconds
 
+    def verify_readiness(self) -> dict[str, Any]:
+        """Fetch the secret-managed key and prove durable receipt storage is available."""
+        self._key()
+        return {
+            "backend_durable": getattr(self.backend, "production_durable", False) is True,
+            "encryption_key_available": True,
+            "device_ack_storage": "READY",
+            "execution_authorized": False,
+        }
+
     def _key(self) -> bytes:
         key = self._encryption_key_provider()
         if not isinstance(key, bytes) or len(key) != 32:

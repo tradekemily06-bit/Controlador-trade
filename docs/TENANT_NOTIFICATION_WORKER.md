@@ -102,3 +102,17 @@ The issuer, audience, JWKS URL and tenant claim name are deployment configuratio
 After signature verification, the middleware overwrites any pre-populated WSGI identity values with verified claims. The HTTP authorization boundary then independently checks the active PostgreSQL membership for that exact issuer + tenant + subject. A valid token without an active membership is denied.
 
 This is a generic OIDC/JWKS verifier, not a provider account configured by this repository. Before remote launch, the operator must supply the correct issuer, audience, JWKS endpoint and tenant claim mapping for the chosen provider, then validate them against that provider's real signing keys and a real token. The repository tests use a fake JWKS client; they do not prove a live provider handshake.
+
+
+## Prova de recuperação após encerramento abrupto
+
+O teste live PostgreSQL `test_worker_process_crash_recovers_expired_postgres_lease` inicia um processo filho independente, faz esse processo adquirir e confirmar uma lease, encerra o processo abruptamente e usa uma segunda conexão para recuperar a notificação após a expiração. O teste verifica que o token da lease muda, que o worker antigo não consegue confirmar com o token vencido e que o worker recuperador consegue registrar a aceitação do provedor.
+
+Esse teste demonstra recuperação da lease no PostgreSQL de integração; não demonstra que um serviço systemd, Windows Service ou orquestrador de containers esteja implantado ou supervisionado em produção. Também não prova exibição em dispositivo. A implantação real e o ACK do dispositivo continuam sendo verificações externas obrigatórias.
+
+
+## Barreira de entrega real em dispositivo
+
+A flag `CONTROLADOR_PUSH_DELIVERY_REQUIRED` (e também o modo remoto) exige que o host injete: sink de entrega, provider/validator de proprietário, factory de outbox, registry de subscriptions durável, provider da chave pública, receipt service, provider/validator de contexto do ACK e uma origem HTTPS exata. O receipt service expõe `verify_readiness()`, que consulta a chave de 256 bits pelo resolver secreto e confirma que o backend de recibos declara durabilidade.
+
+Isso valida as dependências de inicialização, não prova que um navegador/celular recebeu e exibiu a notificação. A comprovação final exige um subscription real, envio ao endpoint real, callback de ACK do service worker no dispositivo e consulta do recibo persistido com a identidade tenant/subject correta. A aplicação continua sem declarar entrega humana ou leitura com base apenas na aceitação do provedor.

@@ -6,6 +6,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Mapping
 
 from analysis.decision_store import DecisionStore
@@ -24,6 +25,7 @@ from security.tenant_provider_connections import TenantProviderConnectionRegistr
 from integration.tenant_market_data_sessions import TenantMarketDataSessionRegistry
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
+from integration.multitenant_storage_gate import validate_multi_tenant_storage_gate
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
@@ -291,6 +293,66 @@ def _build_tenant_notification_worker(
     return worker
 
 
+def _validate_push_delivery_gate(
+    *,
+    required: bool,
+    notification_sink: Any,
+    owner_provider: Any,
+    owner_validator: Any,
+    owner_outbox_factory: Any,
+    subscription_registry: Any,
+    public_key_provider: Any,
+    receipt_service: Any,
+    receipt_context_provider: Any,
+    receipt_context_validator: Any,
+    allowed_origin: str | None,
+) -> None:
+    if not required:
+        return
+    required_callables = {
+        "tenant_notification_owner_provider": owner_provider,
+        "tenant_notification_owner_validator": owner_validator,
+        "tenant_notification_owner_outbox_factory": owner_outbox_factory,
+        "tenant_push_public_key_provider": public_key_provider,
+        "tenant_push_receipt_context_provider": receipt_context_provider,
+        "tenant_push_receipt_context_validator": receipt_context_validator,
+    }
+    missing = [name for name, value in required_callables.items() if not callable(value)]
+    if notification_sink is None or not (
+        callable(notification_sink) or callable(getattr(notification_sink, "send", None))
+    ):
+        missing.append("tenant_notification_sink")
+    if subscription_registry is None or getattr(
+        subscription_registry, "production_durable", False
+    ) is not True:
+        missing.append("production-durable tenant_push_subscription_registry")
+    readiness = getattr(receipt_service, "verify_readiness", None)
+    if not callable(readiness):
+        missing.append("tenant_push_receipt_service.verify_readiness")
+    else:
+        try:
+            proof = readiness()
+        except Exception:
+            proof = None
+        if not isinstance(proof, Mapping) or (
+            proof.get("backend_durable") is not True
+            or proof.get("encryption_key_available") is not True
+        ):
+            missing.append("secret-managed durable device receipt storage")
+    parsed = urlsplit(allowed_origin or "")
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+    ):
+        missing.append("HTTPS tenant_push_allowed_origin")
+    if missing:
+        raise RuntimeError(
+            "device push delivery blocked: missing or unverified dependencies: "
+            + ", ".join(missing)
+        )
+
+
 class StandaloneRuntime:
     """Owns one durable single-user runtime and its process-exclusive lock.
 
@@ -353,6 +415,64 @@ class StandaloneRuntime:
         tenant_fiscal_storage=None,
         tenant_membership_resolver=None,
     ) -> None:
+        # This check runs before runtime directories, locks, SQLite files or
+        # workers are created, and also covers direct constructor callers.
+        economic_calendar_adapter = (
+            economic_calendar_store
+            if economic_calendar_store is not None
+            else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
+        )
+        validate_multi_tenant_storage_gate(
+            required=(
+                os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+                or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+            ),
+            configured_adapters={
+                "tenant_fiscal_storage": tenant_fiscal_storage,
+                "assistant_conversation_storage": assistant_conversation_storage,
+                "tenant_market_snapshot_storage": tenant_market_snapshot_storage,
+                "tenant_strategy_trial_storage": tenant_strategy_trial_storage,
+                "tenant_operation_learning_storage": tenant_operation_learning_storage,
+                "tenant_connection_timeframe_storage": tenant_connection_timeframe_storage,
+                "market_timeframe_storage": market_timeframe_storage,
+                "economic_calendar_store": economic_calendar_adapter,
+                "tenant_state_storage": tenant_state_storage,
+                "tenant_provider_connection_storage": tenant_provider_connection_storage,
+                "tenant_decision_memory_storage": tenant_decision_memory_storage,
+                "tenant_timeframe_cycle_storage": tenant_timeframe_cycle_storage,
+                "news_evidence_storage": news_evidence_storage,
+                "tenant_notification_outbox": tenant_notification_outbox,
+                "tenant_oauth_state_storage": tenant_oauth_state_storage,
+                "tenant_oauth_token_storage": tenant_oauth_token_storage,
+                "tenant_mt5_relay_token_storage": tenant_mt5_relay_token_storage,
+                "tenant_tradingview_webhook_storage": tenant_tradingview_webhook_storage,
+                "tenant_tradingview_alert_storage": tenant_tradingview_alert_storage,
+                "tenant_signal_evidence_storage": tenant_signal_evidence_storage,
+                "tenant_membership_resolver": tenant_membership_resolver,
+            },
+        )
+
+        _validate_push_delivery_gate(
+            required=(
+                os.getenv("CONTROLADOR_PUSH_DELIVERY_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+                or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+                in {"1", "true", "yes"}
+            ),
+            notification_sink=tenant_notification_sink,
+            owner_provider=tenant_notification_owner_provider,
+            owner_validator=tenant_notification_owner_validator,
+            owner_outbox_factory=tenant_notification_owner_outbox_factory,
+            subscription_registry=tenant_push_subscription_registry,
+            public_key_provider=tenant_push_public_key_provider,
+            receipt_service=tenant_push_receipt_service,
+            receipt_context_provider=tenant_push_receipt_context_provider,
+            receipt_context_validator=tenant_push_receipt_context_validator,
+            allowed_origin=tenant_push_allowed_origin,
+        )
+
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
@@ -1132,9 +1252,25 @@ class StandaloneRuntime:
             raise
 
     @classmethod
-    def from_environment(cls) -> "StandaloneRuntime":
+    def from_environment(
+        cls,
+        *,
+        provider_secret_resolver: Any | None = None,
+        provider_adapter_factories: Mapping[str, Any] | None = None,
+        tenant_notification_sink: Any | None = None,
+        tenant_notification_owner_provider: Any | None = None,
+        tenant_notification_owner_validator: Any | None = None,
+        tenant_notification_owner_outbox_factory: Any | None = None,
+        tenant_push_subscription_registry: Any | None = None,
+        tenant_push_public_key_provider: Any | None = None,
+        tenant_push_receipt_service: Any | None = None,
+        tenant_push_receipt_context_provider: Any | None = None,
+        tenant_push_receipt_context_validator: Any | None = None,
+        tenant_push_allowed_origin: str | None = None,
+    ) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        multi_tenant_storage_required = enabled("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED")
         storage_flags = {
             "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
             "assistant_conversation_storage": "CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED",
@@ -1151,6 +1287,38 @@ class StandaloneRuntime:
             "news_evidence_storage": "CONTROLADOR_NEWS_EVIDENCE_POSTGRES_ENABLED",
         }
         selected = {key: enabled(flag) for key, flag in storage_flags.items()}
+        if remote_required:
+            # Remote access is never a partial PostgreSQL rollout: build every
+            # classified tenant repository or fail closed at the storage gate.
+            selected = {key: True for key in storage_flags}
+        if remote_required and not os.getenv("CONTROLADOR_POSTGRES_DSN", "").strip():
+            raise RuntimeError(
+                "remote access requires tenant-scoped durable PostgreSQL storage; "
+                "SQLite fallback is forbidden"
+            )
+        if remote_required and (
+            not callable(getattr(provider_secret_resolver, "resolve", None))
+            or not isinstance(provider_adapter_factories, Mapping)
+            or not provider_adapter_factories
+        ):
+            raise RuntimeError(
+                "remote access requires a host-injected secret manager resolver and "
+                "trusted provider adapter factories; no vendor is selected by this runtime"
+            )
+        if remote_required:
+            missing_oidc = [
+                name for name in (
+                    "CONTROLADOR_OIDC_ISSUER",
+                    "CONTROLADOR_OIDC_AUDIENCE",
+                    "CONTROLADOR_OIDC_JWKS_URL",
+                )
+                if not os.getenv(name, "").strip()
+            ]
+            if missing_oidc:
+                raise RuntimeError(
+                    "remote access requires verified OIDC issuer, audience and JWKS configuration: "
+                    + ", ".join(missing_oidc)
+                )
         if remote_required and not selected["assistant_conversation_storage"]:
             raise RuntimeError(
                 "remote access requires tenant-scoped durable PostgreSQL assistant history; "
@@ -1161,6 +1329,23 @@ class StandaloneRuntime:
             return cls()
 
         kwargs: dict[str, Any] = {}
+        if provider_secret_resolver is not None:
+            kwargs["provider_secret_resolver"] = provider_secret_resolver
+        if provider_adapter_factories is not None:
+            kwargs["provider_adapter_factories"] = provider_adapter_factories
+        push_injections = {
+            "tenant_notification_sink": tenant_notification_sink,
+            "tenant_notification_owner_provider": tenant_notification_owner_provider,
+            "tenant_notification_owner_validator": tenant_notification_owner_validator,
+            "tenant_notification_owner_outbox_factory": tenant_notification_owner_outbox_factory,
+            "tenant_push_subscription_registry": tenant_push_subscription_registry,
+            "tenant_push_public_key_provider": tenant_push_public_key_provider,
+            "tenant_push_receipt_service": tenant_push_receipt_service,
+            "tenant_push_receipt_context_provider": tenant_push_receipt_context_provider,
+            "tenant_push_receipt_context_validator": tenant_push_receipt_context_validator,
+            "tenant_push_allowed_origin": tenant_push_allowed_origin,
+        }
+        kwargs.update({name: value for name, value in push_injections.items() if value is not None})
         if provider_ids:
             from integration.standalone_market_data_providers import (
                 build_configured_market_data_providers,
@@ -1282,6 +1467,53 @@ class StandaloneRuntime:
             # The app role performs catalog/policy verification only. DDL is
             # reserved for the separately controlled schema migration identity.
             shared_storage.initialize_schema()
+
+            # Reuse the existing PostgreSQL adapters for credentials,
+            # TradingView, signal evidence and tenant notification delivery.
+            # Schema verification uses the unwrapped application identity;
+            # request operations continue through the tenant assertion wrapper.
+            from integration.postgres_tenant_oauth_state import PostgresTenantOAuthStateStorage
+            from integration.postgres_tenant_oauth_token_storage import PostgresTenantOAuthTokenStorage
+            from integration.postgres_tenant_mt5_relay_token_storage import PostgresTenantMT5RelayTokenStorage
+            from integration.postgres_tenant_tradingview_webhook_storage import PostgresTenantTradingViewWebhookStorage
+            from integration.postgres_tenant_tradingview_alert_storage import PostgresTenantTradingViewAlertStorage
+            from integration.postgres_tenant_signal_evidence_storage import PostgresTenantSignalEvidenceStorage
+            from core.postgres_tenant_notification_outbox import PostgresTenantNotificationOutbox
+
+            remote_adapters = {
+                "tenant_oauth_state_storage": PostgresTenantOAuthStateStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_oauth_token_storage": PostgresTenantOAuthTokenStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_mt5_relay_token_storage": PostgresTenantMT5RelayTokenStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_tradingview_webhook_storage": PostgresTenantTradingViewWebhookStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_tradingview_alert_storage": PostgresTenantTradingViewAlertStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_signal_evidence_storage": PostgresTenantSignalEvidenceStorage(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+                "tenant_notification_outbox": PostgresTenantNotificationOutbox(
+                    scoped_connection_factory,
+                    schema_connection_factory=connection_factory,
+                ),
+            }
+            for adapter in remote_adapters.values():
+                adapter.initialize_schema()
+            kwargs.update(remote_adapters)
+
             if selected["assistant_conversation_storage"]:
                 from assistant.postgres_conversation_store import PostgresAssistantConversationStore
                 kwargs["assistant_conversation_storage"] = PostgresAssistantConversationStore(

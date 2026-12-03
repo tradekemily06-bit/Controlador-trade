@@ -28,14 +28,28 @@ def _record(row):
 
 class PostgresTenantSignalEvidenceStorage:
     """Shared DB adapter. Missing readiness_report deliberately keeps runtime fail-closed."""
-    def __init__(self,connection_factory:Callable[[],Any]):
-        if not callable(connection_factory): raise ValueError("connection_factory must be callable")
-        if getattr(connection_factory,"shared_database",False) is not True: raise RuntimeError("shared PostgreSQL provider attestation is required")
-        if getattr(connection_factory,"production_durable",False) is not True: raise RuntimeError("production durability attestation is required")
-        self._factory=connection_factory
-        self._ready=False
+    def __init__(
+        self,
+        connection_factory: Callable[[], Any],
+        *,
+        schema_connection_factory: Callable[[], Any] | None = None,
+    ):
+        if not callable(connection_factory):
+            raise ValueError("connection_factory must be callable")
+        if getattr(connection_factory, "shared_database", False) is not True:
+            raise RuntimeError("shared PostgreSQL provider attestation is required")
+        if getattr(connection_factory, "production_durable", False) is not True:
+            raise RuntimeError("production durability attestation is required")
+        if schema_connection_factory is not None and not callable(schema_connection_factory):
+            raise ValueError("schema_connection_factory must be callable")
+        self._factory = connection_factory
+        self._schema_factory = schema_connection_factory or connection_factory
+        self._ready = False
     def initialize_schema(self):
-        PostgresTenantStorage(self._factory).initialize_schema()
+        PostgresTenantStorage(
+            self._factory,
+            schema_connection_factory=self._schema_factory,
+        ).initialize_schema()
         self._ready=True
     def _connect(self):
         if not self._ready: raise RuntimeError("PostgreSQL signal audit schema has not been initialized")

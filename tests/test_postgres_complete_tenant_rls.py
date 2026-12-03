@@ -253,10 +253,11 @@ def test_runtime_schema_verification_is_read_only_and_requires_restricted_role()
     report = PostgresTenantStorage(AppFactory()).verify_schema()
     assert report["schema_verified"] is True
     assert report["table_count"] == 35
-    assert report["discovered_schema_table_count"] == 36
-    assert report["classified_schema_table_count"] == 36
+    assert report["discovered_schema_table_count"] == 37
+    assert report["classified_schema_table_count"] == 37
     assert report["unclassified_schema_tables"] == []
     assert report["table_classification"]["controlador_schema_migrations"] == "infrastructure"
+    assert report["table_classification"]["controlador_backup_restore_attestation_uses"] == "infrastructure"
     assert report["forced_rls_table_count"] == 35
     assert report["lease_tables_scoped_by_tenant_subject"] is True
     assert report["signing_keys_hidden_from_runtime_role"] is True
@@ -665,9 +666,15 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                     "SELECT security.issue_worker_assertion('tenant-a','user-a','forged')"
                 )
 
+    app_dsn_parts = psycopg.conninfo.conninfo_to_dict(APP_DSN)
+    worker_dsn_parts = psycopg.conninfo.conninfo_to_dict(WORKER_DSN)
+    worker_data_dsn_parts = psycopg.conninfo.conninfo_to_dict(WORKER_DATA_DSN)
+
     class AppFactory:
         shared_database = True
         production_durable = False
+        database_host = app_dsn_parts.get("host")
+        database_name = app_dsn_parts.get("dbname")
 
         def __call__(self):
             return psycopg.connect(APP_DSN)
@@ -675,6 +682,8 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
     class WorkerFactory:
         shared_database = True
         production_durable = False
+        database_host = worker_dsn_parts.get("host")
+        database_name = worker_dsn_parts.get("dbname")
 
         def __call__(self):
             return psycopg.connect(WORKER_DSN)
@@ -682,6 +691,8 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
     class WorkerDataFactory:
         shared_database = True
         production_durable = False
+        database_host = worker_data_dsn_parts.get("host")
+        database_name = worker_data_dsn_parts.get("dbname")
 
         def __call__(self):
             return psycopg.connect(WORKER_DATA_DSN)

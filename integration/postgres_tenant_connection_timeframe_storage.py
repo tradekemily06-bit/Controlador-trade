@@ -227,8 +227,28 @@ class PostgresTenantConnectionTimeframeStorage:
         self.worker_lease_isolation_verified = False
         self.worker_readiness_error = None
         if self._worker_factory is not None and self._worker_data_raw_factory is not None:
-            readiness_stage = "claim_login"
+            readiness_stage = "worker_provider_attestation"
             try:
+                base_provider = getattr(self._factory, "_connection_factory", self._factory)
+                base_host = getattr(base_provider, "database_host", None)
+                base_database = getattr(base_provider, "database_name", None)
+                for label, provider in (
+                    ("claim worker", self._worker_factory),
+                    ("worker data", self._worker_data_raw_factory),
+                ):
+                    if getattr(provider, "shared_database", False) is not True:
+                        raise RuntimeError(f"{label} must use the attested shared database")
+                    worker_host = getattr(provider, "database_host", None)
+                    worker_database = getattr(provider, "database_name", None)
+                    if (
+                        base_host is not None and worker_host != base_host
+                    ) or (
+                        base_database is not None and worker_database != base_database
+                    ):
+                        raise RuntimeError(
+                            f"{label} must connect to the same attested PostgreSQL host and database"
+                        )
+                readiness_stage = "claim_login"
                 # Readiness must be side-effect free: calling a claim function
                 # here would reserve a real task and discard its lease/assertion.
                 # Verify catalog visibility, EXECUTE grants and role isolation only.

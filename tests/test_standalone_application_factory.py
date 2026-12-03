@@ -84,7 +84,8 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         self.assertEqual(architecture["area_handler_status"]["control_center"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["tax_reserve"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["ecosystem_assistant"], "CONNECTED")
-        self.assertEqual(len(architecture["area_handler_status"]), 6)
+        self.assertEqual(len(architecture["area_handler_status"]), 7)
+        self.assertEqual(architecture["area_handler_status"]["memory"], "CONNECTED")
         self.assertTrue(architecture["all_area_handlers_connected"])
 
     def test_fiscal_and_assistant_areas_remain_routable_when_unconfigured(self):
@@ -565,7 +566,7 @@ def test_study_handler_prefers_verified_request_tenant_over_local_context():
 
 
 
-def test_six_visible_areas_share_one_read_only_simulation_facade():
+def test_seven_visible_areas_share_one_read_only_simulation_facade():
     class FakeAssistant:
         def ask(self, **kwargs):
             return {"answer": "somente leitura", "execution_authorized": False}
@@ -593,7 +594,7 @@ def test_six_visible_areas_share_one_read_only_simulation_facade():
 
     architecture = app.architecture()
     visible = {
-        "command_cabin", "analysis", "study",
+        "command_cabin", "analysis", "study", "memory",
         "tax_reserve", "ecosystem_assistant", "control_center",
     }
     assert set(architecture["area_handler_status"]) == visible
@@ -620,6 +621,7 @@ def test_six_visible_areas_share_one_read_only_simulation_facade():
             "round_trip_cost_per_lot_account_currency": 2.0,
             "cost_source_id": "sim-cost", "cost_observed_at": "2026-11-28T12:00:00Z",
         }),
+        (ApplicationArea.MEMORY, "overview", {}),
         (ApplicationArea.TAX_RESERVE, "summary", {}),
         (ApplicationArea.ECOSYSTEM_ASSISTANT, "resumir estado", {}),
         (ApplicationArea.CONTROL_CENTER, "status", {}),

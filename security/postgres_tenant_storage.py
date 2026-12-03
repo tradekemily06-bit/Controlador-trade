@@ -76,8 +76,10 @@ class PostgresTenantStorage(TenantStorageBoundary):
     def initialize_schema(self) -> None:
         if getattr(self._schema_connection_factory, "schema_migrations_allowed", False) is not True:
             # Runtime/request identities verify a pre-migrated schema only.
-            # Durability attestation is not permission to execute DDL.
-            self.verify_schema()
+            # Use the unwrapped restricted application connection for catalog
+            # checks; the request-scoped factory requires a tenant assertion
+            # and must never be called during process startup.
+            self.verify_schema(connection_factory=self._schema_connection_factory)
             return
 
         from security.postgres_schema_migrations import (
@@ -680,25 +682,35 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     version=25,
                     name="economic_calendar_ingester_conflict_key_visibility",
                     statements=(
+                        "GRANT SELECT (source_id, source_event_id, observed_at) ON controlador_economic_calendar_observations TO controlador_calendar_ingester",
+                        "DROP POLICY IF EXISTS economic_calendar_ingest_key_select ON controlador_economic_calendar_observations",
+                        "CREATE POLICY economic_calendar_ingest_key_select ON controlador_economic_calendar_observations FOR SELECT TO controlador_calendar_ingester USING (TRUE)",
+                    ),
+                ),
+                PostgresMigration(
+                    version=26,
+                    name="single_use_backup_restore_attestation_registry",
+                    statements=(
                         """
-                        DO $$
-                        DECLARE target_schema TEXT := current_schema();
-                        BEGIN
-                            EXECUTE format(
-                                'GRANT SELECT (source_id, source_event_id, observed_at) ON %I.%I TO controlador_calendar_ingester',
-                                target_schema, 'controlador_economic_calendar_observations'
-                            );
-                            EXECUTE format(
-                                'DROP POLICY IF EXISTS economic_calendar_ingest_key_select ON %I.%I',
-                                target_schema, 'controlador_economic_calendar_observations'
-                            );
-                            EXECUTE format(
-                                'CREATE POLICY economic_calendar_ingest_key_select ON %I.%I FOR SELECT TO controlador_calendar_ingester USING (TRUE)',
-                                target_schema, 'controlador_economic_calendar_observations'
-                            );
-                        END
-                        $$
+                        CREATE TABLE IF NOT EXISTS controlador_backup_restore_attestation_uses (
+                            attestation_id TEXT PRIMARY KEY
+                                CHECK (length(attestation_id) BETWEEN 1 AND 200),
+                            payload_sha256 TEXT NOT NULL
+                                CHECK (length(payload_sha256) = 64),
+                            signer_key_id TEXT NOT NULL
+                                CHECK (length(signer_key_id) BETWEEN 1 AND 64),
+                            issued_at TIMESTAMPTZ NOT NULL,
+                            expires_at TIMESTAMPTZ NOT NULL,
+                            consumed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            CHECK (expires_at > issued_at)
+                        )
                         """,
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM PUBLIC",
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM controlador_app",
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM controlador_calendar_ingester",
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM controlador_identity_reader",
+                        "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_app",
+                        "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_calendar_ingester",
                     ),
                 ),
             ),
@@ -785,6 +797,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
         # in this schema. Any other newly-created table must be classified before
         # runtime readiness can pass.
         table_classification["controlador_schema_migrations"] = "infrastructure"
+
+        table_classification["controlador_backup_restore_attestation_uses"] = "infrastructure"
 
         connection = factory()
         cursor = None
@@ -1048,6 +1062,31 @@ class PostgresTenantStorage(TenantStorageBoundary):
             ):
                 raise RuntimeError(
                     "PostgreSQL identity lookup role has unexpected table/function privileges"
+                )
+            cursor.execute(
+                """
+                SELECT
+                    to_regclass(format('%I.%I', current_schema(),
+                        'controlador_backup_restore_attestation_uses')) IS NOT NULL,
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'INSERT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'SELECT'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'UPDATE'),
+                    has_table_privilege(current_user,
+                        format('%I.%I', current_schema(), 'controlador_backup_restore_attestation_uses'), 'DELETE')
+                """
+            )
+            replay_registry_flags = cursor.fetchone()
+            expected_replay_registry_flags = (
+                (True, True, False, False, False)
+                if expected_role == "controlador_app"
+                else (True, False, False, False, False)
+            )
+            if replay_registry_flags != expected_replay_registry_flags:
+                raise RuntimeError(
+                    "PostgreSQL backup/restore replay registry is missing or has unsafe privileges"
                 )
             connection.commit()
             return {
