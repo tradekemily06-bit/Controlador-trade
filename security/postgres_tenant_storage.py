@@ -706,6 +706,9 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         )
                         """,
                         "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM PUBLIC",
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM controlador_app",
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM controlador_calendar_ingester",
+                        "REVOKE ALL ON controlador_backup_restore_attestation_uses FROM controlador_identity_reader",
                         "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_app",
                         "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_calendar_ingester",
                     ),
