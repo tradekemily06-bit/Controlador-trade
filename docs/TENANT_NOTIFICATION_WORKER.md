@@ -171,4 +171,38 @@ The foreground service accepts an optional `health_reporter(snapshot)` callback 
 
 The worker status is a process-local observation, not by itself a host-level health check. The external supervisor/monitor must mark the service unhealthy when the heartbeat becomes stale or `healthy=false`, restart according to an explicit bounded policy, and alert after repeated failures. A process being alive is insufficient.
 
-The repository intentionally does not select or install a systemd unit, Windows Service wrapper, container orchestrator definition or monitoring backend. The host must bind the foreground entrypoint to exactly one service command, configure restart/backoff and termination grace, and prove a real kill/restart drill. Do not enable the HTTP external-worker switch until this independent service and its monitor are running and verified.
+## Windows deployment adapter
+
+The repository now includes a Windows Task Scheduler adapter, reusing the existing foreground worker and its injected dependencies rather than creating another queue or delivery implementation:
+
+- `integration/windows_tenant_notification_worker_host.py` loads one explicit host factory (`module.path:callable`) and supplies the existing owner-scoped worker dependencies. The factory must return `owner_provider`, `owner_validator`, `outbox_factory` and `sink`; it must reuse the same shared durable PostgreSQL outbox, tenant assertion signer, encrypted subscription registry, secret resolver and Web Push sink already approved by the host. There is no fallback to SQLite or a local queue.
+- `deployment/install_windows_tenant_notification_worker.ps1` registers `ControladorTrading-NotificationWorker` at Windows startup, with bounded Task Scheduler restart policy, and `ControladorTrading-NotificationWorker-Health` as an independent monitor running as SYSTEM every minute.
+- The worker defaults to `NT AUTHORITY\\LOCAL SERVICE` with a limited token. The installer restricts write access to the dedicated ProgramData runtime directory and deliberately does not grant recursive access to the whole repository. The project code and Python installation must already reside in a protected shared location readable/executable by the service identity; do not store secrets or developer `.env` files there. A domain gMSA or another approved service identity can be supplied only after its access to the secret provider and PostgreSQL has been validated.
+- The host bridge atomically publishes a minimal heartbeat without payloads, recipient IDs, credentials or exception messages. The independent monitor checks state and staleness and records transitions in Windows Application Event Log: 7101 unhealthy/stale, 7102 recovered. A host Event Log forwarder/monitoring agent must collect these events for off-machine alerting; no remote alert destination is configured by this repository.
+- `deployment/stop_windows_tenant_notification_worker.ps1` requests cooperative stop through a protected marker and waits a bounded grace period before asking Task Scheduler to stop the task. A synchronous provider call can still delay graceful shutdown; configure a finite provider timeout.
+- `deployment/validate_windows_tenant_notification_worker.ps1` checks the registered tasks, startup triggers, least-privilege principal, restart policy and live heartbeat. Its optional `-ForceRestartDrill` deliberately kills the worker PID and verifies that Task Scheduler starts a new healthy PID; run it only in an approved maintenance window.
+
+Example installation (run only on the actual Windows host after the host factory and protected code/Python paths exist):
+
+```powershell
+.\\deployment\\install_windows_tenant_notification_worker.ps1 `
+  -ProjectRoot 'C:\\Program Files\\ControladorTrade' `
+  -PythonExe 'C:\\Program Files\\Python312\\python.exe' `
+  -HostFactory 'deployment_host.notification_worker:build_dependencies'
+```
+
+Then validate without killing the process:
+
+```powershell
+.\\deployment\\validate_windows_tenant_notification_worker.ps1
+```
+
+A destructive restart drill is explicit:
+
+```powershell
+.\\deployment\\validate_windows_tenant_notification_worker.ps1 -ForceRestartDrill
+```
+
+The sample factory path above is a contract placeholder, not a module shipped by the repository. The actual host factory is still a required integration: it must wire the real approved providers and prove that the selected service identity can access them. The installer refuses a project/Python path inside the interactive user's profile and does not create credentials, OIDC configuration, database roles, secret-manager policies or external infrastructure.
+
+This adapter defines a concrete Windows installation path, but it has not been installed or exercised on the user's deployment host. CI can validate Python behavior and PowerShell syntax; only the host can prove startup after reboot, process-tree termination/restart, ACLs, secret-provider access and Event Log forwarding. Do not enable `CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL=1` until the factory is implemented, the worker and monitor are installed, the reboot/kill drills pass, and a real device receipt is verified.
