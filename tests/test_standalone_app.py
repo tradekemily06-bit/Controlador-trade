@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from standalone_app import StandaloneWSGIApplication, _runtime_from_environment, _validate_bind_security, main
+from standalone_app import StandaloneWSGIApplication, _runtime_from_environment, _validate_bind_security, create_application, main
 from integration.standalone_runtime import StandaloneRuntime
 from analysis.decision_record import DecisionRecord
 from security.push_subscription_registry import TenantPushSubscriptionRegistry
@@ -2950,3 +2950,56 @@ def test_remote_fiscal_queue_never_falls_back_when_storage_is_not_ready():
         )
     assert status == "503 Service Unavailable"
     assert body["state"] == "FISCAL_REMOTE_STORAGE_NOT_READY"
+
+
+class TestRemoteOIDCSignerInjection(unittest.TestCase):
+    def test_remote_application_uses_host_signer_factory(self):
+        from unittest.mock import Mock
+
+        class Runtime:
+            closed = False
+            tenant_membership_resolver = object()
+            postgres_assertion_signer_factory = Mock()
+
+        signer = types.SimpleNamespace(
+            issue=lambda **kwargs: "signed-assertion",
+            issuer="https://identity.example",
+            audience="controlador-postgres-rls",
+        )
+        Runtime.postgres_assertion_signer_factory.return_value = signer
+        boundary = object()
+
+        with patch.dict("os.environ", {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_OIDC_ISSUER": "https://identity.example",
+            "CONTROLADOR_OIDC_AUDIENCE": "controlador-app",
+            "CONTROLADOR_OIDC_JWKS_URL": "https://identity.example/.well-known/jwks.json",
+        }, clear=False), patch(
+            "security.oidc_postgres_boundary.OIDCPostgresTenantBoundary",
+            return_value=boundary,
+        ) as boundary_type:
+            result = create_application(Runtime())
+
+        self.assertIs(result, boundary)
+        Runtime.postgres_assertion_signer_factory.assert_called_once_with()
+        self.assertEqual(
+            boundary_type.call_args.kwargs["assertion_signer"],
+            signer,
+        )
+
+    def test_remote_application_rejects_environment_only_signing_secret(self):
+        class Runtime:
+            closed = False
+            tenant_membership_resolver = object()
+            postgres_assertion_signer_factory = None
+
+        with patch.dict("os.environ", {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_OIDC_ISSUER": "https://identity.example",
+            "CONTROLADOR_OIDC_AUDIENCE": "controlador-app",
+            "CONTROLADOR_OIDC_JWKS_URL": "https://identity.example/.well-known/jwks.json",
+            "CONTROLADOR_POSTGRES_RLS_SECRET_HEX": "00" * 32,
+            "CONTROLADOR_POSTGRES_RLS_KEY_ID": "legacy-key",
+        }, clear=False):
+            with self.assertRaisesRegex(RuntimeError, "host-injected"):
+                create_application(Runtime())
