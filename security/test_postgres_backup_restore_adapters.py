@@ -11,6 +11,7 @@ import pytest
 from security.postgres_backup_restore_adapters import (
     AWSKMSManifestSigner,
     S3ObjectLockKMSAdapter,
+    S3IsolatedPostgreSQLRestoreAdapter,
     SubprocessPostgreSQLDumpAdapter,
 )
 from security.postgres_backup_restore_orchestrator import (
@@ -216,3 +217,105 @@ def test_pg_dump_rejects_password_environment_and_requires_passfile(tmp_path):
     )
     with pytest.raises(BackupRestoreOrchestrationError, match="PGPASSFILE"):
         adapter.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "dump")
+
+
+def test_restore_adapter_downloads_exact_version_and_verifies_restored_database(tmp_path, monkeypatch):
+    import hashlib
+    import sys
+
+    payload = b"custom format backup bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+    s3 = FakeS3(payload)
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("restore.internal:5432:controlador_restore:restore:secret\n", encoding="utf-8")
+    if os.name != "nt":
+        passfile.chmod(0o600)
+    cert = tmp_path / "root.crt"
+    cert.write_text("test certificate placeholder", encoding="utf-8")
+    seen = {}
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query):
+            seen["health_query"] = query
+            return SimpleNamespace(fetchone=lambda: (1,))
+
+    def connect(**kwargs):
+        seen["connect_kwargs"] = kwargs
+        return Connection()
+
+    monkeypatch.setitem(sys.modules, "psycopg", SimpleNamespace(connect=connect))
+
+    def runner(args, **kwargs):
+        seen["restore_args"] = args
+        seen["restore_env"] = kwargs["env"]
+        return SimpleNamespace(returncode=0)
+
+    adapter = S3IsolatedPostgreSQLRestoreAdapter(
+        s3,
+        lambda identity: {
+            "PGHOST": identity.host,
+            "PGDATABASE": identity.database,
+            "PGUSER": "restore_user",
+            "PGPORT": "5432",
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": str(cert),
+            "PGPASSFILE": str(passfile),
+        },
+        integrity_verifier=lambda connection, expected: expected == digest,
+        schema_version_provider=lambda connection: "26",
+        runner=runner,
+        clock=lambda: datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc),
+    )
+    target = DatabaseIdentity("restore.internal", "controlador_restore")
+
+    evidence = adapter.restore_and_verify(
+        "s3://private-backups/controlador/db.dump?versionId=v-123",
+        target,
+        digest,
+    )
+
+    assert evidence.target == target
+    assert evidence.pg_restore_verified is True
+    assert evidence.integrity_verified is True
+    assert evidence.isolated_restore_verified is True
+    assert evidence.schema_version == "26"
+    assert "--exit-on-error" in seen["restore_args"]
+    assert seen["connect_kwargs"]["host"] == "restore.internal"
+    assert seen["connect_kwargs"]["passfile"] == str(passfile)
+    assert seen["connect_kwargs"]["sslmode"] == "verify-full"
+
+
+def test_restore_adapter_rejects_checksum_mismatch_before_pg_restore(tmp_path):
+    payload = b"backup bytes"
+    s3 = FakeS3(payload)
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("restore.internal:5432:controlador_restore:restore:secret\n", encoding="utf-8")
+    if os.name != "nt":
+        passfile.chmod(0o600)
+    cert = tmp_path / "root.crt"
+    cert.write_text("test certificate placeholder", encoding="utf-8")
+    adapter = S3IsolatedPostgreSQLRestoreAdapter(
+        s3,
+        lambda identity: {
+            "PGHOST": identity.host,
+            "PGDATABASE": identity.database,
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": str(cert),
+            "PGPASSFILE": str(passfile),
+        },
+        integrity_verifier=lambda connection, expected: True,
+        schema_version_provider=lambda connection: "26",
+        runner=lambda *args, **kwargs: pytest.fail("pg_restore must not run after a checksum mismatch"),
+    )
+    with pytest.raises(BackupRestoreOrchestrationError, match="checksum"):
+        adapter.restore_and_verify(
+            "s3://private-backups/controlador/db.dump?versionId=v-123",
+            DatabaseIdentity("restore.internal", "controlador_restore"),
+            "0" * 64,
+        )
