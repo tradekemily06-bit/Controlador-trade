@@ -184,6 +184,7 @@ def test_study_reads_and_updates_only_trusted_tenant_decision_memory(tmp_path):
     context = TenantContext("tenant-a", "subject-a")
     memory = TenantScopedDecisionMemory(SQLiteTenantStorage(tmp_path / "study.sqlite3"))
     service = EcosystemService(
+        decision_store=DecisionStore(str(tmp_path / "legacy-study.sqlite3")),
         tenant_decision_memory=memory,
         default_tenant_context=context,
     )
