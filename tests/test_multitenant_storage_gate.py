@@ -332,3 +332,11 @@ def test_remote_access_flag_alone_cannot_bypass_multi_tenant_storage_gate(monkey
     with pytest.raises(RuntimeError, match="multi-tenant startup blocked"):
         StandaloneRuntime(runtime_dir=tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_remote_startup_requires_provider_neutral_secret_manager_injection(monkeypatch):
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "1")
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_DSN", "host=placeholder dbname=controlador user=app sslmode=verify-full")
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_SHARED_DATABASE", "1")
+    with pytest.raises(RuntimeError, match="host-injected secret manager resolver"):
+        StandaloneRuntime.from_environment()
