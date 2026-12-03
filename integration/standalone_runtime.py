@@ -1422,10 +1422,6 @@ class StandaloneRuntime:
                 _inject_generic_postgres_tenant_stores(
                     kwargs, generic_tenant_storage, selected
                 )
-        validate_multi_tenant_storage_gate(
-            required=multi_tenant_storage_required or remote_required,
-            configured_adapters=kwargs,
-        )
         return cls(**kwargs)
 
     def close(self) -> None:
