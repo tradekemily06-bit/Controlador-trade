@@ -166,8 +166,20 @@ class S3ObjectLockKMSAdapter:
         location = next((value for key, value in response_headers.items() if str(key).lower() == "x-amz-bucket-region"), None)
         if not isinstance(location, str) or not location.strip():
             raise BackupRestoreOrchestrationError("S3 HeadBucket did not return the bucket region")
-        if location.strip().lower() == self.source_region.strip().lower():
+        bucket_region = location.strip().lower()
+        if bucket_region == self.source_region.strip().lower():
             raise BackupRestoreOrchestrationError("S3 backup bucket must be in a different region from the PostgreSQL source")
+        arn_parts = kms_key_ref.split(":")
+        if (
+            len(arn_parts) != 6
+            or arn_parts[0] != "arn"
+            or arn_parts[2] != "kms"
+            or not arn_parts[3]
+            or not arn_parts[5].startswith("key/")
+        ):
+            raise BackupRestoreOrchestrationError("SSE-KMS encryption requires a full regional KMS key ARN")
+        if arn_parts[3].lower() != bucket_region:
+            raise BackupRestoreOrchestrationError("SSE-KMS encryption key must be in the same region as the S3 bucket")
         versioning = self.client.get_bucket_versioning(Bucket=self.bucket)
         if versioning.get("Status") != "Enabled":
             raise BackupRestoreOrchestrationError("S3 bucket versioning must be enabled")
