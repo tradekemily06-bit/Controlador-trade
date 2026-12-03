@@ -164,7 +164,7 @@ def test_default_runtime_notifications_use_one_tenant_inbox_and_outbox(tmp_path)
     persisted = state.load_notifications(context)
     assert len(persisted) == 1
     assert persisted[0]["notification_id"] == "news:evidence-123"
-    assert sum(item.notification_id == "news:evidence-123" for item in service.notification_items(include_info=True)) == 1
+    assert sum(item["notification_id"] == "news:evidence-123" for item in service.notification_items(include_info=True)) == 1
     assert service.notification_summary()["persistence"] == "TENANT_SCOPED"
     assert service.notification_summary()["external_delivery"] == "TENANT_OUTBOX"
 
@@ -175,8 +175,8 @@ def test_default_runtime_notifications_use_one_tenant_inbox_and_outbox(tmp_path)
         default_tenant_context=context,
         tenant_notification_dispatcher=TenantNotificationDispatcher(reopened_state),
     )
-    assert sum(item.notification_id == "news:evidence-123" for item in reopened.notification_items(include_info=True)) == 1
-    assert reopened.notification_items(include_info=True)[0].notification_id == "news:evidence-123"
+    assert sum(item["notification_id"] == "news:evidence-123" for item in reopened.notification_items(include_info=True)) == 1
+    assert reopened.notification_items(include_info=True)[0]["notification_id"] == "news:evidence-123"
 
 
 
