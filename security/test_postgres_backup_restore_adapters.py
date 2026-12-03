@@ -319,3 +319,25 @@ def test_restore_adapter_rejects_checksum_mismatch_before_pg_restore(tmp_path):
             DatabaseIdentity("restore.internal", "controlador_restore"),
             "0" * 64,
         )
+
+
+def test_pg_dump_rejects_unrecognized_environment_values(tmp_path):
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("db.internal:5432:controlador:backup:secret\n", encoding="utf-8")
+    if os.name != "nt":
+        passfile.chmod(0o600)
+    cert = tmp_path / "root.crt"
+    cert.write_text("test certificate placeholder", encoding="utf-8")
+    adapter = SubprocessPostgreSQLDumpAdapter(
+        lambda identity: {
+            "PGHOST": identity.host,
+            "PGDATABASE": identity.database,
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": str(cert),
+            "PGPASSFILE": str(passfile),
+            "AWS_SECRET_ACCESS_KEY": "must-not-be-forwarded",
+        },
+        runner=lambda *args, **kwargs: pytest.fail("command must not run"),
+    )
+    with pytest.raises(BackupRestoreOrchestrationError, match="unsupported environment keys"):
+        adapter.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "dump")
