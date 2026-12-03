@@ -198,3 +198,58 @@ def test_receipt_ack_endpoint_rejects_insecure_transport_even_with_https_origin(
     assert payload["error"] == "receipt ACK requires HTTPS"
     assert service.tokens == []
 
+def test_receipt_ack_accepts_forwarded_https_only_from_configured_proxy(monkeypatch):
+    monkeypatch.setenv("CONTROLADOR_TRUST_PROXY_TLS", "1")
+    monkeypatch.setenv("CONTROLADOR_TRUSTED_PROXY_CIDRS", "10.20.0.0/16")
+    service = FakeReceiptService()
+    app = build_app(service)
+    raw = json.dumps({"token": "opaque-receipt-token"}).encode("utf-8")
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+
+    environ = {
+        "PATH_INFO": "/api/push/receipts/ack",
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(raw)),
+        "HTTP_ORIGIN": "https://app.example.com",
+        "HTTP_X_FORWARDED_PROTO": "https",
+        "REMOTE_ADDR": "10.20.4.12",
+        "wsgi.url_scheme": "http",
+        "wsgi.input": io.BytesIO(raw),
+    }
+    payload = json.loads(b"".join(app(environ, start_response)))
+    assert captured["status"] == "200 OK"
+    assert payload["acknowledged"] is True
+    assert service.tokens == ["opaque-receipt-token"]
+
+
+def test_receipt_ack_rejects_forged_forwarded_https_from_untrusted_peer(monkeypatch):
+    monkeypatch.setenv("CONTROLADOR_TRUST_PROXY_TLS", "1")
+    monkeypatch.setenv("CONTROLADOR_TRUSTED_PROXY_CIDRS", "10.20.0.0/16")
+    service = FakeReceiptService()
+    app = build_app(service)
+    raw = json.dumps({"token": "opaque-receipt-token"}).encode("utf-8")
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+
+    environ = {
+        "PATH_INFO": "/api/push/receipts/ack",
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(raw)),
+        "HTTP_ORIGIN": "https://app.example.com",
+        "HTTP_X_FORWARDED_PROTO": "https",
+        "REMOTE_ADDR": "198.51.100.8",
+        "wsgi.url_scheme": "http",
+        "wsgi.input": io.BytesIO(raw),
+    }
+    payload = json.loads(b"".join(app(environ, start_response)))
+    assert captured["status"] == "403 Forbidden"
+    assert payload["error"] == "receipt ACK requires HTTPS"
+    assert service.tokens == []
+
