@@ -2,7 +2,7 @@
 
 ## Canonical remote identity path
 
-Remote WSGI requests use `create_application()` and the existing
+Foreground remote WSGI requests use `create_application()` and the existing
 `OIDCPostgresTenantBoundary`. That boundary performs, in one path:
 
 1. JWT signature verification against the configured HTTPS JWKS endpoint.
@@ -11,6 +11,14 @@ Remote WSGI requests use `create_application()` and the existing
 3. Active tenant-membership lookup using the dedicated identity resolver.
 4. Short-lived signed PostgreSQL tenant assertion issuance.
 5. Transaction-local tenant assertion scoping for eager and streaming WSGI work.
+
+The one narrow exception is `POST /api/push/receipts/ack`: the service worker
+does not possess the user's foreground Bearer token. This route is allowed
+through the OIDC wrapper only for that exact method and path; the push WSGI
+handler then requires the exact configured HTTPS Origin, JSON content type and
+a short-lived receipt capability whose owner is resolved by the receipt service.
+Subscription listing/creation/revocation and every other application route
+remain behind OIDC and active-membership checks.
 
 Do not wrap this application in a second OIDC verifier. The previous outer
 identity middleware duplicated signature verification and did not add membership
