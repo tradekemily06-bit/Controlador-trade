@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from analysis.decision_store import DecisionStore
 from integration.ecosystem_service import EcosystemService
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
@@ -93,3 +94,36 @@ def test_ecosystem_service_tenant_memory_rejects_invalid_manual_outcome(tmp_path
 
     with pytest.raises(ValueError):
         service.record_tenant_outcome(owner, record.decision_id, "PROFIT GUARANTEED")
+
+
+
+def test_default_runtime_analysis_memory_statistics_and_outcomes_use_tenant_store(tmp_path):
+    database = tmp_path / "tenant.sqlite3"
+    context = TenantContext("local-single-user", "verified-local-subject")
+    legacy = DecisionStore(str(tmp_path / "legacy-decision-memory.sqlite3"))
+    service = EcosystemService(
+        decision_store=legacy,
+        tenant_decision_memory=TenantScopedDecisionMemory(SQLiteTenantStorage(database)),
+        default_tenant_context=context,
+    )
+
+    record = service.analyze({
+        "score": 82, "confirmed": True, "filters_ok": True,
+        "symbol": "EURUSD", "timeframe": "M5",
+    })
+    assert service.memory_view()[0]["decision_id"] == record.decision_id
+    assert service.statistics()["total"] == 1
+    assert legacy.load() == []
+
+    service.record_outcome(record.decision_id, "WIN")
+    assert service.statistics()["wins"] == 1
+    assert service.statistics()["win_rate"] == 100.0
+
+    reopened = EcosystemService(
+        decision_store=DecisionStore(str(tmp_path / "legacy-reopened.sqlite3")),
+        tenant_decision_memory=TenantScopedDecisionMemory(SQLiteTenantStorage(database)),
+        default_tenant_context=context,
+    )
+    assert reopened.memory_view()[0]["outcome"] == "WIN"
+    assert reopened.statistics()["total"] == 1
+    assert reopened.statistics()["wins"] == 1
