@@ -1,4 +1,4 @@
-"Foreground entrypoint for a separately supervised tenant notification worker.
+"""Foreground entrypoint for a separately supervised tenant notification worker.
 
 The deployment host injects trusted membership enumeration, membership
 validation, a per-owner bound PostgreSQL outbox factory, and the delivery
