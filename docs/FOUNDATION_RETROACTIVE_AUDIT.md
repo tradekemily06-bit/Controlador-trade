@@ -123,6 +123,12 @@ O estado normativo permanece:
 - Sem alteração do Lovable, sem deploy, sem habilitar REAL, sem enviar ordens e sem movimentação de dinheiro.
 
 
+## Atualização de leitura do histórico operacional no Estudo — 2 de dezembro de 2026
+
+A revisão do código atualizou uma distinção importante da auditoria anterior: o standalone já instancia `TenantOperationLearningStore` (SQLite local ou storage tenant PostgreSQL injetado) e já expõe leitura autenticada em `GET /api/memory/operation-learning`. A PR de integração adiciona também `GET /api/study/operation-learning`, reutilizando exatamente o mesmo store, contexto tenant/subject, verificação de integridade da cadeia hash e política de observações não verificadas como investigação apenas. Não cria um segundo diário nem permite escrita pela API de Estudo.
+
+Isso resolve a lacuna de acesso de leitura pela área Estudo, mas NÃO fecha o fluxo produtor P138/P139: o runtime standalone ainda não fornece uma origem autenticada de fechamento/outcome reconciliado que invoque `PostDemoLearningBoundary.process`. Não se deve criar uma rota que aceite WIN/LOSS e dados financeiros fornecidos livremente pelo cliente, nem transformar resultados MATCHED/UNVERIFIED em evidência de treino. A persistência existe; a integração segura do produtor e sua proveniência continuam pendentes.
+
 ## Verificação de composição P128/P138/P139 com o standalone — 28 de novembro de 2026
 
 - P128 define OperationLearningHandoffBoundary e IntegratedLearningValidationBoundary. P138 compõe resultado reconciliado em nota/handoff; P139 compõe fechamento, outcome, reconciliação, snapshot e handoff DEMO.

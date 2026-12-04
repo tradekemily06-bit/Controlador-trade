@@ -1368,7 +1368,7 @@ class StandaloneWSGIApplication:
                 request_id,
             )
 
-        if method == "GET" and path == "/api/memory/operation-learning":
+        if method == "GET" and path in {"/api/memory/operation-learning", "/api/study/operation-learning"}:
             store = getattr(self.runtime, "operation_learning_store", None)
             if store is None:
                 return _json_response(
