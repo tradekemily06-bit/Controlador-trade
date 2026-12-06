@@ -3,7 +3,7 @@
 The reusable coordinator remains \`security/postgres_backup_restore_orchestrator.py\`.
 Concrete adapters live in \`security/postgres_backup_restore_adapters.py\`:
 
-- \`SubprocessPostgreSQLDumpAdapter\`: runs \`pg_dump --format=custom\`, with credentials supplied through an injected libpq environment resolver. It requires \`sslmode=verify-full\`, a trusted root certificate and a restricted \`PGPASSFILE\`; credentials are never command-line arguments.
+- \`SubprocessPostgreSQLDumpAdapter\`: runs \`pg_dump --format=custom\`, with credentials supplied through an injected libpq environment resolver. It requires \`sslmode=verify-full\`, a trusted root certificate and a restricted \`PGPASSFILE\`; on Windows it additionally requires a host-injected ACL verifier that proves only the approved service identity can read the file; credentials are never command-line arguments. On Windows, unit tests simulate the platform boundary and prove that missing, broad, or unverifiable ACL evidence blocks pg_dump/pg_restore; the deployment must still supply a real ACL verifier.
 - \`S3ObjectLockKMSAdapter\`: requires an enabled versioned bucket with Object Lock, rejects a bucket in the same region as the source database using the `x-amz-bucket-region` response header from `HeadBucket`, uploads using SSE-KMS and COMPLIANCE retention, then reads back the exact version, metadata, retention and complete object bytes before returning evidence.
 - \`S3IsolatedPostgreSQLRestoreAdapter\`: downloads the exact S3 version, verifies SHA-256, runs \`pg_restore\` against the explicitly supplied target, connects to that target over verified TLS and requires deployment-supplied integrity and schema-version callbacks.
 - \`AWSKMSManifestSigner\`: signs canonical manifest bytes using an asymmetric Ed25519 KMS key (\`ECC_NIST_EDWARDS25519\`) and \`ED25519_SHA_512\` with \`MessageType=RAW\`. The KMS private key is never exported.
@@ -12,6 +12,7 @@ Concrete adapters live in \`security/postgres_backup_restore_adapters.py\`:
 
 The deployment must inject:
 - PostgreSQL environment resolver keyed by the exact \`DatabaseIdentity\`; it must return matching \`PGHOST\` and \`PGDATABASE\`, \`PGSSLMODE=verify-full\`, \`PGSSLROOTCERT\`, and a restricted \`PGPASSFILE\`;
+- on Windows, a host-provided \`passfile_acl_verifier(Path) -> bool\` passed to both PostgreSQL adapters. It must inspect the effective file ACL (including inherited entries) and return true only when access is restricted to the approved service identity and required system administrators/SYSTEM principals; unknown, broad, inherited, or unverifiable grants must return false. The adapter fails closed if the verifier is absent, raises, or returns anything other than true;
 - S3 and KMS clients built from the deployment's approved AWS identity/region;
 - a source region distinct from the S3 bucket region; the symmetric SSE-KMS encryption key ARN must be in the bucket region (the Ed25519 manifest-signing key is a separate asymmetric key);
 - an isolated restore target with a different host and database from the source;
@@ -32,7 +33,7 @@ from security.postgres_backup_restore_orchestrator import (
     run_postgres_backup_restore_drill,
 )
 
-dump = SubprocessPostgreSQLDumpAdapter(pg_environment_for)
+dump = SubprocessPostgreSQLDumpAdapter(\n    pg_environment_for,\n    passfile_acl_verifier=verify_restrictive_pgpass_acl,  # mandatory on Windows\n)
 store = S3ObjectLockKMSAdapter(
     s3_client,
     bucket=approved_backup_bucket,
