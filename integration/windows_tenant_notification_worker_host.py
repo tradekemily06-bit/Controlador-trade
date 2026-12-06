@@ -58,8 +58,8 @@ def _validated_dependencies(dependencies: Any) -> tuple[dict[str, Any], dict[str
         if not callable(dependencies[name]):
             raise RuntimeError("host factory dependency must be callable: " + name)
     sink = dependencies["sink"]
-    if not (callable(sink) or callable(getattr(sink, "send", None))):
-        raise RuntimeError("host factory sink must be callable or implement send")
+    if not callable(getattr(sink, "deliver", None)):
+        raise RuntimeError("host factory sink must implement deliver")
     options: dict[str, float | int] = {}
     for name, (minimum, maximum, default) in _NUMERIC_LIMITS.items():
         raw = dependencies.get(name, default)
