@@ -195,9 +195,14 @@ def test_rebuild_path_reinstalls_domestic_review_guards_if_missing(tmp_path, mon
         db.execute("DROP TRIGGER fiscal_domestic_pending_reviews_no_delete")
         db.execute("DROP TABLE fiscal_reserve_settings")
         db.execute(
-            "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
+            "CREATE TABLE fiscal_reserve_settings("
+            "owner_id TEXT NOT NULL, category TEXT NOT NULL, rate REAL NOT NULL, "
+            "PRIMARY KEY(owner_id, category))"
         )
-        db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE', 20)")
+        db.execute(
+            "INSERT INTO fiscal_reserve_settings VALUES(?, 'BR_DAY_TRADE', 20)",
+            (owner,),
+        )
 
     assert migrate_fiscal_schema(path) == owner
 
@@ -713,9 +718,14 @@ def test_migration_adds_and_preserves_structured_foreign_evidence_fields(tmp_pat
     with sqlite3.connect(path) as db:
         db.execute("DROP TABLE fiscal_reserve_settings")
         db.execute(
-            "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
+            "CREATE TABLE fiscal_reserve_settings("
+            "owner_id TEXT NOT NULL, category TEXT NOT NULL, rate REAL NOT NULL, "
+            "PRIMARY KEY(owner_id, category))"
         )
-        db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE', 20)")
+        db.execute(
+            "INSERT INTO fiscal_reserve_settings VALUES(?, 'BR_DAY_TRADE', 20)",
+            (owner,),
+        )
     assert migrate_fiscal_schema(path) == owner
 
     stored = queue.list_pending(owner)["items"][0]
