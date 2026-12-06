@@ -20,6 +20,7 @@ def _unclassified_schema_tables(
 
 
 class PostgresTenantStorage(TenantStorageBoundary):
+    provider_name = "POSTGRESQL"
     """Tenant/subject-scoped PostgreSQL JSONB store with transactional list ops.
 
     The injected factory must explicitly attest that it targets a shared
