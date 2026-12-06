@@ -70,6 +70,10 @@ def _validated_dependencies(dependencies: Any) -> tuple[dict[str, Any], dict[str
         if isinstance(raw, bool) or not math.isfinite(float(value)) or not minimum <= value <= maximum:
             raise RuntimeError("worker setting outside safe bounds: " + name)
         options[name] = value
+    if options["failure_backoff_max_seconds"] < options["poll_interval_seconds"]:
+        raise RuntimeError(
+            "failure_backoff_max_seconds must be at least poll_interval_seconds"
+        )
     return dict(dependencies), options
 
 
