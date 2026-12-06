@@ -276,6 +276,7 @@ def test_restore_adapter_downloads_exact_version_and_verifies_restored_database(
         schema_version_provider=lambda connection: "26",
         runner=runner,
         clock=lambda: datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc),
+        passfile_acl_verifier=lambda path: True,
     )
     target = DatabaseIdentity("restore.internal", "controlador_restore")
 
