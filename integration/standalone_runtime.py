@@ -83,6 +83,34 @@ _REAL_MARKET_DATA_PROVIDER_IDS = frozenset({
 })
 
 
+def _resolve_news_assertion_signer(
+    signer_factory: Any,
+    *,
+    expected_issuer: str,
+) -> Any:
+    """Resolve the host-managed signer; never read signing material from env."""
+    if not callable(signer_factory):
+        raise RuntimeError(
+            "shared PostgreSQL news evidence requires a host-injected "
+            "postgres_assertion_signer_factory"
+        )
+    try:
+        signer = signer_factory()
+    except Exception as exc:
+        raise RuntimeError(
+            "shared PostgreSQL news evidence could not resolve its host-managed signer"
+        ) from exc
+    if (
+        not callable(getattr(signer, "issue", None))
+        or getattr(signer, "issuer", None) != expected_issuer
+        or getattr(signer, "audience", None) != "controlador-postgres-rls"
+    ):
+        raise RuntimeError(
+            "shared PostgreSQL news evidence signer has an invalid issue/issuer/audience contract"
+        )
+    return signer
+
+
 def _market_data_provenance_for_provider(provider_id: str | None) -> str | None:
     """Only explicitly verified read-only market-data integrations enter audit."""
     return (
@@ -1414,49 +1442,31 @@ class StandaloneRuntime:
             )
             if selected["news_evidence_storage"]:
                 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
-                from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
                 from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
 
-                news_key_id = os.getenv("CONTROLADOR_NEWS_RLS_KEY_ID", "").strip()
-                news_secret_hex = os.getenv("CONTROLADOR_NEWS_RLS_SECRET_HEX", "").strip()
-                news_issuer = os.getenv("CONTROLADOR_NEWS_RLS_ISSUER", "").strip()
+                news_issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
                 news_tenant_id = os.getenv("CONTROLADOR_NEWS_SERVICE_TENANT_ID", "").strip()
                 news_subject_id = os.getenv("CONTROLADOR_NEWS_SERVICE_SUBJECT_ID", "").strip()
-                if not all((news_key_id, news_secret_hex, news_issuer, news_tenant_id, news_subject_id)):
+                if not all((news_issuer, news_tenant_id, news_subject_id)):
                     raise RuntimeError(
-                        "shared PostgreSQL news evidence requires a dedicated service identity and "
-                        "CONTROLADOR_NEWS_RLS_KEY_ID/SECRET_HEX/ISSUER plus "
-                        "CONTROLADOR_NEWS_SERVICE_TENANT_ID/SUBJECT_ID"
+                        "shared PostgreSQL news evidence requires the configured OIDC issuer "
+                        "and dedicated CONTROLADOR_NEWS_SERVICE_TENANT_ID/SUBJECT_ID"
                     )
                 if not os.getenv("CONTROLADOR_NEWS_SOURCE_POLICIES", "").strip():
                     raise RuntimeError(
                         "shared PostgreSQL news evidence requires trusted CONTROLADOR_NEWS_SOURCE_POLICIES"
                     )
-                try:
-                    news_secret = bytes.fromhex(news_secret_hex)
-                    oidc_secret_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
-                    oidc_secret = bytes.fromhex(oidc_secret_hex) if oidc_secret_hex else None
-                except (ValueError, TypeError) as exc:
-                    raise RuntimeError("shared news PostgreSQL assertion secret is invalid") from exc
                 if (
                     news_tenant_id == "local-single-user"
                     or news_subject_id == os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
-                    or news_key_id == os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
-                    or (oidc_secret is not None and news_secret == oidc_secret)
                 ):
                     raise RuntimeError(
-                        "shared news evidence must use a separate system tenant, subject and signing key"
+                        "shared news evidence must use a dedicated system tenant and subject"
                     )
-                try:
-                    news_signer = PostgresTenantAssertionSigner(
-                        key_id=news_key_id,
-                        secret=news_secret,
-                        audience="controlador-postgres-rls",
-                        issuer=news_issuer,
-                        ttl_seconds=60,
-                    )
-                except (ValueError, TypeError) as exc:
-                    raise RuntimeError("shared news PostgreSQL assertion configuration is invalid") from exc
+                news_signer = _resolve_news_assertion_signer(
+                    postgres_assertion_signer_factory,
+                    expected_issuer=news_issuer,
+                )
                 news_service_context = TenantContext(news_tenant_id, news_subject_id)
                 news_connection_factory = BoundPostgresTenantAssertionConnectionFactory(
                     scoped_connection_factory,
