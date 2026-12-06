@@ -65,7 +65,7 @@ def test_worker_factory_rejects_invalid_dependencies_and_unsafe_settings():
         "owner_provider": lambda: [],
         "owner_validator": lambda *_: True,
         "outbox_factory": lambda *_: object(),
-        "sink": lambda *_: None,
+        "sink": type("Sink", (), {"deliver": lambda self, *_: None})(),
     }
     with pytest.raises(RuntimeError, match="must be callable"):
         host._validated_dependencies({**valid, "owner_validator": None})
