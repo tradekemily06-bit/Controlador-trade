@@ -45,7 +45,14 @@ class FiscalReserveEntry:
 class FiscalReserve:
     """Persistent, auditable reserve ledger; never moves money or authorizes trades."""
 
-    def __init__(self, database_path: str = ":memory:", *, storage: Any | None = None) -> None:
+    def __init__(
+        self,
+        database_path: str = ":memory:",
+        *,
+        storage: Any | None = None,
+        trusted_owner_id: str | None = None,
+    ) -> None:
+        self.trusted_owner_id = trusted_owner_id
         if storage is not None:
             if not all(callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")):
                 raise TypeError("fiscal reserve storage adapter is incomplete")
@@ -109,7 +116,10 @@ class FiscalReserve:
         # trigger the no-automatic-adoption guard.
         from finance.fiscal_schema import migrate_fiscal_schema
 
-        migrate_fiscal_schema(self._memory_uri or self.database_path)
+        migrate_fiscal_schema(
+            self._memory_uri or self.database_path,
+            trusted_owner_id=self.trusted_owner_id,
+        )
 
     @staticmethod
     def _category(value: Any) -> str:
