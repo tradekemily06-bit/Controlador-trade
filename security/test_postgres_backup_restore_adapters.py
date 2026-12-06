@@ -76,6 +76,7 @@ def test_s3_adapter_verifies_exact_version_content_lock_and_kms(tmp_path):
     assert evidence.object_ref.endswith("?versionId=v-123")
     assert evidence.object_lock_mode == "COMPLIANCE"
     assert evidence.backup_sha256 == artifact.sha256
+    assert client.put["IfNoneMatch"] == "*"
     assert client.put["ServerSideEncryption"] == "aws:kms"
     assert client.put["ObjectLockMode"] == "COMPLIANCE"
 
