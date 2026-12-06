@@ -12,7 +12,7 @@ Concrete adapters live in \`security/postgres_backup_restore_adapters.py\`:
 
 The deployment must inject:
 - PostgreSQL environment resolver keyed by the exact \`DatabaseIdentity\`; it must return matching \`PGHOST\` and \`PGDATABASE\`, \`PGSSLMODE=verify-full\`, \`PGSSLROOTCERT\`, and a restricted \`PGPASSFILE\`;
-- on Windows, a host-provided \`passfile_acl_verifier(Path) -> bool\` passed to both PostgreSQL adapters. It must inspect the effective file ACL (including inherited entries) and return true only when access is restricted to the approved service identity and required system administrators/SYSTEM principals; unknown, broad, inherited, or unverifiable grants must return false. The adapter fails closed if the verifier is absent, raises, or returns anything other than true;
+- on Windows, a host-provided \`passfile_acl_verifier(Path) -> bool\` passed to both PostgreSQL adapters. It must inspect the effective file ACL (including inherited entries) and return true only when access is restricted to the approved service identity and required system administrators/SYSTEM principals; unknown, broad, or unverifiable grants (including inherited grants to unapproved principals) must return false. The adapter fails closed if the verifier is absent, raises, or returns anything other than true;
 - S3 and KMS clients built from the deployment's approved AWS identity/region;
 - a source region distinct from the S3 bucket region; the symmetric SSE-KMS encryption key ARN must be in the bucket region (the Ed25519 manifest-signing key is a separate asymmetric key);
 - an isolated restore target with a different host and database from the source;
@@ -45,6 +45,7 @@ restore = S3IsolatedPostgreSQLRestoreAdapter(
     pg_environment_for,
     integrity_verifier=verify_application_data,
     schema_version_provider=read_schema_version,
+    passfile_acl_verifier=verify_restrictive_pgpass_acl,  # mandatory on Windows
 )
 signer = AWSKMSManifestSigner(kms_client, key_arn=manifest_signing_key_arn)
 
