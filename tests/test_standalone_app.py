@@ -3003,3 +3003,37 @@ class TestRemoteOIDCSignerInjection(unittest.TestCase):
         }, clear=False):
             with self.assertRaisesRegex(RuntimeError, "host-injected"):
                 create_application(Runtime())
+
+
+def test_news_evidence_signer_uses_host_managed_factory():
+    from unittest.mock import Mock
+    from integration.standalone_runtime import _resolve_news_assertion_signer
+
+    signer = types.SimpleNamespace(
+        issue=lambda **kwargs: "signed-assertion",
+        issuer="https://identity.example",
+        audience="controlador-postgres-rls",
+    )
+    factory = Mock(return_value=signer)
+
+    assert _resolve_news_assertion_signer(
+        factory, expected_issuer="https://identity.example"
+    ) is signer
+    factory.assert_called_once_with()
+
+
+def test_news_evidence_signer_rejects_missing_or_mismatched_host_signer():
+    from integration.standalone_runtime import _resolve_news_assertion_signer
+
+    with unittest.TestCase().assertRaisesRegex(RuntimeError, "host-injected"):
+        _resolve_news_assertion_signer(None, expected_issuer="https://identity.example")
+
+    wrong_signer = types.SimpleNamespace(
+        issue=lambda **kwargs: "signed-assertion",
+        issuer="https://wrong.example",
+        audience="controlador-postgres-rls",
+    )
+    with unittest.TestCase().assertRaisesRegex(RuntimeError, "invalid issue/issuer/audience"):
+        _resolve_news_assertion_signer(
+            lambda: wrong_signer, expected_issuer="https://identity.example"
+        )
