@@ -17,7 +17,7 @@ from security.backup_restore_attestation import (
 )
 
 
-NOW = datetime(2026, 12, 2, 20, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 PRIVATE_KEY = Ed25519PrivateKey.generate()
 PUBLIC_KEY = PRIVATE_KEY.public_key()
 PUBLIC_BYTES = PUBLIC_KEY.public_bytes(
@@ -34,9 +34,9 @@ def _envelope(**overrides):
         "backup_sha256": "a" * 64,
         "evidence_reference": "evidence://restore-run/001",
         "evidence_sha256": "b" * 64,
-        "expires_at": "2026-12-04T20:00:00Z",
-        "issued_at": "2026-12-02T19:55:00Z",
-        "restore_completed_at": "2026-12-02T19:50:00Z",
+        "expires_at": (NOW + timedelta(days=2)).isoformat(),
+        "issued_at": (NOW - timedelta(minutes=5)).isoformat(),
+        "restore_completed_at": (NOW - timedelta(minutes=10)).isoformat(),
         "restore_succeeded": True,
         "restore_target_database_id": "isolated-restore-db",
         "schema_version": "migration-25",
@@ -76,9 +76,9 @@ def _signed_durability_manifest(**overrides):
         "kms_key_ref": "arn:aws:kms:us-east-1:123456789012:key/backup-encryption",
         "backup_size": 12345,
         "backup_sha256": "a" * 64,
-        "issued_at": "2026-12-02T19:55:00Z",
-        "expires_at": "2026-12-04T19:55:00Z",
-        "restore_completed_at": "2026-12-02T19:50:00Z",
+        "issued_at": (NOW - timedelta(minutes=5)).isoformat(),
+        "expires_at": (NOW + timedelta(days=2)).isoformat(),
+        "restore_completed_at": (NOW - timedelta(minutes=10)).isoformat(),
     }
     manifest.update(overrides)
     canonical = json.dumps(
@@ -186,13 +186,13 @@ def test_signature_rejects_malformed_base64():
 
 
 def test_expired_attestation_is_rejected():
-    envelope = _envelope(expires_at="2026-12-02T19:59:59Z")
+    envelope = _envelope(expires_at=NOW.isoformat())
     with pytest.raises(BackupRestoreAttestationError, match="expired"):
         _verify(envelope)
 
 
 def test_attestation_with_excessive_validity_window_is_rejected():
-    envelope = _envelope(expires_at="2026-12-20T19:55:00Z")
+    envelope = _envelope(expires_at=(NOW + timedelta(days=8)).isoformat())
     with pytest.raises(BackupRestoreAttestationError, match="validity window"):
         _verify(envelope)
 
@@ -210,9 +210,9 @@ def test_old_attestation_is_rejected():
 
 def test_future_issued_attestation_is_rejected():
     envelope = _envelope(
-        issued_at="2026-12-02T21:00:00Z",
-        restore_completed_at="2026-12-02T20:55:00Z",
-        expires_at="2026-12-03T21:00:00Z",
+        issued_at=(NOW + timedelta(hours=1)).isoformat(),
+        restore_completed_at=(NOW + timedelta(minutes=55)).isoformat(),
+        expires_at=(NOW + timedelta(days=1)).isoformat(),
     )
     with pytest.raises(BackupRestoreAttestationError, match="future"):
         _verify(envelope)
