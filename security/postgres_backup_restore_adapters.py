@@ -25,9 +25,15 @@ from security.postgres_backup_restore_orchestrator import (
 )
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def _checked_pg_environment(
     identity: DatabaseIdentity,
     resolver: Callable[[DatabaseIdentity], Mapping[str, str]],
+    *,
+    passfile_acl_verifier: Callable[[Path], bool] | None = None,
 ) -> dict[str, str]:
     identity.validate("PostgreSQL")
     values = dict(resolver(identity))
@@ -55,7 +61,20 @@ def _checked_pg_environment(
     pass_path = Path(passfile)
     if pass_path.is_symlink() or not pass_path.is_file():
         raise BackupRestoreOrchestrationError("PostgreSQL passfile is unavailable or unsafe")
-    if os.name != "nt" and pass_path.stat().st_mode & 0o077:
+    if _is_windows():
+        if not callable(passfile_acl_verifier):
+            raise BackupRestoreOrchestrationError(
+                "Windows PostgreSQL passfile requires a host-provided restrictive ACL verifier"
+            )
+        try:
+            acl_is_restricted = passfile_acl_verifier(pass_path)
+        except Exception as exc:
+            raise BackupRestoreOrchestrationError("Windows PostgreSQL passfile ACL verification failed") from exc
+        if acl_is_restricted is not True:
+            raise BackupRestoreOrchestrationError(
+                "Windows PostgreSQL passfile ACL must restrict access to the approved service identity"
+            )
+    elif pass_path.stat().st_mode & 0o077:
         raise BackupRestoreOrchestrationError("PostgreSQL passfile permissions must be 0600 or stricter")
     minimal_environment = {
         "PATH": os.environ.get("PATH", ""),
@@ -99,6 +118,7 @@ class SubprocessPostgreSQLDumpAdapter:
         executable: str = "pg_dump",
         timeout_seconds: int = 7200,
         runner: Callable[..., Any] = subprocess.run,
+        passfile_acl_verifier: Callable[[Path], bool] | None = None,
     ) -> None:
         if not callable(environment_resolver):
             raise ValueError("PostgreSQL environment resolver is required")
@@ -108,9 +128,12 @@ class SubprocessPostgreSQLDumpAdapter:
         self.executable = shutil.which(executable) or executable
         self.timeout_seconds = timeout_seconds
         self.runner = runner
+        self.passfile_acl_verifier = passfile_acl_verifier
 
     def dump(self, source: DatabaseIdentity, destination: Path) -> None:
-        env = _checked_pg_environment(source, self.environment_resolver)
+        env = _checked_pg_environment(
+            source, self.environment_resolver, passfile_acl_verifier=self.passfile_acl_verifier
+        )
         destination = Path(destination)
         if destination.exists() and destination.is_symlink():
             raise BackupRestoreOrchestrationError("pg_dump destination must not be a symlink")
@@ -260,6 +283,7 @@ class S3IsolatedPostgreSQLRestoreAdapter:
         timeout_seconds: int = 7200,
         runner: Callable[..., Any] = subprocess.run,
         clock: Callable[[], datetime] | None = None,
+        passfile_acl_verifier: Callable[[Path], bool] | None = None,
     ) -> None:
         if not callable(environment_resolver):
             raise ValueError("PostgreSQL environment resolver is required")
@@ -275,6 +299,7 @@ class S3IsolatedPostgreSQLRestoreAdapter:
         self.timeout_seconds = timeout_seconds
         self.runner = runner
         self.clock = clock or (lambda: datetime.now().astimezone())
+        self.passfile_acl_verifier = passfile_acl_verifier
 
     def restore_and_verify(
         self,
@@ -286,7 +311,9 @@ class S3IsolatedPostgreSQLRestoreAdapter:
         versions = parse_qs(parsed.query, keep_blank_values=True).get("versionId", [])
         if parsed.scheme != "s3" or not parsed.netloc or not parsed.path.lstrip("/") or len(versions) != 1 or not versions[0] or versions[0] == "null":
             raise BackupRestoreOrchestrationError("restore requires an exact non-null S3 object version")
-        env = _checked_pg_environment(target, self.environment_resolver)
+        env = _checked_pg_environment(
+            target, self.environment_resolver, passfile_acl_verifier=self.passfile_acl_verifier
+        )
         response = self.client.get_object(
             Bucket=parsed.netloc, Key=parsed.path.lstrip("/"), VersionId=versions[0]
         )
