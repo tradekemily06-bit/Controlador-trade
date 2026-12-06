@@ -1,6 +1,8 @@
 """Atomic migration of all fiscal tables to the configured single owner."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -112,9 +114,10 @@ def migrate_fiscal_schema(
             raise ValueError("identidade fiscal tenant inválida; use somente chave opaca confiável")
         owner_id = trusted_owner_id
     path = str(database_path)
-    if path != ":memory:":
+    is_uri = path.startswith("file:")
+    if path != ":memory:" and not is_uri:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=20)
+    db = sqlite3.connect(path, timeout=20, uri=is_uri)
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA busy_timeout = 20000")
@@ -126,14 +129,24 @@ def migrate_fiscal_schema(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             ).fetchall()
         }
-        # A partial rebuild must never silently reassign rows that already
-        # carry an owner. Legacy rows without owner_id can be adopted only when
-        # no persisted owner identity exists in the fiscal tables.
+        # Historical records without owner_id have no trustworthy ownership
+        # evidence. Never infer ownership from the currently configured user:
+        # only an explicit, independently verified reconciliation process may
+        # authorize such a migration. Empty legacy tables remain safe to rebuild.
         for table in TABLES:
             if table not in existing:
                 continue
             columns = {row["name"] for row in db.execute(f'PRAGMA table_info("{table}")')}
             if "owner_id" not in columns:
+                legacy_rows = int(db.execute(
+                    f'SELECT COUNT(*) FROM "{table}"'
+                ).fetchone()[0])
+                if legacy_rows:
+                    raise RuntimeError(
+                        f"A tabela fiscal {table} contém {legacy_rows} registros históricos "
+                        "sem coluna owner_id; atribuição automática bloqueada. "
+                        "Exija reconciliação explícita e evidência de propriedade antes da migração."
+                    )
                 continue
             null_owners = int(db.execute(
                 f'SELECT COUNT(*) FROM "{table}" WHERE owner_id IS NULL'
@@ -445,5 +458,249 @@ def migrate_fiscal_schema(
     except Exception:
         db.rollback()
         raise
+    finally:
+        db.close()
+
+FISCAL_EXPECTED_TABLES = frozenset({
+    *TABLES,
+    "fiscal_reserve_pending_domestic",
+    "fiscal_domestic_pending_reviews",
+})
+
+
+def _review_history_digest(
+    db: sqlite3.Connection, table: str, column_names: list[str]
+) -> str:
+    """Return a deterministic digest of review history without exposing rows."""
+    quoted_table = '"' + table.replace('"', '""') + '"'
+    quoted_columns = [ '"' + name.replace('"', '""') + '"' for name in column_names ]
+    ordering = ", ".join(quoted_columns)
+    digest = hashlib.sha256()
+    digest.update(json.dumps(column_names, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    for row in db.execute(f"SELECT * FROM {quoted_table} ORDER BY {ordering}").fetchall():
+        canonical = []
+        for value in row:
+            if isinstance(value, bytes):
+                canonical.append({"type": "bytes", "value": value.hex()})
+            elif value is None:
+                canonical.append({"type": "null", "value": None})
+            elif isinstance(value, bool):
+                canonical.append({"type": "bool", "value": value})
+            elif isinstance(value, int):
+                canonical.append({"type": "int", "value": value})
+            elif isinstance(value, float):
+                canonical.append({"type": "float", "value": value.hex()})
+            else:
+                canonical.append({"type": "text", "value": str(value)})
+        digest.update(b"\\n")
+        digest.update(json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def inspect_fiscal_database_readonly(database_path: str) -> dict[str, object]:
+    """Inventory fiscal schema and ownership shape without exposing records or mutating the DB.
+
+    This deliberately does not infer which tenant owns a legacy owner_id. The
+    report contains only counts, column/index/FK metadata and schema names.
+    """
+    path = Path(database_path).expanduser().resolve(strict=True)
+    if not path.is_file():
+        raise ValueError("fiscal inventory requires an existing database file")
+    uri = path.as_uri() + "?mode=ro"
+    db = sqlite3.connect(uri, uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN")
+        schema_version = int(db.execute("PRAGMA schema_version").fetchone()[0])
+        table_names = {
+            str(row[0]) for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'fiscal_%' ORDER BY name"
+            ).fetchall()
+        }
+        tables: dict[str, object] = {}
+        for table in sorted(table_names):
+            # Table names originate from sqlite_master, not request input.
+            quoted = '"' + table.replace('"', '""') + '"'
+            columns = db.execute(f"PRAGMA table_info({quoted})").fetchall()
+            column_names = {str(row["name"]) for row in columns}
+            row_count = int(db.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
+            owner_id_distinct_count = None
+            owner_id_null_count = None
+            if "owner_id" in column_names:
+                owner_stats = db.execute(
+                    f"SELECT COUNT(DISTINCT owner_id), SUM(CASE WHEN owner_id IS NULL THEN 1 ELSE 0 END) FROM {quoted}"
+                ).fetchone()
+                owner_id_distinct_count = int(owner_stats[0] or 0)
+                owner_id_null_count = int(owner_stats[1] or 0)
+            foreign_keys = [
+                {
+                    "id": int(row["id"]),
+                    "sequence": int(row["seq"]),
+                    "referenced_table": str(row["table"]),
+                    "from_column": str(row["from"]),
+                    "to_column": str(row["to"]),
+                    "on_update": str(row["on_update"]),
+                    "on_delete": str(row["on_delete"]),
+                }
+                for row in db.execute(f"PRAGMA foreign_key_list({quoted})").fetchall()
+            ]
+            indexes = []
+            for index in db.execute(f"PRAGMA index_list({quoted})").fetchall():
+                index_name = str(index["name"])
+                index_quoted = '"' + index_name.replace('"', '""') + '"'
+                indexes.append({
+                    "name": index_name,
+                    "unique": bool(index["unique"]),
+                    "partial": bool(index["partial"]),
+                    "columns": [
+                        str(item["name"])
+                        for item in db.execute(f"PRAGMA index_info({index_quoted})").fetchall()
+                    ],
+                })
+            triggers = [
+                str(row[0]) for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+                    (table,),
+                ).fetchall()
+            ]
+            tables[table] = {
+                "classification": (
+                    "KNOWN_FISCAL_TABLE_REQUIRES_OWNER_MAPPING"
+                    if table in FISCAL_EXPECTED_TABLES
+                    else "UNCLASSIFIED_FISCAL_TABLE_REQUIRES_REVIEW"
+                ),
+                "row_count": row_count,
+                **({
+                    "review_history_sha256": _review_history_digest(
+                        db, table, [str(row["name"]) for row in columns]
+                    )
+                } if table in {
+                    "fiscal_pending_reviews", "fiscal_domestic_pending_reviews"
+                } else {}),
+                "columns": [
+                    {
+                        "name": str(row["name"]),
+                        "type": str(row["type"]),
+                        "not_null": bool(row["notnull"]),
+                        "primary_key_position": int(row["pk"]),
+                    }
+                    for row in columns
+                ],
+                "owner_id_column_present": "owner_id" in column_names,
+                "owner_id_distinct_count": owner_id_distinct_count,
+                "owner_id_null_count": owner_id_null_count,
+                "foreign_keys": foreign_keys,
+                "indexes": indexes,
+                "triggers": triggers,
+            }
+
+        # Emit only aggregate findings. Never include owner IDs, financial
+        # values, row payloads, or natural keys in this sanitized report.
+        findings: list[dict[str, object]] = []
+        for table, info in tables.items():
+            row_count = int(info["row_count"])
+            if row_count and not info["owner_id_column_present"]:
+                findings.append({
+                    "code": "OWNER_COLUMN_MISSING",
+                    "severity": "BLOCKER",
+                    "table": table,
+                    "record_count": row_count,
+                })
+            if int(info["owner_id_null_count"] or 0):
+                findings.append({
+                    "code": "OWNER_ID_NULL",
+                    "severity": "BLOCKER",
+                    "table": table,
+                    "record_count": int(info["owner_id_null_count"]),
+                })
+            if int(info["owner_id_distinct_count"] or 0) > 1:
+                findings.append({
+                    "code": "MULTIPLE_OWNERS",
+                    "severity": "RECONCILIATION_REQUIRED",
+                    "table": table,
+                    "distinct_owner_count": int(info["owner_id_distinct_count"]),
+                })
+
+        relation_specs = (
+            ("fiscal_pending_reviews", "fiscal_reserve_pending_foreign",
+             _has_composite_review_foreign_key),
+            ("fiscal_domestic_pending_reviews", "fiscal_reserve_pending_domestic",
+             lambda connection: _has_composite_foreign_key(
+                 connection, "fiscal_domestic_pending_reviews",
+                 "fiscal_reserve_pending_domestic",
+                 (("owner_id", "owner_id"), ("pending_id", "pending_id")),
+             )),
+        )
+        for child, parent, constraint_check in relation_specs:
+            if child not in table_names:
+                continue
+            child_columns = {row["name"] for row in db.execute(f'PRAGMA table_info("{child}")')}
+            parent_columns = (
+                {row["name"] for row in db.execute(f'PRAGMA table_info("{parent}")')}
+                if parent in table_names else set()
+            )
+            if parent not in table_names:
+                findings.append({
+                    "code": "REVIEW_PARENT_MISSING",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": int(tables[child]["row_count"]),
+                })
+                continue
+            if not {"owner_id", "pending_id"}.issubset(child_columns) or not {
+                "owner_id", "pending_id"
+            }.issubset(parent_columns):
+                findings.append({
+                    "code": "REVIEW_RELATION_INCOMPLETE",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": int(tables[child]["row_count"]),
+                })
+                continue
+            child_q = '"' + child.replace('"', '""') + '"'
+            parent_q = '"' + parent.replace('"', '""') + '"'
+            orphan_count = int(db.execute(
+                f"SELECT COUNT(*) FROM {child_q} AS c "
+                f"WHERE c.owner_id IS NULL OR c.pending_id IS NULL OR NOT EXISTS "
+                f"(SELECT 1 FROM {parent_q} AS p "
+                "WHERE p.owner_id = c.owner_id AND p.pending_id = c.pending_id)"
+            ).fetchone()[0])
+            if orphan_count:
+                findings.append({
+                    "code": "ORPHAN_REVIEW_RECORDS",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": orphan_count,
+                })
+            if not constraint_check(db):
+                findings.append({
+                    "code": "COMPOSITE_OWNER_FOREIGN_KEY_MISSING",
+                    "severity": "BLOCKER",
+                    "table": child,
+                    "related_table": parent,
+                    "record_count": int(tables[child]["row_count"]),
+                })
+
+        db.rollback()
+        return {
+            "status": "READ_ONLY_FISCAL_INVENTORY",
+            "database_exists": True,
+            "schema_version": schema_version,
+            "tables": tables,
+            "unclassified_tables": sorted(table_names - FISCAL_EXPECTED_TABLES),
+            "findings": findings,
+            "requires_manual_reconciliation": any(
+                item["severity"] in {"BLOCKER", "RECONCILIATION_REQUIRED"}
+                for item in findings
+            ),
+            "owner_identifiers_exposed": False,
+            "tenant_assignments_inferred": False,
+            "migration_performed": False,
+            "writes_performed": False,
+        }
     finally:
         db.close()

@@ -67,7 +67,7 @@ class FakeConnection:
         pass
 
 
-class OIDCPostgresBoundaryTests:
+class TestOIDCPostgresBoundary:
     def setup_method(self):
         self.membership = FakeMembership()
         self.raw_connections = []
@@ -181,3 +181,39 @@ class OIDCPostgresBoundaryTests:
         ))
         assert responses == ["401 Unauthorized"]
         assert json.loads(body)["execution_authorized"] is False
+
+    def test_push_receipt_ack_uses_scoped_capability_without_foreground_bearer(self):
+        calls = []
+        boundary = self.boundary(
+            lambda environ, start_response: calls.append(environ) or [b"ack"]
+        )
+        environ = {
+            "REQUEST_METHOD": "POST",
+            "PATH_INFO": "/api/push/receipts/ack",
+            "HTTP_ORIGIN": "https://app.example",
+            "CONTENT_TYPE": "application/json",
+        }
+        body = b"".join(boundary(environ, lambda status, headers: None))
+        assert body == b"ack"
+        assert calls == [environ]
+        assert self.membership.calls == []
+
+    def test_push_receipt_ack_exception_does_not_bypass_oidc_for_other_routes(self, monkeypatch):
+        self.install_fake_jwt(monkeypatch)
+        called = []
+        boundary = self.boundary(
+            lambda environ, start_response: called.append(True) or [b"unexpected"]
+        )
+        responses = []
+        body = b"".join(boundary(
+            {
+                "REQUEST_METHOD": "POST",
+                "PATH_INFO": "/api/push/subscriptions",
+                "HTTP_ORIGIN": "https://app.example",
+                "CONTENT_TYPE": "application/json",
+            },
+            lambda status, headers: responses.append(status),
+        ))
+        assert responses == ["401 Unauthorized"]
+        assert json.loads(body)["execution_authorized"] is False
+        assert called == []

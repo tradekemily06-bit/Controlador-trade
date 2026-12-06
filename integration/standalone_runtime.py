@@ -26,6 +26,7 @@ from integration.tenant_market_data_sessions import TenantMarketDataSessionRegis
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
 from integration.multitenant_storage_gate import validate_multi_tenant_storage_gate
+from integration.remote_runtime_storage_boundary import validate_remote_legacy_store_boundary
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
@@ -80,6 +81,34 @@ _REAL_MARKET_DATA_PROVIDER_IDS = frozenset({
     "mt5_demo",
     "ctrader_open_api",
 })
+
+
+def _resolve_news_assertion_signer(
+    signer_factory: Any,
+    *,
+    expected_issuer: str,
+) -> Any:
+    """Resolve the host-managed signer; never read signing material from env."""
+    if not callable(signer_factory):
+        raise RuntimeError(
+            "shared PostgreSQL news evidence requires a host-injected "
+            "postgres_assertion_signer_factory"
+        )
+    try:
+        signer = signer_factory()
+    except Exception as exc:
+        raise RuntimeError(
+            "shared PostgreSQL news evidence could not resolve its host-managed signer"
+        ) from exc
+    if (
+        not callable(getattr(signer, "issue", None))
+        or getattr(signer, "issuer", None) != expected_issuer
+        or getattr(signer, "audience", None) != "controlador-postgres-rls"
+    ):
+        raise RuntimeError(
+            "shared PostgreSQL news evidence signer has an invalid issue/issuer/audience contract"
+        )
+    return signer
 
 
 def _market_data_provenance_for_provider(provider_id: str | None) -> str | None:
@@ -414,7 +443,10 @@ class StandaloneRuntime:
         tenant_timeframe_cycle_storage=None,
         tenant_fiscal_storage=None,
         tenant_membership_resolver=None,
+        postgres_assertion_signer_factory=None,
     ) -> None:
+        if postgres_assertion_signer_factory is not None and not callable(postgres_assertion_signer_factory):
+            raise TypeError("postgres_assertion_signer_factory must be a trusted callable")
         # This check runs before runtime directories, locks, SQLite files or
         # workers are created, and also covers direct constructor callers.
         economic_calendar_adapter = (
@@ -422,6 +454,16 @@ class StandaloneRuntime:
             if economic_calendar_store is not None
             else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
         )
+        remote_persistence_required = (
+            os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+            or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+        )
+        # The tenant adapters below do not yet replace the runtime's legacy
+        # global fiscal/state/decision/notification stores. Reject remote
+        # startup before creating directories, locks, SQLite files or workers.
+        validate_remote_legacy_store_boundary(required=remote_persistence_required)
         validate_multi_tenant_storage_gate(
             required=(
                 os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
@@ -489,6 +531,9 @@ class StandaloneRuntime:
         self.process_lock = RuntimeProcessLock(self.runtime_dir / "standalone-app.lock")
         self.process_lock.acquire()
         self.closed = False
+        # Host-owned factory keeps PostgreSQL RLS signing material outside the runtime.
+        # It may return a rotating signer backed by the deployment secret manager.
+        self.postgres_assertion_signer_factory = postgres_assertion_signer_factory
         self.tenant_push_subscription_registry = tenant_push_subscription_registry
         if tenant_push_receipt_service is not None and not callable(
             getattr(tenant_push_receipt_service, "acknowledge", None)
@@ -712,7 +757,7 @@ class StandaloneRuntime:
                     ),
                     requires_attention=True,
                 )
-                self.tenant_notification_dispatcher.publish(context, notification)
+                self.ecosystem_service.publish_tenant_notification(context, notification)
 
             self.tenant_tradingview_alert_inbox = TenantTradingViewAlertInbox(
                 None if tenant_tradingview_alert_storage is not None
@@ -855,12 +900,15 @@ class StandaloneRuntime:
                 )
                 if not self.tenant_push_receipt_maintenance_worker_external:
                     self.tenant_push_receipt_maintenance_worker.start()
+            # The legacy global outbox is retained read-only for historical
+            # inspection/backup. New events use the tenant dispatcher above;
+            # never start a second delivery worker that could replay duplicates.
             self.notification_worker = None
-            if notification_sink is not None:
-                self.notification_worker = NotificationOutboxWorker(
-                    self.notification_outbox, notification_sink
-                )
-                self.notification_worker.start()
+            self.legacy_notification_worker_status = (
+                "DISABLED_TENANT_OUTBOX_IS_CANONICAL"
+                if notification_sink is not None
+                else "NOT_CONFIGURED"
+            )
             self.backup_scheduler = None
             backup_enabled = os.getenv(
                 "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
@@ -952,6 +1000,9 @@ class StandaloneRuntime:
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
                 news_evidence_correlator=news_evidence_correlator,
+                tenant_decision_memory=self.tenant_decision_memory,
+                default_tenant_context=self.local_tenant_context,
+                tenant_notification_dispatcher=self.tenant_notification_dispatcher,
             )
             self.news_provider = self.ecosystem_service.news
             calendar_context_provider = CachedEconomicCalendarContextProvider(
@@ -1066,7 +1117,7 @@ class StandaloneRuntime:
                     )
                     # Deliver only to the owner bound to this subscription.
                     # Never write a remote user's event to the legacy global inbox.
-                    self.tenant_notification_dispatcher.publish(
+                    self.ecosystem_service.publish_tenant_notification(
                         event["tenant_context"], notification
                     )
 
@@ -1133,7 +1184,7 @@ class StandaloneRuntime:
                     ),
                     requires_attention=True,
                 )
-                self.tenant_notification_dispatcher.publish(
+                self.ecosystem_service.publish_tenant_notification(
                     event["tenant_context"], notification
                 )
 
@@ -1178,6 +1229,7 @@ class StandaloneRuntime:
                 domestic_pending=self.domestic_pending,
                 assistant=self.assistant,
                 trusted_identity=configured_identity,
+                trusted_tenant_context=self.local_tenant_context,
                 intelligence=self.intelligence,
                 market_analyzer=self.market_analysis_service,
                 market_data_registry=self.market_data_registry,
@@ -1219,9 +1271,6 @@ class StandaloneRuntime:
                     # Persist in the existing single-user notification center
                     # consumed by the current app/API, and in the tenant inbox/
                     # outbox used by the owner-scoped delivery boundary.
-                    self.tenant_notification_dispatcher.publish(
-                        self.local_tenant_context, notification
-                    )
                     self.ecosystem_service.publish_notification(notification)
 
                 self.news_polling_worker = NewsPollingWorker(
@@ -1267,6 +1316,7 @@ class StandaloneRuntime:
         tenant_push_receipt_context_provider: Any | None = None,
         tenant_push_receipt_context_validator: Any | None = None,
         tenant_push_allowed_origin: str | None = None,
+        postgres_assertion_signer_factory: Any | None = None,
     ) -> "StandaloneRuntime":
         enabled = lambda name: os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
@@ -1333,6 +1383,8 @@ class StandaloneRuntime:
             kwargs["provider_secret_resolver"] = provider_secret_resolver
         if provider_adapter_factories is not None:
             kwargs["provider_adapter_factories"] = provider_adapter_factories
+        if postgres_assertion_signer_factory is not None:
+            kwargs["postgres_assertion_signer_factory"] = postgres_assertion_signer_factory
         push_injections = {
             "tenant_notification_sink": tenant_notification_sink,
             "tenant_notification_owner_provider": tenant_notification_owner_provider,
@@ -1390,49 +1442,31 @@ class StandaloneRuntime:
             )
             if selected["news_evidence_storage"]:
                 from integration.postgres_news_evidence_store import PostgresNewsEvidenceStore
-                from security.postgres_tenant_assertion import PostgresTenantAssertionSigner
                 from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
 
-                news_key_id = os.getenv("CONTROLADOR_NEWS_RLS_KEY_ID", "").strip()
-                news_secret_hex = os.getenv("CONTROLADOR_NEWS_RLS_SECRET_HEX", "").strip()
-                news_issuer = os.getenv("CONTROLADOR_NEWS_RLS_ISSUER", "").strip()
+                news_issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
                 news_tenant_id = os.getenv("CONTROLADOR_NEWS_SERVICE_TENANT_ID", "").strip()
                 news_subject_id = os.getenv("CONTROLADOR_NEWS_SERVICE_SUBJECT_ID", "").strip()
-                if not all((news_key_id, news_secret_hex, news_issuer, news_tenant_id, news_subject_id)):
+                if not all((news_issuer, news_tenant_id, news_subject_id)):
                     raise RuntimeError(
-                        "shared PostgreSQL news evidence requires a dedicated service identity and "
-                        "CONTROLADOR_NEWS_RLS_KEY_ID/SECRET_HEX/ISSUER plus "
-                        "CONTROLADOR_NEWS_SERVICE_TENANT_ID/SUBJECT_ID"
+                        "shared PostgreSQL news evidence requires the configured OIDC issuer "
+                        "and dedicated CONTROLADOR_NEWS_SERVICE_TENANT_ID/SUBJECT_ID"
                     )
                 if not os.getenv("CONTROLADOR_NEWS_SOURCE_POLICIES", "").strip():
                     raise RuntimeError(
                         "shared PostgreSQL news evidence requires trusted CONTROLADOR_NEWS_SOURCE_POLICIES"
                     )
-                try:
-                    news_secret = bytes.fromhex(news_secret_hex)
-                    oidc_secret_hex = os.getenv("CONTROLADOR_POSTGRES_RLS_SECRET_HEX", "").strip()
-                    oidc_secret = bytes.fromhex(oidc_secret_hex) if oidc_secret_hex else None
-                except (ValueError, TypeError) as exc:
-                    raise RuntimeError("shared news PostgreSQL assertion secret is invalid") from exc
                 if (
                     news_tenant_id == "local-single-user"
                     or news_subject_id == os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
-                    or news_key_id == os.getenv("CONTROLADOR_POSTGRES_RLS_KEY_ID", "").strip()
-                    or (oidc_secret is not None and news_secret == oidc_secret)
                 ):
                     raise RuntimeError(
-                        "shared news evidence must use a separate system tenant, subject and signing key"
+                        "shared news evidence must use a dedicated system tenant and subject"
                     )
-                try:
-                    news_signer = PostgresTenantAssertionSigner(
-                        key_id=news_key_id,
-                        secret=news_secret,
-                        audience="controlador-postgres-rls",
-                        issuer=news_issuer,
-                        ttl_seconds=60,
-                    )
-                except (ValueError, TypeError) as exc:
-                    raise RuntimeError("shared news PostgreSQL assertion configuration is invalid") from exc
+                news_signer = _resolve_news_assertion_signer(
+                    postgres_assertion_signer_factory,
+                    expected_issuer=news_issuer,
+                )
                 news_service_context = TenantContext(news_tenant_id, news_subject_id)
                 news_connection_factory = BoundPostgresTenantAssertionConnectionFactory(
                     scoped_connection_factory,

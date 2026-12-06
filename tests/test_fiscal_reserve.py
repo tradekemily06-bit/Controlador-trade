@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import pytest
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -11,9 +12,8 @@ OWNER = configured_fiscal_owner_id()
 
 def make_reserve(path):
     os.environ["CONTROLADOR_SINGLE_USER_IDENTITY"] = "test-owner"
-    reserve = FiscalReserve(str(path))
     migrate_fiscal_schema(str(path))
-    return reserve
+    return FiscalReserve(str(path))
 
 
 def test_defaults_are_separate_and_configurable(tmp_path):
@@ -36,6 +36,12 @@ def test_rate_origin_distinguishes_default_user_configured_and_legacy_unknown(tm
     assert configured["rate_source"] == "USER_CONFIGURED"
 
     legacy = make_reserve(tmp_path / "legacy-rate-origin.sqlite3")
+    with sqlite3.connect(legacy.database_path) as db:
+        db.execute(
+            "UPDATE fiscal_reserve_settings SET rate_source='LEGACY_UNKNOWN' "
+            "WHERE owner_id=? AND category='BR_DAY_TRADE'",
+            (OWNER,),
+        )
     legacy_summary = legacy.summary(OWNER)
     assert legacy_summary["categories"]["BR_DAY_TRADE"]["rate_source"] == "LEGACY_UNKNOWN"
 
@@ -254,39 +260,32 @@ def test_concurrent_duplicate_reference_is_never_double_recorded(tmp_path):
 
 
 
-def test_legacy_foreign_rows_are_preserved_but_excluded_from_all_reserve_totals(tmp_path):
+def test_legacy_foreign_rows_are_preserved_and_migration_is_blocked_without_owner_evidence(tmp_path):
     import sqlite3
-    from datetime import date
 
     database = tmp_path / "legacy-fiscal.sqlite3"
-    reserve = FiscalReserve(str(database))
     with sqlite3.connect(database) as db:
+        db.execute("""CREATE TABLE fiscal_reserve_entries (
+            entry_id TEXT PRIMARY KEY, category TEXT NOT NULL, entry_type TEXT NOT NULL,
+            realized_result_brl REAL NOT NULL, reserve_rate REAL NOT NULL,
+            reserve_amount_brl REAL NOT NULL, reference TEXT NOT NULL,
+            occurred_on TEXT NOT NULL, created_at TEXT NOT NULL, notes TEXT NOT NULL
+        )""")
         db.execute(
-            """INSERT INTO fiscal_reserve_entries
-            (entry_id, category, entry_type, realized_result_brl, reserve_rate,
-             reserve_amount_brl, reference, occurred_on, created_at, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            "INSERT INTO fiscal_reserve_entries VALUES (?,?,?,?,?,?,?,?,?,?)",
             ("legacy-foreign-1", "FOREIGN_FINANCIAL_ASSET", "REALIZED_RESULT",
              1000.0, 15.0, 150.0, "LEGACY-FOREIGN-1", "2026-11-02",
              "2026-11-02T12:00:00+00:00", "legacy row"),
         )
 
-    migrate_fiscal_schema(str(database))
-    summary = reserve.summary(OWNER, as_of=date(2026, 11, 2))
-    foreign = summary["categories"]["FOREIGN_FINANCIAL_ASSET"]
-    assert summary["total_reserved_brl"] == 0.0
-    assert summary["periods"]["day"]["realized_result_brl"] == 0.0
-    assert summary["periods"]["day"]["reserve_amount_brl"] == 0.0
-    assert foreign["entries"] == 1
-    assert foreign["realized_result_brl"] == 0.0
-    assert foreign["reserve_amount_brl"] == 0.0
-    assert foreign["classification_status"] == "PENDING_CLASSIFICATION"
-    assert foreign["rate_available"] is False
-    # Keep the source record for audit; API presentation is sanitized separately.
-    assert summary["history"][0]["reference"] == "LEGACY-FOREIGN-1"
+    with pytest.raises(RuntimeError, match="sem coluna owner_id"):
+        migrate_fiscal_schema(str(database))
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM fiscal_reserve_entries").fetchone()[0] == 1
+        assert db.execute("SELECT reference FROM fiscal_reserve_entries").fetchone()[0] == "LEGACY-FOREIGN-1"
 
 
-def test_obsolete_foreign_rate_is_removed_without_deleting_legacy_history(tmp_path):
+def test_obsolete_ownerless_foreign_rate_is_not_adopted_or_deleted(tmp_path):
     import sqlite3
 
     database = tmp_path / "legacy-settings.sqlite3"
@@ -299,14 +298,12 @@ def test_obsolete_foreign_rate_is_removed_without_deleting_legacy_history(tmp_pa
             ("FOREIGN_FINANCIAL_ASSET", 15.0),
         )
 
-    reserve = FiscalReserve(str(database))
-    migrate_fiscal_schema(str(database))
-    assert reserve.settings(OWNER) == {"BR_DAY_TRADE": 20.0}
+    with pytest.raises(RuntimeError, match="sem coluna owner_id"):
+        migrate_fiscal_schema(str(database))
     with sqlite3.connect(database) as db:
-        remaining = db.execute(
-            "SELECT category FROM fiscal_reserve_settings ORDER BY category"
-        ).fetchall()
-    assert remaining == [("BR_DAY_TRADE",)]
+        assert db.execute("SELECT category, rate FROM fiscal_reserve_settings").fetchall() == [
+            ("FOREIGN_FINANCIAL_ASSET", 15.0)
+        ]
 
 
 def test_money_rejects_boolean_values(tmp_path):

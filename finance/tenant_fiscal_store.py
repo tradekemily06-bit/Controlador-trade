@@ -109,7 +109,7 @@ class TenantFiscalStoreFactory:
             repositories = TenantFiscalRepositories(
                 owner_id=owner_id,
                 database_path=str(database),
-                reserve=FiscalReserve(str(database)),
+                reserve=FiscalReserve(str(database), trusted_owner_id=owner_id),
                 foreign_pending=FiscalPendingQueue(str(database)),
                 domestic_pending=FiscalDomesticPendingQueue(str(database)),
             )

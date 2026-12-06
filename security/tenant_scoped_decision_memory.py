@@ -134,6 +134,7 @@ class TenantScopedDecisionMemory:
     def readiness(self) -> dict[str, object]:
         return {
             "status": "LOCAL_TENANT_SCOPED_DECISION_MEMORY",
+            "storage_provider": str(getattr(self.storage, "provider_name", "UNKNOWN")),
             "tenant_context_required": True,
             "legacy_global_history_migrated": False,
             "production_durable": self.storage.ready_for_production,

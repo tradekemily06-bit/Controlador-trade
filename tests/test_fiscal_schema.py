@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from finance.fiscal_schema import migrate_fiscal_schema
+from finance.fiscal_schema import inspect_fiscal_database_readonly, migrate_fiscal_schema
 
 
 def _legacy_db(path):
@@ -47,40 +47,45 @@ def _legacy_db(path):
     db.close()
 
 
-def test_migration_assigns_legacy_rows_and_adds_composite_review_fk(tmp_path, monkeypatch):
+
+def test_migration_blocks_ownerless_legacy_rows_without_mutating_them(tmp_path, monkeypatch):
     path = str(tmp_path / "legacy.sqlite3")
     _legacy_db(path)
     monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "owner@example.com")
-    owner = migrate_fiscal_schema(path)
-    db = sqlite3.connect(path)
-    assert db.execute("SELECT owner_id FROM fiscal_reserve_entries WHERE entry_id='e1'").fetchone()[0] == owner
-    assert db.execute("SELECT owner_id FROM fiscal_reserve_pending_foreign WHERE pending_id='p1'").fetchone()[0] == owner
-    assert db.execute("SELECT owner_id FROM fiscal_pending_reviews WHERE review_id='r1'").fetchone()[0] == owner
-    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert db.execute("SELECT rate FROM fiscal_reserve_settings WHERE owner_id=? AND category='BR_DAY_TRADE'", (owner,)).fetchone()[0] == 20
-    db.close()
+    before = sqlite3.connect(path).execute(
+        "SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name"
+    ).fetchall()
+    with pytest.raises(RuntimeError, match="sem coluna owner_id"):
+        migrate_fiscal_schema(path)
+    with sqlite3.connect(path) as db:
+        after = db.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall()
+        assert before == after
+        assert db.execute("SELECT COUNT(*) FROM fiscal_reserve_entries").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM fiscal_reserve_pending_foreign").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM fiscal_pending_reviews").fetchone()[0] == 1
 
 
-def test_migration_is_idempotent(tmp_path, monkeypatch):
-    path = str(tmp_path / "legacy.sqlite3")
-    _legacy_db(path)
+def test_clean_install_migration_is_idempotent(tmp_path, monkeypatch):
+    path = str(tmp_path / "clean.sqlite3")
     monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "owner@example.com")
     first = migrate_fiscal_schema(path)
     second = migrate_fiscal_schema(path)
     assert first == second
-    db = sqlite3.connect(path)
-    assert db.execute("SELECT COUNT(*) FROM fiscal_reserve_entries").fetchone()[0] == 1
-    assert db.execute("SELECT COUNT(*) FROM fiscal_pending_reviews").fetchone()[0] == 1
-    db.close()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM fiscal_reserve_entries").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM fiscal_pending_reviews").fetchone()[0] == 0
+        assert db.execute(
+            "SELECT rate FROM fiscal_reserve_settings WHERE owner_id=? AND category='BR_DAY_TRADE'",
+            (first,),
+        ).fetchone()[0] == 20.0
 
 
-def test_migration_installs_append_only_foreign_review_triggers_immediately(tmp_path, monkeypatch):
-    path = str(tmp_path / "legacy-review-history.sqlite3")
-    _legacy_db(path)
+def test_clean_install_installs_append_only_review_triggers(tmp_path, monkeypatch):
+    path = str(tmp_path / "clean-review-history.sqlite3")
     monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "owner@example.com")
-
     migrate_fiscal_schema(path)
-
     with sqlite3.connect(path) as db:
         trigger_names = {
             row[0] for row in db.execute(
@@ -91,16 +96,6 @@ def test_migration_installs_append_only_foreign_review_triggers_immediately(tmp_
             "fiscal_pending_reviews_no_update",
             "fiscal_pending_reviews_no_delete",
         } <= trigger_names
-        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            db.execute(
-                "UPDATE fiscal_pending_reviews SET review_notes='tampered' WHERE review_id='r1'"
-            )
-        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            db.execute("DELETE FROM fiscal_pending_reviews WHERE review_id='r1'")
-        assert db.execute(
-            "SELECT review_notes FROM fiscal_pending_reviews WHERE review_id='r1'"
-        ).fetchone() == ("",)
-
 
 def test_owner_scoped_fast_path_keeps_foreign_review_history_append_only(tmp_path, monkeypatch):
     path = str(tmp_path / "owner-review-history.sqlite3")
@@ -200,9 +195,14 @@ def test_rebuild_path_reinstalls_domestic_review_guards_if_missing(tmp_path, mon
         db.execute("DROP TRIGGER fiscal_domestic_pending_reviews_no_delete")
         db.execute("DROP TABLE fiscal_reserve_settings")
         db.execute(
-            "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
+            "CREATE TABLE fiscal_reserve_settings("
+            "owner_id TEXT NOT NULL, category TEXT NOT NULL, rate REAL NOT NULL, "
+            "PRIMARY KEY(owner_id, category))"
         )
-        db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE', 20)")
+        db.execute(
+            "INSERT INTO fiscal_reserve_settings VALUES(?, 'BR_DAY_TRADE', 20)",
+            (owner,),
+        )
 
     assert migrate_fiscal_schema(path) == owner
 
@@ -247,18 +247,25 @@ def test_migration_without_configured_identity_changes_nothing(tmp_path, monkeyp
     assert before == after
 
 
+
 def test_migration_refuses_to_reassign_an_existing_owner(tmp_path, monkeypatch):
-    path = str(tmp_path / "legacy.sqlite3")
-    _legacy_db(path)
+    path = str(tmp_path / "owned.sqlite3")
     monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "first-owner")
     first_owner = migrate_fiscal_schema(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO fiscal_reserve_entries "
+            "(entry_id,owner_id,category,entry_type,realized_result_brl,reserve_rate,"
+            "reserve_amount_brl,reference,occurred_on,created_at,notes) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            ("e1", first_owner, "BR_DAY_TRADE", "REALIZED_RESULT", 100, 20, 20,
+             "ref1", "2026-11-01", "now", ""),
+        )
     monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "different-owner")
     with pytest.raises(RuntimeError, match="não corresponde ao proprietário"):
         migrate_fiscal_schema(path)
-    db = sqlite3.connect(path)
-    assert db.execute("SELECT DISTINCT owner_id FROM fiscal_reserve_entries").fetchall() == [(first_owner,)]
-    db.close()
-
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT DISTINCT owner_id FROM fiscal_reserve_entries").fetchall() == [(first_owner,)]
 
 def test_migration_adds_signed_result_fields_to_existing_owner_schema(tmp_path, monkeypatch):
     path = str(tmp_path / "owned.sqlite3")
@@ -310,9 +317,9 @@ def test_rebuild_preserves_signed_results_in_partially_migrated_owner_schema(tmp
     # legacy shape, forcing the atomic rebuild path for all four tables.
     db.execute("DROP TABLE fiscal_reserve_settings")
     db.execute(
-        "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
+        "CREATE TABLE fiscal_reserve_settings(owner_id TEXT NOT NULL, category TEXT NOT NULL, rate REAL NOT NULL, rate_source TEXT NOT NULL DEFAULT 'LEGACY_UNKNOWN', PRIMARY KEY(owner_id, category))"
     )
-    db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE',20)")
+    db.execute("INSERT INTO fiscal_reserve_settings(owner_id,category,rate) VALUES(?, 'BR_DAY_TRADE',20)", (owner,))
     db.commit()
     db.close()
 
@@ -380,44 +387,42 @@ def test_migration_refuses_a_different_owner_for_domestic_pending_queue(tmp_path
     assert queue.list_pending(owner)["total"] == 1
 
 
-def test_partial_rebuild_refuses_to_reassign_existing_owner(tmp_path, monkeypatch):
+
+def test_partial_rebuild_refuses_ownerless_legacy_settings_with_existing_owner_data(tmp_path, monkeypatch):
     path = str(tmp_path / "partial-owner-mismatch.sqlite3")
-    _legacy_db(path)
     monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "owner-a")
     owner_a = migrate_fiscal_schema(path)
-
-    # Force the rebuild path while leaving other tables with owner-a records.
-    db = sqlite3.connect(path)
-    db.execute("DROP TABLE fiscal_reserve_settings")
-    db.execute(
-        "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
-    )
-    db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE', 20)")
-    db.commit()
-    db.close()
-
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO fiscal_reserve_entries "
+            "(entry_id,owner_id,category,entry_type,realized_result_brl,reserve_rate,"
+            "reserve_amount_brl,reference,occurred_on,created_at,notes) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            ("e1", owner_a, "BR_DAY_TRADE", "REALIZED_RESULT", 100, 20, 20,
+             "ref1", "2026-11-01", "now", ""),
+        )
+        db.execute("DROP TABLE fiscal_reserve_settings")
+        db.execute(
+            "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
+        )
+        db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE', 20)")
     monkeypatch.setenv("CONTROLADOR_SINGLE_USER_IDENTITY", "owner-b")
-    with pytest.raises(RuntimeError, match="proprietário já gravado"):
+    with pytest.raises(RuntimeError, match="sem coluna owner_id"):
         migrate_fiscal_schema(path)
-
-    db = sqlite3.connect(path)
-    assert db.execute(
-        "SELECT DISTINCT owner_id FROM fiscal_reserve_entries"
-    ).fetchall() == [(owner_a,)]
-    assert db.execute(
-        "SELECT COUNT(*) FROM fiscal_reserve_entries"
-    ).fetchone()[0] == 1
-    # The failed migration must leave the legacy settings table untouched.
-    settings_columns = {
-        row[1] for row in db.execute("PRAGMA table_info(fiscal_reserve_settings)")
-    }
-    assert "owner_id" not in settings_columns
-    assert db.execute(
-        "SELECT rate FROM fiscal_reserve_settings WHERE category='BR_DAY_TRADE'"
-    ).fetchone() == (20.0,)
-    db.close()
-
-
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT DISTINCT owner_id FROM fiscal_reserve_entries"
+        ).fetchall() == [(owner_a,)]
+        assert db.execute(
+            "SELECT COUNT(*) FROM fiscal_reserve_entries"
+        ).fetchone()[0] == 1
+        settings_columns = {
+            row[1] for row in db.execute("PRAGMA table_info(fiscal_reserve_settings)")
+        }
+        assert "owner_id" not in settings_columns
+        assert db.execute(
+            "SELECT rate FROM fiscal_reserve_settings WHERE category='BR_DAY_TRADE'"
+        ).fetchone() == (20.0,)
 
 def test_owner_scoped_fast_path_rejects_orphaned_foreign_reviews(tmp_path, monkeypatch):
     path = str(tmp_path / "owner-scoped-orphan.sqlite3")
@@ -713,9 +718,14 @@ def test_migration_adds_and_preserves_structured_foreign_evidence_fields(tmp_pat
     with sqlite3.connect(path) as db:
         db.execute("DROP TABLE fiscal_reserve_settings")
         db.execute(
-            "CREATE TABLE fiscal_reserve_settings(category TEXT PRIMARY KEY, rate REAL NOT NULL)"
+            "CREATE TABLE fiscal_reserve_settings("
+            "owner_id TEXT NOT NULL, category TEXT NOT NULL, rate REAL NOT NULL, "
+            "PRIMARY KEY(owner_id, category))"
         )
-        db.execute("INSERT INTO fiscal_reserve_settings VALUES('BR_DAY_TRADE', 20)")
+        db.execute(
+            "INSERT INTO fiscal_reserve_settings VALUES(?, 'BR_DAY_TRADE', 20)",
+            (owner,),
+        )
     assert migrate_fiscal_schema(path) == owner
 
     stored = queue.list_pending(owner)["items"][0]
@@ -767,3 +777,92 @@ def test_database_rejects_negative_or_out_of_range_foreign_cost_evidence(tmp_pat
                 pass
             else:
                 raise AssertionError(f"database must reject out-of-range {field}")
+
+
+
+def test_readonly_fiscal_inventory_reports_ownership_shape_without_mutating(tmp_path):
+    path = tmp_path / "legacy-fiscal.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE fiscal_reserve_entries (
+                entry_id TEXT PRIMARY KEY,
+                owner_id TEXT,
+                realized_result_brl REAL NOT NULL
+            );
+            INSERT INTO fiscal_reserve_entries VALUES
+                ('entry-a', 'legacy-owner-secret-a', 100.0),
+                ('entry-b', 'legacy-owner-secret-b', 50.0);
+            CREATE TABLE fiscal_legacy_custom (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL
+            );
+            INSERT INTO fiscal_legacy_custom VALUES ('x', 'do-not-expose');
+        """)
+        schema_before = db.execute("PRAGMA schema_version").fetchone()[0]
+
+    inventory = inspect_fiscal_database_readonly(str(path))
+
+    assert inventory["status"] == "READ_ONLY_FISCAL_INVENTORY"
+    assert inventory["migration_performed"] is False
+    assert inventory["writes_performed"] is False
+    assert inventory["tenant_assignments_inferred"] is False
+    assert inventory["owner_identifiers_exposed"] is False
+    assert inventory["tables"]["fiscal_reserve_entries"]["row_count"] == 2
+    assert inventory["tables"]["fiscal_reserve_entries"]["owner_id_distinct_count"] == 2
+    assert inventory["tables"]["fiscal_reserve_entries"]["owner_id_null_count"] == 0
+    assert inventory["unclassified_tables"] == ["fiscal_legacy_custom"]
+    assert any(
+        item["code"] == "MULTIPLE_OWNERS"
+        and item["table"] == "fiscal_reserve_entries"
+        for item in inventory["findings"]
+    )
+    assert inventory["requires_manual_reconciliation"] is True
+    assert "legacy-owner-secret-a" not in repr(inventory)
+    assert "do-not-expose" not in repr(inventory)
+
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA schema_version").fetchone()[0] == schema_before
+        assert db.execute("SELECT COUNT(*) FROM fiscal_reserve_entries").fetchone()[0] == 2
+
+
+def test_readonly_fiscal_inventory_refuses_missing_database(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        inspect_fiscal_database_readonly(str(tmp_path / "does-not-exist.sqlite3"))
+
+
+
+def test_readonly_inventory_reports_ownerless_rows_and_orphan_reviews_without_values(tmp_path):
+    path = tmp_path / "fiscal-findings.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE fiscal_reserve_entries (
+                entry_id TEXT PRIMARY KEY,
+                realized_result_brl REAL NOT NULL
+            );
+            INSERT INTO fiscal_reserve_entries VALUES ('private-entry-id', 1234.56);
+            CREATE TABLE fiscal_reserve_pending_foreign (
+                owner_id TEXT NOT NULL,
+                pending_id TEXT NOT NULL,
+                PRIMARY KEY(owner_id, pending_id)
+            );
+            INSERT INTO fiscal_reserve_pending_foreign VALUES ('private-owner-id', 'pending-1');
+            CREATE TABLE fiscal_pending_reviews (
+                review_id TEXT PRIMARY KEY,
+                owner_id TEXT,
+                pending_id TEXT
+            );
+            INSERT INTO fiscal_pending_reviews VALUES ('private-review-id', 'private-owner-id', 'missing-pending');
+        """)
+
+    inventory = inspect_fiscal_database_readonly(str(path))
+    codes = {item["code"] for item in inventory["findings"]}
+
+    assert "OWNER_COLUMN_MISSING" in codes
+    assert "ORPHAN_REVIEW_RECORDS" in codes
+    assert "COMPOSITE_OWNER_FOREIGN_KEY_MISSING" in codes
+    assert inventory["requires_manual_reconciliation"] is True
+    rendered = repr(inventory)
+    assert "private-owner-id" not in rendered
+    assert "private-entry-id" not in rendered
+    assert "private-review-id" not in rendered
+    assert "1234.56" not in rendered

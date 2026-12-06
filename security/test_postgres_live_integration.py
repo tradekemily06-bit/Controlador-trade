@@ -12,6 +12,7 @@ import unittest
 from datetime import date, datetime, timezone
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import multiprocessing
+import time
 from uuid import uuid4
 
 _POSTGRES_DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN", "").strip()
@@ -971,6 +972,41 @@ class PostgreSQLLiveIntegrationTests(unittest.TestCase):
         self.assertTrue(recovery_worker.mark_delivered(second, now=107.0))
         self.assertEqual(recovery_worker.status_counts(context)["PROVIDER_ACCEPTED"], 1)
         self.assertEqual(recovery_worker.status_counts(context)["DELIVERED"], 0)
+
+    def test_notification_lease_renewal_extends_only_current_live_fence(self):
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        context = TenantContext("tenant-lease-renewal", "subject")
+        self.assertTrue(outbox.publish(
+            context,
+            {"notification_id": "renewal-event", "kind": "test"},
+            now=100.0,
+        ))
+        first = outbox.claim_due(limit=1, now=100.0, lease_seconds=5.0)[0]
+        self.assertTrue(outbox.renew_lease(first, lease_seconds=20.0, now=103.0))
+        self.assertEqual(outbox.claim_due(limit=1, now=110.0, lease_seconds=5.0), ())
+        recovered = outbox.claim_due(limit=1, now=124.0, lease_seconds=10.0)
+        self.assertEqual(len(recovered), 1)
+        self.assertNotEqual(recovered[0].lease_token, first.lease_token)
+        self.assertFalse(outbox.renew_lease(first, lease_seconds=30.0, now=125.0))
+        self.assertTrue(outbox.mark_provider_accepted(recovered[0], now=125.0))
+
+    def test_slow_provider_delivery_keeps_postgres_lease_alive(self):
+        outbox = PostgresTenantNotificationOutbox(self.factory)
+        context = TenantContext("tenant-slow-provider", "subject")
+        self.assertTrue(outbox.publish(
+            context,
+            {"notification_id": "slow-provider-event", "kind": "test"},
+        ))
+
+        class SlowSink:
+            def deliver(self, idempotency_key, recipient, payload):
+                time.sleep(2.0)
+
+        result = outbox.dispatch_due(SlowSink(), limit=1, lease_seconds=1.0)
+        self.assertEqual(result.claimed, 1)
+        self.assertEqual(result.provider_accepted, 1)
+        self.assertEqual(outbox.claim_due(limit=1, lease_seconds=5.0), ())
+        self.assertEqual(outbox.status_counts(context)["PROVIDER_ACCEPTED"], 1)
 
 
     def test_postgres_oauth_state_is_single_use_and_tenant_scoped(self):

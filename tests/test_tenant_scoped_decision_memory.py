@@ -124,3 +124,14 @@ def test_decision_memory_never_imports_legacy_global_records(tmp_path):
     # A legacy record is not present in the tenant store unless explicitly
     # assigned by a trusted, separately reviewed migration process.
     assert memory.load(TenantContext("tenant-a", "subject-a")) == []
+
+
+def test_decision_memory_readiness_reports_provider_without_claiming_production(tmp_path):
+    memory = TenantScopedDecisionMemory(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+
+    readiness = memory.readiness()
+
+    assert readiness["storage_provider"] == "SQLITE"
+    assert readiness["production_durable"] is False
+    assert readiness["production_ready"] is False
+    assert readiness["execution_authorized"] is False

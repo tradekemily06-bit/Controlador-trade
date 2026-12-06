@@ -19,6 +19,7 @@ class SQLiteTenantStorage(TenantStorageBoundary):
     multi-instance, backup, identity-provider, or operational guarantees
     required for production SaaS.
     """
+    provider_name = "SQLITE"
     production_durable = False
     _MAX_KEY_LENGTH = 200
 

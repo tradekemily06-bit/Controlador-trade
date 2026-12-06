@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ipaddress
 import json
+import os
 import re
 from http import HTTPStatus
 from typing import Any, Callable
@@ -12,6 +14,27 @@ from security.tenant_storage import require_tenant_context
 
 
 _MAX_PUSH_BODY = 8192
+def _request_uses_verified_https(environ: dict[str, Any]) -> bool:
+    if str(environ.get("wsgi.url_scheme", "")).lower() == "https":
+        return True
+    if (
+        os.getenv("CONTROLADOR_TRUST_PROXY_TLS", "").strip().lower()
+        not in {"1", "true", "yes"}
+        or str(environ.get("HTTP_X_FORWARDED_PROTO", "")).strip().lower() != "https"
+    ):
+        return False
+    peer = str(environ.get("REMOTE_ADDR", "")).strip()
+    configured = os.getenv("CONTROLADOR_TRUSTED_PROXY_CIDRS", "")
+    networks = [item.strip() for item in configured.split(",") if item.strip()]
+    if not peer or not networks:
+        return False
+    try:
+        address = ipaddress.ip_address(peer)
+        return any(address in ipaddress.ip_network(item, strict=False) for item in networks)
+    except ValueError:
+        return False
+
+
 _DEVICE_PATH = re.compile(r"^/api/push/subscriptions/([A-Za-z0-9._:-]{1,128})$")
 
 
@@ -85,6 +108,9 @@ class TenantPushSubscriptionWSGI:
 
     @staticmethod
     def _body(environ: dict[str, Any]) -> dict[str, Any]:
+        content_type = str(environ.get("CONTENT_TYPE", "")).split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise ValueError("content type must be application/json")
         raw_length = environ.get("CONTENT_LENGTH") or "0"
         try:
             length = int(raw_length)
@@ -113,6 +139,8 @@ class TenantPushSubscriptionWSGI:
                 return self._response(start_response, HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"})
             if self.receipt_service is None or self.allowed_origin is None:
                 return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push receipt service is not configured"})
+            if not _request_uses_verified_https(environ):
+                return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt ACK requires HTTPS"})
             if environ.get("HTTP_ORIGIN") != self.allowed_origin:
                 return self._response(start_response, HTTPStatus.FORBIDDEN, {"error": "receipt origin is not allowed"})
             try:
@@ -190,3 +218,23 @@ class TenantPushSubscriptionWSGI:
         except Exception:
             # Keep cryptographic/storage/provider internals out of HTTP responses.
             return self._response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "push subscription service unavailable"})
+
+
+
+def mount_tenant_push_routes(application, push_routes: TenantPushSubscriptionWSGI):
+    """Mount tenant push routes before the existing WSGI application.
+
+    The host remains responsible for constructing push_routes with trusted
+    identity, mutation authorization, durable registry/receipt storage, secret
+    providers and the exact HTTPS frontend origin.
+    """
+    if not callable(application) or not callable(push_routes):
+        raise TypeError("WSGI application and push routes are required")
+
+    def mounted(environ, start_response):
+        response = push_routes(environ, start_response)
+        if response is not None:
+            return response
+        return application(environ, start_response)
+
+    return mounted

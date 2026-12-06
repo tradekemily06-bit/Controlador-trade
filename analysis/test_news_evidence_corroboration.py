@@ -10,7 +10,7 @@ from analysis.news_evidence_corroboration import (
 from integration.rss_news_provider import NewsItem
 
 
-NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 
 
 def _engine():
@@ -21,7 +21,12 @@ def _engine():
     })
 
 
-def _item(title, url, published_at="2026-11-28T11:55:00Z", summary=None):
+_DEFAULT_PUBLISHED_AT = object()
+
+
+def _item(title, url, published_at=_DEFAULT_PUBLISHED_AT, summary=None):
+    if published_at is _DEFAULT_PUBLISHED_AT:
+        published_at = (NOW - timedelta(minutes=5)).isoformat()
     return NewsItem(title, "untrusted payload source label", published_at, url, summary)
 
 
