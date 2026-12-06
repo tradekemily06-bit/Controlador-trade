@@ -193,6 +193,7 @@ class S3ObjectLockKMSAdapter:
                 Key=key,
                 Body=body,
                 ContentLength=artifact.size,
+                IfNoneMatch="*",
                 Metadata={"sha256": artifact.sha256},
                 ServerSideEncryption="aws:kms",
                 SSEKMSKeyId=kms_key_ref,
