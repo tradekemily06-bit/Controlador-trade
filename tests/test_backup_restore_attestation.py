@@ -250,7 +250,7 @@ def test_naive_timestamps_are_rejected():
 
 
 def test_restore_completion_cannot_postdate_attestation():
-    envelope = _envelope(restore_completed_at="2026-12-02T20:01:00Z")
+    envelope = _envelope(restore_completed_at=(NOW - timedelta(minutes=1)).isoformat())
     with pytest.raises(BackupRestoreAttestationError, match="after attestation"):
         _verify(envelope)
 
