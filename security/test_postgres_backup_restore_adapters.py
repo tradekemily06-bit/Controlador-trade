@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+import security.postgres_backup_restore_adapters as backup_adapters
+
 from security.postgres_backup_restore_adapters import (
     AWSKMSManifestSigner,
     S3ObjectLockKMSAdapter,
@@ -152,6 +154,7 @@ def test_pg_dump_uses_verified_tls_and_injected_passfile(tmp_path):
             "PGPASSFILE": str(passfile),
         },
         runner=runner,
+        passfile_acl_verifier=lambda path: True,
     )
     adapter.dump(DatabaseIdentity("db.internal", "controlador"), destination)
 
@@ -174,6 +177,7 @@ def test_pg_dump_rejects_unverified_tls_before_running(tmp_path):
             "PGPASSFILE": str(passfile),
         },
         runner=lambda *args, **kwargs: pytest.fail("command must not run"),
+        passfile_acl_verifier=lambda path: True,
     )
     with pytest.raises(BackupRestoreOrchestrationError, match="verify-full"):
         adapter.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "dump")
@@ -314,6 +318,7 @@ def test_restore_adapter_rejects_checksum_mismatch_before_pg_restore(tmp_path):
         integrity_verifier=lambda connection, expected: True,
         schema_version_provider=lambda connection: "26",
         runner=lambda *args, **kwargs: pytest.fail("pg_restore must not run after a checksum mismatch"),
+        passfile_acl_verifier=lambda path: True,
     )
     with pytest.raises(BackupRestoreOrchestrationError, match="checksum"):
         adapter.restore_and_verify(
@@ -378,3 +383,58 @@ def test_s3_adapter_rejects_encryption_key_in_different_region(tmp_path):
             kms_key_ref="arn:aws:kms:us-east-1:123456789012:key/encryption",
             retain_until=datetime.now(timezone.utc) + timedelta(days=35),
         )
+
+
+def test_windows_pgpass_requires_host_acl_verifier(tmp_path, monkeypatch):
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("db.internal:5432:controlador:backup:secret\\n", encoding="utf-8")
+    cert = tmp_path / "root.crt"
+    cert.write_text("test certificate placeholder", encoding="utf-8")
+    monkeypatch.setattr(backup_adapters, "_is_windows", lambda: True)
+    adapter = SubprocessPostgreSQLDumpAdapter(
+        lambda identity: {
+            "PGHOST": identity.host,
+            "PGDATABASE": identity.database,
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": str(cert),
+            "PGPASSFILE": str(passfile),
+        },
+        runner=lambda *args, **kwargs: pytest.fail("pg_dump must not run without ACL proof"),
+    )
+    with pytest.raises(BackupRestoreOrchestrationError, match="host-provided restrictive ACL verifier"):
+        adapter.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "dump")
+
+
+def test_windows_pgpass_rejects_broad_acl_and_accepts_verified_acl(tmp_path, monkeypatch):
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("db.internal:5432:controlador:backup:secret\\n", encoding="utf-8")
+    cert = tmp_path / "root.crt"
+    cert.write_text("test certificate placeholder", encoding="utf-8")
+    monkeypatch.setattr(backup_adapters, "_is_windows", lambda: True)
+    resolver = lambda identity: {
+        "PGHOST": identity.host,
+        "PGDATABASE": identity.database,
+        "PGSSLMODE": "verify-full",
+        "PGSSLROOTCERT": str(cert),
+        "PGPASSFILE": str(passfile),
+    }
+    rejected = SubprocessPostgreSQLDumpAdapter(
+        resolver,
+        passfile_acl_verifier=lambda path: False,
+        runner=lambda *args, **kwargs: pytest.fail("pg_dump must not run with broad ACL"),
+    )
+    with pytest.raises(BackupRestoreOrchestrationError, match="ACL must restrict access"):
+        rejected.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "rejected.dump")
+
+    seen = {}
+    def runner(args, **kwargs):
+        seen["called"] = True
+        Path(args[args.index("--file") + 1]).write_bytes(b"custom dump")
+        return SimpleNamespace(returncode=0)
+    accepted = SubprocessPostgreSQLDumpAdapter(
+        resolver,
+        passfile_acl_verifier=lambda path: path == passfile,
+        runner=runner,
+    )
+    accepted.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "accepted.dump")
+    assert seen["called"] is True
