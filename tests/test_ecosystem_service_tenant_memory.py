@@ -122,6 +122,9 @@ def test_default_runtime_analysis_memory_statistics_and_outcomes_use_tenant_stor
     assert service.memory_view()[0]["decision_id"] == record.decision_id
     assert service.statistics()["total"] == 1
     assert legacy.load() == []
+    status = service.system_status()
+    assert status["memory_persistence"] == "TENANT_SCOPED_SQLITE"
+    assert status["components"]["memory_persistence"] == "TENANT_SCOPED_SQLITE"
 
     service.record_outcome(record.decision_id, "WIN")
     assert service.statistics()["wins"] == 1
@@ -167,6 +170,7 @@ def test_default_runtime_notifications_use_one_tenant_inbox_and_outbox(tmp_path)
     assert sum(item["notification_id"] == "news:evidence-123" for item in service.notification_items(include_info=True)) == 1
     assert service.notification_summary()["persistence"] == "TENANT_SCOPED"
     assert service.notification_summary()["external_delivery"] == "TENANT_OUTBOX"
+    assert service.system_status()["notification_persistence"] == "TENANT_SCOPED"
 
     reopened_storage = SQLiteTenantStorage(database)
     reopened_state = TenantScopedEcosystemState(reopened_storage)
