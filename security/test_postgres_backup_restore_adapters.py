@@ -438,3 +438,34 @@ def test_windows_pgpass_rejects_broad_acl_and_accepts_verified_acl(tmp_path, mon
     )
     accepted.dump(DatabaseIdentity("db.internal", "controlador"), tmp_path / "accepted.dump")
     assert seen["called"] is True
+
+
+def test_windows_restore_requires_host_acl_verifier_before_s3_access(tmp_path, monkeypatch):
+    passfile = tmp_path / "pgpass"
+    passfile.write_text("restore.internal:5432:controlador_restore:restore:secret\\n", encoding="utf-8")
+    cert = tmp_path / "root.crt"
+    cert.write_text("test certificate placeholder", encoding="utf-8")
+    monkeypatch.setattr(backup_adapters, "_is_windows", lambda: True)
+
+    class NoS3Access:
+        def get_object(self, **kwargs):
+            pytest.fail("S3 must not be accessed before local passfile ACL validation")
+
+    adapter = S3IsolatedPostgreSQLRestoreAdapter(
+        NoS3Access(),
+        lambda identity: {
+            "PGHOST": identity.host,
+            "PGDATABASE": identity.database,
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": str(cert),
+            "PGPASSFILE": str(passfile),
+        },
+        integrity_verifier=lambda connection, expected: True,
+        schema_version_provider=lambda connection: "26",
+    )
+    with pytest.raises(BackupRestoreOrchestrationError, match="host-provided restrictive ACL verifier"):
+        adapter.restore_and_verify(
+            "s3://private-backups/controlador/db.dump?versionId=v-123",
+            DatabaseIdentity("restore.internal", "controlador_restore"),
+            "0" * 64,
+        )
