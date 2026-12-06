@@ -80,6 +80,12 @@ def test_worker_factory_rejects_invalid_dependencies_and_unsafe_settings():
         host._validated_dependencies({**valid, "batch_size": 100000})
     with pytest.raises(RuntimeError, match="outside safe bounds"):
         host._validated_dependencies({**valid, "poll_interval_seconds": float("inf")})
+    with pytest.raises(RuntimeError, match="at least poll_interval_seconds"):
+        host._validated_dependencies({
+            **valid,
+            "poll_interval_seconds": 60,
+            "failure_backoff_max_seconds": 30,
+        })
 
 
 def test_worker_factory_accepts_bounded_owner_scoped_dependencies():
