@@ -55,7 +55,7 @@ def test_worker_factory_requires_complete_owner_scoped_dependencies():
             "owner_provider": lambda: [],
             "owner_validator": lambda *_: True,
             "outbox_factory": lambda *_: object(),
-            "sink": lambda *_: None,
+            "sink": type("Sink", (), {"deliver": lambda self, *_: None})(),
             "standalone_runtime": object(),
         })
 
@@ -69,6 +69,11 @@ def test_worker_factory_rejects_invalid_dependencies_and_unsafe_settings():
     }
     with pytest.raises(RuntimeError, match="must be callable"):
         host._validated_dependencies({**valid, "owner_validator": None})
+    with pytest.raises(RuntimeError, match="must implement deliver"):
+        host._validated_dependencies({
+            **valid,
+            "sink": type("SendOnlySink", (), {"send": lambda self, *_: None})(),
+        })
     with pytest.raises(RuntimeError, match="outside safe bounds"):
         host._validated_dependencies({**valid, "lease_seconds": 0})
     with pytest.raises(RuntimeError, match="outside safe bounds"):
@@ -82,7 +87,7 @@ def test_worker_factory_accepts_bounded_owner_scoped_dependencies():
         "owner_provider": lambda: [],
         "owner_validator": lambda *_: True,
         "outbox_factory": lambda *_: object(),
-        "sink": type("Sink", (), {"send": lambda self, *_: None})(),
+        "sink": type("Sink", (), {"deliver": lambda self, *_: None})(),
         "poll_interval_seconds": 1.5,
         "batch_size": 25,
         "max_owners_per_cycle": 100,
