@@ -22,6 +22,18 @@ from security_guard import MAX_BODY_BYTES, SECURITY
 from security_audit import AUDIT
 
 ROOT = Path(__file__).resolve().parent
+READ_ONLY_MISSION = True
+READ_ONLY_BLOCKED_RUNTIME_POST_PATHS = frozenset({
+    "/api/runtime/cycle",
+    "/api/runtime/close",
+    "/api/runtime/real/prepare",
+    "/api/runtime/real/confirm",
+    "/api/runtime/real/reconcile",
+    "/api/runtime/real/close",
+    # Reconciliação DEMO também altera o estado interno do runtime; nesta missão,
+    # nenhuma rota de ciclo/fechamento/reconciliação pode despachar operações.
+    "/api/runtime/reconcile",
+})
 WEB_DIR = ROOT / "web"
 RUNTIME_DIR = Path(os.environ.get("CONTROLADOR_RUNTIME_DIR", str(ROOT / ".runtime")))
 EXECUTION_PROVIDER = os.environ.get("CONTROLADOR_EXECUTION_PROVIDER", "paper")
@@ -204,6 +216,24 @@ def application(environ, start_response):
     request_id = SECURITY.request_id()
     path = environ.get("PATH_INFO", "/")
     method = environ.get("REQUEST_METHOD", "GET").upper()
+    # Missão permanente somente leitura: bloquear antes de ler payload, validar
+    # credenciais de mutação ou alcançar qualquer serviço/adaptador de execução.
+    if READ_ONLY_MISSION and method == "POST" and path in READ_ONLY_BLOCKED_RUNTIME_POST_PATHS:
+        return _json_response(
+            start_response,
+            HTTPStatus.FORBIDDEN,
+            {
+                "status": "BLOCKED",
+                "error": "operação de ciclo, fechamento ou reconciliação desabilitada na missão somente leitura.",
+                "execution_allowed": False,
+                "execution_authorized": False,
+                "real_execution_allowed": False,
+                "explicitly_enabled": False,
+                "real": "DESABILITADO",
+            },
+            request_id,
+            environ,
+        )
     # O supervisor local precisa consultar o health com frequência. Esse probe é
     # somente leitura e só pode ser isento do rate limit quando vem do loopback.
     # O limite continua valendo para health remoto e para toda a API restante.
