@@ -199,7 +199,7 @@ def test_study_reads_and_updates_only_trusted_tenant_decision_memory(tmp_path):
     )
     architecture = app.architecture()
     assert architecture["all_area_handlers_connected"] is True
-    assert len(architecture["area_handler_status"]) == 7
+    assert len(architecture["area_handler_status"]) == 6
 
     history = app.handle(
         area="study",
