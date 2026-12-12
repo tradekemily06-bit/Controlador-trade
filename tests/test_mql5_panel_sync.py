@@ -62,7 +62,7 @@ def test_mql5_panel_primes_runtime_and_refreshes_market_data_on_new_bars():
     panel = (ROOT / "mql5" / "Experts" / "ControladorTrading" / "Controlador-Trading.mq5").read_text(encoding="utf-8")
     init = panel.split("int OnInit()", 1)[1].split("int OnDeinit", 1)[0]
     timer = panel.split("void OnTimer()", 1)[1].split("void OnChartEvent", 1)[0]
-    analyze = panel.split("void Analyze(bool render=true)", 1)[1].split("void RunCycle()", 1)[0]
+    analyze = panel.split("void Analyze(bool render=true)", 1)[1].split("int OnInit()", 1)[0]
     assert "Analyze(panel_visible);" in init
     assert "last_analysis_bar=iTime(_Symbol,_Period,0);" in init
     assert "current_bar!=last_analysis_bar" in timer
@@ -75,7 +75,7 @@ def test_mql5_panel_primes_runtime_and_refreshes_market_data_on_new_bars():
 def test_mql5_compact_signal_fails_closed_on_health_loss_and_refreshes_each_tick():
     panel = (ROOT / "mql5" / "Experts" / "ControladorTrading" / "Controlador-Trading.mq5").read_text(encoding="utf-8")
     health = panel.split("void RefreshHealth()", 1)[1].split("void RefreshSecondary()", 1)[0]
-    analyze = panel.split("void Analyze(bool render=true)", 1)[1].split("void RunCycle()", 1)[0]
+    analyze = panel.split("void Analyze(bool render=true)", 1)[1].split("int OnInit()", 1)[0]
     init = panel.split("int OnInit()", 1)[1].split("void OnDeinit", 1)[0]
     timer = panel.split("void OnTimer()", 1)[1].split("void OnChartEvent", 1)[0]
 
@@ -273,3 +273,23 @@ def test_mql5_sync_requires_matching_source_and_binary_provenance_to_skip_compil
     assert "Set-Content -LiteralPath $provenanceTemp -Encoding ASCII" in text
     assert text.count("Restore-File -Backup $backupProvenance -Target $provenance") == 7
     assert text.index("if ($binaryWriteTime -lt $compileStartedAt.AddSeconds(-2))") < text.index("binary_sha256 = $binaryHashAfter")
+
+
+def test_mql5_panel_cannot_dispatch_demo_cycles_or_close_positions():
+    panel = (ROOT / "mql5" / "Experts" / "ControladorTrading" / "Controlador-Trading.mq5").read_text(encoding="utf-8")
+    for forbidden in (
+        '"/api/runtime/cycle"',
+        '"/api/runtime/close"',
+        "void RunCycle(",
+        "void CloseCycle(",
+        'Obj("CYCLE")',
+        'Obj("CLOSE")',
+        "OrderSend(",
+        "PositionClose(",
+        "PositionModify(",
+        "TRADE_ACTION_DEAL",
+        "TRADE_ACTION_PENDING",
+        "TRADE_ACTION_SLTP",
+    ):
+        assert forbidden not in panel
+    assert 'SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS"' in panel
