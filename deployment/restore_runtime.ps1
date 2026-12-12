@@ -1,8 +1,23 @@
 param([Parameter(Mandatory=$true)][string]$BackupFile,[string]$PythonExe='python',[string]$RuntimeDir='',[string]$ProjectRoot='C:\Controlador-trade')
 $ErrorActionPreference='Stop'
+$ProjectRoot=[System.IO.Path]::GetFullPath($ProjectRoot)
 if($PythonExe -eq 'python' -or $PythonExe -eq 'python.exe'){$resolvedPython=Get-Command $PythonExe -ErrorAction SilentlyContinue;if($null -eq $resolvedPython -or [string]::IsNullOrWhiteSpace($resolvedPython.Source)){throw "Python não foi encontrado no PATH. Informe -PythonExe com o caminho completo do python.exe."};$PythonExe=$resolvedPython.Source}
 if(-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)){throw "Python não encontrado: $PythonExe"}
-if([string]::IsNullOrWhiteSpace($RuntimeDir)){$RuntimeDir=Join-Path $ProjectRoot '.runtime'}
+if ([string]::IsNullOrWhiteSpace($RuntimeDir)) {
+    $preferredRuntimeDir = Join-Path $ProjectRoot 'deployment\.runtime'
+    $legacyRuntimeDir = Join-Path $ProjectRoot '.runtime'
+    if (Test-Path -LiteralPath $preferredRuntimeDir -PathType Container) {
+        $RuntimeDir = $preferredRuntimeDir
+    } elseif (Test-Path -LiteralPath $legacyRuntimeDir -PathType Container) {
+        # Keep an existing legacy state directory instead of silently starting empty.
+        $RuntimeDir = $legacyRuntimeDir
+    } else {
+        $RuntimeDir = $preferredRuntimeDir
+    }
+} elseif (-not [System.IO.Path]::IsPathRooted($RuntimeDir)) {
+    $RuntimeDir = Join-Path $ProjectRoot $RuntimeDir
+}
+$RuntimeDir = [System.IO.Path]::GetFullPath($RuntimeDir)
 Set-Location $ProjectRoot
 & $PythonExe -c "from core.runtime_portability import restore_backup; print(restore_backup(r'$BackupFile',r'$RuntimeDir'))"
 if($LASTEXITCODE -ne 0){throw 'Falha ao restaurar o runtime.'}
