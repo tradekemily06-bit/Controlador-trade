@@ -1,5 +1,7 @@
 # Controlador Trading — status de conclusão
 
+> **OVERRIDE OPERACIONAL ATUAL — 12/12/2026:** o MT5 está em fase somente leitura. O round-trip DEMO de 01/10/2026 descrito no histórico abaixo é evidência histórica daquele ambiente, não autorização atual nem prova de que o runtime presente está conectado. No código atual, os adapters DEMO/REAL e a ponte remota bloqueiam envio/fechamento; os scripts físicos antigos foram desativados. Nenhuma ordem, fechamento ou alteração de posição é permitido. A leitura atual ainda depende de validação no Windows real. REAL permanece desabilitado.
+
 ## Estado atual
 
 O estado de cada marco deve ser distinguido entre implementado no código, validado por testes/CI e validado fisicamente em runtime externo. O mapa macro não usa o número de P como porcentagem de conclusão: integração, testes e runtime são avaliados por evidência.
