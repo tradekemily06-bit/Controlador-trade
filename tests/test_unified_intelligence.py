@@ -7,23 +7,24 @@ from integration.unified_ecosystem_application import UnifiedEcosystemApplicatio
 
 
 class UnifiedIntelligenceTests(unittest.TestCase):
-    def test_six_visible_areas_share_one_intelligence(self):
+    def test_seven_visible_areas_share_one_intelligence(self):
         intelligence = UnifiedIntelligence()
-        self.assertEqual(len(intelligence.areas), 6)
+        self.assertEqual(len(intelligence.areas), 7)
         self.assertEqual(
             {area.area for area in intelligence.areas},
             set(VISIBLE_APPLICATION_AREAS),
         )
         self.assertEqual(intelligence.architecture_status()["architecture"], "ONE_SHARED_INTELLIGENCE")
-        self.assertEqual(intelligence.architecture_status()["visible_area_count"], 6)
+        self.assertEqual(intelligence.architecture_status()["visible_area_count"], 7)
         self.assertIn("decision_memory", intelligence.architecture_status()["internal_capabilities"])
 
-    def test_decision_memory_is_internal_and_not_a_visible_route(self):
+    def test_memory_is_the_seventh_visible_area(self):
         intelligence = UnifiedIntelligence()
-        self.assertNotIn(ApplicationArea.MEMORY, VISIBLE_APPLICATION_AREAS)
+        self.assertIn(ApplicationArea.MEMORY, VISIBLE_APPLICATION_AREAS)
         self.assertIn("decision_memory", intelligence.architecture_status()["internal_capabilities"])
-        with self.assertRaises(ValueError):
-            intelligence.route(area=ApplicationArea.MEMORY, task="consultar")
+        route = intelligence.route(area=ApplicationArea.MEMORY, task="consultar")
+        self.assertEqual(route.area, ApplicationArea.MEMORY)
+        self.assertFalse(route.execution_authorized)
 
     def test_senior_knowledge_is_internal_not_an_eighth_area(self):
         intelligence = UnifiedIntelligence()
