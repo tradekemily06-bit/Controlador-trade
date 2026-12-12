@@ -108,3 +108,26 @@ def test_mt5_probe_blocks_nonzero_or_unverifiable_magic_state(
     )
     assert code == 1
     assert state == "BLOCKED"
+
+def test_controller_recovery_terminates_only_owned_app_process_not_process_tree():
+    source = SUPERVISOR_PATH.read_text(encoding="utf-8-sig")
+    start = source.index("function Stop-ControllerProcess {")
+    end = source.index("\n}\n", start) + 3
+    stop_function = source[start:end]
+
+    assert "Stop-Process -Id $Process.Id -Force" in stop_function
+    assert "$Process.WaitForExit(5000)" in stop_function
+    assert "Never use taskkill /T" in stop_function
+    assert "taskkill.exe /PID $Process.Id /T /F" not in source
+    assert "taskkill.exe /PID $existingController.ProcessId /T /F" not in source
+
+
+def test_failed_controller_stop_does_not_start_a_second_instance():
+    source = SUPERVISOR_PATH.read_text(encoding="utf-8-sig")
+    start = source.index("if ($null -ne $existingController) {")
+    end = source.index("\n    if ($null -eq $process) {", start)
+    existing_instance_flow = source[start:end]
+
+    assert "Stop-ControllerProcess -Process $existingProcess" in existing_instance_flow
+    assert "$process = Get-Process -Id $existingController.ProcessId" in existing_instance_flow
+    assert "Processo app.py não foi encerrado; nenhuma segunda instância será iniciada." in existing_instance_flow
