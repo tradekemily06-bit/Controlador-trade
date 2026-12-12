@@ -56,9 +56,10 @@ def test_running_mt5_terminal_requires_demo_and_no_nonzero_magic_positions_or_or
     assert "Manual/external magic=0 positions are preserved" in function
     assert 'state = "BLOCKED"' in function
 
+
 def _run_embedded_mt5_probe(monkeypatch, tmp_path, *, positions, orders, trade_mode=1):
     function = _mt5_quiescence_function()
-    match = re.search(r"\$checkCode = @'\\n(.*?)\\n'@", function, re.DOTALL)
+    match = re.search(r"\$checkCode = @'\n(.*?)\n'@", function, re.DOTALL)
     assert match is not None
     probe = match.group(1)
     terminal_path = tmp_path / "terminal64.exe"
