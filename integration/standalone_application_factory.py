@@ -57,7 +57,7 @@ def build_standalone_application(
     strategy_trial_context: Any | None = None,
     market_snapshot_store: Any | None = None,
 ) -> UnifiedEcosystemApplication:
-    """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
+    """Compose six visible areas and internal capabilities around one shared intelligence coordinator.
 
     This factory is read-only with respect to trading and fiscal records.
     Fiscal write workflows require separate authenticated application actions.
@@ -530,25 +530,6 @@ def build_standalone_application(
             "execution_authorized": False,
         })
 
-    def memory(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        limit = context.get("limit", 50)
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
-            raise ValueError("limit must be an integer from 1 to 100")
-        operation = str(context.get("operation", "overview")).strip().lower()
-        if operation in {"report", "reports", "export"}:
-            report_builder = getattr(ecosystem_service, "decision_report", None)
-            if not callable(report_builder):
-                return {"status": "REPORT_NOT_CONNECTED", "execution_authorized": False}
-            return _plain({
-                "report": report_builder(limit=min(limit, 1000)),
-                "execution_authorized": False,
-            })
-        return _plain({
-            "records": ecosystem_service.memory_view(limit=limit),
-            "statistics": ecosystem_service.statistics(),
-            "execution_authorized": False,
-        })
-
     def fiscal(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         if fiscal_reserve is None or not fiscal_owner_id:
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
@@ -609,8 +590,6 @@ def build_standalone_application(
     app.register_handler(ApplicationArea.COMMAND_CABIN, command_cabin)
     app.register_handler(ApplicationArea.ANALYSIS, analysis)
     app.register_handler(ApplicationArea.STUDY, study)
-    # Memory is a visible area and reuses the same tenant-scoped decision store.
-    app.register_handler(ApplicationArea.MEMORY, memory)
     # Register every visible area even when a dependency is absent. The handler
     # returns an explicit NOT_CONFIGURED state instead of making the area vanish
     # from dispatch or appear as an unknown route.
