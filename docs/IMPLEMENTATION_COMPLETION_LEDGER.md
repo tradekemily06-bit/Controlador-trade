@@ -6,8 +6,9 @@ This ledger is the continuity register for all work already started in the stand
 
 - One standalone, broker-neutral application; no EA dependency.
 - Preserve the existing Lovable interface exactly. No redesign, renamed sections, new navigation area, or fake live values.
-- Exactly six visible areas, in order: Cabine de Comando; Análise; Estudo; Reserva Fiscal; Assistente do Ecossistema; Central.
-- Decision memory, learning, context graph, audit and orchestration are internal capabilities, not extra visible areas.
+- Exactly seven visible areas, in order: Cabine de Comando; Análise; Estudo; Memória; Reserva Fiscal; Assistente do Ecossistema; Central.
+- The Memória area is user-visible; its tenant-scoped decision-memory store, learning, context graph, audit and orchestration remain shared internal capabilities.
+- The historical six-area contract recorded in PR #534 was superseded by the owner-approved seven-area delivery scope on 12 December 2026.
 - Keep all mapped modules and existing capabilities. Reuse and integrate them in their correct areas; do not delete, silently omit, duplicate, or replace them with placeholders.
 - Assistente do Ecossistema remains read-only: no orders and no movement of money.
 - No FOMO or urgency manipulation.
