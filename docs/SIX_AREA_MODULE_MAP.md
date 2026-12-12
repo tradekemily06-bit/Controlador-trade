@@ -89,7 +89,7 @@ Status meanings:
 
 ## Shared internal capabilities — not visible navigation areas
 
-These capabilities serve all six areas and must remain internal infrastructure:
+These shared capabilities serve all seven visible areas and remain internal infrastructure:
 
 - identity, tenant/subject isolation, authorization and secret management;
 - provider registry, market-data normalization, time synchronization and freshness;
