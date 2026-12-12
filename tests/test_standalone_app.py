@@ -565,6 +565,20 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(body["areas"], 6)
         self.assertFalse(body["execution_authorized"])
 
+    def test_health_live_is_public_and_exposes_only_minimal_liveness(self):
+        app = StandaloneWSGIApplication(FakeRuntime())
+        with patch.dict("os.environ", {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1"}):
+            status, body = call_wsgi(
+                app, "/api/health/live", remote_addr="203.0.113.40"
+            )
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(body, {
+            "ok": True,
+            "live": True,
+            "service": "controlador-standalone-analyst",
+            "execution_authorized": False,
+        })
+
     def test_readiness_endpoint_reports_unconfigured_services_without_claiming_live(self):
         app = StandaloneWSGIApplication(FakeRuntime())
         status, body = call_wsgi(app, "/api/readiness")
