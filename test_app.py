@@ -99,34 +99,23 @@ def test_runtime_close_is_blocked_before_validation_or_mt5_side_effect(monkeypat
     assert data["closed"] is not True
     assert data["execution_allowed"] is False
 
-def test_runtime_reconcile_forwards_cycle_lineage(monkeypatch):
+def test_runtime_reconcile_is_blocked_before_service_dispatch(monkeypatch):
     import app
 
-    observed = {}
-
-    def reconcile(**kwargs):
-        observed.update(kwargs)
-        return SimpleNamespace(
-            cycle_id=kwargs["cycle_id"],
-            terminal_state="COMPLETED",
-            outcome="UNKNOWN",
-            financial_result=None,
-            reconciliation_state=SimpleNamespace(value="UNVERIFIED"),
-        )
-
-    monkeypatch.setattr(app.SERVICE, "reconcile_mt5_cycle", reconcile)
-
+    monkeypatch.setattr(
+        app.SERVICE,
+        "reconcile_mt5_cycle",
+        lambda **_: pytest.fail("read-only mission must block before reconciliation dispatch"),
+    )
     status, data = call_app(
         "/api/runtime/reconcile",
         "POST",
-        {"cycle_id": "senior-cycle-001", "external_id": "external-123"},
+        {"cycle_id": "cycle-1", "external_id": "external-1"},
     )
-
-    assert status.startswith("200")
-    assert observed == {"cycle_id": "senior-cycle-001", "external_id": "external-123"}
-    assert data["runtime_reconciliation"]["cycle_id"] == "senior-cycle-001"
-    assert data["runtime_reconciliation"]["reconciliation_state"] == "UNVERIFIED"
-
+    assert status == "403 Forbidden"
+    assert data["status"] == "BLOCKED"
+    assert data["execution_allowed"] is False
+    assert data["execution_authorized"] is False
 
 def test_application_uses_safe_provider_by_default():
     import app
