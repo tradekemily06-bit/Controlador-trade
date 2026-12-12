@@ -14,9 +14,6 @@ class FakeBridge:
         self.health_calls += 1
         return self.health_result
 
-    def execute_demo(self, request: ExecutionRequest) -> ExecutionResult:
-        self.calls += 1
-        return ExecutionResult(True, "demo enviada", "demo-1")
 
 
 def request(mode: ExecutionMode = ExecutionMode.DEMO) -> ExecutionRequest:
