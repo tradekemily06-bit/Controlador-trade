@@ -14,9 +14,9 @@ IC_MARKETS_MT5_REAL = "ic_markets_mt5_real"
 def build_demo_registry(*, mt5_module: Any = None, symbol: str | None = None) -> BrokerRegistry:
     """Build the broker registry used by the DEMO execution boundary.
 
-    Registration is local and side-effect free: creating the registry does not
-    initialize MT5 or place an order. Runtime availability is checked only when
-    the adapter/gateway is actually asked to execute or report availability.
+    Registration is local and side-effect free. The adapter is read-only: it may
+    report availability and read broker state, but every execution request is
+    rejected before MT5 initialization.
     """
     registry = BrokerRegistry()
     registry.register(
@@ -37,9 +37,8 @@ def build_ic_markets_mt5_demo_gateway(
 ) -> ExecutionGateway:
     """Compose the IC Markets MT5 DEMO adapter behind the safety gateway.
 
-    Construction is side-effect free. The MT5 terminal is not initialized and
-    no order can be sent until the returned gateway receives an explicit DEMO
-    execution request that passes its safety checks.
+    Construction is side-effect free. The returned gateway wraps a read-only
+    adapter whose execution method always rejects requests; no order can be sent.
     """
     registry = build_demo_registry(mt5_module=mt5_module, symbol=symbol)
     adapter = registry.get(IC_MARKETS_MT5_DEMO)
