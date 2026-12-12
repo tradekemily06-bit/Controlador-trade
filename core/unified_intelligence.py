@@ -1,4 +1,4 @@
-"""One shared intelligence core for the six approved visible application areas.
+"""One shared intelligence core for the seven approved visible application areas.
 
 This is an integration/orchestration layer over verified ecosystem capabilities.
 It is not a claim of AGI/ASI and it does not provide execution authority.
@@ -33,6 +33,7 @@ VISIBLE_APPLICATION_AREAS = (
     ApplicationArea.COMMAND_CABIN,
     ApplicationArea.ANALYSIS,
     ApplicationArea.STUDY,
+    ApplicationArea.MEMORY,
     ApplicationArea.TAX_RESERVE,
     ApplicationArea.ECOSYSTEM_ASSISTANT,
     ApplicationArea.CONTROL_CENTER,
@@ -160,7 +161,7 @@ class UnifiedIntelligence:
         if not isinstance(area, ApplicationArea):
             raise ValueError("area must be an ApplicationArea")
         if area not in VISIBLE_APPLICATION_AREAS:
-            raise ValueError("decision memory is an internal capability, not a visible application area")
+            raise ValueError("area is not part of the approved visible application areas")
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task is required")
         contract = _AREA_CONTRACTS[area]
