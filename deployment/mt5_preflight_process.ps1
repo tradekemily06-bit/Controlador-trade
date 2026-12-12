@@ -16,15 +16,12 @@ function Invoke-ControlledPreflightProcess {
         $timedOut = -not $completed
         $killExitCode = $null
         if ($timedOut) {
-            $taskkillPath = Join-Path $env:SystemRoot 'System32\taskkill.exe'
-            if (-not (Test-Path -LiteralPath $taskkillPath -PathType Leaf)) {
-                throw 'taskkill.exe não está disponível; encerramento por nome não será tentado.'
-            }
-            # PID is obtained from this exact Start-Process call; /T targets only its descendants.
-            $null = & $taskkillPath /PID ([string]$process.Id) /T /F 2>&1
-            $killExitCode = $LASTEXITCODE
+            # Kill only the Python preflight process represented by this owned Process handle.
+            # Do not kill its process tree: MetaTrader5.initialize may have started or attached
+            # a terminal process that must remain alive for the independent MT5 supervisor.
+            $process.Kill()
             if (-not $process.WaitForExit(5000)) {
-                throw "Timeout: não foi possível confirmar o encerramento da árvore do subprocesso PID $($process.Id) (taskkill exit=$killExitCode)."
+                throw "Timeout: não foi possível confirmar o encerramento do subprocesso de pré-verificação PID $($process.Id)."
             }
         }
         $stdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue } else { '' }
