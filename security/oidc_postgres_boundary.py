@@ -11,6 +11,31 @@ _MAX_TOKEN_BYTES = 16_384
 _POSTGRES_AUDIENCE = "controlador-postgres-rls"
 
 
+def _is_self_authenticated_route(method: str, path: str) -> bool:
+    """Allow only exact routes whose own handler verifies a separate capability."""
+    if method == "GET" and path in {
+        "/api/health/live",
+        "/api/oauth/ctrader/callback",
+    }:
+        return True
+    if method != "POST":
+        return False
+    if path == "/api/bridge/mt5/candles":
+        return True
+
+    webhook_prefix = "/api/webhooks/tradingview/"
+    if path.startswith(webhook_prefix):
+        connection_id = path[len(webhook_prefix):]
+        return bool(connection_id) and "/" not in connection_id
+
+    relay_prefix = "/api/bridge/mt5/connections/"
+    relay_suffix = "/candles"
+    if path.startswith(relay_prefix) and path.endswith(relay_suffix):
+        connection_id = path[len(relay_prefix):-len(relay_suffix)]
+        return bool(connection_id) and "/" not in connection_id
+    return False
+
+
 class OIDCPostgresBoundaryConfigurationError(RuntimeError):
     pass
 
@@ -146,9 +171,10 @@ class OIDCPostgresTenantBoundary:
         path = str(environ.get("PATH_INFO", "/"))
         if method == "OPTIONS":
             return self.app(environ, start_response)
-        # The minimal liveness endpoint contains no tenant or operational data.
-        # Keep this exception restricted to the exact GET route.
-        if method == "GET" and path == "/api/health/live":
+        # These exact routes have their own independent authentication inside
+        # the application: minimal liveness, one-time OAuth state, TradingView
+        # webhook secret, or MT5 relay token. Never broaden these path matches.
+        if _is_self_authenticated_route(method, path):
             return self.app(environ, start_response)
         # The service-worker ACK is authenticated by its short-lived, owner-bound
         # receipt capability and exact HTTPS Origin inside TenantPushSubscriptionWSGI.
