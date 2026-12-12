@@ -1,6 +1,6 @@
 # Seven-area module and capability map
 
-> Updated 12 December 2026: the earlier six-visible-area contract is superseded. The approved delivery scope now includes Memória as the fourth visible area. The underlying decision-memory store remains shared internal infrastructure.
+> Updated 12 December 2026: the approved delivery scope contains exactly seven visible areas, with Memória fourth. `docs/SIX_AREA_MODULE_MAP.md` is now a historical pointer; this file is the canonical capability map.
 
 ## Purpose and scope rule
 
@@ -147,3 +147,15 @@ The repository also contains historical addenda and implementation families beyo
 | P128–P149 | Declared in PROJECT_COMPLETION_STATUS.md; P128, P138 and P139 artifacts located | Individual inventory, tests, runtime wiring, persistence and security acceptance remain open |
 
 P1–P22 also require an individual historical artifact audit. The complete recovery and open-work register is docs/FOUNDATION_RETROACTIVE_AUDIT.md. This map preserves recovered milestones without inventing missing definitions and does not change the approved interface.
+
+
+## 12 December 2026 — verified implementation advances
+
+The following code changes extend the standalone area handlers; they are not merely documentation or route-registration changes:
+
+- **Análise:** statistics and decision reports now load decision records through the tenant/subject-scoped decision-memory store when a trusted tenant context is configured. The handler does not call the legacy global statistics/report methods for that path. If a trusted identity exists but the trusted tenant context or tenant store is absent, it fails closed rather than falling back to global data.
+- **Estudo:** decision history and manual outcome review now derive statistics from the same tenant-owned decision records. The overview/attempts path uses the tenant operation-learning journal when connected and reports an explicit unavailable state otherwise; it does not expose the legacy global learning summary for a tenant context.
+- **Runtime composition:** `TenantOperationLearningStore` is injected into the Study handler from `StandaloneRuntime`, so the capability is connected to the runtime rather than only tested with a stand-in.
+- **Regression coverage:** `tests/test_seven_area_simulation_matrix.py` now includes isolation tests that deliberately make global statistics and global learning methods raise if called from tenant Analysis/Study. These tests also verify the response remains read-only.
+
+The other five areas remain registered and retain their existing service wiring. This increment does not claim Lovable screen acceptance, live provider connectivity, hosted production persistence, or physical-device delivery. Those remain separate external gates.
