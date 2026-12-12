@@ -6,6 +6,10 @@ import types
 import json
 import tempfile
 import unittest
+
+import pytest
+
+from security_guard import SECURITY
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -14,6 +18,17 @@ from standalone_app import StandaloneWSGIApplication, _runtime_from_environment,
 from integration.standalone_runtime import StandaloneRuntime
 from analysis.decision_record import DecisionRecord
 from security.push_subscription_registry import TenantPushSubscriptionRegistry
+
+
+
+
+
+@pytest.fixture(autouse=True)
+def reset_shared_http_rate_limit_between_tests():
+    # These tests validate route contracts, not cross-test client throttling.
+    # Keep the process-global guard from leaking request budget between cases.
+    SECURITY._buckets.clear()
+    yield
 
 
 class FakeRuntime:
