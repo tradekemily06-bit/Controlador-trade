@@ -308,7 +308,8 @@ function Test-Mt5ExecutionQuiescent {
     }
 
     # When the configured terminal is running, automatic controller recovery
-    # requires a confirmed DEMO account with no open positions or pending orders.
+    # requires DEMO and no nonzero-magic (Controlador/EA-owned) positions/orders.
+    # Manual/external magic=0 positions are preserved and are never modified.
     try {
         $checkCode = @'
 import MetaTrader5 as mt5, os, sys
@@ -324,7 +325,13 @@ try:
     positions = mt5.positions_get() if ok and account is not None else None
     orders = mt5.orders_get() if ok and account is not None else None
     if ok and terminal is not None and actual == expected and account is not None and demo_mode is not None:
-        if getattr(account, "trade_mode", None) == demo_mode and positions is not None and orders is not None and len(positions) == 0 and len(orders) == 0:
+        if (
+            getattr(account, "trade_mode", None) == demo_mode
+            and positions is not None
+            and orders is not None
+            and all(int(getattr(position, "magic", -1)) == 0 for position in positions)
+            and all(int(getattr(order, "magic", -1)) == 0 for order in orders)
+        ):
             state = "QUIESCENT"
         else:
             state = "BLOCKED"
