@@ -291,7 +291,9 @@ def test_mt5_preflight_uses_a_bounded_owned_process_and_never_kills_by_name():
     assert "run_preflight(mt5)" in function
     assert "Start-Process -FilePath $FilePath" in helper
     assert "$process.WaitForExit($TimeoutMilliseconds)" in helper
-    assert "$taskkillPath /PID ([string]$process.Id) /T /F" in helper
+    assert "$process.Kill()" in helper
     assert "$process.WaitForExit(5000)" in helper
+    assert "Do not kill its process tree" in helper
+    assert "taskkill.exe" not in helper
     assert "Stop-Process -Name" not in helper
     assert "Get-Process -Name" not in helper
