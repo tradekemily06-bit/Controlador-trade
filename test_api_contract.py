@@ -433,6 +433,15 @@ def test_cycle_mode_preferences_cannot_bypass_read_only_mission(monkeypatch, pre
     assert payload["status"] == "BLOCKED"
     assert payload["execution_allowed"] is False
 
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    [
+        ("/api/runtime/analysis", {"symbol": "EURUSD", "timeframe": "5m", "limit": 100, "confirmed": "false"}),
+        ("/api/runtime/analysis", {"symbol": "EURUSD", "timeframe": "5m", "limit": 100, "filters_ok": "false"}),
+        ("/api/runtime/cycle", {"symbol": "EURUSD", "timeframe": "5m", "limit": 100, "confirmed": "false"}),
+        ("/api/runtime/cycle", {"symbol": "EURUSD", "timeframe": "5m", "limit": 100, "filters_ok": "false"}),
+    ],
+)
 def test_runtime_market_flags_reject_string_booleans(monkeypatch, path, payload):
     import app
 
