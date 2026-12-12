@@ -353,6 +353,7 @@ def run_postgres_backup_restore_drill(
                     signer_key_id=runtime_signer_key_id,
                     signer=manifest_signer,
                     trusted_public_key=trusted_runtime_key,
+                    now=issued_at,
                 )
                 _atomic_write_manifest(runtime_destination, envelope)
                 persisted = json.loads(runtime_destination.read_text(encoding="utf-8"))
