@@ -237,6 +237,10 @@ class ICMarketsMT5RealAdapter(ICMarketsMT5DemoAdapter):
         real_mode = getattr(mt5, "ACCOUNT_TRADE_MODE_REAL", None)
         return real_mode is not None and getattr(account, "trade_mode", None) == real_mode
 
+    def is_available(self) -> bool:
+        """REAL broker readiness is never advertised during the disabled phase."""
+        return False
+
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
         """REAL execution remains explicitly disabled; no MT5 access is allowed."""
         return ExecutionResult(
