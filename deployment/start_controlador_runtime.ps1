@@ -298,8 +298,7 @@ function Test-Mt5ExecutionQuiescent {
     }
 
     # When the configured terminal is running, automatic controller recovery
-    # still requires independent confirmation that it is DEMO with no open positions/orders.
-    # the configured terminal is DEMO and has no open positions or pending orders.
+    # It must be the configured terminal, on a DEMO account, with no open positions or pending orders.
     try {
         $checkCode = @'
 import MetaTrader5 as mt5, os, sys
