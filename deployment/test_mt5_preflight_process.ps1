@@ -9,7 +9,10 @@ try {
     $successScript = "Write-Output 'bounded-process-ok'; exit 0"
     $successEncoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($successScript))
     $success = Invoke-ControlledPreflightProcess -FilePath $powerShellExe -ArgumentLine "-NoProfile -EncodedCommand $successEncoded" -WorkingDirectory $testRoot -TimeoutMilliseconds 10000
-    if ($success.TimedOut -or $success.StdOut -notmatch 'bounded-process-ok') { throw ("O teste de conclusão normal falhou: TimedOut={0}; ExitCode={1}; StdOut=[{2}]; StdErr=[{3}]" -f $success.TimedOut, $success.ExitCode, $success.StdOut, $success.StdErr) }
+    $successStdOut = [string]$success.StdOut
+    if ($success.TimedOut -eq $true -or -not $successStdOut.Contains('bounded-process-ok')) {
+        throw ("O teste de conclusão normal falhou: TimedOutType={0}; TimedOut={1}; ExitCode={2}; StdOutLength={3}; StdOut=[{4}]; StdErr=[{5}]" -f $success.TimedOut.GetType().FullName, $success.TimedOut, $success.ExitCode, $successStdOut.Length, $successStdOut, $success.StdErr)
+    }
 
     $sleepScript = 'Start-Sleep -Seconds 30'
     $sleepEncoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($sleepScript))
