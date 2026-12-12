@@ -12,7 +12,7 @@ class PayloadMustNotBeRead:
         raise AssertionError("read-only mission must block before reading the request body")
 
 
-def _request(path: str, *, payload_stream=None):
+def _request(path: str, *, payload_stream=None, content_length: int = 2):
     captured = {}
 
     def start_response(status, headers):
@@ -23,7 +23,7 @@ def _request(path: str, *, payload_stream=None):
         "REQUEST_METHOD": "POST",
         "PATH_INFO": path,
         "QUERY_STRING": "",
-        "CONTENT_LENGTH": "2",
+        "CONTENT_LENGTH": str(content_length),
         "wsgi.input": payload_stream if payload_stream is not None else io.BytesIO(b"{}"),
         "REMOTE_ADDR": "127.0.0.1",
         "HTTP_HOST": "localhost",
@@ -80,6 +80,7 @@ def test_market_analysis_route_is_not_part_of_runtime_execution_block(monkeypatc
     status, _, response = _request(
         "/api/runtime/analysis",
         payload_stream=io.BytesIO(payload),
+        content_length=len(payload),
     )
     assert status == "503 Service Unavailable"
     assert response["error"] == "dados de mercado indisponíveis"
