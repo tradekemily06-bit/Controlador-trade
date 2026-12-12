@@ -126,3 +126,113 @@ def test_memory_area_does_not_fall_back_to_local_store_when_identity_lacks_tenan
     assert result["result"]["status"] == "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"
     assert result["result"]["records"] == []
     assert result["result"]["execution_authorized"] is False
+
+
+def test_study_area_never_uses_global_statistics_or_learning_for_tenant_context():
+    tenant_context = TenantContext(tenant_id="tenant-study", subject_id="subject-study")
+
+    class TenantDecisionMemory:
+        def load(self, context, *, limit):
+            assert context is tenant_context
+            assert limit in {100, 2000}
+            return []
+
+    class TenantStudyService(SimulationEcosystemService):
+        tenant_decision_memory = TenantDecisionMemory()
+
+        def tenant_memory_view(self, context, *, limit):
+            assert context is tenant_context
+            return []
+
+        def statistics(self):
+            raise AssertionError("global statistics must never be read for tenant Study")
+
+        def learning_summary(self):
+            raise AssertionError("global learning summary must never be read for tenant Study")
+
+        def record_tenant_outcome(self, context, decision_id, outcome):
+            assert context is tenant_context
+            return {"decision_id": decision_id, "outcome": outcome}
+
+    class TenantOperationLearning:
+        def list_for_owner(self, context, *, limit):
+            assert context is tenant_context
+            assert limit == 500
+            return [{"cycle_id": "cycle-a", "learning_eligible": False}]
+
+    application = build_standalone_application(
+        ecosystem_service=TenantStudyService(),
+        trusted_identity="subject-study",
+        strategy_trial_context=tenant_context,
+        operation_learning_store=TenantOperationLearning(),
+    )
+
+    history = application.handle(
+        area=ApplicationArea.STUDY,
+        task="histórico",
+        context={"operation": "decision_history"},
+    )
+    outcome = application.handle(
+        area=ApplicationArea.STUDY,
+        task="resultado",
+        context={
+            "operation": "record_decision_outcome",
+            "decision_id": "decision-a",
+            "outcome": "LOSS",
+        },
+    )
+    overview = application.handle(
+        area=ApplicationArea.STUDY,
+        task="aprendizado",
+        context={"operation": "overview"},
+    )
+
+    assert history["result"]["statistics"]["scope"] == "TENANT_AND_SUBJECT"
+    assert history["result"]["statistics"]["records_considered"] == 0
+    assert outcome["result"]["statistics"]["scope"] == "TENANT_AND_SUBJECT"
+    assert overview["result"]["learning"]["scope"] == "TENANT_AND_SUBJECT"
+    assert overview["result"]["learning"]["records"][0]["cycle_id"] == "cycle-a"
+    assert all(result["execution_authorized"] is False for result in (history, outcome, overview))
+
+
+def test_analysis_statistics_and_reports_use_only_tenant_owned_decisions():
+    tenant_context = TenantContext(tenant_id="tenant-analysis", subject_id="subject-analysis")
+
+    class TenantDecisionMemory:
+        def load(self, context, *, limit):
+            assert context is tenant_context
+            assert limit in {1000, 2000}
+            return []
+
+    class TenantAnalysisService(SimulationEcosystemService):
+        tenant_decision_memory = TenantDecisionMemory()
+
+        def statistics(self):
+            raise AssertionError("global statistics must never be read for tenant Analysis")
+
+        def decision_report(self, *, limit):
+            raise AssertionError("global report must never be read for tenant Analysis")
+
+    application = build_standalone_application(
+        ecosystem_service=TenantAnalysisService(),
+        trusted_identity="subject-analysis",
+        strategy_trial_context=tenant_context,
+    )
+
+    statistics = application.handle(
+        area=ApplicationArea.ANALYSIS,
+        task="estatísticas",
+        context={"operation": "statistics"},
+    )
+    report = application.handle(
+        area=ApplicationArea.ANALYSIS,
+        task="relatório",
+        context={"operation": "reports", "limit": 50},
+    )
+
+    assert statistics["result"]["statistics"]["scope"] == "TENANT_AND_SUBJECT"
+    assert statistics["result"]["reporting_status"] == "TENANT_SCOPED_STATISTICS_AVAILABLE"
+    assert report["result"]["reporting_status"] == "TENANT_SCOPED_DECISION_REPORT_READY"
+    assert report["result"]["report"]["scope"] == "TENANT_AND_SUBJECT"
+    assert statistics["execution_authorized"] is False
+    assert report["execution_authorized"] is False
