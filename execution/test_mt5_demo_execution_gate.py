@@ -19,9 +19,10 @@ def valid_preflight(**overrides) -> MT5RuntimePreflight:
     return MT5RuntimePreflight(**values)
 
 
-def test_gate_allows_only_valid_demo_preflight() -> None:
+def test_gate_keeps_valid_demo_preflight_read_only() -> None:
     result = evaluate_execution_gate(valid_preflight())
-    assert result.allowed is True
+    assert result.allowed is False
+    assert "somente leitura" in result.reason
 
 
 def test_gate_rejects_unavailable_preflight() -> None:
