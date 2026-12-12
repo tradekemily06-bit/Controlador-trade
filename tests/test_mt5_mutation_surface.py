@@ -3,7 +3,7 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ORDER_SEND_CALL = re.compile(r"\b(?:mt5|MetaTrader5)\s*\.\s*order_send\s*\(")
+ORDER_SEND_CALL = re.compile(r"\border_send\b", re.IGNORECASE)
 
 
 def _production_python_files():
@@ -19,7 +19,7 @@ def _production_python_files():
         yield path
 
 
-def test_no_production_python_path_can_call_mt5_order_send():
+def test_no_production_python_path_references_mt5_order_submission():
     violations = []
     for path in _production_python_files():
         source = path.read_text(encoding="utf-8")
