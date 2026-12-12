@@ -26,18 +26,16 @@ IC Markets — conta DEMO
 
 A ponte é uma fronteira operacional. Ela não contém lógica de sinal, score, risco ou estratégia.
 
-## Regras obrigatórias
+## Regras obrigatórias — fase atual somente leitura
 
-1. A primeira fase é exclusivamente DEMO.
+1. A ponte é exclusivamente DEMO e somente leitura nesta fase.
 2. Credenciais nunca ficam no GitHub, no código-fonte ou no chat.
-3. O serviço remoto deve confirmar conta DEMO antes de qualquer ordem.
-4. `AGUARDAR` nunca gera ordem.
-5. `order_check()` deve preceder `order_send()`.
-6. A resposta deve carregar um identificador externo quando o broker confirmar a ordem.
-7. Falha de saúde, autenticação, símbolo, cotação ou confirmação deve bloquear a execução.
-8. REAL permanece desabilitado.
-9. Depois de uma ordem DEMO controlada, a posição deve ser reconciliada e encerrada explicitamente.
-10. A ponte não deve ser confundida com o VPS nativo do MetaTrader: o pacote Python precisa acessar o terminal MT5 que está no ambiente onde o Python roda.
+3. O serviço remoto confirma conta DEMO antes de publicar dados de mercado.
+4. Nenhuma chamada de execução é permitida; o executor remoto rejeita antes de contactar o terminal.
+5. Nenhum endpoint, worker ou adapter pode abrir, fechar ou alterar posições.
+6. Falha de saúde, autenticação, símbolo ou cotação deve bloquear a leitura.
+7. REAL permanece desabilitado.
+8. A ponte não deve ser confundida com o VPS nativo do MetaTrader: o pacote Python precisa acessar o terminal MT5 que está no ambiente onde o Python roda.
 
 ## Ambiente remoto
 
@@ -54,13 +52,9 @@ O VPS específico, preço e elegibilidade devem ser confirmados no momento da co
 5. Executar o health check somente leitura.
 6. Confirmar servidor, conta DEMO, terminal conectado e símbolo.
 7. Testar leitura de cotação.
-8. Testar `order_check()` sem enviar ordem.
-9. Habilitar uma única ordem DEMO de volume mínimo compatível.
-10. Confirmar `order_send()` e o identificador externo.
-11. Reconciliar a posição com o estado do MT5.
-12. Encerrar a posição DEMO.
-13. Reconciliar novamente.
-14. Manter REAL desabilitado.
+8. Confirmar que a API e o executor remoto rejeitam qualquer pedido de execução.
+9. Confirmar que nenhuma chamada de ordem é feita pelo worker ou pela ponte.
+10. Manter REAL desabilitado.
 
 ## Segurança
 
