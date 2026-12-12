@@ -1,10 +1,12 @@
-# Six-area module and capability map
+# Seven-area module and capability map
+
+> Updated 12 December 2026: the earlier six-visible-area contract is superseded. The approved delivery scope now includes Memória as the fourth visible area. The underlying decision-memory store remains shared internal infrastructure.
 
 ## Purpose and scope rule
 
-This document consolidates the functional scope in `PROJECT_MASTER_SPEC.md`, the eight intelligence layers in `docs/ADVANCED_INTELLIGENCE_TARGET.md`, and the approved six-area application contract.
+This document consolidates the functional scope in `PROJECT_MASTER_SPEC.md`, the eight intelligence layers in `docs/ADVANCED_INTELLIGENCE_TARGET.md`, and the approved seven-area application contract.
 
-It is a **scope-preservation register**, not a declaration that every capability is already implemented or production-connected. Every item remains assigned to one of the six approved visible areas or to shared internal infrastructure. No seventh navigation area is introduced.
+It is a **scope-preservation register**, not a declaration that every capability is already implemented or production-connected. Every item remains assigned to one of the seven approved visible areas or to shared internal infrastructure.
 
 Status meanings:
 - **Code present:** implementation and/or tests exist in the repository.
@@ -47,7 +49,15 @@ Status meanings:
 | Video analysis: transcription, visual extraction, claims and testable hypotheses | `PROJECT_MASTER_SPEC.md` | Required scope preserved; end-to-end video ingestion/analysis is not yet evidenced as complete |
 | Performance statistics by market condition and timeframe | `core/`, `audit/`, learning/result modules | Historical/result primitives exist; only reconciled outcomes may train learning; full representative dataset remains pending |
 
-## 4. Reserva Fiscal
+## 4. Memória
+
+| Capability | Repository evidence | Honest status |
+|---|---|---|
+| Decision history and outcomes | `integration/standalone_application_factory.py`, `standalone_app.py`, tenant decision-memory stores | Tenant-scoped APIs and handler wiring present; durable hosted storage and end-to-end UI acceptance pending |
+| Operational learning and statistics | `core/`, `integration/`, tenant memory and learning services | Code/test foundation present; representative reconciled outcomes and production persistence pending |
+| Provenance and review | `audit/`, `security/`, tenant decision-memory records | Shared internal storage supports the visible area; cross-tenant isolation must remain enforced |
+
+## 5. Reserva Fiscal
 
 | Capability | Repository evidence | Honest status |
 |---|---|---|
@@ -56,7 +66,7 @@ Status meanings:
 | Foreign-currency records and pending classification | `finance/` | Code present; no automatic generic tax percentage or unverified conversion |
 | History, export and owner isolation | `finance/`, `security/`, tests | Code/test foundation present; production shared database and frontend acceptance pending |
 
-## 5. Assistente do Ecossistema
+## 6. Assistente do Ecossistema
 
 | Capability | Repository evidence | Honest status |
 |---|---|---|
@@ -65,7 +75,7 @@ Status meanings:
 | Research and evidence explanation | `core/unified_intelligence.py`, `analysis/` | Shared orchestration exists; source coverage and full context integration remain partial |
 | No orders, no money movement, no REAL authority | API and execution safety boundaries | Mandatory invariant; never delegated to the assistant |
 
-## 6. Central
+## 7. Central
 
 | Capability | Repository evidence | Honest status |
 |---|---|---|
@@ -106,7 +116,7 @@ These capabilities serve all six areas and must remain internal infrastructure:
 
 ## Explicit exclusions and invariants
 
-- Exactly six visible areas; no seventh Memory or Intelligence tab.
+- Exactly seven visible areas, including Memória; no duplicate intelligence tab.
 - Decision memory, audit, learning, context graph, safety and provider infrastructure remain shared internal capabilities.
 - No FOMO feature, urgency manipulation or fabricated countdown.
 - No EA dependency; the application remains standalone.
