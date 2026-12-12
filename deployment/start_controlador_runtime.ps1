@@ -167,7 +167,7 @@ function Test-Mt5Demo {
         Write-StartupLog 'Pré-verificação MT5 não executada: prazo configurado não é positivo.'
         return $false
     }
-    $preflightCode = "import MetaTrader5 as mt5; from execution.mt5_demo_runtime_preflight import run_preflight; r=run_preflight(mt5); raise SystemExit(0 if r.available and r.demo else 1)"
+    $preflightCode = "import MetaTrader5 as mt5; from execution.mt5_demo_runtime_preflight import run_preflight; r=run_preflight(mt5); print('CONTROLADOR_MT5_PREFLIGHT_READY=' + ('1' if r.available and r.demo else '0')); raise SystemExit(0 if r.available and r.demo else 1)"
     $encodedPreflightCode = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($preflightCode))
     $oneLinePreflightCode = "import base64;exec(compile(base64.b64decode('$encodedPreflightCode'),'<mt5-preflight>','exec'))"
     $argumentLine = '-c "' + $oneLinePreflightCode + '"'
@@ -188,8 +188,8 @@ function Test-Mt5Demo {
                 Write-StartupLog "Pré-verificação MT5 excedeu o limite de $attemptTimeoutMilliseconds ms; somente a árvore do subprocesso PID $($probe.ProcessId) foi encerrada."
                 return $false
             }
-            if ($probe.ExitCode -eq 0) { return $true }
-            Write-StartupLog "Pré-verificação MT5 terminou com código $($probe.ExitCode); aguardando nova tentativa dentro do prazo total."
+            if ($probe.StdOut -match 'CONTROLADOR_MT5_PREFLIGHT_READY=1') { return $true }
+            Write-StartupLog "Pré-verificação MT5 não confirmou DEMO (código observado=$($probe.ExitCode)); aguardando nova tentativa dentro do prazo total."
         } catch {
             Write-StartupLog "Falha controlada na pré-verificação MT5: $($_.Exception.Message)"
             return $false
