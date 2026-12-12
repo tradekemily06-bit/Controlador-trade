@@ -44,7 +44,7 @@ class SimulationEcosystemService:
         return {"status": "LOCAL_SIMULATION"}
 
 
-def test_all_six_visible_areas_route_in_local_simulation_without_execution_authority():
+def test_all_seven_visible_areas_route_in_local_simulation_without_execution_authority():
     application = build_standalone_application(
         ecosystem_service=SimulationEcosystemService(),
     )
@@ -52,6 +52,7 @@ def test_all_six_visible_areas_route_in_local_simulation_without_execution_autho
         ApplicationArea.COMMAND_CABIN,
         ApplicationArea.ANALYSIS,
         ApplicationArea.STUDY,
+        ApplicationArea.MEMORY,
         ApplicationArea.TAX_RESERVE,
         ApplicationArea.ECOSYSTEM_ASSISTANT,
         ApplicationArea.CONTROL_CENTER,
@@ -59,7 +60,7 @@ def test_all_six_visible_areas_route_in_local_simulation_without_execution_autho
 
     architecture = application.architecture()
     assert architecture["architecture"] == "ONE_SHARED_INTELLIGENCE"
-    assert architecture["visible_area_count"] == 6
+    assert architecture["visible_area_count"] == 7
     assert architecture["all_area_handlers_connected"] is True
     assert "decision_memory" in architecture["internal_capabilities"]
     assert [item["id"] for item in architecture["application_areas"]] == [
