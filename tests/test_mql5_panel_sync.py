@@ -155,10 +155,12 @@ def test_controller_supervisor_hardens_python_import_path():
     assert "execution.mt5_demo_runtime_preflight" in startup
 
 
-def test_controller_supervisor_recovers_unhealthy_existing_process():
+def test_controller_supervisor_recovers_unhealthy_existing_process_without_killing_mt5_children():
     startup = (ROOT / "deployment" / "start_controlador_runtime.ps1").read_text(encoding="utf-8")
     assert "Instância existente não respondeu liveness" in startup
-    assert "taskkill.exe /PID $existingController.ProcessId /T /F" in startup
+    assert "Stop-ControllerProcess -Process $existingProcess" in startup
+    assert "Stop-Process -Id $Process.Id -Force" in startup
+    assert "taskkill.exe /PID $existingController.ProcessId /T /F" not in startup
     assert "RESTART_LIMIT_EXCEEDED" in startup
 
 
