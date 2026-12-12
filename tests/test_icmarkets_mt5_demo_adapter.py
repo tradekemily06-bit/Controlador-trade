@@ -7,6 +7,7 @@ from execution.icmarkets_mt5_demo_adapter import (
     ICMarketsMT5RealAdapter,
 )
 from execution.ports import ExecutionMode, ExecutionRequest
+from execution.default_registry import build_ic_markets_mt5_demo_gateway
 
 
 class ReadOnlyFakeMT5:
@@ -150,4 +151,13 @@ def test_real_adapter_only_recognizes_real_account_for_readiness():
 def test_real_adapter_never_reports_available_even_with_real_account():
     mt5 = ReadOnlyFakeMT5(mode=0)
     assert ICMarketsMT5RealAdapter(mt5_module=mt5).is_available() is False
+    assert mt5.calls == []
+
+
+def test_registered_demo_gateway_cannot_dispatch_an_order():
+    mt5 = ReadOnlyFakeMT5()
+    gateway = build_ic_markets_mt5_demo_gateway(mt5_module=mt5)
+    result = gateway.execute("gateway-read-only-test", request())
+    assert result.accepted is False
+    assert "somente leitura" in result.message
     assert mt5.calls == []
