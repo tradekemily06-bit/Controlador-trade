@@ -86,7 +86,7 @@ def test_demo_execute_is_blocked_before_any_mt5_access():
     result = ICMarketsMT5DemoAdapter(mt5_module=mt5).execute(request())
     assert result.accepted is False
     assert "somente leitura" in result.message
-    assert mt5.calls == ["initialize", "account_info", "shutdown"]
+    assert mt5.calls == []
 
 
 def test_demo_close_position_is_blocked_before_any_mt5_access():
@@ -154,4 +154,4 @@ def test_registered_demo_gateway_cannot_dispatch_an_order():
     result = gateway.execute("gateway-read-only-test", request())
     assert result.accepted is False
     assert "somente leitura" in result.message
-    assert mt5.calls == []
+    assert mt5.calls == ["initialize", "account_info", "shutdown"]
