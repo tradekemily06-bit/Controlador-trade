@@ -9,7 +9,7 @@ it cannot initialize MT5, submit, close, or modify orders/positions.
 def main() -> int:
     print("VALIDATION=BLOCKED")
     print("REASON=MT5 DEMO está em modo somente leitura.")
-    print("ORDER_SEND=False")
+    print("ORDER_SUBMISSION=False")
     print("POSITION_MUTATION=False")
     print("REAL=False")
     return 3
