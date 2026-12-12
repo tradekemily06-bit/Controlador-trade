@@ -226,10 +226,10 @@ class ICMarketsMT5DemoAdapter:
 class ICMarketsMT5RealAdapter(ICMarketsMT5DemoAdapter):
     """IC Markets MT5 REAL boundary used only behind the REAL gateway.
 
-    The inherited MT5 mechanics are deliberately reused so DEMO and REAL do
-    not diverge in order construction, position identity, or reconciliation.
-    This adapter accepts only REAL requests and only a MT5 account explicitly
-    classified as REAL. It never handles broker credentials.
+    REAL is deliberately blocked in this safety phase. The inherited read
+    methods may inspect a REAL account only for status/diagnostics; execute()
+    is overridden to reject every request before MT5 initialization. It never
+    handles broker credentials.
     """
 
     @staticmethod
