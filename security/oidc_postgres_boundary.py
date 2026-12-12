@@ -146,6 +146,10 @@ class OIDCPostgresTenantBoundary:
         path = str(environ.get("PATH_INFO", "/"))
         if method == "OPTIONS":
             return self.app(environ, start_response)
+        # The minimal liveness endpoint contains no tenant or operational data.
+        # Keep this exception restricted to the exact GET route.
+        if method == "GET" and path == "/api/health/live":
+            return self.app(environ, start_response)
         # The service-worker ACK is authenticated by its short-lived, owner-bound
         # receipt capability and exact HTTPS Origin inside TenantPushSubscriptionWSGI.
         # It intentionally has no foreground Bearer token. Keep this exception
