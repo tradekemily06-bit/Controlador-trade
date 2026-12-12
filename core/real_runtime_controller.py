@@ -136,10 +136,36 @@ class RealRuntimeController:
         return authorization, safety, admission
 
     def status(self) -> dict[str, Any]:
+        if not REAL_MISSION_ENABLED:
+            # Do not let environment flags, stale confirmations or runtime
+            # readiness make the disabled REAL subsystem appear admissible.
+            return {
+                "provider": self.broker_id,
+                "mission_enabled": False,
+                "explicitly_enabled": False,
+                "real_execution_allowed": False,
+                "authorization_active": False,
+                "audit_verified": False,
+                "risk_approved": False,
+                "broker_available": False,
+                "market_healthy": False,
+                "recovery_safe": False,
+                "safety_ready": False,
+                "safety_reasons": [REAL_DISABLED_MESSAGE],
+                "admitted": False,
+                "admission_reasons": [REAL_DISABLED_MESSAGE],
+                "confirmation_ttl_seconds": 0,
+                "pending_confirmations": 0,
+                "execution_allowed": False,
+                "execution_authorized": False,
+                "real": "DESABILITADO",
+                "real_dispatch": "DISABLED_PERMANENTLY",
+            }
         authorization, safety, admission = self._dependencies()
         broker_available = self._broker_available()
         return {
             "provider": self.broker_id,
+            "mission_enabled": True,
             "explicitly_enabled": authorization.explicitly_enabled,
             "real_execution_allowed": authorization.real_execution_allowed,
             "authorization_active": authorization.active,
