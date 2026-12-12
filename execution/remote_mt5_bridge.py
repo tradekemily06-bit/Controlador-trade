@@ -18,8 +18,6 @@ class RemoteMT5Bridge(Protocol):
 
     def health(self) -> BridgeHealth: ...
 
-    def execute_demo(self, request: ExecutionRequest) -> ExecutionResult: ...
-
 
 class SafeRemoteMT5Executor:
     """Fail-closed execution facade for a remote MT5 bridge."""
