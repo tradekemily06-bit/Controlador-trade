@@ -65,27 +65,24 @@ def test_real_status_remains_disabled_even_when_environment_requests_enablement(
     monkeypatch.setenv("CONTROLADOR_REAL_EXPLICITLY_ENABLED", "1")
     monkeypatch.setenv("CONTROLADOR_REAL_EXECUTION_ALLOWED", "1")
     monkeypatch.setenv("CONTROLADOR_REAL_AUDIT_VERIFIED", "1")
+    monkeypatch.setenv("CONTROLADOR_REAL_RISK_APPROVED", "1")
+    monkeypatch.setenv("CONTROLADOR_REAL_AUTHORIZATION_ID", "authorized")
+    monkeypatch.setenv("CONTROLADOR_REAL_AUDIT_ID", "audited")
 
     controller = object.__new__(real_controller.RealRuntimeController)
     controller.broker_id = "ic_markets_mt5_real"
-    controller.confirmation = SimpleNamespace(_ttl=timedelta(seconds=60), _pending={})
-    controller._dependencies = lambda: (
-        SimpleNamespace(
-            explicitly_enabled=False,
-            real_execution_allowed=False,
-            active=False,
-            audit_id="real-disabled",
-        ),
-        SimpleNamespace(ready=False, reasons=("REAL permanently disabled",)),
-        SimpleNamespace(admitted=False, reasons=("REAL permanently disabled",)),
-    )
-    controller._broker_available = lambda: False
-    controller._risk_approved = lambda: False
 
     status = controller.status()
 
+    assert status["mission_enabled"] is False
     assert status["explicitly_enabled"] is False
     assert status["real_execution_allowed"] is False
+    assert status["authorization_active"] is False
+    assert status["audit_verified"] is False
+    assert status["risk_approved"] is False
+    assert status["broker_available"] is False
+    assert status["safety_ready"] is False
+    assert status["admitted"] is False
     assert status["execution_allowed"] is False
     assert status["execution_authorized"] is False
     assert status["real"] == "DESABILITADO"
