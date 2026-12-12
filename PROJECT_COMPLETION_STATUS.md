@@ -6,9 +6,9 @@
 
 O estado de cada marco deve ser distinguido entre implementado no código, validado por testes/CI e validado fisicamente em runtime externo. O mapa macro não usa o número de P como porcentagem de conclusão: integração, testes e runtime são avaliados por evidência.
 
-O núcleo técnico, as fronteiras de execução, a interface e a primeira camada de proteção SaaS do ecossistema estão implementados. A integração escolhida para a primeira validação física continua sendo **IC Markets MT5 DEMO**; o caminho REAL controlado também está implementado no código, mas ainda não possui validação física de uma conta REAL.
+O núcleo técnico, as fronteiras de segurança, a interface e a primeira camada de proteção SaaS do ecossistema estão implementados. A integração histórica de referência é **IC Markets MT5 DEMO**. Nesta missão, o controlador REAL está permanentemente bloqueado por hard gate no código; contratos históricos de autorização não habilitam execução.
 
-**Estado desta versão:** o caminho DEMO foi preparado, testado e **validado fisicamente em 2026-10-01** com terminal MetaTrader 5 compatível e conta IC Markets DEMO conectada. A evidência inclui preflight, `order_check()`, `order_send()`, identificadores de abertura/fechamento, fechamento e confirmação de zero posições Controlador remanescentes. O caminho REAL possui gateway, autorização, admission, safety gate, confirmação humana e interface controlada. **Nenhuma operação REAL foi validada fisicamente neste ambiente.**
+**Estado desta versão:** o caminho DEMO foi preparado, testado e **validado fisicamente em 2026-10-01** com terminal MetaTrader 5 compatível e conta IC Markets DEMO conectada. A evidência inclui preflight, `order_check()`, `order_send()`, identificadores de abertura/fechamento, fechamento e confirmação de zero posições Controlador remanescentes. A arquitetura mantém contratos históricos de gateway, autorização, admission e safety gate. O hard gate atual impede prepare, confirm, close e reconcile antes de acessar runtime/gateway; variáveis de ambiente não conseguem habilitar REAL. **Nenhuma operação REAL foi validada fisicamente neste ambiente.**
 
 ## Integração macro consolidada
 
@@ -37,7 +37,7 @@ O núcleo técnico, as fronteiras de execução, a interface e a primeira camada
 - Interface web responsiva para celular e notebook.
 - Risk Gate e proteções visíveis.
 - Memória, estatísticas, replay e feedback operacional.
-- CI com suíte de testes, auditoria de dependências e compilação.
+- CI com suíte de testes, auditoria de dependências e compilação. No HEAD `080304fb17998b83198d886d9bf4aef33b3e3f48`: 3.256 testes aprovados, 37 ignorados e 48 subtestes aprovados; PostgreSQL tenant/subject RLS, validação PowerShell, auditoria de dependências, compilação Python e builds/smoke tests de containers aprovados.
 - Proteções HTTP, request ID, rate limiting, limite de payload e CSP.
 - Nenhuma credencial de conta deve ser persistida no repositório.
 
@@ -60,17 +60,17 @@ Evidência externa obtida no terminal Windows + MT5 IC Markets DEMO conectado: `
 
 ## REAL — estado verdadeiro
 
-**EXECUÇÃO REAL: CONTROLADA E NÃO AUTORIZADA POR PADRÃO.**
+**EXECUÇÃO REAL: PERMANENTEMENTE DESABILITADA NESTA MISSÃO.**
 
-A arquitetura possui contratos, testes e a superfície operacional da fronteira REAL. Isso não equivale a uma operação REAL já validada nem a uma autorização automática para operar dinheiro real.
+A arquitetura possui contratos históricos da fronteira REAL, mas o código operacional atual mantém `REAL_MISSION_ENABLED = False`. O status informa `explicitly_enabled=false`, `real_execution_allowed=false`, `execution_allowed=false`, `execution_authorized=false` e `real=DESABILITADO`. Os métodos de preparação, confirmação, fechamento e reconciliação são bloqueados antes de tocar runtime/gateway. O serviço legado também bloqueia diretamente ciclo, fechamento e reconciliação MT5. Isso não equivale a uma operação REAL validada nem autoriza dinheiro real.
 
-Para uma liberação REAL em ambiente produtivo ainda serão necessárias as condições de produção/identidade/segurança previstas pelo projeto, incluindo identidade confiável, isolamento durável por tenant/usuário, transporte seguro, gestão de segredos, auditoria durável, rate limiting centralizado e autorização REAL explícita.
+Não existe liberação REAL nesta missão. Qualquer eventual mudança futura exigiria nova decisão explícita do proprietário, revisão de segurança independente e validação completa de identidade, isolamento durável por tenant/usuário, transporte seguro, gestão de segredos e auditoria. Nenhuma variável de ambiente ou configuração operacional pode reativar REAL enquanto o hard gate permanecer no código.
 
 Nenhuma interface, memória, replay, notícia, aprendizado ou análise pode habilitar REAL por conta própria.
 
 ## SaaS / produção
 
-A primeira camada de hardening SaaS foi validada no CI. Ela não é, sozinha, um sistema completo de SaaS multiusuário: identidade, autorização, isolamento persistente, sessões, gestão de segredos e HTTPS de produção pertencem à infraestrutura de produção.
+A primeira camada de hardening SaaS e os testes PostgreSQL tenant/subject RLS passaram no CI. Isso não é, por si só, um sistema SaaS multiusuário hospedado completo: OIDC de produção, membership, persistência remota durável, gestão de secrets, HTTPS, backup off-site e restore real continuam pendentes.
 
 ## Validação de dispositivo
 
