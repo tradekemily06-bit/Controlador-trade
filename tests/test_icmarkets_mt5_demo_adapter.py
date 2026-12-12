@@ -154,4 +154,4 @@ def test_registered_demo_gateway_cannot_dispatch_an_order():
     result = gateway.execute("gateway-read-only-test", request())
     assert result.accepted is False
     assert "somente leitura" in result.message
-    assert mt5.calls == ["initialize", "account_info", "shutdown"]
+    assert mt5.calls == []
