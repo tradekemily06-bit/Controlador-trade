@@ -57,7 +57,7 @@ def build_standalone_application(
     strategy_trial_context: Any | None = None,
     market_snapshot_store: Any | None = None,
 ) -> UnifiedEcosystemApplication:
-    """Compose six visible areas and internal capabilities around one shared intelligence coordinator.
+    """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
 
     This factory is read-only with respect to trading and fiscal records.
     Fiscal write workflows require separate authenticated application actions.
@@ -530,6 +530,93 @@ def build_standalone_application(
             "execution_authorized": False,
         })
 
+    def memory(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        operation = str(context.get("operation", "overview")).strip().lower()
+        request_context = context.get("tenant_context")
+        memory_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context
+        )
+        limit = context.get("limit", 100)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+            raise ValueError("limit must be an integer from 1 to 2000")
+
+        if operation in {"overview", "history", "decisions", "statistics", "learning"}:
+            if memory_context is None:
+                # The local single-user simulation may inspect its own local
+                # memory view. A configured identity without tenant context
+                # must fail closed rather than falling back to shared data.
+                if trusted_identity:
+                    return {
+                        "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                        "records": [],
+                        "execution_authorized": False,
+                    }
+                local_view = getattr(ecosystem_service, "memory_view", None)
+                records = local_view(limit=limit) if callable(local_view) else []
+                return _plain({
+                    "status": "LOCAL_SINGLE_USER_SIMULATION",
+                    "scope": "LOCAL_SINGLE_USER",
+                    "records": records,
+                    "execution_authorized": False,
+                })
+
+            tenant_view = getattr(ecosystem_service, "tenant_memory_view", None)
+            if not callable(tenant_view):
+                return {
+                    "status": "TENANT_MEMORY_STORE_NOT_CONNECTED",
+                    "records": [],
+                    "execution_authorized": False,
+                }
+            records = tenant_view(memory_context, limit=limit)
+            statistics = (
+                ecosystem_service.statistics()
+                if callable(getattr(ecosystem_service, "statistics", None))
+                else {"status": "NOT_CONFIGURED"}
+            )
+            learning = (
+                ecosystem_service.learning_summary()
+                if callable(getattr(ecosystem_service, "learning_summary", None))
+                else {"status": "NOT_CONFIGURED"}
+            )
+            return _plain({
+                "status": "TENANT_MEMORY_AVAILABLE",
+                "scope": "TENANT_SCOPED",
+                "records": records,
+                "statistics": statistics,
+                "learning": learning,
+                "execution_authorized": False,
+            })
+
+        if operation == "record_decision_outcome":
+            if memory_context is None:
+                return {
+                    "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                    "execution_authorized": False,
+                }
+            decision_id = context.get("decision_id")
+            outcome = context.get("outcome")
+            if not isinstance(decision_id, str) or not decision_id.strip():
+                raise ValueError("decision_id is required")
+            record_outcome = getattr(ecosystem_service, "record_tenant_outcome", None)
+            if not callable(record_outcome):
+                return {
+                    "status": "TENANT_MEMORY_STORE_NOT_CONNECTED",
+                    "execution_authorized": False,
+                }
+            updated = record_outcome(memory_context, decision_id, outcome)
+            return _plain({
+                "status": "OUTCOME_RECORDED",
+                "record": updated,
+                "execution_authorized": False,
+                "outcome_source": "MANUAL_MEMORY_REVIEW",
+            })
+
+        return {
+            "status": "UNSUPPORTED_MEMORY_OPERATION",
+            "execution_authorized": False,
+        }
+
     def fiscal(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         if fiscal_reserve is None or not fiscal_owner_id:
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
@@ -590,6 +677,7 @@ def build_standalone_application(
     app.register_handler(ApplicationArea.COMMAND_CABIN, command_cabin)
     app.register_handler(ApplicationArea.ANALYSIS, analysis)
     app.register_handler(ApplicationArea.STUDY, study)
+    app.register_handler(ApplicationArea.MEMORY, memory)
     # Register every visible area even when a dependency is absent. The handler
     # returns an explicit NOT_CONFIGURED state instead of making the area vanish
     # from dispatch or appear as an unknown route.
