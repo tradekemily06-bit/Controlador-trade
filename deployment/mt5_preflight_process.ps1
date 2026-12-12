@@ -26,10 +26,18 @@ function Invoke-ControlledPreflightProcess {
         }
         $stdout = if (Test-Path -LiteralPath $stdoutPath -PathType Leaf) { Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue } else { '' }
         $stderr = if (Test-Path -LiteralPath $stderrPath -PathType Leaf) { Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue } else { '' }
+        $exitCode = $null
+        if (-not $timedOut) {
+            $process.Refresh()
+            $exitCode = $process.ExitCode
+            if ($null -eq $exitCode) {
+                throw "O subprocesso PID $($process.Id) terminou, mas o código de saída não pôde ser obtido."
+            }
+        }
         return [pscustomobject]@{
             ProcessId = $process.Id
             TimedOut = $timedOut
-            ExitCode = if ($timedOut) { $null } else { $process.ExitCode }
+            ExitCode = $exitCode
             KillExitCode = $killExitCode
             StdOut = [string]$stdout
             StdErr = [string]$stderr
