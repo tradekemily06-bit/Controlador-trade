@@ -237,7 +237,15 @@ raise SystemExit(0 if healthy else 1)
 function Get-ConfiguredMt5Process {
     # Fail closed if multiple matching instances make ownership ambiguous.
     $configuredPath = [System.IO.Path]::GetFullPath($Mt5TerminalPath)
-    $candidates = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    try {
+        $processSnapshot = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        $reason = "Não foi possível enumerar processos do Windows; inicialização do MT5 bloqueada para evitar instância duplicada: $($_.Exception.Message)"
+        Write-SupervisorStatus 'ATTENTION' $reason
+        Write-SupervisorLog $reason
+        throw $reason
+    }
+    $candidates = @($processSnapshot |
         Where-Object {
             $_.Name -ieq ([System.IO.Path]::GetFileName($configuredPath)) -and
             -not [string]::IsNullOrWhiteSpace($_.ExecutablePath) -and
