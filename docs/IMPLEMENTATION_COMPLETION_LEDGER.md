@@ -5,7 +5,7 @@ This ledger is the continuity register for all work already started in the stand
 ## Non-negotiable product decisions
 
 - One standalone, broker-neutral application; no EA dependency.
-- Preserve the existing Lovable interface exactly. No redesign, renamed sections, new navigation area, or fake live values.
+- Preserve the existing seven-area Lovable interface exactly. No redesign, renamed sections, unapproved navigation changes, or fake live values.
 - Exactly seven visible areas, in order: Cabine de Comando; Análise; Estudo; Memória; Reserva Fiscal; Assistente do Ecossistema; Central.
 - The Memória area is user-visible; its tenant-scoped decision-memory store, learning, context graph, audit and orchestration remain shared internal capabilities.
 - The historical six-area contract recorded in PR #534 was superseded by the owner-approved seven-area delivery scope on 12 December 2026.
