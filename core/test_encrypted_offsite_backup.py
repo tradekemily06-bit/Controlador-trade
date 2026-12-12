@@ -26,6 +26,8 @@ class MemoryObjectStore:
 
 
 class TestKMS:
+    __test__ = False  # Helper fixture, not a pytest test class.
+
     def __init__(self):
         self.key = b"K" * 32
 
