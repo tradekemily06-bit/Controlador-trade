@@ -17,6 +17,7 @@ from analysis.versioned_strategy_replay import evaluate_registered_strategy_tria
 from analysis.net_return_robustness import evaluate_cost_adjusted_robustness
 from analysis.position_sizing import calculate_research_position_size
 from analysis.forecast_calibration import evaluate_forecast_calibration
+from analysis.tenant_decision_analytics import summarize_tenant_decisions, build_tenant_decision_report
 from core.senior_context_orchestrator import SeniorContextInput
 from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
@@ -56,6 +57,7 @@ def build_standalone_application(
     strategy_trial_ledger: Any | None = None,
     strategy_trial_context: Any | None = None,
     market_snapshot_store: Any | None = None,
+    operation_learning_store: Any | None = None,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
 
@@ -84,6 +86,22 @@ def build_standalone_application(
     app.market_data_provider_status = "REGISTERED_NOT_TESTED" if market_analyzer is not None else "NOT_CONFIGURED"
     app.market_data_registry = market_data_registry
 
+    def tenant_decision_records(context: TenantContext | None, *, limit: int = 2000):
+        """Load only records belonging to the trusted tenant/subject context."""
+        if context is None:
+            return None
+        store = getattr(ecosystem_service, "tenant_decision_memory", None)
+        loader = getattr(store, "load", None)
+        if not callable(loader):
+            return None
+        return loader(context, limit=limit)
+
+    def tenant_decision_statistics(context: TenantContext | None):
+        records = tenant_decision_records(context)
+        if records is None:
+            return {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED"}
+        return summarize_tenant_decisions(records)
+
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         return _plain({
             "system": ecosystem_service.system_status(),
@@ -110,18 +128,43 @@ def build_standalone_application(
     def analysis(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         if operation in {"statistics", "performance"}:
+            if strategy_trial_context is not None:
+                statistics = tenant_decision_statistics(strategy_trial_context)
+                status = (
+                    "TENANT_SCOPED_STATISTICS_AVAILABLE"
+                    if statistics.get("scope") == "TENANT_AND_SUBJECT"
+                    else statistics.get("status", "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED")
+                )
+            elif trusted_identity:
+                statistics = {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"}
+                status = statistics["status"]
+            else:
+                statistics = ecosystem_service.statistics()
+                status = "LOCAL_SINGLE_USER_SIMULATION"
             return _plain({
-                "statistics": ecosystem_service.statistics(),
-                "reporting_status": "STATISTICS_AVAILABLE",
+                "statistics": statistics,
+                "reporting_status": status,
                 "execution_authorized": False,
             })
         if operation in {"reports", "report", "export"}:
-            report_builder = getattr(ecosystem_service, "decision_report", None)
-            if not callable(report_builder):
-                return {"status": "REPORT_NOT_CONNECTED", "execution_authorized": False}
             limit = context.get("limit", 1000)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
                 raise ValueError("limit must be an integer from 1 to 1000")
+            if strategy_trial_context is not None:
+                records = tenant_decision_records(strategy_trial_context, limit=2000)
+                if records is None:
+                    return {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED", "execution_authorized": False}
+                report = build_tenant_decision_report(records, limit=limit)
+                return _plain({
+                    "report": report,
+                    "reporting_status": "TENANT_SCOPED_DECISION_REPORT_READY",
+                    "execution_authorized": False,
+                })
+            if trusted_identity:
+                return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
+            report_builder = getattr(ecosystem_service, "decision_report", None)
+            if not callable(report_builder):
+                return {"status": "REPORT_NOT_CONNECTED", "execution_authorized": False}
             return _plain({
                 "report": report_builder(limit=limit),
                 "reporting_status": "DECISION_REPORT_READY",
@@ -211,19 +254,48 @@ def build_standalone_application(
             request_context if isinstance(request_context, TenantContext)
             else strategy_trial_context
         )
-        learning = (
-            ecosystem_service.learning_summary()
-            if operation in {"overview", "attempts"} else {}
-        )
+        if operation in {"overview", "attempts"}:
+            if tenant_trial_context is not None:
+                list_learning = getattr(operation_learning_store, "list_for_owner", None)
+                if callable(list_learning):
+                    learning = {
+                        "status": "TENANT_OPERATION_LEARNING_AVAILABLE",
+                        "records": list_learning(tenant_trial_context, limit=500),
+                        "scope": "TENANT_AND_SUBJECT",
+                        "execution_authorized": False,
+                    }
+                else:
+                    learning = {
+                        "status": "TENANT_SCOPED_LEARNING_STORE_NOT_CONNECTED",
+                        "records": [],
+                        "scope": "TENANT_AND_SUBJECT",
+                        "execution_authorized": False,
+                    }
+            elif trusted_identity:
+                learning = {
+                    "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                    "records": [],
+                    "execution_authorized": False,
+                }
+            else:
+                learning = ecosystem_service.learning_summary()
+        else:
+            learning = {}
         if operation in {"decision_history", "decision_memory_history"}:
             if strategy_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "records": [], "execution_authorized": False}
             limit = context.get("limit", 100)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
                 raise ValueError("limit must be an integer from 1 to 2000")
+            records = tenant_decision_records(strategy_trial_context, limit=limit)
+            statistics = (
+                summarize_tenant_decisions(records)
+                if records is not None
+                else {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED"}
+            )
             return _plain({
                 "records": ecosystem_service.tenant_memory_view(strategy_trial_context, limit=limit),
-                "statistics": ecosystem_service.statistics(),
+                "statistics": statistics,
                 "execution_authorized": False,
             })
         if operation == "record_decision_outcome":
@@ -236,9 +308,15 @@ def build_standalone_application(
             updated = ecosystem_service.record_tenant_outcome(
                 strategy_trial_context, decision_id, outcome
             )
+            records = tenant_decision_records(strategy_trial_context, limit=2000)
+            statistics = (
+                summarize_tenant_decisions(records)
+                if records is not None
+                else {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED"}
+            )
             return _plain({
                 "record": updated,
-                "statistics": ecosystem_service.statistics(),
+                "statistics": statistics,
                 "execution_authorized": False,
                 "outcome_source": "MANUAL_STUDY",
             })
@@ -514,7 +592,13 @@ def build_standalone_application(
                 "professor_uses_validated_knowledge_only": True,
             }
         else:
-            payload = {"learning": learning, "statistics": ecosystem_service.statistics()}
+            if tenant_trial_context is not None:
+                statistics = tenant_decision_statistics(tenant_trial_context)
+            elif trusted_identity:
+                statistics = {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"}
+            else:
+                statistics = ecosystem_service.statistics()
+            payload = {"learning": learning, "statistics": statistics}
         return _plain({
             **payload,
             "curriculum": [
