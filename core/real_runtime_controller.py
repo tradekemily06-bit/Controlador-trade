@@ -19,6 +19,12 @@ from execution.real_gateway import RealExecutionGateway, RealGatewayResult
 from execution.default_registry import IC_MARKETS_MT5_REAL, build_real_registry
 
 
+# This delivery is permanently read-only. Environment variables and runtime
+# authorization records must never enable REAL execution in this mission.
+REAL_MISSION_ENABLED = False
+REAL_DISABLED_MESSAGE = "execução REAL está permanentemente desabilitada nesta fase somente leitura."
+
+
 class RealRuntimeController:
     """Single runtime boundary for explicit, human-confirmed MT5 REAL execution.
 
@@ -67,8 +73,8 @@ class RealRuntimeController:
     def _authorization(self) -> RealExecutionAuthorization:
         authorization_id = os.environ.get("CONTROLADOR_REAL_AUTHORIZATION_ID", "").strip()
         audit_id = os.environ.get("CONTROLADOR_REAL_AUDIT_ID", "").strip()
-        explicitly_enabled = self._env_bool("CONTROLADOR_REAL_EXPLICITLY_ENABLED") and bool(authorization_id)
-        real_execution_allowed = self._env_bool("CONTROLADOR_REAL_EXECUTION_ALLOWED") and bool(audit_id)
+        explicitly_enabled = REAL_MISSION_ENABLED and self._env_bool("CONTROLADOR_REAL_EXPLICITLY_ENABLED") and bool(authorization_id)
+        real_execution_allowed = REAL_MISSION_ENABLED and self._env_bool("CONTROLADOR_REAL_EXECUTION_ALLOWED") and bool(audit_id)
         return RealExecutionAuthorization(
             authorization_id=authorization_id or "real-disabled",
             audit_id=audit_id or "real-disabled",
@@ -148,7 +154,10 @@ class RealRuntimeController:
             "admission_reasons": admission.reasons,
             "confirmation_ttl_seconds": int(self.confirmation._ttl.total_seconds()),
             "pending_confirmations": len(self.confirmation._pending),
-            "real_dispatch": "MANUAL_CONFIRMATION_REQUIRED",
+            "execution_allowed": False,
+            "execution_authorized": False,
+            "real": "DESABILITADO",
+            "real_dispatch": "DISABLED_PERMANENTLY",
         }
 
     @staticmethod
@@ -172,6 +181,8 @@ class RealRuntimeController:
         )
 
     def prepare(self, *, request_id: str, symbol: str, signal: str, amount: float, duration_seconds: int):
+        if not REAL_MISSION_ENABLED:
+            raise PermissionError(REAL_DISABLED_MESSAGE)
         authorization, safety, admission = self._dependencies()
         if not authorization.active:
             raise PermissionError("REAL não está explicitamente habilitado.")
@@ -208,6 +219,8 @@ class RealRuntimeController:
         amount: float,
         duration_seconds: int,
     ) -> RealGatewayResult:
+        if not REAL_MISSION_ENABLED:
+            raise PermissionError(REAL_DISABLED_MESSAGE)
         authorization, safety, admission = self._dependencies()
         request = self._request(
             request_id=request_id,
@@ -227,6 +240,8 @@ class RealRuntimeController:
         )
 
     def close_and_reconcile(self, *, request_id: str, external_id: str):
+        if not REAL_MISSION_ENABLED:
+            raise PermissionError(REAL_DISABLED_MESSAGE)
         record = self.runtime.execution_ledger.record_for(request_id)
         if record is None:
             raise ValueError("request_id REAL não encontrado no ledger.")
@@ -248,4 +263,6 @@ class RealRuntimeController:
         return close
 
     def reconcile(self, *, request_id: str, executed: bool) -> None:
+        if not REAL_MISSION_ENABLED:
+            raise PermissionError(REAL_DISABLED_MESSAGE)
         self.gateway.reconcile_unknown(request_id, executed=bool(executed))
