@@ -199,7 +199,7 @@ def test_study_reads_and_updates_only_trusted_tenant_decision_memory(tmp_path):
     )
     architecture = app.architecture()
     assert architecture["all_area_handlers_connected"] is True
-    assert len(architecture["area_handler_status"]) == 6
+    assert len(architecture["area_handler_status"]) == 7
 
     history = app.handle(
         area="study",
@@ -208,6 +208,15 @@ def test_study_reads_and_updates_only_trusted_tenant_decision_memory(tmp_path):
     )
     assert history["result"]["records"][0]["decision_id"] == record.decision_id
     assert history["result"]["statistics"]["total"] == 1
+
+    memory_area = app.handle(
+        area="memory",
+        task="consultar memória",
+        context={"operation": "history"},
+    )
+    assert memory_area["status"] == "CONNECTED"
+    assert memory_area["result"]["scope"] == "TENANT_SCOPED"
+    assert memory_area["result"]["records"][0]["decision_id"] == record.decision_id
 
     updated = app.handle(
         area="study",
