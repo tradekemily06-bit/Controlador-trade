@@ -1120,15 +1120,6 @@ class StandaloneWSGIApplication:
                 request_id,
             )
 
-        if method == "GET" and path == "/api/market-data/providers":
-            registry = getattr(self.runtime, "market_data_registry", None)
-            payload = registry.status(probe_account_mode=False) if registry is not None else {"status": "NOT_CONFIGURED", "count": 0}
-            return _json_response(
-                start_response, HTTPStatus.OK,
-                {**payload, "execution_authorized": False},
-                request_id,
-            )
-
         if method == "GET" and path == "/api/market-data/timeframes":
             registry = getattr(self.runtime, "market_data_registry", None)
             selected = registry.selected() if registry is not None else None
