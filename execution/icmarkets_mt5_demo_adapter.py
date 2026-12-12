@@ -202,173 +202,18 @@ class ICMarketsMT5DemoAdapter:
             mt5.shutdown()
 
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
-        if request.mode is not ExecutionMode.DEMO:
-            return ExecutionResult(False, "IC Markets MT5 adapter aceita somente DEMO.")
-        if request.signal is Signal.AGUARDAR:
-            return ExecutionResult(False, "AGUARDAR não pode gerar ordem.")
-        if not math.isfinite(request.amount) or request.amount <= 0:
-            return ExecutionResult(False, "volume/amount deve ser maior que zero e finito.")
-
-        mt5 = self._module()
-        if not mt5.initialize():
-            return ExecutionResult(False, f"MT5 indisponível: {self._last_error(mt5)}")
-
-        try:
-            account = mt5.account_info()
-            if account is None or not self._is_demo_account(account, mt5):
-                return ExecutionResult(False, "conta MT5 não confirmada como DEMO; ordem bloqueada.")
-
-            symbol = self.config.symbol or request.symbol
-            if not isinstance(symbol, str) or not symbol.strip():
-                return ExecutionResult(False, "símbolo inválido; ordem bloqueada.")
-            symbol = symbol.strip()
-            if not mt5.symbol_select(symbol, True):
-                return ExecutionResult(False, f"símbolo não disponível no MT5: {symbol}")
-
-            symbol_info = mt5.symbol_info(symbol)
-            if symbol_info is None or not self._valid_volume(request.amount, symbol_info):
-                return ExecutionResult(False, f"volume inválido para o símbolo {symbol}; ordem bloqueada.")
-
-            tick = mt5.symbol_info_tick(symbol)
-            if tick is None:
-                return ExecutionResult(False, f"cotação indisponível para {symbol}.")
-
-            is_buy = request.signal is Signal.COMPRA
-            order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
-            price = tick.ask if is_buy else tick.bid
-            if not isinstance(price, (int, float)) or not math.isfinite(float(price)) or price <= 0:
-                return ExecutionResult(False, f"cotação inválida para {symbol}; ordem bloqueada.")
-
-            payload = {
-                "action": mt5.TRADE_ACTION_DEAL,
-                "symbol": symbol,
-                "volume": float(request.amount),
-                "type": order_type,
-                "price": price,
-                "deviation": self.config.deviation,
-                "magic": self.config.magic,
-                "type_time": mt5.ORDER_TIME_GTC,
-                "type_filling": mt5.ORDER_FILLING_IOC,
-            }
-
-            check = mt5.order_check(payload)
-            if check is None or getattr(check, "retcode", 0) != 0:
-                return ExecutionResult(False, f"order_check bloqueou a ordem: {check}; mt5_last_error={self._last_error(mt5)}")
-
-            result = mt5.order_send(payload)
-            if result is None:
-                return ExecutionResult(False, f"order_send sem confirmação: {self._last_error(mt5)}")
-
-            retcode = getattr(result, "retcode", None)
-            success_code = getattr(mt5, "TRADE_RETCODE_DONE", None)
-            if success_code is None or retcode != success_code:
-                return ExecutionResult(False, f"ordem rejeitada pelo MT5: retcode={retcode}")
-
-            external_id = getattr(result, "order", None) or getattr(result, "deal", None)
-            if external_id is None:
-                return ExecutionResult(
-                    False,
-                    "MT5 aceitou a ordem, mas não forneceu identificador externo; confirmação bloqueada.",
-                )
-
-            return ExecutionResult(True, "ordem DEMO enviada e confirmada pelo MT5.", str(external_id))
-        finally:
-            mt5.shutdown()
+        """DEMO execution is intentionally disabled: this adapter is read-only."""
+        return ExecutionResult(
+            False,
+            "MT5 DEMO está em modo somente leitura; envio de ordens bloqueado.",
+        )
 
     def close_position(self, external_id: str) -> ExecutionResult:
-        """Close only the confirmed DEMO position identified by this adapter's order ticket."""
-        if not isinstance(external_id, str) or not external_id.strip():
-            return ExecutionResult(False, "external_id inválido; fechamento bloqueado.")
-        mt5 = self._module()
-        if not mt5.initialize():
-            return ExecutionResult(False, f"MT5 indisponível: {self._last_error(mt5)}")
-        try:
-            account = mt5.account_info()
-            if account is None or not self._is_demo_account(account, mt5):
-                return ExecutionResult(False, "conta MT5 não confirmada como DEMO; fechamento bloqueado.")
-            try:
-                target_ticket = int(external_id)
-            except (TypeError, ValueError):
-                return ExecutionResult(False, "external_id deve ser um ticket MT5 numérico.")
-
-            # Opening results expose an order/deal ticket, while MT5 can assign
-            # a distinct position ticket. Resolve the external identity to the
-            # exact owned position before sending a close.
-            position_ticket = None
-            deal_fn = getattr(mt5, "history_deals_get", None)
-            if callable(deal_fn):
-                deals = tuple(deal_fn(ticket=target_ticket) or ())
-                for deal in reversed(deals):
-                    candidate = getattr(deal, "position_id", None)
-                    if candidate is not None and int(candidate) > 0:
-                        position_ticket = int(candidate)
-                        break
-            if position_ticket is None:
-                order_fn = getattr(mt5, "history_orders_get", None)
-                if callable(order_fn):
-                    orders = tuple(order_fn(ticket=target_ticket) or ())
-                    for order in reversed(orders):
-                        candidate = getattr(order, "position_id", None)
-                        if candidate is not None and int(candidate) > 0:
-                            position_ticket = int(candidate)
-                            break
-            if position_ticket is None:
-                return ExecutionResult(False, "external_id não pôde ser associado a uma posição MT5; fechamento bloqueado.")
-
-            positions = tuple(mt5.positions_get() or ())
-            matches = tuple(
-                p for p in positions
-                if int(getattr(p, "ticket", -1)) == position_ticket
-                and int(getattr(p, "magic", -1)) == self.config.magic
-            )
-            if len(matches) != 1:
-                return ExecutionResult(False, "posição DEMO do Controlador não encontrada de forma única; fechamento bloqueado.")
-            position = matches[0]
-            symbol = str(getattr(position, "symbol", "")).strip()
-            volume = float(getattr(position, "volume", 0.0))
-            position_type = getattr(position, "type", None)
-            buy_type = getattr(mt5, "POSITION_TYPE_BUY", None)
-            sell_type = getattr(mt5, "POSITION_TYPE_SELL", None)
-            if buy_type is None or sell_type is None or position_type not in (buy_type, sell_type):
-                return ExecutionResult(False, "tipo de posição MT5 inválido; fechamento bloqueado.")
-            close_type = mt5.ORDER_TYPE_SELL if position_type == buy_type else mt5.ORDER_TYPE_BUY
-            tick = mt5.symbol_info_tick(symbol)
-            if tick is None:
-                return ExecutionResult(False, f"cotação indisponível para fechamento de {symbol}.")
-            price = float(tick.bid if position_type == buy_type else tick.ask)
-            if not math.isfinite(price) or price <= 0 or not math.isfinite(volume) or volume <= 0:
-                return ExecutionResult(False, "preço/volume inválido para fechamento; ordem bloqueada.")
-            payload = {
-                "action": mt5.TRADE_ACTION_DEAL,
-                "symbol": symbol,
-                "volume": volume,
-                "type": close_type,
-                "position": int(position.ticket),
-                "price": price,
-                "deviation": self.config.deviation,
-                "magic": self.config.magic,
-                "type_time": mt5.ORDER_TIME_GTC,
-                "type_filling": mt5.ORDER_FILLING_IOC,
-            }
-            check = mt5.order_check(payload)
-            if check is None or getattr(check, "retcode", 0) != 0:
-                return ExecutionResult(False, f"order_check do fechamento bloqueou a ordem: {check}; mt5_last_error={self._last_error(mt5)}")
-            result = mt5.order_send(payload)
-            if result is None or getattr(result, "retcode", None) != getattr(mt5, "TRADE_RETCODE_DONE", None):
-                return ExecutionResult(False, f"fechamento rejeitado pelo MT5: {result}; mt5_last_error={self._last_error(mt5)}")
-            close_external_id = getattr(result, "order", None) or getattr(result, "deal", None)
-            if close_external_id is None:
-                return ExecutionResult(False, "MT5 confirmou fechamento sem identificador externo.")
-            remaining = tuple(
-                p for p in (mt5.positions_get() or ())
-                if int(getattr(p, "magic", -1)) == self.config.magic
-                and str(getattr(p, "symbol", "")).strip() == symbol
-            )
-            if any(int(getattr(p, "ticket", -1)) == int(position.ticket) for p in remaining):
-                return ExecutionResult(False, "MT5 confirmou o fechamento, mas a posição Controlador ainda permanece aberta.")
-            return ExecutionResult(True, "posição DEMO fechada e confirmada pelo MT5.", str(close_external_id))
-        finally:
-            mt5.shutdown()
+        """Position mutation is intentionally disabled in the current safety phase."""
+        return ExecutionResult(
+            False,
+            "MT5 DEMO está em modo somente leitura; fechamento de posições bloqueado.",
+        )
 
     @staticmethod
     def _last_error(mt5: Any) -> str:
@@ -393,15 +238,8 @@ class ICMarketsMT5RealAdapter(ICMarketsMT5DemoAdapter):
         return real_mode is not None and getattr(account, "trade_mode", None) == real_mode
 
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
-        if request.mode is not ExecutionMode.REAL:
-            return ExecutionResult(False, "IC Markets MT5 REAL adapter aceita somente REAL.")
-        # Reuse the proven MT5 execution mechanics while keeping the request
-        # boundary explicit. The inherited implementation performs the same
-        # account, symbol, volume, quote, order_check and order_send checks;
-        # the subclass account predicate above makes those checks REAL-only.
-        from dataclasses import replace
-        demo_shaped_request = replace(request, mode=ExecutionMode.DEMO)
-        result = super().execute(demo_shaped_request)
-        if result.accepted:
-            return ExecutionResult(True, "ordem REAL enviada e confirmada pelo MT5.", result.external_id)
-        return result
+        """REAL execution remains explicitly disabled; no MT5 access is allowed."""
+        return ExecutionResult(
+            False,
+            "execução REAL está desabilitada nesta fase; nenhuma ordem foi enviada.",
+        )
