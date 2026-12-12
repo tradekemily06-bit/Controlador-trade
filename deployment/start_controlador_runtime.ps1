@@ -522,9 +522,167 @@ while (-not (Test-Path -LiteralPath $stopPath -PathType Leaf)) {
 
     # A task restart can overlap an older app process that survived. Do not
     # create a second controller instance; app.py also owns the runtime lock.
-    $existingController = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    try {
+        $controllerProcessSnapshot = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        $reason = "Não foi possível enumerar processos do Windows; inicialização bloqueada para evitar uma segunda instância: $($_.Exception.Message)"
+        Write-StartupLog $reason
+        Write-SupervisorStatus 'ATTENTION' $reason
+        Start-Sleep -Seconds 30
+        continue
+    }
+    $existingController = $controllerProcessSnapshot |
         Where-Object {
-            $_.Name -match '^(python|python3)(\.exe)?$' -and
+            $_.Name -match '^(python|python3)(\.exe)?
+
+    $process = $null
+    if ($null -ne $existingController) {
+        Write-StartupLog "Instância existente detectada (PID $($existingController.ProcessId)); verificando /api/health/live."
+        if (Test-ControllerHealth) {
+            $process = Get-Process -Id $existingController.ProcessId -ErrorAction Stop
+            Write-SupervisorStatus 'STARTING' 'Instância existente responde ao liveness; validando segurança detalhada sem reinício automático.'
+        } else {
+            if (Test-SafeRepairAuthorization -Action 'restart_controller' -AttemptsUsed $restartTimes.Count -MaxAttempts $MaxRestartsPerHour) {
+                Write-StartupLog "Instância existente não respondeu liveness; política autorizou encerrar somente o processo app.py."
+                $existingProcess = Get-Process -Id $existingController.ProcessId -ErrorAction SilentlyContinue
+                if ($null -ne $existingProcess -and -not (Stop-ControllerProcess -Process $existingProcess -Reason 'Instância existente sem liveness')) {
+                    $process = Get-Process -Id $existingController.ProcessId -ErrorAction SilentlyContinue
+                    Write-SupervisorStatus 'ATTENTION' 'Processo app.py não foi encerrado; nenhuma segunda instância será iniciada.'
+                }
+            } else {
+                Write-StartupLog "Instância existente não responde, mas o reparo foi bloqueado: $script:LastRepairAuthorizationDiagnostic"
+                $process = Get-Process -Id $existingController.ProcessId -ErrorAction SilentlyContinue
+                Write-SupervisorStatus 'ATTENTION' "Instância existente não responde ao liveness; reparo automático bloqueado: $script:LastRepairAuthorizationDiagnostic"
+            }
+        }
+    }
+
+    if ($null -eq $process) {
+        if ($restartTimes.Count -gt 0 -and
+            -not (Test-SafeRepairAuthorization -Action 'restart_controller' -AttemptsUsed $restartTimes.Count -MaxAttempts $MaxRestartsPerHour)) {
+            Write-StartupLog "Nova inicialização automática do Controlador bloqueada pela política: $script:LastRepairAuthorizationDiagnostic"
+            Write-SupervisorStatus 'ATTENTION' "Nova inicialização bloqueada pela política de autorreparo: $script:LastRepairAuthorizationDiagnostic"
+            Start-Sleep -Seconds 30
+            continue
+        }
+        Write-StartupLog 'Iniciando app.py sob supervisão.'
+        if (Test-Path -LiteralPath $appStdoutPath) { Remove-Item -LiteralPath $appStdoutPath -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $appStderrPath) { Remove-Item -LiteralPath $appStderrPath -Force -ErrorAction SilentlyContinue }
+
+        $appPath = Join-Path $ProjectRoot 'app.py'
+        $process = Start-Process -FilePath $PythonExe -ArgumentList @('-u', $appPath) -WorkingDirectory $ProjectRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $appStdoutPath -RedirectStandardError $appStderrPath
+        Write-SupervisorStatus 'STARTING' "app.py iniciado; aguardando /api/health (PID $($process.Id))."
+    }
+
+    $healthy = Wait-ControllerHealth -Process $process -WaitSeconds $HealthWaitSeconds
+    if ($healthy) {
+        Write-StartupLog "Controlador respondeu ao liveness (PID $($process.Id)); verificando segurança detalhada separadamente."
+        $safetyReady = Test-ControllerSafety
+        if ($safetyReady) {
+            Write-SupervisorStatus 'HEALTHY' 'app.py ativo; liveness e health detalhado confirmados; REAL bloqueado.'
+        } else {
+            Write-StartupLog "Health detalhado requer atenção: $script:LastControllerSafetyDiagnostic"
+            Write-SupervisorStatus 'ATTENTION' "app.py está vivo; health detalhado indisponível ou inseguro: $script:LastControllerSafetyDiagnostic. Execução permanece bloqueada."
+        }
+        $healthFailures = 0
+        $safetyProbeCounter = 0
+        while (-not $process.HasExited) {
+            if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
+                Write-StartupLog 'Parada controlada detectada enquanto o Controlador estava saudável.'
+                Stop-ControllerProcess -Process $process -Reason 'Parada controlada solicitada pelo runtime'
+                break
+            }
+            if (Test-ControllerHealth) {
+                $healthFailures = 0
+            } else {
+                $healthFailures++
+                Write-StartupLog "Liveness do Controlador falhou ($healthFailures/$HealthFailureThreshold) enquanto o processo permanecia ativo; detalhe=$script:LastControllerLivenessDiagnostic."
+                if ($healthFailures -ge $HealthFailureThreshold) {
+                    if (Test-SafeRepairAuthorization -Action 'restart_controller' -AttemptsUsed $restartTimes.Count -MaxAttempts $MaxRestartsPerHour) {
+                        Write-StartupLog 'Liveness do Controlador permaneceu indisponível; política autorizou recuperação supervisionada.'
+                        Stop-ControllerProcess -Process $process -Reason 'Liveness não respondeu; encerrando processo para recuperação limpa'
+                        break
+                    }
+                    Write-StartupLog "Reparo automático do Controlador bloqueado pela política: $script:LastRepairAuthorizationDiagnostic"
+                    Write-SupervisorStatus 'ATTENTION' "Liveness indisponível, mas reparo automático bloqueado: $script:LastRepairAuthorizationDiagnostic"
+                    $healthFailures = 0
+                    Start-Sleep -Seconds 30
+                }
+            }
+
+            $safetyProbeCounter++
+            if ($safetyProbeCounter -ge 10) {
+                $safetyProbeCounter = 0
+                $safetyReady = Test-ControllerSafety
+                if ($safetyReady) {
+                    Write-SupervisorStatus 'HEALTHY' 'app.py ativo; liveness e health detalhado confirmados; REAL bloqueado.'
+                } else {
+                    Write-StartupLog "Health detalhado requer atenção: $script:LastControllerSafetyDiagnostic"
+                    Write-SupervisorStatus 'ATTENTION' "app.py está vivo; health detalhado indisponível ou inseguro: $script:LastControllerSafetyDiagnostic. Execução permanece bloqueada."
+                }
+            }
+            Start-Sleep -Seconds $HealthPollSeconds
+        }
+        $appExitCode = if ($process.HasExited) { $process.ExitCode } else { -1 }
+    } else {
+        if (-not $process.HasExited) {
+            if (Test-SafeRepairAuthorization -Action 'restart_controller' -AttemptsUsed $restartTimes.Count -MaxAttempts $MaxRestartsPerHour) {
+                Stop-ControllerProcess -Process $process -Reason 'Liveness não respondeu durante inicialização; encerrando processo para recuperação limpa'
+            } else {
+                Write-StartupLog "Inicialização sem liveness, mas o reparo foi bloqueado: $script:LastRepairAuthorizationDiagnostic"
+                Write-SupervisorStatus 'ATTENTION' "app.py não respondeu ao liveness; reparo automático bloqueado: $script:LastRepairAuthorizationDiagnostic"
+                Start-Sleep -Seconds 30
+                continue
+            }
+        }
+        if (Test-Path -LiteralPath $appStdoutPath) { Get-Content -LiteralPath $appStdoutPath -ErrorAction SilentlyContinue | Add-Content -LiteralPath $logPath }
+        if (Test-Path -LiteralPath $appStderrPath) { Get-Content -LiteralPath $appStderrPath -ErrorAction SilentlyContinue | Add-Content -LiteralPath $logPath }
+        $appExitCode = if ($process.HasExited) { $process.ExitCode } else { -1 }
+        Write-StartupLog "Controlador não alcançou /api/health/live; código observado=$appExitCode; detalhe=$script:LastControllerLivenessDiagnostic."
+    }
+
+    if (Test-Path -LiteralPath $stopPath -PathType Leaf) { break }
+
+    $now = Get-Date
+    while ($restartTimes.Count -gt 0 -and $restartTimes[0] -lt $now.AddHours(-1)) {
+        $restartTimes.RemoveAt(0)
+    }
+
+    if ($restartTimes.Count -ge $MaxRestartsPerHour) {
+        Write-StartupLog "Limite de reinícios atingido ($MaxRestartsPerHour/h). Controlador entra em espera controlada; o supervisor continuará ativo."
+        $finalState = 'RECOVERING'
+        $finalReason = 'RESTART_LIMIT_EXCEEDED; aguardando cooldown para nova tentativa'
+        Write-SupervisorStatus $finalState $finalReason
+
+        # Keep supervision alive without retrying in a tight loop. Resume when
+        # the oldest restart falls outside the one-hour rolling window.
+        $retryAt = $restartTimes[0].AddHours(1)
+        while ((Get-Date) -lt $retryAt) {
+            if (Test-Path -LiteralPath $stopPath -PathType Leaf) { break }
+            $remainingSeconds = [int][Math]::Ceiling(($retryAt - (Get-Date)).TotalSeconds)
+            if ($remainingSeconds -le 0) { break }
+            Start-Sleep -Seconds ([Math]::Min(60, $remainingSeconds))
+        }
+        if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
+            $finalState = 'STOPPED'
+            $finalReason = 'Parada controlada durante espera de recuperação.'
+            break
+        }
+        continue
+    }
+
+    $restartTimes.Add($now)
+    Save-RestartHistory
+    Write-SupervisorStatus 'RECOVERING' "Controlador terminou com código $appExitCode; nova tentativa após backoff."
+    Start-Sleep -Seconds $RestartDelaySeconds
+}
+
+if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
+    Write-StartupLog 'Parada controlada solicitada pelo marcador do runtime.'
+    Remove-Item -LiteralPath $stopPath -Force -ErrorAction SilentlyContinue
+}
+Write-SupervisorStatus $finalState $finalReason
+ -and
             $_.CommandLine -like "*$ProjectRoot*app.py*"
         } |
         Select-Object -First 1
