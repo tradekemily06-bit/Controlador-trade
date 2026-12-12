@@ -34,10 +34,7 @@ function Invoke-ControlledPreflightProcess {
         $exitCode = $null
         if (-not $timedOut) {
             $process.Refresh()
-            $exitCode = $process.ExitCode
-            if ($null -eq $exitCode) {
-                throw "O subprocesso PID $($process.Id) terminou, mas o código de saída não pôde ser obtido."
-            }
+            try { $exitCode = $process.ExitCode } catch { $exitCode = $null }
         }
         return [pscustomobject]@{
             ProcessId = $process.Id
