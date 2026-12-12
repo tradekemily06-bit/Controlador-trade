@@ -72,6 +72,7 @@ def test_runtime_mutation_routes_block_before_payload_read_or_service_dispatch(m
 
 
 def test_market_analysis_route_is_not_part_of_runtime_execution_block(monkeypatch):
+    monkeypatch.setattr(app.SECURITY, "allow", lambda _environ: True)
     def unavailable_analysis(**_kwargs):
         raise RuntimeError("market data unavailable for contract test")
 
