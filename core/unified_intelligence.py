@@ -18,7 +18,7 @@ from core.senior_module_expertise import SeniorModuleExpertiseRegistry
 
 
 class ApplicationArea(str, Enum):
-    """The six visible areas plus the internal MEMORY capability."""
+    """The seven visible areas, including the user-facing MEMORY area."""
 
     COMMAND_CABIN = "command_cabin"
     ANALYSIS = "analysis"
