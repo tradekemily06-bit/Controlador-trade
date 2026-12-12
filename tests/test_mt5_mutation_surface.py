@@ -81,3 +81,22 @@ def test_mql5_expert_has_no_order_or_position_mutation_surface():
         "MQL5 must remain read-only; forbidden dispatch/mutation surface: "
         + ", ".join(violations)
     )
+
+
+def test_mql_and_windows_deployment_sources_have_no_mt5_mutation_api():
+    forbidden = re.compile(
+        r"\\b(?:order_send|order_check|OrderSend|PositionClose|PositionModify)\\s*\\("
+        r"|\\bTRADE_ACTION_(?:DEAL|PENDING|SLTP|REMOVE)\\b",
+        re.IGNORECASE,
+    )
+    candidates = list(ROOT.rglob("*.mq5")) + list(ROOT.rglob("*.mqh"))
+    candidates += list((ROOT / "deployment").rglob("*.ps1"))
+    violations = []
+    for path in candidates:
+        source = path.read_text(encoding="utf-8-sig")
+        if forbidden.search(source):
+            violations.append(str(path.relative_to(ROOT)))
+    assert violations == [], (
+        "MQL/PowerShell sources must not expose MT5 order/position mutation APIs: "
+        + ", ".join(violations)
+    )
