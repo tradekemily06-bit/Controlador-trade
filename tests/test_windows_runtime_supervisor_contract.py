@@ -11,6 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPERVISOR_PATH = ROOT / "deployment" / "start_controlador_runtime.ps1"
+MT5_SUPERVISOR_PATH = ROOT / "deployment" / "start_mt5_runtime.ps1"
 
 
 def _mt5_quiescence_function() -> str:
@@ -131,3 +132,29 @@ def test_failed_controller_stop_does_not_start_a_second_instance():
     assert "Stop-ControllerProcess -Process $existingProcess" in existing_instance_flow
     assert "$process = Get-Process -Id $existingController.ProcessId" in existing_instance_flow
     assert "Processo app.py não foi encerrado; nenhuma segunda instância será iniciada." in existing_instance_flow
+
+def test_controller_supervisor_fails_closed_when_windows_process_query_fails():
+    source = SUPERVISOR_PATH.read_text(encoding="utf-8-sig")
+    start = source.index("$controllerProcessSnapshot = @(Get-CimInstance Win32_Process")
+    end = source.index("\n    $existingController =", start)
+    query_block = source[source.rfind("    try {", 0, start):end]
+
+    assert "Get-CimInstance Win32_Process -ErrorAction Stop" in query_block
+    assert "catch {" in query_block
+    assert "evitar uma segunda instância" in query_block
+    assert "continue" in query_block
+    assert "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue" not in query_block
+
+
+def test_mt5_supervisor_fails_closed_when_windows_process_query_fails():
+    source = MT5_SUPERVISOR_PATH.read_text(encoding="utf-8-sig")
+    start = source.index("function Get-ConfiguredMt5Process {")
+    end = source.index("\nfunction Get-Mt5AccountSafetyState", start)
+    function = source[start:end]
+
+    assert "Get-CimInstance Win32_Process -ErrorAction Stop" in function
+    assert "catch {" in function
+    assert "evitar instância duplicada" in function
+    assert "Write-SupervisorStatus 'ATTENTION'" in function
+    assert "throw $reason" in function
+    assert "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue" not in function
