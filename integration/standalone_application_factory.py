@@ -569,22 +569,16 @@ def build_standalone_application(
                     "execution_authorized": False,
                 }
             records = tenant_view(memory_context, limit=limit)
-            statistics = (
-                ecosystem_service.statistics()
-                if callable(getattr(ecosystem_service, "statistics", None))
-                else {"status": "NOT_CONFIGURED"}
-            )
-            learning = (
-                ecosystem_service.learning_summary()
-                if callable(getattr(ecosystem_service, "learning_summary", None))
-                else {"status": "NOT_CONFIGURED"}
-            )
+            # Do not attach legacy/global statistics or learning summaries
+            # to a tenant-scoped response. They require their own tenant-scoped
+            # adapters before they can safely be exposed here.
             return _plain({
                 "status": "TENANT_MEMORY_AVAILABLE",
                 "scope": "TENANT_SCOPED",
                 "records": records,
-                "statistics": statistics,
-                "learning": learning,
+                "record_count": len(records),
+                "statistics": {"status": "TENANT_SCOPED_ADAPTER_REQUIRED"},
+                "learning": {"status": "TENANT_SCOPED_ADAPTER_REQUIRED"},
                 "execution_authorized": False,
             })
 
