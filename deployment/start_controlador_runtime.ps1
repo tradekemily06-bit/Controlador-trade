@@ -283,22 +283,32 @@ function Test-Mt5ExecutionQuiescent {
         $script:LastMt5ExecutionQuiescenceDiagnostic = "não foi possível consultar os processos do Windows: $($_.Exception.Message)"
         return $false
     }
-    $runningTerminal = $processes |
-        Where-Object {
-            $_.Name -ieq [System.IO.Path]::GetFileName($expectedTerminalPath) -and
-            $_.ExecutablePath -ieq $expectedTerminalPath
-        } | Select-Object -First 1
-    if ($null -eq $runningTerminal) {
+    $terminalName = [System.IO.Path]::GetFileName($expectedTerminalPath)
+    $terminalProcesses = @(
+        $processes | Where-Object { $_.Name -ieq $terminalName }
+    )
+    if ($terminalProcesses.Count -eq 0) {
         # This action restarts app.py only; it does not start/stop MT5 or touch
         # broker positions/orders. The app's detailed safety gate is checked
         # after startup. Do not claim the broker account has no open positions.
-        $script:LastMt5ExecutionQuiescenceDiagnostic = 'terminal MT5 configurado ausente; somente o app.py pode ser reiniciado, sem alterar posições/ordens no broker.'
+        $script:LastMt5ExecutionQuiescenceDiagnostic = 'nenhum processo terminal64.exe está ativo; somente o app.py pode ser reiniciado, sem alterar posições/ordens no broker.'
         Write-StartupLog $script:LastMt5ExecutionQuiescenceDiagnostic
         return $true
     }
 
+    $runningTerminal = $terminalProcesses |
+        Where-Object { $_.ExecutablePath -ieq $expectedTerminalPath } |
+        Select-Object -First 1
+    if ($null -eq $runningTerminal) {
+        # A terminal process exists, but Windows could not confirm that it is
+        # the configured instance. Unknown terminal identity must fail closed.
+        $script:LastMt5ExecutionQuiescenceDiagnostic = 'terminal64.exe ativo, mas o caminho do terminal configurado não pôde ser confirmado; recuperação bloqueada.'
+        Write-StartupLog $script:LastMt5ExecutionQuiescenceDiagnostic
+        return $false
+    }
+
     # When the configured terminal is running, automatic controller recovery
-    # It must be the configured terminal, on a DEMO account, with no open positions or pending orders.
+    # requires a confirmed DEMO account with no open positions or pending orders.
     try {
         $checkCode = @'
 import MetaTrader5 as mt5, os, sys
