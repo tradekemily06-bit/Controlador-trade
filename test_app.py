@@ -58,74 +58,46 @@ def test_unconfirmed_signal_stays_wait():
     assert data["signal"] == "AGUARDAR"
 
 
-def test_runtime_cycle_exposes_authoritative_cycle_lineage(monkeypatch):
+def test_runtime_cycle_is_blocked_before_service_dispatch(monkeypatch):
     import app
 
-    execution = SimpleNamespace(accepted=False, status=SimpleNamespace(value="BLOCKED"), message="blocked", external_id=None)
-    orchestration = SimpleNamespace(
-        timestamp=datetime(2026, 10, 16, 12, tzinfo=timezone.utc),
-        decision=SimpleNamespace(decision="AGUARDAR", reason="blocked"),
-        analysis=SimpleNamespace(
-            signal=SimpleNamespace(value="AGUARDAR"),
-            score=50.0,
-            reason="blocked",
-            confirmed=False,
-            symbol="EURUSD",
-            timeframe="5m",
-        ),
-        quality=SimpleNamespace(score=1.0, level=SimpleNamespace(value="FRACA"), actionable=False),
-        snapshot=SimpleNamespace(market_context=None),
-        market_data=SimpleNamespace(
-            source="IC Markets MT5 DEMO",
-            candles=tuple(
-                Candle(datetime(2026, 10, 16, 11, tzinfo=timezone.utc) + timedelta(minutes=i), 100, 101, 99, 100, 1)
-                for i in range(3)
-            ),
-        ),
-        senior_context=SimpleNamespace(cycle_id="senior-cycle-001"),
+    monkeypatch.setattr(
+        app.SERVICE,
+        "run_mt5_cycle",
+        lambda **_: pytest.fail("read-only mission must block before cycle dispatch"),
     )
-    cycle = SimpleNamespace(
-        orchestration=orchestration,
-        execution=execution,
-        plan=SimpleNamespace(request_id="req-001"),
-        automation_lifecycle=None,
-    )
-    fake_result = SimpleNamespace(stopped=True, stop_reason="blocked", cycles=(cycle,))
-    monkeypatch.setattr(app.SERVICE, "get_preferences", lambda: {"selected_mode": "DEMO", "leverage_enabled": False})
-    monkeypatch.setattr(app.SERVICE, "run_mt5_cycle", lambda **kwargs: fake_result)
-
     status, data = call_app(
         "/api/runtime/cycle",
         "POST",
         {"symbol": "EURUSD", "timeframe": "5m", "limit": 3, "amount": 0.01, "duration_seconds": 60},
     )
-
-    assert status.startswith("200")
-    assert data["runtime"]["cycle_id"] == "senior-cycle-001"
-    assert data["runtime"]["request_id"] == "req-001"
+    assert status == "403 Forbidden"
+    assert data["status"] == "BLOCKED"
     assert data["execution_allowed"] is False
+    assert data["execution_authorized"] is False
 
-
-
-def test_runtime_close_validates_cycle_before_mt5_side_effect(monkeypatch):
+def test_runtime_close_is_blocked_before_validation_or_mt5_side_effect(monkeypatch):
     import app
 
-    calls = []
-    monkeypatch.setattr(app.SERVICE, "validate_mt5_cycle_identity", lambda **kwargs: calls.append(("validate", kwargs)))
-    monkeypatch.setattr(app.SERVICE, "close_mt5_position", lambda **kwargs: calls.append(("close", kwargs)) or SimpleNamespace(accepted=False, message="blocked", external_id=None))
-
+    monkeypatch.setattr(
+        app.SERVICE,
+        "validate_mt5_cycle_identity",
+        lambda **_: pytest.fail("read-only mission must block before cycle validation"),
+    )
+    monkeypatch.setattr(
+        app.SERVICE,
+        "close_mt5_position",
+        lambda **_: pytest.fail("read-only mission must block before MT5 close"),
+    )
     status, data = call_app(
         "/api/runtime/close",
         "POST",
         {"cycle_id": "cycle-1", "external_id": "external-1"},
     )
-
-    assert status.startswith("200")
-    assert calls == [
-        ("validate", {"cycle_id": "cycle-1", "external_id": "external-1"}),
-        ("close", {"external_id": "external-1"}),
-    ]
-    assert data["closed"] is False
+    assert status == "403 Forbidden"
+    assert data["status"] == "BLOCKED"
+    assert data["closed"] is not True
+    assert data["execution_allowed"] is False
 
 def test_runtime_reconcile_forwards_cycle_lineage(monkeypatch):
     import app
