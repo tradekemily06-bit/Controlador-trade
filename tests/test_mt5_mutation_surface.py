@@ -1,0 +1,54 @@
+from pathlib import Path
+import re
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ORDER_SEND_CALL = re.compile(r"\b(?:mt5|MetaTrader5)\s*\.\s*order_send\s*\(")
+
+
+def _production_python_files():
+    excluded_parts = {"tests", "test", "__pycache__"}
+    for path in ROOT.rglob("*.py"):
+        relative = path.relative_to(ROOT)
+        if any(part in excluded_parts for part in relative.parts):
+            continue
+        if path.name.startswith("test_"):
+            continue
+        if any(part.startswith(".") for part in relative.parts):
+            continue
+        yield path
+
+
+def test_no_production_python_path_can_call_mt5_order_send():
+    violations = []
+    for path in _production_python_files():
+        source = path.read_text(encoding="utf-8")
+        if ORDER_SEND_CALL.search(source):
+            violations.append(str(path.relative_to(ROOT)))
+    assert violations == [], (
+        "MT5 order submission is forbidden in the current read-only phase: "
+        + ", ".join(violations)
+    )
+
+
+def test_mt5_adapters_contain_no_order_mutation_api():
+    source = (
+        ROOT / "execution" / "icmarkets_mt5_demo_adapter.py"
+    ).read_text(encoding="utf-8")
+    assert "order_send" not in source
+    assert "order_check" not in source
+
+
+def test_legacy_physical_validation_and_close_entrypoints_are_disabled():
+    physical = (
+        ROOT / "execution" / "mt5_demo_physical_validation.py"
+    ).read_text(encoding="utf-8")
+    close = (
+        ROOT / "execution" / "mt5_demo_close_first_position.py"
+    ).read_text(encoding="utf-8")
+    assert "MetaTrader5" not in physical
+    assert "order_send" not in physical
+    assert "MetaTrader5" not in close
+    assert "order_send" not in close
+    assert "POSITION_MUTATION=False" in physical
+    assert "POSITION_MUTATION=False" in close
