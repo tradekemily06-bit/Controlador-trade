@@ -224,6 +224,10 @@ def application(environ, start_response):
             HTTPStatus.FORBIDDEN,
             {
                 "status": "BLOCKED",
+                "stopped": True,
+                "closed": False,
+                "decision": "AGUARDAR",
+                "signal": "AGUARDAR",
                 "error": "operação de ciclo, fechamento ou reconciliação desabilitada na missão somente leitura.",
                 "execution_allowed": False,
                 "execution_authorized": False,
