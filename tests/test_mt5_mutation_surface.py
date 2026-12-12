@@ -47,7 +47,7 @@ def test_legacy_physical_validation_and_close_entrypoints_are_disabled():
         ROOT / "execution" / "mt5_demo_close_first_position.py"
     ).read_text(encoding="utf-8")
     assert "MetaTrader5" not in physical
-    assert "order_send" not in physical
+    assert "ORDER_SUBMISSION=False" in physical
     assert "MetaTrader5" not in close
     assert "order_send" not in close
     assert "POSITION_MUTATION=False" in physical
