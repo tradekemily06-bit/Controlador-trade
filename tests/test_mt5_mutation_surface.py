@@ -60,3 +60,24 @@ def test_remote_mt5_executor_cannot_dispatch_or_contact_the_bridge():
     ).read_text(encoding="utf-8")
     assert "self._bridge.execute_demo" not in source
     assert "self._bridge.health()" not in source
+
+
+def test_mql5_expert_has_no_order_or_position_mutation_surface():
+    source = (
+        ROOT / "mql5" / "Experts" / "ControladorTrading" / "Controlador-Trading.mq5"
+    ).read_text(encoding="utf-8")
+    forbidden = (
+        "OrderSend(",
+        "PositionClose(",
+        "PositionModify(",
+        "TRADE_ACTION_DEAL",
+        "TRADE_ACTION_PENDING",
+        "TRADE_ACTION_SLTP",
+        '"/api/runtime/cycle"',
+        '"/api/runtime/close"',
+    )
+    violations = [token for token in forbidden if token in source]
+    assert violations == [], (
+        "MQL5 must remain read-only; forbidden dispatch/mutation surface: "
+        + ", ".join(violations)
+    )
