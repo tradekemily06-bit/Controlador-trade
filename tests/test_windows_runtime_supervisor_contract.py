@@ -37,12 +37,13 @@ def test_windows_process_enumeration_failure_is_not_treated_as_terminal_absence(
     assert "return $false" in query_failure_branch
 
 
-def test_running_mt5_terminal_still_requires_demo_and_no_positions_or_orders():
+def test_running_mt5_terminal_requires_demo_and_no_nonzero_magic_positions_or_orders():
     function = _mt5_quiescence_function()
 
     assert 'getattr(account, "trade_mode", None) == demo_mode' in function
     assert "positions is not None" in function
     assert "orders is not None" in function
-    assert "len(positions) == 0" in function
-    assert "len(orders) == 0" in function
+    assert 'all(int(getattr(position, "magic", -1)) == 0 for position in positions)' in function
+    assert 'all(int(getattr(order, "magic", -1)) == 0 for order in orders)' in function
+    assert "Manual/external magic=0 positions are preserved" in function
     assert 'state = "BLOCKED"' in function
