@@ -360,6 +360,7 @@ def run_postgres_backup_restore_drill(
                 verified_runtime = verify_backup_restore_attestation(
                     persisted,
                     trusted_public_keys={runtime_signer_key_id: trusted_runtime_key},
+                    now=issued_at,
                 )
             except Exception:
                 runtime_destination.unlink(missing_ok=True)
