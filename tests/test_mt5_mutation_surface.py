@@ -52,3 +52,11 @@ def test_legacy_physical_validation_and_close_entrypoints_are_disabled():
     assert "order_send" not in close
     assert "POSITION_MUTATION=False" in physical
     assert "POSITION_MUTATION=False" in close
+
+
+def test_remote_mt5_executor_cannot_dispatch_or_contact_the_bridge():
+    source = (
+        ROOT / "execution" / "remote_mt5_bridge.py"
+    ).read_text(encoding="utf-8")
+    assert "self._bridge.execute_demo" not in source
+    assert "self._bridge.health()" not in source
