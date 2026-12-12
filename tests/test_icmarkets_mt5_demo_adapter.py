@@ -142,12 +142,6 @@ def test_demo_availability_check_remains_read_only():
     assert "order_send" not in mt5.calls
 
 
-def test_real_adapter_only_recognizes_real_account_for_readiness():
-    mt5 = ReadOnlyFakeMT5(mode=0)
-    assert ICMarketsMT5RealAdapter(mt5_module=mt5).is_available() is True
-    assert "account_info" in mt5.calls
-
-
 def test_real_adapter_never_reports_available_even_with_real_account():
     mt5 = ReadOnlyFakeMT5(mode=0)
     assert ICMarketsMT5RealAdapter(mt5_module=mt5).is_available() is False
