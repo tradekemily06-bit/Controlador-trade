@@ -96,7 +96,6 @@ def test_memory_area_uses_only_the_trusted_tenant_scoped_store():
     application = build_standalone_application(
         ecosystem_service=TenantMemoryService(),
         trusted_identity="subject-a",
-        trusted_tenant_context=tenant_context,
         strategy_trial_context=tenant_context,
     )
     result = application.handle(
