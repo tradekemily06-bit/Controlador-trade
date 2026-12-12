@@ -85,8 +85,8 @@ def test_mql5_expert_has_no_order_or_position_mutation_surface():
 
 def test_mql_and_windows_deployment_sources_have_no_mt5_mutation_api():
     forbidden = re.compile(
-        r"\\b(?:order_send|order_check|OrderSend|PositionClose|PositionModify)\\s*\\("
-        r"|\\bTRADE_ACTION_(?:DEAL|PENDING|SLTP|REMOVE)\\b",
+        r"\b(?:order_send|order_check|OrderSend|PositionClose|PositionModify)\s*\("
+        r"|\bTRADE_ACTION_(?:DEAL|PENDING|SLTP|REMOVE)\b",
         re.IGNORECASE,
     )
     candidates = list(ROOT.rglob("*.mq5")) + list(ROOT.rglob("*.mqh"))
