@@ -247,3 +247,49 @@ class TestOIDCPostgresBoundary:
             assert responses == ["401 Unauthorized"]
             assert json.loads(body)["execution_authorized"] is False
         assert calls == [("GET", "/api/health/live")]
+
+    def test_self_authenticated_integration_routes_bypass_oidc_only_on_exact_shapes(self):
+        calls = []
+        boundary = self.boundary(
+            lambda environ, start_response: calls.append(
+                (environ.get("REQUEST_METHOD"), environ.get("PATH_INFO"))
+            ) or [b"accepted"]
+        )
+        allowed = (
+            ("GET", "/api/health/live"),
+            ("GET", "/api/oauth/ctrader/callback"),
+            ("POST", "/api/webhooks/tradingview/connection-123"),
+            ("POST", "/api/bridge/mt5/candles"),
+            ("POST", "/api/bridge/mt5/connections/connection-123/candles"),
+        )
+        for method, path in allowed:
+            responses = []
+            body = b"".join(boundary(
+                {"REQUEST_METHOD": method, "PATH_INFO": path},
+                lambda status, headers: responses.append(status),
+            ))
+            assert body == b"accepted"
+            assert responses == []
+
+        denied = (
+            ("GET", "/api/health"),
+            ("GET", "/api/oauth/ctrader/callback/extra"),
+            ("POST", "/api/oauth/ctrader/callback"),
+            ("POST", "/api/webhooks/tradingview/"),
+            ("POST", "/api/webhooks/tradingview/connection-123/extra"),
+            ("GET", "/api/webhooks/tradingview/connection-123"),
+            ("GET", "/api/bridge/mt5/candles"),
+            ("POST", "/api/bridge/mt5/connections//candles"),
+            ("POST", "/api/bridge/mt5/connections/connection-123/extra/candles"),
+        )
+        for method, path in denied:
+            responses = []
+            body = b"".join(boundary(
+                {"REQUEST_METHOD": method, "PATH_INFO": path},
+                lambda status, headers: responses.append(status),
+            ))
+            assert responses == ["401 Unauthorized"]
+            assert json.loads(body)["execution_authorized"] is False
+
+        assert calls == list(allowed)
+        assert self.membership.calls == []
