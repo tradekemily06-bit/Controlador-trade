@@ -275,14 +275,30 @@ function Test-ControllerSafety {
 function Test-Mt5ExecutionQuiescent {
     # Do not initialize MT5 as a side effect of checking recovery safety.
     $expectedTerminalPath = [System.IO.Path]::GetFullPath($Mt5TerminalPath)
-    $runningTerminal = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    # A failed process query is not evidence that the terminal is absent.
+    # Keep recovery fail-closed when Windows cannot enumerate processes.
+    try {
+        $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        $script:LastMt5ExecutionQuiescenceDiagnostic = "não foi possível consultar os processos do Windows: $($_.Exception.Message)"
+        return $false
+    }
+    $runningTerminal = $processes |
         Where-Object {
             $_.Name -ieq [System.IO.Path]::GetFileName($expectedTerminalPath) -and
             $_.ExecutablePath -ieq $expectedTerminalPath
         } | Select-Object -First 1
-    if ($null -eq $runningTerminal) { return $false }
+    if ($null -eq $runningTerminal) {
+        # This action restarts app.py only; it does not start/stop MT5 or touch
+        # broker positions/orders. The app's detailed safety gate is checked
+        # after startup. Do not claim the broker account has no open positions.
+        $script:LastMt5ExecutionQuiescenceDiagnostic = 'terminal MT5 configurado ausente; somente o app.py pode ser reiniciado, sem alterar posições/ordens no broker.'
+        Write-StartupLog $script:LastMt5ExecutionQuiescenceDiagnostic
+        return $true
+    }
 
-    # Automatic controller recovery is permitted only after independently confirming
+    # When the configured terminal is running, automatic controller recovery
+    # still requires independent confirmation that it is DEMO with no open positions/orders.
     # the configured terminal is DEMO and has no open positions or pending orders.
     try {
         $checkCode = @'
