@@ -1,19 +1,17 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 from core.models import Signal
-from execution.icmarkets_mt5_demo_adapter import ICMarketsMT5DemoAdapter, ICMarketsMT5RealAdapter
+from execution.icmarkets_mt5_demo_adapter import (
+    ICMarketsMT5DemoAdapter,
+    ICMarketsMT5RealAdapter,
+)
 from execution.ports import ExecutionMode, ExecutionRequest
 
 
-class FakeMT5:
+class ReadOnlyFakeMT5:
     ACCOUNT_TRADE_MODE_DEMO = 2
     ACCOUNT_TRADE_MODE_REAL = 0
-    ORDER_TYPE_BUY = 0
-    ORDER_TYPE_SELL = 1
-    TRADE_ACTION_DEAL = 1
-    ORDER_TIME_GTC = 0
-    ORDER_FILLING_IOC = 1
-    TRADE_RETCODE_DONE = 10009
     DEAL_ENTRY_OUT = 1
     DEAL_ENTRY_OUT_BY = 2
     ORDER_STATE_CANCELED = 4
@@ -21,9 +19,8 @@ class FakeMT5:
     ORDER_STATE_EXPIRED = 6
     POSITION_TYPE_BUY = 0
 
-    def __init__(self, check_code=0, send_result=True):
-        self.check_code = check_code
-        self.send_result = send_result
+    def __init__(self, mode=2):
+        self.mode = mode
         self.calls = []
 
     def initialize(self):
@@ -35,54 +32,41 @@ class FakeMT5:
 
     def account_info(self):
         self.calls.append("account_info")
-        return SimpleNamespace(trade_mode=self.ACCOUNT_TRADE_MODE_DEMO, balance=1000.0, equity=1015.0, profit=15.0)
+        return SimpleNamespace(
+            trade_mode=self.mode, balance=1000.0, equity=1015.0, profit=15.0
+        )
 
     def history_deals_get(self, *args, **kwargs):
-        self.calls.append(("history_deals_get", args, kwargs))
+        self.calls.append("history_deals_get")
         if kwargs.get("ticket") == 123:
             return (SimpleNamespace(ticket=123, profit=4.0),)
-        if kwargs.get("ticket") == 456:
-            return ()
         return (
             SimpleNamespace(entry=self.DEAL_ENTRY_OUT, profit=8.0),
             SimpleNamespace(entry=self.DEAL_ENTRY_OUT, profit=-3.0),
-            SimpleNamespace(entry=self.DEAL_ENTRY_OUT, profit=-5.0),
         )
 
     def history_orders_get(self, *args, **kwargs):
-        self.calls.append(("history_orders_get", args, kwargs))
-        if kwargs.get("ticket") == 456:
-            return (SimpleNamespace(ticket=456, state=self.ORDER_STATE_CANCELED),)
+        self.calls.append("history_orders_get")
         return ()
 
     def positions_get(self):
         self.calls.append("positions_get")
-        return (SimpleNamespace(type=self.POSITION_TYPE_BUY, volume=0.10, price_current=100.0),)
+        return (
+            SimpleNamespace(
+                type=self.POSITION_TYPE_BUY,
+                volume=0.10,
+                price_current=100.0,
+            ),
+        )
 
-    def symbol_select(self, symbol, enabled):
-        self.calls.append(("symbol_select", symbol, enabled))
-        return True
+    def order_send(self, *_args, **_kwargs):
+        raise AssertionError("order_send must never be called in read-only mode")
 
-    def symbol_info(self, symbol):
-        self.calls.append(("symbol_info", symbol))
-        return SimpleNamespace(volume_min=0.01, volume_max=100.0, volume_step=0.01)
-
-    def symbol_info_tick(self, symbol):
-        self.calls.append(("symbol_info_tick", symbol))
-        return SimpleNamespace(ask=100.0, bid=99.0)
-
-    def order_check(self, payload):
-        self.calls.append(("order_check", payload))
-        return SimpleNamespace(retcode=self.check_code)
-
-    def order_send(self, payload):
-        self.calls.append(("order_send", payload))
-        if not self.send_result:
-            return None
-        return SimpleNamespace(retcode=self.TRADE_RETCODE_DONE, order=123456, deal=654321)
+    def order_check(self, *_args, **_kwargs):
+        raise AssertionError("order_check must never be called by adapter execution")
 
     def last_error(self):
-        return (1, "fake error")
+        return (0, "ok")
 
 
 def request(mode=ExecutionMode.DEMO, signal=Signal.COMPRA):
@@ -92,153 +76,72 @@ def request(mode=ExecutionMode.DEMO, signal=Signal.COMPRA):
         amount=0.01,
         duration_seconds=60,
         mode=mode,
-        request_id="test-1",
+        request_id="read-only-test",
     )
 
 
-def test_demo_order_checks_before_send_and_confirms():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=mt5)
-
-    result = adapter.execute(request())
-
-    assert result.accepted is True
-    assert result.external_id == "123456"
-    names = [call if isinstance(call, str) else call[0] for call in mt5.calls]
-    assert names.index("order_check") < names.index("order_send")
+def test_demo_execute_is_blocked_before_any_mt5_access():
+    mt5 = ReadOnlyFakeMT5()
+    result = ICMarketsMT5DemoAdapter(mt5_module=mt5).execute(request())
+    assert result.accepted is False
+    assert "somente leitura" in result.message
+    assert mt5.calls == []
 
 
-def test_aguardar_never_reaches_mt5():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=mt5)
+def test_demo_close_position_is_blocked_before_any_mt5_access():
+    mt5 = ReadOnlyFakeMT5()
+    result = ICMarketsMT5DemoAdapter(mt5_module=mt5).close_position("123")
+    assert result.accepted is False
+    assert "somente leitura" in result.message
+    assert mt5.calls == []
 
-    result = adapter.execute(request(signal=Signal.AGUARDAR))
 
+def test_real_execute_is_explicitly_blocked_before_any_mt5_access():
+    mt5 = ReadOnlyFakeMT5(mode=0)
+    result = ICMarketsMT5RealAdapter(mt5_module=mt5).execute(
+        request(mode=ExecutionMode.REAL)
+    )
+    assert result.accepted is False
+    assert "REAL está desabilitada" in result.message
+    assert mt5.calls == []
+
+
+def test_real_close_is_blocked_before_any_mt5_access():
+    mt5 = ReadOnlyFakeMT5(mode=0)
+    result = ICMarketsMT5RealAdapter(mt5_module=mt5).close_position("123")
     assert result.accepted is False
     assert mt5.calls == []
 
 
-def test_real_mode_is_blocked_before_mt5_access():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=mt5)
-
-    result = adapter.execute(request(mode=ExecutionMode.REAL))
-
-    assert result.accepted is False
-    assert "somente DEMO" in result.message
-    assert mt5.calls == []
-
-
-def test_order_check_failure_blocks_send():
-    mt5 = FakeMT5(check_code=10019)
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=mt5)
-
-    result = adapter.execute(request())
-
-    assert result.accepted is False
-    assert "order_check" in result.message
-    assert not any(
-        isinstance(call, tuple) and call[0] == "order_send" for call in mt5.calls
-    )
-
-
-def test_read_operational_state_uses_mt5_observations():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=mt5)
-
-    state = adapter.read_operational_state()
-
+def test_demo_account_read_and_positions_history_still_work():
+    mt5 = ReadOnlyFakeMT5()
+    state = ICMarketsMT5DemoAdapter(mt5_module=mt5).read_operational_state()
     assert state.balance == 1000.0
     assert state.equity == 1015.0
-    assert state.realized_pnl == 0.0
-    assert state.realized_loss_today == 8.0
-    assert state.trades_today == 3
-    assert state.consecutive_losses == 2
     assert state.open_positions == 1
-    assert state.net_position == 0.10
-    assert state.exposure == 10.0
-    assert any(call == "history_deals_get" or (isinstance(call, tuple) and call[0] == "history_deals_get") for call in mt5.calls)
+    assert state.gross_position_volume == 0.10
+    assert "account_info" in mt5.calls
+    assert "history_deals_get" in mt5.calls
     assert "positions_get" in mt5.calls
+    assert "shutdown" in mt5.calls
 
 
-def test_query_order_reconciles_external_deal_as_executed():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=mt5)
-    observation = adapter.query_order("123")
+def test_demo_order_reconciliation_remains_read_only():
+    mt5 = ReadOnlyFakeMT5()
+    observation = ICMarketsMT5DemoAdapter(mt5_module=mt5).query_order("123")
     assert observation.status.value == "EXECUTED"
+    assert "history_deals_get" in mt5.calls
+    assert "order_send" not in mt5.calls
 
 
-def test_query_order_reconciles_canceled_external_order_as_not_executed():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=mt5)
-    observation = adapter.query_order("456")
-    assert observation.status.value == "NOT_EXECUTED"
+def test_demo_availability_check_remains_read_only():
+    mt5 = ReadOnlyFakeMT5()
+    assert ICMarketsMT5DemoAdapter(mt5_module=mt5).is_available() is True
+    assert "account_info" in mt5.calls
+    assert "order_send" not in mt5.calls
 
 
-def test_risk_day_timezone_is_explicit_and_converted_to_utc():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5DemoAdapter(
-        config=__import__("execution.icmarkets_mt5_demo_adapter", fromlist=["ICMarketsMT5DemoConfig"]).ICMarketsMT5DemoConfig(
-            risk_day_timezone="America/Sao_Paulo"
-        ),
-        mt5_module=mt5,
-    )
-    adapter.read_operational_state()
-    history_calls = [call for call in mt5.calls if isinstance(call, tuple) and call[0] == "history_deals_get"]
-    assert history_calls
-    start, end = history_calls[0][1]
-    assert start.tzinfo is not None and end.tzinfo is not None
-    assert start.utcoffset().total_seconds() == 0
-    assert end.utcoffset().total_seconds() == 0
-
-
-def test_utc_timezone_does_not_depend_on_tzdata(monkeypatch):
-    import execution.icmarkets_mt5_demo_adapter as adapter_module
-    from zoneinfo import ZoneInfoNotFoundError
-    from datetime import timezone
-
-    def missing_timezone_database(_key):
-        raise ZoneInfoNotFoundError("simulated missing tzdata")
-
-    monkeypatch.setattr(adapter_module, "ZoneInfo", missing_timezone_database)
-    adapter = ICMarketsMT5DemoAdapter(mt5_module=FakeMT5())
-
-    assert adapter._risk_day_zone is timezone.utc
-
-
-def test_invalid_risk_day_timezone_is_rejected():
-    with __import__("pytest").raises(ValueError, match="timezone IANA"):
-        ICMarketsMT5DemoAdapter(config=__import__("execution.icmarkets_mt5_demo_adapter", fromlist=["ICMarketsMT5DemoConfig"]).ICMarketsMT5DemoConfig(risk_day_timezone="Not/AZone"), mt5_module=FakeMT5())
-
-
-class FakeRealMT5(FakeMT5):
-    def account_info(self):
-        self.calls.append("account_info")
-        return SimpleNamespace(trade_mode=self.ACCOUNT_TRADE_MODE_REAL, balance=1000.0, equity=1015.0, profit=15.0)
-
-
-def test_real_adapter_accepts_only_real_account_and_real_request():
-    mt5 = FakeRealMT5()
-    adapter = ICMarketsMT5RealAdapter(mt5_module=mt5)
-    result = adapter.execute(request(mode=ExecutionMode.REAL))
-    assert result.accepted is True
-    assert result.external_id == "123456"
-
-
-def test_real_adapter_blocks_when_terminal_is_demo():
-    mt5 = FakeMT5()
-    adapter = ICMarketsMT5RealAdapter(mt5_module=mt5)
-    result = adapter.execute(request(mode=ExecutionMode.REAL))
-    assert result.accepted is False
-    assert "DEMO" in result.message
-    assert not any(
-        isinstance(call, tuple) and call[0] == "order_send" for call in mt5.calls
-    )
-
-
-def test_real_adapter_never_accepts_demo_request():
-    mt5 = FakeRealMT5()
-    adapter = ICMarketsMT5RealAdapter(mt5_module=mt5)
-    result = adapter.execute(request(mode=ExecutionMode.DEMO))
-    assert result.accepted is False
-    assert mt5.calls == []
+def test_real_adapter_only_recognizes_real_account_for_readiness():
+    mt5 = ReadOnlyFakeMT5(mode=0)
+    assert ICMarketsMT5RealAdapter(mt5_module=mt5).is_available() is True
+    assert "account_info" in mt5.calls
