@@ -140,7 +140,7 @@ def build_standalone_application(
                 status = statistics["status"]
             else:
                 statistics = ecosystem_service.statistics()
-                status = "LOCAL_SINGLE_USER_SIMULATION"
+                status = "STATISTICS_AVAILABLE"
             return _plain({
                 "statistics": statistics,
                 "reporting_status": status,
