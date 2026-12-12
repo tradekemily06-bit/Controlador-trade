@@ -15,6 +15,11 @@ function Invoke-ControlledPreflightProcess {
         $completed = $process.WaitForExit($TimeoutMilliseconds)
         $timedOut = -not $completed
         $killExitCode = $null
+        if ($completed) {
+            # Complete stream/exit bookkeeping after the bounded wait already succeeded.
+            $process.WaitForExit()
+            $process.Refresh()
+        }
         if ($timedOut) {
             # Kill only the Python preflight process represented by this owned Process handle.
             # Do not kill its process tree: MetaTrader5.initialize may have started or attached
