@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'mt5_preflight_process.ps1')
 $ProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot)
 
 if ($PythonExe -eq 'python' -or $PythonExe -eq 'python.exe') {
@@ -30,7 +31,16 @@ if (-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
     throw "Python não encontrado: $PythonExe"
 }
 if ([string]::IsNullOrWhiteSpace($RuntimeDir)) {
-    $RuntimeDir = Join-Path $ProjectRoot '.runtime'
+    $preferredRuntimeDir = Join-Path $ProjectRoot 'deployment\.runtime'
+    $legacyRuntimeDir = Join-Path $ProjectRoot '.runtime'
+    if (Test-Path -LiteralPath $preferredRuntimeDir -PathType Container) {
+        $RuntimeDir = $preferredRuntimeDir
+    } elseif (Test-Path -LiteralPath $legacyRuntimeDir -PathType Container) {
+        # Keep an existing legacy state directory instead of silently starting empty.
+        $RuntimeDir = $legacyRuntimeDir
+    } else {
+        $RuntimeDir = $preferredRuntimeDir
+    }
 } elseif (-not [System.IO.Path]::IsPathRooted($RuntimeDir)) {
     $RuntimeDir = Join-Path $ProjectRoot $RuntimeDir
 }
@@ -153,14 +163,41 @@ function Test-Mt5Demo {
         Write-StartupLog 'Pré-verificação MT5 ignorada: bloqueio de manutenção ativo; Controlador iniciará com execução bloqueada.'
         return $false
     }
+    if ($WaitSeconds -le 0) {
+        Write-StartupLog 'Pré-verificação MT5 não executada: prazo configurado não é positivo.'
+        return $false
+    }
+    $preflightCode = "import MetaTrader5 as mt5; from execution.mt5_demo_runtime_preflight import run_preflight; r=run_preflight(mt5); raise SystemExit(0 if r.available and r.demo else 1)"
+    $encodedPreflightCode = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($preflightCode))
+    $oneLinePreflightCode = "import base64;exec(compile(base64.b64decode('$encodedPreflightCode'),'<mt5-preflight>','exec'))"
+    $argumentLine = '-c "' + $oneLinePreflightCode + '"'
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
     while ((Get-Date) -lt $deadline) {
+        $remainingMilliseconds = [int][Math]::Floor(($deadline - (Get-Date)).TotalMilliseconds)
+        if ($remainingMilliseconds -le 0) { break }
+        $attemptTimeoutMilliseconds = [Math]::Min(10000, $remainingMilliseconds)
         try {
-            & $PythonExe -c "import MetaTrader5 as mt5; from execution.mt5_demo_runtime_preflight import run_preflight; r=run_preflight(mt5); raise SystemExit(0 if r.available and r.demo else 1)"
-            if ($LASTEXITCODE -eq 0) { return $true }
-        } catch {}
-        Start-Sleep -Seconds 5
+            $probe = Invoke-ControlledPreflightProcess -FilePath $PythonExe -ArgumentLine $argumentLine -WorkingDirectory $ProjectRoot -TimeoutMilliseconds $attemptTimeoutMilliseconds
+            foreach ($line in @($probe.StdOut -split "`r?`n")) {
+                if (-not [string]::IsNullOrWhiteSpace($line)) { Write-StartupLog "Pré-verificação MT5 stdout: $line" }
+            }
+            foreach ($line in @($probe.StdErr -split "`r?`n")) {
+                if (-not [string]::IsNullOrWhiteSpace($line)) { Write-StartupLog "Pré-verificação MT5 stderr: $line" }
+            }
+            if ($probe.TimedOut) {
+                Write-StartupLog "Pré-verificação MT5 excedeu o limite de $attemptTimeoutMilliseconds ms; somente a árvore do subprocesso PID $($probe.ProcessId) foi encerrada."
+                return $false
+            }
+            if ($probe.ExitCode -eq 0) { return $true }
+            Write-StartupLog "Pré-verificação MT5 terminou com código $($probe.ExitCode); aguardando nova tentativa dentro do prazo total."
+        } catch {
+            Write-StartupLog "Falha controlada na pré-verificação MT5: $($_.Exception.Message)"
+            return $false
+        }
+        $remainingSeconds = ($deadline - (Get-Date)).TotalSeconds
+        if ($remainingSeconds -gt 0) { Start-Sleep -Seconds ([Math]::Min(5, [Math]::Ceiling($remainingSeconds))) }
     }
+    Write-StartupLog "Pré-verificação MT5 não confirmou DEMO dentro do prazo total de $WaitSeconds segundos."
     return $false
 }
 
