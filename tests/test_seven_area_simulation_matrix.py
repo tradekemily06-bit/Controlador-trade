@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from core.unified_intelligence import ApplicationArea
 from integration.standalone_application_factory import build_standalone_application
+from security.tenant_context import TenantContext
 
 
 class SimulationEcosystemService:
@@ -76,3 +77,53 @@ def test_all_seven_visible_areas_route_in_local_simulation_without_execution_aut
     assert all(result["execution_authorized"] is False for result in results)
     assert all(result["result"]["execution_authorized"] is False for result in results)
     assert all(result.get("order_submitted") is not True for result in results)
+
+def test_memory_area_uses_only_the_trusted_tenant_scoped_store():
+    tenant_context = TenantContext(tenant_id="tenant-a", subject_id="subject-a")
+
+    class TenantMemoryService(SimulationEcosystemService):
+        def tenant_memory_view(self, context, *, limit):
+            assert context is tenant_context
+            assert limit == 25
+            return [{"decision_id": "decision-a"}]
+
+        def statistics(self):
+            raise AssertionError("global statistics must not leak into tenant Memory")
+
+        def learning_summary(self):
+            raise AssertionError("global learning summary must not leak into tenant Memory")
+
+    application = build_standalone_application(
+        ecosystem_service=TenantMemoryService(),
+        trusted_identity="subject-a",
+        trusted_tenant_context=tenant_context,
+        strategy_trial_context=tenant_context,
+    )
+    result = application.handle(
+        area=ApplicationArea.MEMORY,
+        task="consultar histórico",
+        context={"operation": "history", "limit": 25},
+    )
+
+    assert result["status"] == "CONNECTED"
+    assert result["result"]["status"] == "TENANT_MEMORY_AVAILABLE"
+    assert result["result"]["scope"] == "TENANT_SCOPED"
+    assert result["result"]["records"] == [{"decision_id": "decision-a"}]
+    assert result["result"]["execution_authorized"] is False
+
+
+def test_memory_area_does_not_fall_back_to_local_store_when_identity_lacks_tenant_context():
+    application = build_standalone_application(
+        ecosystem_service=SimulationEcosystemService(),
+        trusted_identity="configured-owner",
+    )
+    result = application.handle(
+        area=ApplicationArea.MEMORY,
+        task="consultar histórico",
+        context={"operation": "history"},
+    )
+
+    assert result["status"] == "CONNECTED"
+    assert result["result"]["status"] == "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"
+    assert result["result"]["records"] == []
+    assert result["result"]["execution_authorized"] is False
