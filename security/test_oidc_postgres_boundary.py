@@ -217,3 +217,33 @@ class TestOIDCPostgresBoundary:
         assert responses == ["401 Unauthorized"]
         assert json.loads(body)["execution_authorized"] is False
         assert called == []
+
+    def test_health_liveness_bypasses_oidc_only_for_exact_get_route(self):
+        calls = []
+        boundary = self.boundary(
+            lambda environ, start_response: calls.append(
+                (environ.get("REQUEST_METHOD"), environ.get("PATH_INFO"))
+            ) or [b"live"]
+        )
+        responses = []
+        body = b"".join(boundary(
+            {"REQUEST_METHOD": "GET", "PATH_INFO": "/api/health/live"},
+            lambda status, headers: responses.append(status),
+        ))
+        assert body == b"live"
+        assert calls == [("GET", "/api/health/live")]
+        assert self.membership.calls == []
+
+        for method, path in (
+            ("GET", "/api/health"),
+            ("POST", "/api/health/live"),
+            ("GET", "/api/health/live/extra"),
+        ):
+            responses = []
+            body = b"".join(boundary(
+                {"REQUEST_METHOD": method, "PATH_INFO": path},
+                lambda status, headers: responses.append(status),
+            ))
+            assert responses == ["401 Unauthorized"]
+            assert json.loads(body)["execution_authorized"] is False
+        assert calls == [("GET", "/api/health/live")]
