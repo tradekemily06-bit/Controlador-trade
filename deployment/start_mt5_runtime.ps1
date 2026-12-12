@@ -37,7 +37,16 @@ if (-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
     throw "Python não encontrado: $PythonExe"
 }
 if ([string]::IsNullOrWhiteSpace($RuntimeDir)) {
-    $RuntimeDir = Join-Path $ProjectRoot '.runtime'
+    $preferredRuntimeDir = Join-Path $ProjectRoot 'deployment\.runtime'
+    $legacyRuntimeDir = Join-Path $ProjectRoot '.runtime'
+    if (Test-Path -LiteralPath $preferredRuntimeDir -PathType Container) {
+        $RuntimeDir = $preferredRuntimeDir
+    } elseif (Test-Path -LiteralPath $legacyRuntimeDir -PathType Container) {
+        # Keep an existing legacy state directory instead of silently starting empty.
+        $RuntimeDir = $legacyRuntimeDir
+    } else {
+        $RuntimeDir = $preferredRuntimeDir
+    }
 } elseif (-not [System.IO.Path]::IsPathRooted($RuntimeDir)) {
     $RuntimeDir = Join-Path $ProjectRoot $RuntimeDir
 }
