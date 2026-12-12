@@ -150,6 +150,8 @@ jobs:
             'prepare_mt5_preview.ps1',
             'start_controlador_runtime.ps1',
             'start_mt5_runtime.ps1',
+            'mt5_preflight_process.ps1',
+            'test_mt5_preflight_process.ps1',
             'validate_windows_runtime.ps1',
             'install_windows_autostart.ps1',
             'bootstrap_windows_runtime.ps1',
@@ -175,6 +177,11 @@ jobs:
             }
             Write-Host "PowerShell syntax OK: $relative"
           }
+
+      - name: Test bounded MT5 preflight process-tree isolation
+        shell: powershell
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE 'deployment\test_mt5_preflight_process.ps1')
 
   test:
     needs: CI

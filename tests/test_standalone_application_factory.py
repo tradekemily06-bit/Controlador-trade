@@ -81,11 +81,11 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         self.assertEqual(architecture["area_handler_status"]["command_cabin"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["analysis"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["study"], "CONNECTED")
+        self.assertEqual(architecture["area_handler_status"]["memory"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["control_center"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["tax_reserve"], "CONNECTED")
         self.assertEqual(architecture["area_handler_status"]["ecosystem_assistant"], "CONNECTED")
         self.assertEqual(len(architecture["area_handler_status"]), 7)
-        self.assertEqual(architecture["area_handler_status"]["memory"], "CONNECTED")
         self.assertTrue(architecture["all_area_handlers_connected"])
 
     def test_fiscal_and_assistant_areas_remain_routable_when_unconfigured(self):
@@ -195,23 +195,16 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 context={"operation": "replay", "cases": []},
             )
 
-    def test_analysis_and_memory_expose_decision_report(self):
+    def test_analysis_exposes_decision_report(self):
         app = build_standalone_application(ecosystem_service=FakeService())
         report = app.handle(
             area=ApplicationArea.ANALYSIS,
             task="exportar relatório",
             context={"operation": "reports"},
         )
-        memory_report = app.handle(
-            area=ApplicationArea.MEMORY,
-            task="consultar relatório",
-            context={"operation": "report"},
-        )
         self.assertEqual(report["result"]["reporting_status"], "DECISION_REPORT_READY")
         self.assertEqual(report["result"]["report"]["report_type"], "STANDALONE_DECISION_REPORT")
-        self.assertEqual(memory_report["result"]["report"]["record_count"], 0)
         self.assertFalse(report["execution_authorized"])
-        self.assertFalse(memory_report["execution_authorized"])
 
     def test_analysis_area_exposes_existing_statistics_and_news(self):
         app = build_standalone_application(ecosystem_service=FakeService())
@@ -600,6 +593,7 @@ def test_seven_visible_areas_share_one_read_only_simulation_facade():
     assert set(architecture["area_handler_status"]) == visible
     assert all(value == "CONNECTED" for value in architecture["area_handler_status"].values())
     assert architecture["all_area_handlers_connected"] is True
+    assert "decision_memory" in architecture["internal_capabilities"]
 
     requests = (
         (ApplicationArea.COMMAND_CABIN, "status", {}),
@@ -621,7 +615,7 @@ def test_seven_visible_areas_share_one_read_only_simulation_facade():
             "round_trip_cost_per_lot_account_currency": 2.0,
             "cost_source_id": "sim-cost", "cost_observed_at": "2026-11-28T12:00:00Z",
         }),
-        (ApplicationArea.MEMORY, "overview", {}),
+        (ApplicationArea.MEMORY, "consultar histórico", {"operation": "history"}),
         (ApplicationArea.TAX_RESERVE, "summary", {}),
         (ApplicationArea.ECOSYSTEM_ASSISTANT, "resumir estado", {}),
         (ApplicationArea.CONTROL_CENTER, "status", {}),

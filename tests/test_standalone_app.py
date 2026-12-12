@@ -6,6 +6,10 @@ import types
 import json
 import tempfile
 import unittest
+
+import pytest
+
+from security_guard import SECURITY
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -14,6 +18,17 @@ from standalone_app import StandaloneWSGIApplication, _runtime_from_environment,
 from integration.standalone_runtime import StandaloneRuntime
 from analysis.decision_record import DecisionRecord
 from security.push_subscription_registry import TenantPushSubscriptionRegistry
+
+
+
+
+
+@pytest.fixture(autouse=True)
+def reset_shared_http_rate_limit_between_tests():
+    # These tests validate route contracts, not cross-test client throttling.
+    # Keep the process-global guard from leaking request budget between cases.
+    SECURITY._buckets.clear()
+    yield
 
 
 class FakeRuntime:
@@ -565,6 +580,20 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(body["areas"], 6)
         self.assertFalse(body["execution_authorized"])
 
+    def test_health_live_is_public_and_exposes_only_minimal_liveness(self):
+        app = StandaloneWSGIApplication(FakeRuntime())
+        with patch.dict("os.environ", {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1"}):
+            status, body = call_wsgi(
+                app, "/api/health/live", remote_addr="203.0.113.40"
+            )
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(body, {
+            "ok": True,
+            "live": True,
+            "service": "controlador-standalone-analyst",
+            "execution_authorized": False,
+        })
+
     def test_readiness_endpoint_reports_unconfigured_services_without_claiming_live(self):
         app = StandaloneWSGIApplication(FakeRuntime())
         status, body = call_wsgi(app, "/api/readiness")
@@ -709,6 +738,7 @@ class StandaloneWSGITests(unittest.TestCase):
                 "Central",
             ],
         )
+        self.assertIn("decision_memory", body["internal_capabilities"])
         self.assertTrue(all(area["execution_authorized"] is False for area in body["application_areas"]))
 
     def test_unknown_order_endpoint_does_not_exist(self):

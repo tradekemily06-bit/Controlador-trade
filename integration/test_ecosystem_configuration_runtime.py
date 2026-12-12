@@ -1,3 +1,5 @@
+import pytest
+
 from integration.ecosystem_configuration_runtime import ConfiguredEcosystemService
 
 
@@ -60,52 +62,15 @@ def test_mt5_senior_context_uses_only_observed_risk_domains():
     assert {item.domain.value for item in context.risk_assessment.observations} == {"CAPITAL", "POSITION", "DATA_QUALITY"}
 
 
-def test_mt5_cycle_wires_controlled_automation_into_canonical_runtime():
-    from core.operational_state import OperationalState
-    from execution.gateway import GatewayResult, GatewayStatus
+@pytest.mark.parametrize("provider", ["ic_markets_mt5_demo", "paper"])
+def test_mt5_cycle_is_blocked_before_runtime_or_provider_dispatch(provider):
+    service = ConfiguredEcosystemService(execution_provider=provider)
 
-    class FakeRuntime:
-        def __init__(self):
-            self.kwargs = None
-        def run(self, *args, **kwargs):
-            self.kwargs = kwargs
-            return "runtime-result"
-
-    service = ConfiguredEcosystemService(execution_provider="ic_markets_mt5_demo")
-    fake = FakeRuntime()
-    from types import SimpleNamespace
-    service.operational_runtime = SimpleNamespace(checkpoint_store=object())
-    service.trading_runtime = fake
-    service.mt5_operational_adapter.read_operational_state = lambda: OperationalState(
-        realized_pnl=0.0,
-        trades_today=0,
-        consecutive_losses=0,
-        balance=1000.0,
-        equity=1000.0,
-        open_positions=0,
-        net_position=0.0,
-        exposure=0.0,
-    )
-
-    result = service.run_mt5_cycle(symbol="EURUSD", timeframe="5m", limit=3)
-    assert result == "runtime-result"
-    assert fake.kwargs["automation_policy"].enabled is True
-    assert callable(fake.kwargs["automation_readiness_factory"])
-    assert callable(fake.kwargs["automation_risk_budget_factory"])
-
-
-def test_mt5_cycle_blocks_when_selected_provider_is_not_mt5(tmp_path):
-    from core.operational_runtime import build_operational_runtime
-    service = ConfiguredEcosystemService(
-        operational_runtime=build_operational_runtime(tmp_path),
-        execution_provider="paper",
-    )
-    try:
-        service.run_mt5_cycle(symbol="EURUSD")
-    except RuntimeError as exc:
-        assert "ic_markets_mt5_demo" in str(exc)
-    else:
-        raise AssertionError("MT5 cycle must not mix live MT5 state with a non-MT5 execution provider")
+    with pytest.raises(
+        PermissionError,
+        match="desabilitados nesta missão somente leitura",
+    ):
+        service.run_mt5_cycle(symbol="EURUSD", timeframe="5m", limit=3)
 
 
 def test_mt5_runtime_uses_the_single_controlled_automation_service(tmp_path):

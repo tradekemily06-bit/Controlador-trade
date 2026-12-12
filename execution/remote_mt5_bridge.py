@@ -18,8 +18,6 @@ class RemoteMT5Bridge(Protocol):
 
     def health(self) -> BridgeHealth: ...
 
-    def execute_demo(self, request: ExecutionRequest) -> ExecutionResult: ...
-
 
 class SafeRemoteMT5Executor:
     """Fail-closed execution facade for a remote MT5 bridge."""
@@ -28,11 +26,8 @@ class SafeRemoteMT5Executor:
         self._bridge = bridge
 
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
-        if request.mode is not ExecutionMode.DEMO:
-            return ExecutionResult(False, "ponte MT5 remota aceita somente DEMO.")
-
-        health = self._bridge.health()
-        if not health.available or not health.demo_account:
-            return ExecutionResult(False, f"ponte MT5 bloqueada: {health.message}")
-
-        return self._bridge.execute_demo(request)
+        """Remote MT5 order dispatch is disabled during the read-only safety phase."""
+        return ExecutionResult(
+            False,
+            "ponte MT5 remota está em modo somente leitura; envio de ordens bloqueado.",
+        )

@@ -10,7 +10,9 @@ COPY . .
 
 ENV PYTHONUNBUFFERED=1
 ENV CONTROLADOR_RUNTIME_DIR=/var/lib/controlador
-ENV CONTROLADOR_BIND_HOST=0.0.0.0
+# Safe default: reachable only inside the container. A public bind requires
+# explicit remote OIDC configuration through deployment environment variables.
+ENV CONTROLADOR_BIND_HOST=127.0.0.1
 ENV CONTROLADOR_BIND_PORT=8765
 
 RUN addgroup --system app && adduser --system --ingroup app app \

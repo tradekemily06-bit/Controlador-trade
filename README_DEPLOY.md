@@ -12,7 +12,7 @@ Este guia é para o serviço independente de análise do Ecossistema, iniciado p
 
 ## Entrada e configuração mínima
 
-O container standalone executa `python standalone_app.py` e escuta em `0.0.0.0:8765`. Use uma implantação com:
+O container standalone executa `python standalone_app.py` e, por segurança, escuta por padrão em `127.0.0.1:8765` dentro do container. Esse padrão permite o healthcheck local, mas não publica o serviço na rede. Para acesso pela rede, o operador deve sobrescrever `CONTROLADOR_BIND_HOST=0.0.0.0` somente junto com `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1` e a configuração OIDC completa (issuer, audience e JWKS HTTPS); sem essa fronteira, o startup rejeita o bind público. Use uma implantação com:
 
 - uma única réplica enquanto a persistência operacional continuar em SQLite;
 - volume persistente e exclusivo montado em `/var/lib/controlador` (variável `CONTROLADOR_RUNTIME_DIR`);
@@ -24,7 +24,7 @@ Variáveis operacionais relevantes:
 
 - `CONTROLADOR_SINGLE_USER_IDENTITY`: identidade obrigatória para inicialização do runtime local.
 - `CONTROLADOR_RUNTIME_DIR`: diretório persistente dos bancos SQLite.
-- `CONTROLADOR_BIND_HOST` e `CONTROLADOR_BIND_PORT`: endereço/porta do serviço (padrão standalone: `0.0.0.0:8765`).
+- `CONTROLADOR_BIND_HOST` e `CONTROLADOR_BIND_PORT`: endereço/porta do serviço (padrão seguro standalone: `127.0.0.1:8765`; bind de rede exige OIDC remoto completo).
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1`: exige autenticação OIDC para toda requisição remota (incluindo tráfego recebido por proxy).
 - `CONTROLADOR_POSTGRES_DSN`: DSN fornecido pelo secret manager, com `sslmode=verify-full`, host, database e user.
 - `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`: confirmação explícita do operador de que o banco é compartilhado entre instâncias.
@@ -91,13 +91,13 @@ A autenticação AWS usa a cadeia de credenciais padrão do SDK (por exemplo, IA
 
 ```bash
 docker build -f Dockerfile.standalone -t controlador-ecossistema:local .
-docker run --rm -p 8765:8765 \
+docker run --rm \
   -e CONTROLADOR_SINGLE_USER_IDENTITY=local-validation-owner \
   -v controlador-runtime:/var/lib/controlador \
   controlador-ecossistema:local
 ```
 
-Esse comando serve somente para validar a inicialização local isolada. Não é uma configuração SaaS pública: não habilita identidade remota, KMS, banco compartilhado, worker hospedado, feeds oficiais ou push externo.
+Esse comando valida a inicialização isolada e o healthcheck interno do container; como o bind padrão é loopback dentro do container, ele não publica uma porta acessível pelo host. Para acessar a API pelo host em desenvolvimento, execute `python standalone_app.py` diretamente no ambiente local. Para publicar o container em uma rede, configure bind público somente com OIDC remoto completo, TLS e proxy confiável. Esse exemplo não habilita identidade remota, KMS, banco compartilhado, worker hospedado, feeds oficiais ou push externo.
 
 Health checks:
 

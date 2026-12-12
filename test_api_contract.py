@@ -331,87 +331,32 @@ def test_runtime_analysis_displays_wait_when_final_context_or_risk_gate_blocks(m
     assert payload["execution_allowed"] is False
 
 
-def test_runtime_cycle_exposes_quality_and_gates_display_signal(monkeypatch):
+def test_runtime_cycle_is_blocked_before_service_dispatch(monkeypatch):
     import app
 
-    candidate = SimpleNamespace(
-        signal=SimpleNamespace(value="COMPRA"),
-        score=92.0,
-        reason="candidato técnico de compra",
-        confirmed=True,
-        symbol="EURUSD",
-        timeframe="5m",
-    )
-    market_context = SimpleNamespace(context=SimpleNamespace(value="FAVORAVEL"))
-    orchestration = SimpleNamespace(
-        timestamp=datetime(2026, 10, 16, 12, tzinfo=timezone.utc),
-        analysis=candidate,
-        quality=SimpleNamespace(score=84.0, level=SimpleNamespace(value="FORTE"), actionable=True),
-        decision=SimpleNamespace(decision="AGUARDAR", reason="risco operacional não aprovado"),
-        snapshot=SimpleNamespace(market_context=market_context),
-        market_data=SimpleNamespace(source="IC Markets MT5 DEMO", candles=tuple(
-            Candle(datetime(2026, 10, 16, 11, tzinfo=timezone.utc) + timedelta(minutes=i), 100, 101, 99, 100, 1)
-            for i in range(20)
-        )),
-        senior_context=None,
-    )
-    execution = SimpleNamespace(
-        accepted=False,
-        status=SimpleNamespace(value="BLOCKED"),
-        message="execução bloqueada",
-        external_id=None,
-    )
-    cycle = SimpleNamespace(
-        orchestration=orchestration,
-        execution=execution,
-        plan=SimpleNamespace(request_id="request-test"),
-        automation_lifecycle=None,
-    )
-    result = SimpleNamespace(stopped=False, stop_reason="", cycles=[cycle])
-    call_args = {}
-    monkeypatch.setattr(app.SERVICE, "run_mt5_cycle", lambda **kwargs: (call_args.update(kwargs) or result))
-
+    monkeypatch.setattr(app.SERVICE, "run_mt5_cycle", lambda **_: pytest.fail("read-only mission must block before cycle dispatch"))
     status, _, payload = ApiContractTests().request(
         "/api/runtime/cycle",
         method="POST",
         payload={"symbol": "EURUSD", "timeframe": "5m", "limit": 100},
     )
-
-    assert call_args["confirmed"] is False
-    assert call_args["filters_ok"] is True
-    runtime = payload["runtime"]
-    assert status == "200 OK"
-    assert runtime["signal"] == "AGUARDAR"
-    assert runtime["candidate_signal"] == "COMPRA"
-    assert runtime["analysis"]["signal"] == "AGUARDAR"
-    assert runtime["quality"]["score"] == 84.0
-    assert runtime["quality"]["level"] == "FORTE"
-    assert runtime["quality"]["actionable"] is False
-    assert runtime["analysis_cycle"]["timestamp"] == "2026-10-16T12:00:00+00:00"
-    assert runtime["reason"] == "risco operacional não aprovado"
+    assert status == "403 Forbidden"
+    assert payload["status"] == "BLOCKED"
     assert payload["execution_allowed"] is False
+    assert payload["execution_authorized"] is False
 
-
-def test_runtime_cycle_with_no_completed_cycle_returns_unavailable_without_signal(monkeypatch):
+def test_runtime_cycle_remains_blocked_even_when_no_cycle_would_complete(monkeypatch):
     import app
 
-    monkeypatch.setattr(
-        app.SERVICE,
-        "run_mt5_cycle",
-        lambda **_: SimpleNamespace(stopped=True, stop_reason="sem ciclo concluído", cycles=[]),
-    )
-
+    monkeypatch.setattr(app.SERVICE, "run_mt5_cycle", lambda **_: pytest.fail("read-only mission must block before cycle dispatch"))
     status, _, payload = ApiContractTests().request(
         "/api/runtime/cycle",
         method="POST",
         payload={"symbol": "EURUSD", "timeframe": "5m", "limit": 100},
     )
-
-    assert status == "503 Service Unavailable"
+    assert status == "403 Forbidden"
+    assert payload["status"] == "BLOCKED"
     assert payload["execution_allowed"] is False
-    assert "signal" not in payload
-    assert payload["detail"] == "sem ciclo concluído"
-
 
 def _leverage_mode_orchestration():
     candidate = SimpleNamespace(
@@ -474,29 +419,19 @@ def test_analysis_mode_preferences_block_direction_but_keep_quality(monkeypatch,
         ({"selected_mode": "DEMO", "leverage_enabled": True}, "Modo de alavancagem selecionado"),
     ],
 )
-def test_cycle_mode_preferences_block_execution_without_losing_analysis(monkeypatch, preferences, expected_reason):
+def test_cycle_mode_preferences_cannot_bypass_read_only_mission(monkeypatch, preferences, expected_reason):
     import app
 
     monkeypatch.setattr(app.SERVICE, "get_preferences", lambda: preferences)
-    monkeypatch.setattr(app.SERVICE, "analyze_mt5_market", lambda **_: _leverage_mode_orchestration())
-    monkeypatch.setattr(app.SERVICE, "run_mt5_cycle", lambda **_: pytest.fail("blocked mode must not execute a cycle"))
-
+    monkeypatch.setattr(app.SERVICE, "run_mt5_cycle", lambda **_: pytest.fail("preferences must not reach cycle dispatch"))
     status, _, payload = ApiContractTests().request(
         "/api/runtime/cycle",
         method="POST",
         payload={"symbol": "EURUSD", "timeframe": "5m", "limit": 100},
     )
-
-    runtime = payload["runtime"]
-    assert status == "200 OK"
-    assert runtime["signal"] == "AGUARDAR"
-    assert runtime["candidate_signal"] == "COMPRA"
-    assert runtime["quality"]["score"] == 84.0
-    assert runtime["quality"]["actionable"] is False
-    assert expected_reason in runtime["reason"]
-    assert runtime["execution"]["accepted"] is False
+    assert status == "403 Forbidden"
+    assert payload["status"] == "BLOCKED"
     assert payload["execution_allowed"] is False
-
 
 @pytest.mark.parametrize(
     ("path", "payload"),
@@ -523,8 +458,13 @@ def test_runtime_market_flags_reject_string_booleans(monkeypatch, path, payload)
 
     status, _, response = ApiContractTests().request(path, method="POST", payload=payload)
 
-    assert status == "400 Bad Request"
-    assert response["error"] == "Entrada inválida"
+    if path == "/api/runtime/cycle":
+        assert status == "403 Forbidden"
+        assert response["status"] == "BLOCKED"
+        assert response["execution_allowed"] is False
+    else:
+        assert status == "400 Bad Request"
+        assert response["error"] == "Entrada inválida"
 
 
 def test_lightweight_liveness_probe_does_not_run_slow_system_diagnostics():

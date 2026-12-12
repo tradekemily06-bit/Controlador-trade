@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
-from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
+from core.unified_intelligence import ApplicationArea, UnifiedIntelligence, VISIBLE_APPLICATION_AREAS
 
 
 AreaHandler = Callable[[str, Mapping[str, Any], UnifiedIntelligence], Mapping[str, Any]]
@@ -27,6 +27,8 @@ class UnifiedEcosystemApplication:
     def register_handler(self, area: ApplicationArea, handler: AreaHandler) -> None:
         if not isinstance(area, ApplicationArea):
             raise ValueError("area must be an ApplicationArea")
+        if area not in VISIBLE_APPLICATION_AREAS:
+            raise ValueError("handlers can only be registered for visible application areas")
         if not callable(handler):
             raise ValueError("handler must be callable")
         if area in self._handlers:

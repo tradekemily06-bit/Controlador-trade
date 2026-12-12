@@ -107,6 +107,7 @@ def sign_backup_restore_attestation(
     payload: Mapping[str, Any],
     *,
     signing_key: Ed25519PrivateKey,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Sign externally collected backup/restore claims for the deployment pipeline.
 
@@ -127,6 +128,7 @@ def sign_backup_restore_attestation(
     verify_backup_restore_attestation(
         envelope,
         trusted_public_keys={str(payload.get("signer_key_id", "")): signing_key.public_key()},
+        now=now,
     )
     return envelope
 
@@ -142,6 +144,7 @@ def create_backup_restore_attestation_from_durability_manifest(
     signing_key: Ed25519PrivateKey | None = None,
     signer: Any | None = None,
     trusted_public_key: Ed25519PublicKey | bytes | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Bridge the existing signed PostgreSQL restore manifest to the runtime proof.
 
@@ -160,6 +163,7 @@ def create_backup_restore_attestation_from_durability_manifest(
         expected_host=expected_host,
         expected_database=expected_database,
         expected_signing_key_ref=expected_signing_key_ref,
+        now=now,
     )
     try:
         manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
@@ -207,7 +211,7 @@ def create_backup_restore_attestation_from_durability_manifest(
         "source_database_id": f"{expected_host}/{expected_database}",
     }
     if signing_key is not None:
-        return sign_backup_restore_attestation(payload, signing_key=signing_key)
+        return sign_backup_restore_attestation(payload, signing_key=signing_key, now=now)
     sign = getattr(signer, "sign_ed25519", None)
     if not callable(sign) or trusted_public_key is None:
         raise BackupRestoreAttestationError(
@@ -220,6 +224,7 @@ def create_backup_restore_attestation_from_durability_manifest(
     verify_backup_restore_attestation(
         envelope,
         trusted_public_keys={signer_key_id: trusted_public_key},
+        now=now,
     )
     return envelope
 
