@@ -471,10 +471,26 @@ function Stop-ControllerProcess {
         [System.Diagnostics.Process]$Process,
         [string]$Reason = "Health não respondeu dentro de $HealthWaitSeconds s"
     )
-    if ($null -eq $Process -or $Process.HasExited) { return }
-    Write-StartupLog "$Reason; encerrando PID $($Process.Id) para recuperação limpa."
-    & taskkill.exe /PID $Process.Id /T /F 2>$null | Out-Null
-    Start-Sleep -Seconds 2
+    if ($null -eq $Process) { return $true }
+    $Process.Refresh()
+    if ($Process.HasExited) { return $true }
+
+    # Stop only the exact Python controller process. Never use taskkill /T:
+    # MetaTrader5.initialize may have started/attached terminal64.exe beneath
+    # this process, and terminating the process tree could close the user's MT5.
+    Write-StartupLog "$Reason; encerrando somente o PID do app.py $($Process.Id), sem encerrar processos filhos."
+    try {
+        Stop-Process -Id $Process.Id -Force -ErrorAction Stop
+        if (-not $Process.WaitForExit(5000)) {
+            Write-StartupLog "Não foi possível confirmar o encerramento do PID $($Process.Id) após 5 segundos."
+            return $false
+        }
+        $Process.Refresh()
+        return $Process.HasExited
+    } catch {
+        Write-StartupLog "Falha ao encerrar somente o PID $($Process.Id): $($_.Exception.Message)"
+        return $false
+    }
 }
 
 $env:PYTHONPATH = if ([string]::IsNullOrWhiteSpace($env:PYTHONPATH)) { $ProjectRoot } else { "$ProjectRoot;$($env:PYTHONPATH)" }
@@ -521,9 +537,12 @@ while (-not (Test-Path -LiteralPath $stopPath -PathType Leaf)) {
             Write-SupervisorStatus 'STARTING' 'Instância existente responde ao liveness; validando segurança detalhada sem reinício automático.'
         } else {
             if (Test-SafeRepairAuthorization -Action 'restart_controller' -AttemptsUsed $restartTimes.Count -MaxAttempts $MaxRestartsPerHour) {
-                Write-StartupLog "Instância existente não respondeu liveness; política autorizou encerramento para recuperação limpa."
-                & taskkill.exe /PID $existingController.ProcessId /T /F 2>$null | Out-Null
-                Start-Sleep -Seconds 2
+                Write-StartupLog "Instância existente não respondeu liveness; política autorizou encerrar somente o processo app.py."
+                $existingProcess = Get-Process -Id $existingController.ProcessId -ErrorAction SilentlyContinue
+                if ($null -ne $existingProcess -and -not (Stop-ControllerProcess -Process $existingProcess -Reason 'Instância existente sem liveness')) {
+                    $process = Get-Process -Id $existingController.ProcessId -ErrorAction SilentlyContinue
+                    Write-SupervisorStatus 'ATTENTION' 'Processo app.py não foi encerrado; nenhuma segunda instância será iniciada.'
+                }
             } else {
                 Write-StartupLog "Instância existente não responde, mas o reparo foi bloqueado: $script:LastRepairAuthorizationDiagnostic"
                 $process = Get-Process -Id $existingController.ProcessId -ErrorAction SilentlyContinue
