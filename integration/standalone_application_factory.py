@@ -105,6 +105,30 @@ def build_standalone_application(
         return summarize_tenant_decisions(records)
 
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        request_context = context.get("tenant_context")
+        cabin_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context
+        )
+        if cabin_context is not None and cabin_context.tenant_id != "local-single-user":
+            # The current operational telemetry and notification inbox are
+            # single-runtime views. Never expose them to another tenant until
+            # owner-scoped health, risk and notification readers are injected.
+            return {
+                "status": "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED",
+                "system": {"status": "NOT_CONNECTED"},
+                "risk": {"status": "NOT_CONNECTED"},
+                "operations": {"status": "NOT_CONNECTED"},
+                "notifications": {"status": "NOT_CONNECTED"},
+                "notification_items": [],
+                "health_alerts": [],
+                "execution_authorized": False,
+            }
+        if trusted_identity and cabin_context is None:
+            return {
+                "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                "execution_authorized": False,
+            }
         return _plain({
             "system": ecosystem_service.system_status(),
             "risk": ecosystem_service.risk_status(),
@@ -782,6 +806,28 @@ def build_standalone_application(
         return _plain({**result, "execution_authorized": False})
 
     def control_center(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        request_context = context.get("tenant_context")
+        center_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context
+        )
+        if center_context is not None and center_context.tenant_id != "local-single-user":
+            # Provider connection and preference readers are not yet wired to
+            # an owner-bound request context; global runtime state is not a
+            # safe substitute.
+            return {
+                "status": "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED",
+                "connections": {"status": "TENANT_SCOPED_NOT_CONNECTED", "items": []},
+                "preferences": {"status": "TENANT_SCOPED_NOT_CONNECTED"},
+                "market_data_providers": {"status": "TENANT_SCOPED_NOT_CONNECTED", "count": 0},
+                "saas": {"status": "PLATFORM_FOUNDATION"},
+                "execution_authorized": False,
+            }
+        if trusted_identity and center_context is None:
+            return {
+                "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                "execution_authorized": False,
+            }
         return _plain({
             "connections": ecosystem_service.connections(),
             "saas": ecosystem_service.saas_status(),
