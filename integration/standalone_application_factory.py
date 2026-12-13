@@ -560,11 +560,19 @@ def build_standalone_application(
             experiment_id = context.get("experiment_id")
             if not isinstance(experiment_id, str) or not experiment_id.strip():
                 raise ValueError("experiment_id é obrigatório")
-            if tenant_trial_context is None:
+            # The strategy-trial endpoint receives a middleware-verified
+            # request context for the requested experiment. Unlike the local
+            # default context used by overview/history, this verified context
+            # must remain the owner of remote experiment records.
+            trial_owner_context = (
+                request_context if isinstance(request_context, TenantContext)
+                else tenant_trial_context
+            )
+            if trial_owner_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             return _plain({
                 "strategy_trials": strategy_trial_ledger.list_experiment(
-                    tenant_trial_context, experiment_id
+                    trial_owner_context, experiment_id
                 ),
                 "execution_authorized": False,
             })
