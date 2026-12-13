@@ -770,10 +770,15 @@ def build_standalone_application(
         if not trusted_identity or not fiscal_owner_id:
             return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
         request_context = context.get("tenant_context")
-        assistant_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else trusted_tenant_context
-        )
+        # Server-composed identity takes precedence over request payload data.
+        # A caller-supplied TenantContext must never replace the context bound
+        # to this runtime; middleware context is used only when no trusted
+        # runtime context was injected.
+        assistant_context = trusted_tenant_context or strategy_trial_context
+        if assistant_context is None and isinstance(request_context, TenantContext):
+            assistant_context = request_context
+        if assistant_context is None and trusted_identity:
+            assistant_context = TenantContext("local-single-user", trusted_identity)
         if assistant_context is None:
             return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
         if assistant_context.tenant_id != "local-single-user":
