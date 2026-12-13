@@ -124,7 +124,7 @@ The target is research-grade, ASI-inspired engineering, not a claim of actual AS
 
 ## Definition of done
 
-Nothing is closed merely by being listed or implemented. Each checkbox needs a linked code change, automated tests, integration evidence, operational evidence where relevant, and a clear status. Release requires the combined PR chain, no dropped #532 changes, all three fronts accepted, all six areas connected without visual changes, live data and notifications demonstrated, security/restore checks passed, and owner acceptance.
+Nothing is closed merely by being listed or implemented. Each checkbox needs a linked code change, automated tests, integration evidence, operational evidence where relevant, and a clear status. Release requires the combined PR chain, no dropped #532 changes, all three fronts accepted, all seven visible areas passing end-to-end acceptance without visual changes, live data and notifications demonstrated, security/restore checks passed, and owner acceptance.
 
 
 ## CI confirmation — exact PR tip, 28 November 2026
