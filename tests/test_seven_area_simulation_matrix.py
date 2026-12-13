@@ -170,7 +170,10 @@ def test_study_area_never_uses_global_statistics_or_learning_for_tenant_context(
     history = application.handle(
         area=ApplicationArea.STUDY,
         task="histórico",
-        context={"operation": "decision_history"},
+        context={
+            "operation": "decision_history",
+            "tenant_context": TenantContext("local-single-user", "spoofed-subject"),
+        },
     )
     outcome = application.handle(
         area=ApplicationArea.STUDY,
@@ -179,12 +182,16 @@ def test_study_area_never_uses_global_statistics_or_learning_for_tenant_context(
             "operation": "record_decision_outcome",
             "decision_id": "decision-a",
             "outcome": "LOSS",
+            "tenant_context": TenantContext("local-single-user", "spoofed-subject"),
         },
     )
     overview = application.handle(
         area=ApplicationArea.STUDY,
         task="aprendizado",
-        context={"operation": "overview"},
+        context={
+            "operation": "overview",
+            "tenant_context": TenantContext("local-single-user", "spoofed-subject"),
+        },
     )
 
     assert history["result"]["statistics"]["scope"] == "TENANT_AND_SUBJECT"
@@ -222,12 +229,19 @@ def test_analysis_statistics_and_reports_use_only_tenant_owned_decisions():
     statistics = application.handle(
         area=ApplicationArea.ANALYSIS,
         task="estatísticas",
-        context={"operation": "statistics"},
+        context={
+            "operation": "statistics",
+            "tenant_context": TenantContext("local-single-user", "spoofed-subject"),
+        },
     )
     report = application.handle(
         area=ApplicationArea.ANALYSIS,
         task="relatório",
-        context={"operation": "reports", "limit": 50},
+        context={
+            "operation": "reports",
+            "limit": 50,
+            "tenant_context": TenantContext("local-single-user", "spoofed-subject"),
+        },
     )
 
     assert statistics["result"]["statistics"]["scope"] == "TENANT_AND_SUBJECT"
