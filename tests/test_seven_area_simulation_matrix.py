@@ -270,7 +270,7 @@ def test_fiscal_area_uses_tenant_fiscal_repositories_for_non_local_context():
     result = application.handle(
         area=ApplicationArea.TAX_RESERVE,
         task="consultar reserva",
-        context={},
+        context={"tenant_context": TenantContext("local-single-user", "spoofed-subject")},
     )
 
     assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
@@ -310,7 +310,10 @@ def test_assistant_uses_tenant_scoped_fiscal_context_for_non_local_context():
     result = application.handle(
         area=ApplicationArea.ECOSYSTEM_ASSISTANT,
         task="resuma minha reserva",
-        context={"conversation_id": "conversation-1"},
+        context={
+            "conversation_id": "conversation-1",
+            "tenant_context": TenantContext("local-single-user", "spoofed-subject"),
+        },
     )
 
     assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
@@ -354,12 +357,12 @@ def test_cabin_and_control_center_do_not_expose_global_runtime_state_to_other_te
     cabin = application.handle(
         area=ApplicationArea.COMMAND_CABIN,
         task="overview",
-        context={},
+        context={"tenant_context": TenantContext("local-single-user", "spoofed-subject")},
     )
     center = application.handle(
         area=ApplicationArea.CONTROL_CENTER,
         task="overview",
-        context={},
+        context={"tenant_context": TenantContext("local-single-user", "spoofed-subject")},
     )
 
     assert cabin["result"]["status"] == "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED"
