@@ -44,14 +44,17 @@ class AssistantConversationStore:
 
     @staticmethod
     def _owner(identity):
-        # Local single-user SQLite remains supported, but authenticated request
-        # contexts are normalized only through their immutable server-side key.
-        if not isinstance(identity, str):
-            from security.tenant_context import TenantContext
-            if not isinstance(identity, TenantContext):
-                raise ValueError("identidade inválida")
+        # Tenant/subject identifiers are opaque and case-sensitive. Preserve
+        # the exact immutable key for authenticated TenantContext values so
+        # distinct OIDC subjects can never collapse to the same conversation
+        # owner. Keep legacy local string identities case-insensitive.
+        from security.tenant_context import TenantContext
+        tenant_scoped = isinstance(identity, TenantContext)
+        if tenant_scoped:
             identity = identity.key
-        value = identity.strip().casefold()
+        elif not isinstance(identity, str):
+            raise ValueError("identidade inválida")
+        value = identity.strip() if tenant_scoped else identity.strip().casefold()
         if not value:
             raise ValueError("identidade inválida")
         return hashlib.sha256(value.encode()).hexdigest()
