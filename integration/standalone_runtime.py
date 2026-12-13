@@ -1239,6 +1239,7 @@ class StandaloneRuntime:
                 strategy_trial_context=self.local_tenant_context,
                 market_snapshot_store=self.market_snapshot_store,
                 operation_learning_store=self.operation_learning_store,
+                tenant_fiscal_store_factory=self.tenant_fiscal_store_factory,
             )
             if self.economic_calendar_worker is not None:
                 self.economic_calendar_worker.start()
