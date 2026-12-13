@@ -369,3 +369,59 @@ def test_cabin_and_control_center_do_not_expose_global_runtime_state_to_other_te
     assert center["result"]["preferences"]["status"] == "TENANT_SCOPED_NOT_CONNECTED"
     assert cabin["execution_authorized"] is False
     assert center["execution_authorized"] is False
+
+
+def test_cabin_and_control_center_fail_closed_for_non_local_tenant_context():
+    tenant_context = TenantContext(tenant_id="tenant-ops", subject_id="subject-ops")
+
+    class GlobalReadersMustNotBeCalled(SimulationEcosystemService):
+        def system_status(self):
+            raise AssertionError("global system status must not be exposed to another tenant")
+
+        def risk_status(self):
+            raise AssertionError("global risk status must not be exposed to another tenant")
+
+        def operational_observability(self):
+            raise AssertionError("global operations must not be exposed to another tenant")
+
+        def notification_summary(self):
+            raise AssertionError("global notifications must not be exposed to another tenant")
+
+        def notification_items(self, *, include_info=False):
+            raise AssertionError("global notification items must not be exposed to another tenant")
+
+        def health_alerts(self):
+            raise AssertionError("global health alerts must not be exposed to another tenant")
+
+        def connections(self):
+            raise AssertionError("global connections must not be exposed to another tenant")
+
+        def get_preferences(self):
+            raise AssertionError("global preferences must not be exposed to another tenant")
+
+    application = build_standalone_application(
+        ecosystem_service=GlobalReadersMustNotBeCalled(),
+        trusted_identity="subject-ops",
+        strategy_trial_context=tenant_context,
+    )
+
+    cabin = application.handle(
+        area=ApplicationArea.COMMAND_CABIN,
+        task="overview",
+        context={},
+    )
+    center = application.handle(
+        area=ApplicationArea.CONTROL_CENTER,
+        task="overview",
+        context={},
+    )
+
+    assert cabin["result"]["status"] == "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED"
+    assert cabin["result"]["notification_items"] == []
+    assert cabin["result"]["execution_authorized"] is False
+    assert center["result"]["status"] == "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED"
+    assert center["result"]["connections"]["items"] == []
+    assert center["result"]["preferences"]["status"] == "TENANT_SCOPED_NOT_CONNECTED"
+    assert center["result"]["execution_authorized"] is False
+    assert cabin["execution_authorized"] is False
+    assert center["execution_authorized"] is False
