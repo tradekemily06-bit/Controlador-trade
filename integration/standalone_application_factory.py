@@ -106,10 +106,9 @@ def build_standalone_application(
 
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         request_context = context.get("tenant_context")
-        cabin_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else strategy_trial_context
-        )
+        cabin_context = strategy_trial_context or trusted_tenant_context
+        if cabin_context is None and isinstance(request_context, TenantContext):
+            cabin_context = request_context
         if cabin_context is not None and cabin_context.tenant_id != "local-single-user":
             # The current operational telemetry and notification inbox are
             # single-runtime views. Never expose them to another tenant until
@@ -276,10 +275,9 @@ def build_standalone_application(
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("tenant_context")
-        tenant_trial_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else strategy_trial_context
-        )
+        tenant_trial_context = strategy_trial_context or trusted_tenant_context
+        if tenant_trial_context is None and isinstance(request_context, TenantContext):
+            tenant_trial_context = request_context
         if operation in {"overview", "attempts"}:
             if tenant_trial_context is not None:
                 list_learning = getattr(operation_learning_store, "list_for_owner", None)
@@ -643,10 +641,9 @@ def build_standalone_application(
     def memory(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("tenant_context")
-        memory_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else strategy_trial_context
-        )
+        memory_context = strategy_trial_context or trusted_tenant_context
+        if memory_context is None and isinstance(request_context, TenantContext):
+            memory_context = request_context
         limit = context.get("limit", 100)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
             raise ValueError("limit must be an integer from 1 to 2000")
@@ -723,10 +720,9 @@ def build_standalone_application(
 
     def fiscal(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         request_context = context.get("tenant_context")
-        fiscal_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else strategy_trial_context
-        )
+        fiscal_context = strategy_trial_context or trusted_tenant_context
+        if fiscal_context is None and isinstance(request_context, TenantContext):
+            fiscal_context = request_context
         if fiscal_context is not None and fiscal_context.tenant_id != "local-single-user":
             if tenant_fiscal_store_factory is None:
                 return {
@@ -812,10 +808,9 @@ def build_standalone_application(
 
     def control_center(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         request_context = context.get("tenant_context")
-        center_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else strategy_trial_context
-        )
+        center_context = strategy_trial_context or trusted_tenant_context
+        if center_context is None and isinstance(request_context, TenantContext):
+            center_context = request_context
         if center_context is not None and center_context.tenant_id != "local-single-user":
             # Provider connection and preference readers are not yet wired to
             # an owner-bound request context; global runtime state is not a
