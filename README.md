@@ -75,7 +75,11 @@ O relay MT5 do aplicativo independente é configurado por operador e permanece r
 
 ## Validação
 
-Para validação local, execute `python app.py` em um ambiente Python compatível e abra o endereço exibido pelo servidor. A suíte de testes cobre a interface e seus contratos; a verificação visual em dispositivos reais é uma validação de uso, não uma autorização de execução financeira.
+Para validar o aplicativo independente entregue, execute `python standalone_app.py` em um ambiente Python compatível. O padrão é loopback em `127.0.0.1:8765`; defina `CONTROLADOR_SINGLE_USER_IDENTITY` e um `CONTROLADOR_RUNTIME_DIR` isolado antes da inicialização. Sem provider explicitamente configurado, Análise permanece `NOT_CONFIGURED` — nenhum dado de mercado fictício é criado.
+
+`app.py` é o runtime operacional legado e usa a porta `8000` com o painel/EA MQL5 antigo; ele não valida o novo backend standalone nem a integração com as seis áreas. O container standalone usa `8765`. São serviços distintos e não devem ser unificados por uma porta arbitrária.
+
+A suíte de testes cobre contratos e comportamento local; a verificação visual em dispositivos reais, feeds de corretora, notificações externas e integração tela a tela no ambiente Lovable exigem aceite separado.
 
 ## Estado do projeto
 

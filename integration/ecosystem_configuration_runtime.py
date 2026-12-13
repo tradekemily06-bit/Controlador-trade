@@ -39,6 +39,11 @@ from data.timeframes import get_timeframe_interval, normalize_timeframe
 from integration.mt5_asset_suitability_bridge import prioritize_mt5_assets
 
 
+# The legacy operational service is also locked to read-only mode for this mission.
+READ_ONLY_EXECUTION_MISSION = True
+READ_ONLY_EXECUTION_MESSAGE = "ciclos, fechamento e reconciliação MT5 estão desabilitados nesta missão somente leitura."
+
+
 class ConfiguredEcosystemService(EcosystemService):
     """Ecosystem service with preferences, notifications and senior analysis wired in."""
 
@@ -243,6 +248,8 @@ class ConfiguredEcosystemService(EcosystemService):
 
     def run_mt5_cycle(self, *, symbol: str, timeframe: str = "5m", limit: int = 100, amount: float = 0.01, duration_seconds: int = 60, senior_context=None, confirmed: bool = False, filters_ok: bool = True, entry_conditions: tuple[str, ...] = ()) -> Any:
         """Run one unified DEMO runtime cycle from live MT5 observations."""
+        if READ_ONLY_EXECUTION_MISSION:
+            raise PermissionError(READ_ONLY_EXECUTION_MESSAGE)
         if not isinstance(confirmed, bool) or not isinstance(filters_ok, bool):
             raise ValueError("confirmed e filters_ok devem ser booleanos")
         if self.trading_runtime is None or self.operational_runtime is None:
@@ -391,10 +398,14 @@ class ConfiguredEcosystemService(EcosystemService):
 
     def close_mt5_position(self, *, external_id: str) -> Any:
         """Close only the identified DEMO position through the existing MT5 safety boundary."""
+        if READ_ONLY_EXECUTION_MISSION:
+            raise PermissionError(READ_ONLY_EXECUTION_MESSAGE)
         return self.mt5_operational_adapter.close_position(external_id)
 
     def reconcile_mt5_cycle(self, *, cycle_id: str, external_id: str) -> Any:
         """Reconcile one DEMO external order and close only its factual lifecycle."""
+        if READ_ONLY_EXECUTION_MISSION:
+            raise PermissionError(READ_ONLY_EXECUTION_MESSAGE)
         if self.trading_runtime is None:
             raise RuntimeError("runtime operacional não conectado")
         return self.trading_runtime.reconcile_external_cycle(

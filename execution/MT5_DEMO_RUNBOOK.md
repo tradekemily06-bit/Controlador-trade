@@ -1,76 +1,57 @@
-# Runbook — primeira conexão IC Markets MT5 DEMO
+# Runbook — MT5 DEMO somente leitura
 
-Este runbook é para a primeira validação operacional. Nenhuma etapa aqui autoriza REAL.
+Este runbook descreve exclusivamente a validação de leitura. Nesta fase, o Controlador não envia ordens, não fecha posições e não altera operações existentes.
 
 ## Pré-requisitos
 
-1. Windows com o terminal MetaTrader 5 instalado.
-2. Conta IC Markets DEMO válida e conectada no terminal.
-3. Python no mesmo ambiente compatível com o terminal e o pacote `MetaTrader5` instalado a partir de `requirements-mt5.txt`.
-4. Nenhuma credencial salva no GitHub, código-fonte ou logs versionados.
-5. Não deve existir posição anterior do Controlador com o mesmo `magic` no símbolo da validação.
+1. Windows com MetaTrader 5 instalado.
+2. Conta IC Markets DEMO conectada.
+3. Pacote Python MetaTrader5 instalado no ambiente do projeto.
+4. Caminho do terminal configurado quando houver mais de uma instalação.
+5. Nenhuma senha, token ou credencial gravada no código, GitHub ou logs.
 
-## Validação física única
+## Probes permitidos
 
-Para evitar tocar em uma posição antiga, a validação usa `execution/mt5_demo_physical_validation.py`. Ela só continua se não houver posição anterior do Controlador no símbolo.
+As verificações devem limitar-se a:
+1. confirmar que o terminal está conectado;
+2. confirmar que a conta está classificada como DEMO;
+3. ler saldo/equity sem expor credenciais;
+4. ler posições existentes sem filtrar ou modificar posições externas;
+5. ler histórico de negócios e ordens;
+6. ler símbolo, metadados, bid/ask e candles concluídos;
+7. confirmar que o estado de execução permanece bloqueado.
 
-Execute no mesmo Windows em que o terminal MT5 DEMO está conectado:
+Os probes não podem chamar order_send(), fechar posições, executar ciclos de negociação ou iniciar um teste físico de abertura/fechamento.
 
-```text
-python execution/mt5_demo_physical_validation.py
-```
+## Entry points antigos
 
-A sequência executada pelo script é:
+Os seguintes entrypoints foram mantidos por compatibilidade, mas estão desativados:
+- execution/mt5_demo_physical_validation.py
+- execution/mt5_demo_close_first_position.py
+- execution/mt5_demo_close.py
 
-1. inicializar o terminal;
-2. confirmar conta DEMO;
-3. selecionar EURUSD e validar cotação;
-4. obter o volume mínimo e o `volume_step` diretamente do MT5;
-5. bloquear se já existir posição do Controlador;
-6. executar `order_check()` da abertura;
-7. executar `order_send()` da abertura;
-8. localizar exatamente a posição criada pelo Controlador;
-9. guardar o ticket dessa posição;
-10. executar `order_check()` do fechamento;
-11. executar `order_send()` do fechamento usando o ticket exato;
-12. confirmar que nenhuma posição do Controlador permaneceu aberta;
-13. imprimir os identificadores e horários necessários para compor a evidência.
-
-O script nunca aceita conta REAL e não salva credenciais.
+Eles devem retornar bloqueio sem inicializar o terminal MT5.
 
 ## Critério de conclusão
 
-A validação física só é considerada **CONCLUÍDA** quando a execução real do script retornar:
+A validação de leitura só é considerada concluída quando os probes executarem no Windows real e demonstrarem:
+- terminal conectado;
+- conta DEMO confirmada;
+- leitura de conta, posições, histórico e cotações bem-sucedida;
+- nenhum processo de mutação acionado;
+- execution_allowed=false;
+- REAL desabilitado;
+- posições externas magic=0 preservadas.
 
-```text
-VALIDATION=PASSED
-DEMO_ONLY=True
-REAL=False
-REMAINING_CONTROLADOR_POSITIONS=0
-```
-
-Além disso, os resultados de abertura e fechamento devem conter confirmação do MT5 e identificadores externos.
-
-Um teste unitário, mock, CI, documentação ou simulação **não substitui** essa evidência.
+Testes unitários e CI validam contratos de software, mas não substituem a evidência do terminal MT5 local.
 
 ## Parar imediatamente se
 
-- a conta não for DEMO;
-- o símbolo ou preço não estiver disponível;
-- já existir posição do Controlador antes do teste;
-- `order_check()` rejeitar a abertura ou o fechamento;
-- `order_send()` não retornar confirmação válida;
-- a posição criada não puder ser identificada de forma única;
-- a posição continuar aberta depois do fechamento;
-- houver divergência entre MT5 e o estado local;
-- houver tentativa de REAL ou AGUARDAR chegar ao adapter.
+- conta não for confirmada como DEMO;
+- terminal conectado não corresponder ao caminho configurado;
+- leitura retornar dados inconsistentes;
+- health indicar execução autorizada;
+- qualquer rota tentar iniciar um ciclo financeiro;
+- qualquer processo externo ou posição existente precisar ser encerrado para o teste.
 
-## O que esta etapa não faz
-
-- não envia ordens reais;
-- não transforma `duration_seconds` em expiração binária;
-- não substitui o motor de decisão, risco, auditoria ou gateway;
-- não exige cTrader para funcionar;
-- não considera uma execução simulada como validação física.
-
-A primeira conexão real do ecossistema com MT5 só pode ser comprovada quando o runtime Windows + terminal MT5 + conta IC Markets DEMO estiverem disponíveis.
+Nenhum comando deste runbook autoriza envio, alteração ou fechamento de ordens.

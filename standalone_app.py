@@ -264,6 +264,20 @@ class StandaloneWSGIApplication:
             start_response("204 No Content", headers)
             return []
 
+        # Public, minimal liveness only: no runtime, tenant, provider, or
+        # architecture details are exposed before foreground authentication.
+        if method == "GET" and path == "/api/health/live":
+            return _json_response(
+                start_response, HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "live": True,
+                    "service": "controlador-standalone-analyst",
+                    "execution_authorized": False,
+                },
+                request_id,
+            )
+
         # Receipt ACKs use a short-lived scoped capability plus exact Origin;
         # they intentionally bypass the foreground bearer/tenant identity flow.
         if path == "/api/push/receipts/ack" and self.push_subscription_app is not None:
@@ -799,7 +813,7 @@ class StandaloneWSGIApplication:
                 }
             return _json_response(start_response, HTTPStatus.OK, payload, request_id)
 
-        if method == "GET" and path in {"/api/health", "/api/health/live"}:
+        if method == "GET" and path == "/api/health":
             architecture = self.runtime.application.architecture()
             return _json_response(
                 start_response, HTTPStatus.OK,
@@ -1103,15 +1117,6 @@ class StandaloneWSGIApplication:
             return _json_response(
                 start_response, HTTPStatus.OK,
                 self.runtime.application.architecture(),
-                request_id,
-            )
-
-        if method == "GET" and path == "/api/market-data/providers":
-            registry = getattr(self.runtime, "market_data_registry", None)
-            payload = registry.status(probe_account_mode=False) if registry is not None else {"status": "NOT_CONFIGURED", "count": 0}
-            return _json_response(
-                start_response, HTTPStatus.OK,
-                {**payload, "execution_authorized": False},
                 request_id,
             )
 

@@ -17,11 +17,13 @@ from analysis.versioned_strategy_replay import evaluate_registered_strategy_tria
 from analysis.net_return_robustness import evaluate_cost_adjusted_robustness
 from analysis.position_sizing import calculate_research_position_size
 from analysis.forecast_calibration import evaluate_forecast_calibration
+from analysis.tenant_decision_analytics import summarize_tenant_decisions, build_tenant_decision_report
 from core.senior_context_orchestrator import SeniorContextInput
 from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
 from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_reserve import FiscalReserve
+from finance.tenant_fiscal_store import TenantFiscalStoreFactory
 from security.tenant_context import TenantContext
 from integration.unified_ecosystem_application import UnifiedEcosystemApplication
 
@@ -56,6 +58,8 @@ def build_standalone_application(
     strategy_trial_ledger: Any | None = None,
     strategy_trial_context: Any | None = None,
     market_snapshot_store: Any | None = None,
+    operation_learning_store: Any | None = None,
+    tenant_fiscal_store_factory: TenantFiscalStoreFactory | None = None,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
 
@@ -84,7 +88,46 @@ def build_standalone_application(
     app.market_data_provider_status = "REGISTERED_NOT_TESTED" if market_analyzer is not None else "NOT_CONFIGURED"
     app.market_data_registry = market_data_registry
 
+    def tenant_decision_records(context: TenantContext | None, *, limit: int = 2000):
+        """Load only records belonging to the trusted tenant/subject context."""
+        if context is None:
+            return None
+        store = getattr(ecosystem_service, "tenant_decision_memory", None)
+        loader = getattr(store, "load", None)
+        if not callable(loader):
+            return None
+        return loader(context, limit=limit)
+
+    def tenant_decision_statistics(context: TenantContext | None):
+        records = tenant_decision_records(context)
+        if records is None:
+            return {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED"}
+        return summarize_tenant_decisions(records)
+
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        request_context = context.get("tenant_context")
+        cabin_context = strategy_trial_context or trusted_tenant_context
+        if cabin_context is None and isinstance(request_context, TenantContext):
+            cabin_context = request_context
+        if cabin_context is not None and cabin_context.tenant_id != "local-single-user":
+            # The current operational telemetry and notification inbox are
+            # single-runtime views. Never expose them to another tenant until
+            # owner-scoped health, risk and notification readers are injected.
+            return {
+                "status": "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED",
+                "system": {"status": "NOT_CONNECTED"},
+                "risk": {"status": "NOT_CONNECTED"},
+                "operations": {"status": "NOT_CONNECTED"},
+                "notifications": {"status": "NOT_CONNECTED"},
+                "notification_items": [],
+                "health_alerts": [],
+                "execution_authorized": False,
+            }
+        if trusted_identity and cabin_context is None:
+            return {
+                "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                "execution_authorized": False,
+            }
         return _plain({
             "system": ecosystem_service.system_status(),
             "risk": ecosystem_service.risk_status(),
@@ -110,18 +153,43 @@ def build_standalone_application(
     def analysis(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         if operation in {"statistics", "performance"}:
+            if strategy_trial_context is not None:
+                statistics = tenant_decision_statistics(strategy_trial_context)
+                status = (
+                    "TENANT_SCOPED_STATISTICS_AVAILABLE"
+                    if statistics.get("scope") == "TENANT_AND_SUBJECT"
+                    else statistics.get("status", "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED")
+                )
+            elif trusted_identity:
+                statistics = {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"}
+                status = statistics["status"]
+            else:
+                statistics = ecosystem_service.statistics()
+                status = "STATISTICS_AVAILABLE"
             return _plain({
-                "statistics": ecosystem_service.statistics(),
-                "reporting_status": "STATISTICS_AVAILABLE",
+                "statistics": statistics,
+                "reporting_status": status,
                 "execution_authorized": False,
             })
         if operation in {"reports", "report", "export"}:
-            report_builder = getattr(ecosystem_service, "decision_report", None)
-            if not callable(report_builder):
-                return {"status": "REPORT_NOT_CONNECTED", "execution_authorized": False}
             limit = context.get("limit", 1000)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
                 raise ValueError("limit must be an integer from 1 to 1000")
+            if strategy_trial_context is not None:
+                records = tenant_decision_records(strategy_trial_context, limit=2000)
+                if records is None:
+                    return {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED", "execution_authorized": False}
+                report = build_tenant_decision_report(records, limit=limit)
+                return _plain({
+                    "report": report,
+                    "reporting_status": "TENANT_SCOPED_DECISION_REPORT_READY",
+                    "execution_authorized": False,
+                })
+            if trusted_identity:
+                return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
+            report_builder = getattr(ecosystem_service, "decision_report", None)
+            if not callable(report_builder):
+                return {"status": "REPORT_NOT_CONNECTED", "execution_authorized": False}
             return _plain({
                 "report": report_builder(limit=limit),
                 "reporting_status": "DECISION_REPORT_READY",
@@ -207,23 +275,51 @@ def build_standalone_application(
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("tenant_context")
-        tenant_trial_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else strategy_trial_context
-        )
-        learning = (
-            ecosystem_service.learning_summary()
-            if operation in {"overview", "attempts"} else {}
-        )
+        tenant_trial_context = strategy_trial_context or trusted_tenant_context
+        if tenant_trial_context is None and isinstance(request_context, TenantContext):
+            tenant_trial_context = request_context
+        if operation in {"overview", "attempts"}:
+            if tenant_trial_context is not None:
+                list_learning = getattr(operation_learning_store, "list_for_owner", None)
+                if callable(list_learning):
+                    learning = {
+                        "status": "TENANT_OPERATION_LEARNING_AVAILABLE",
+                        "records": list_learning(tenant_trial_context, limit=500),
+                        "scope": "TENANT_AND_SUBJECT",
+                        "execution_authorized": False,
+                    }
+                else:
+                    learning = {
+                        "status": "TENANT_SCOPED_LEARNING_STORE_NOT_CONNECTED",
+                        "records": [],
+                        "scope": "TENANT_AND_SUBJECT",
+                        "execution_authorized": False,
+                    }
+            elif trusted_identity:
+                learning = {
+                    "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                    "records": [],
+                    "execution_authorized": False,
+                }
+            else:
+                learning = ecosystem_service.learning_summary()
+        else:
+            learning = {}
         if operation in {"decision_history", "decision_memory_history"}:
             if strategy_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "records": [], "execution_authorized": False}
             limit = context.get("limit", 100)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
                 raise ValueError("limit must be an integer from 1 to 2000")
+            records = tenant_decision_records(strategy_trial_context, limit=limit)
+            statistics = (
+                summarize_tenant_decisions(records)
+                if records is not None
+                else {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED"}
+            )
             return _plain({
                 "records": ecosystem_service.tenant_memory_view(strategy_trial_context, limit=limit),
-                "statistics": ecosystem_service.statistics(),
+                "statistics": statistics,
                 "execution_authorized": False,
             })
         if operation == "record_decision_outcome":
@@ -236,9 +332,15 @@ def build_standalone_application(
             updated = ecosystem_service.record_tenant_outcome(
                 strategy_trial_context, decision_id, outcome
             )
+            records = tenant_decision_records(strategy_trial_context, limit=2000)
+            statistics = (
+                summarize_tenant_decisions(records)
+                if records is not None
+                else {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED"}
+            )
             return _plain({
                 "record": updated,
-                "statistics": ecosystem_service.statistics(),
+                "statistics": statistics,
                 "execution_authorized": False,
                 "outcome_source": "MANUAL_STUDY",
             })
@@ -458,11 +560,19 @@ def build_standalone_application(
             experiment_id = context.get("experiment_id")
             if not isinstance(experiment_id, str) or not experiment_id.strip():
                 raise ValueError("experiment_id é obrigatório")
-            if tenant_trial_context is None:
+            # The strategy-trial endpoint receives a middleware-verified
+            # request context for the requested experiment. Unlike the local
+            # default context used by overview/history, this verified context
+            # must remain the owner of remote experiment records.
+            trial_owner_context = (
+                request_context if isinstance(request_context, TenantContext)
+                else tenant_trial_context
+            )
+            if trial_owner_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             return _plain({
                 "strategy_trials": strategy_trial_ledger.list_experiment(
-                    tenant_trial_context, experiment_id
+                    trial_owner_context, experiment_id
                 ),
                 "execution_authorized": False,
             })
@@ -514,7 +624,13 @@ def build_standalone_application(
                 "professor_uses_validated_knowledge_only": True,
             }
         else:
-            payload = {"learning": learning, "statistics": ecosystem_service.statistics()}
+            if tenant_trial_context is not None:
+                statistics = tenant_decision_statistics(tenant_trial_context)
+            elif trusted_identity:
+                statistics = {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"}
+            else:
+                statistics = ecosystem_service.statistics()
+            payload = {"learning": learning, "statistics": statistics}
         return _plain({
             **payload,
             "curriculum": [
@@ -531,28 +647,114 @@ def build_standalone_application(
         })
 
     def memory(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        limit = context.get("limit", 50)
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
-            raise ValueError("limit must be an integer from 1 to 100")
         operation = str(context.get("operation", "overview")).strip().lower()
-        if operation in {"report", "reports", "export"}:
-            report_builder = getattr(ecosystem_service, "decision_report", None)
-            if not callable(report_builder):
-                return {"status": "REPORT_NOT_CONNECTED", "execution_authorized": False}
+        request_context = context.get("tenant_context")
+        memory_context = strategy_trial_context or trusted_tenant_context
+        if memory_context is None and isinstance(request_context, TenantContext):
+            memory_context = request_context
+        limit = context.get("limit", 100)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+            raise ValueError("limit must be an integer from 1 to 2000")
+
+        if operation in {"overview", "history", "decisions", "statistics", "learning"}:
+            if memory_context is None:
+                # The local single-user simulation may inspect its own local
+                # memory view. A configured identity without tenant context
+                # must fail closed rather than falling back to shared data.
+                if trusted_identity:
+                    return {
+                        "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                        "records": [],
+                        "execution_authorized": False,
+                    }
+                local_view = getattr(ecosystem_service, "memory_view", None)
+                records = local_view(limit=limit) if callable(local_view) else []
+                return _plain({
+                    "status": "LOCAL_SINGLE_USER_SIMULATION",
+                    "scope": "LOCAL_SINGLE_USER",
+                    "records": records,
+                    "execution_authorized": False,
+                })
+
+            tenant_view = getattr(ecosystem_service, "tenant_memory_view", None)
+            if not callable(tenant_view):
+                return {
+                    "status": "TENANT_MEMORY_STORE_NOT_CONNECTED",
+                    "records": [],
+                    "execution_authorized": False,
+                }
+            records = tenant_view(memory_context, limit=limit)
+            # Do not attach legacy/global statistics or learning summaries
+            # to a tenant-scoped response. They require their own tenant-scoped
+            # adapters before they can safely be exposed here.
             return _plain({
-                "report": report_builder(limit=min(limit, 1000)),
+                "status": "TENANT_MEMORY_AVAILABLE",
+                "scope": "TENANT_SCOPED",
+                "records": records,
+                "record_count": len(records),
+                "statistics": {"status": "TENANT_SCOPED_ADAPTER_REQUIRED"},
+                "learning": {"status": "TENANT_SCOPED_ADAPTER_REQUIRED"},
                 "execution_authorized": False,
             })
-        return _plain({
-            "records": ecosystem_service.memory_view(limit=limit),
-            "statistics": ecosystem_service.statistics(),
+
+        if operation == "record_decision_outcome":
+            if memory_context is None:
+                return {
+                    "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                    "execution_authorized": False,
+                }
+            decision_id = context.get("decision_id")
+            outcome = context.get("outcome")
+            if not isinstance(decision_id, str) or not decision_id.strip():
+                raise ValueError("decision_id is required")
+            record_outcome = getattr(ecosystem_service, "record_tenant_outcome", None)
+            if not callable(record_outcome):
+                return {
+                    "status": "TENANT_MEMORY_STORE_NOT_CONNECTED",
+                    "execution_authorized": False,
+                }
+            updated = record_outcome(memory_context, decision_id, outcome)
+            return _plain({
+                "status": "OUTCOME_RECORDED",
+                "record": updated,
+                "execution_authorized": False,
+                "outcome_source": "MANUAL_MEMORY_REVIEW",
+            })
+
+        return {
+            "status": "UNSUPPORTED_MEMORY_OPERATION",
             "execution_authorized": False,
-        })
+        }
 
     def fiscal(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        request_context = context.get("tenant_context")
+        fiscal_context = strategy_trial_context or trusted_tenant_context
+        if fiscal_context is None and isinstance(request_context, TenantContext):
+            fiscal_context = request_context
+        if fiscal_context is not None and fiscal_context.tenant_id != "local-single-user":
+            if tenant_fiscal_store_factory is None:
+                return {
+                    "status": "TENANT_FISCAL_STORE_NOT_CONNECTED",
+                    "execution_authorized": False,
+                }
+            repositories = tenant_fiscal_store_factory.get(fiscal_context)
+            return _plain({
+                "scope": "TENANT_AND_SUBJECT",
+                "reserve": repositories.reserve.summary(repositories.owner_id),
+                "foreign_pending": repositories.foreign_pending.summary(repositories.owner_id),
+                "domestic_pending": repositories.domestic_pending.summary(repositories.owner_id),
+                "tax_calculation_authorized": False,
+                "execution_authorized": False,
+            })
+        if trusted_identity and fiscal_context is None:
+            return {
+                "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                "execution_authorized": False,
+            }
         if fiscal_reserve is None or not fiscal_owner_id:
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
         return _plain({
+            "scope": "LOCAL_SINGLE_USER",
             "reserve": fiscal_reserve.summary(fiscal_owner_id),
             "foreign_pending": (
                 foreign_pending.summary(fiscal_owner_id)
@@ -571,12 +773,34 @@ def build_standalone_application(
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
         if not trusted_identity or not fiscal_owner_id:
             return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
+        request_context = context.get("tenant_context")
+        # Server-composed identity takes precedence over request payload data.
+        # A caller-supplied TenantContext must never replace the context bound
+        # to this runtime; middleware context is used only when no trusted
+        # runtime context was injected.
+        assistant_context = trusted_tenant_context or strategy_trial_context
+        if assistant_context is None and isinstance(request_context, TenantContext):
+            assistant_context = request_context
+        if assistant_context is None and trusted_identity:
+            assistant_context = TenantContext("local-single-user", trusted_identity)
+        if assistant_context is None:
+            return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
+        if assistant_context.tenant_id != "local-single-user":
+            if tenant_fiscal_store_factory is None:
+                return {"status": "TENANT_FISCAL_STORE_NOT_CONNECTED", "execution_authorized": False}
+            result = assistant.ask_tenant(
+                assistant_context,
+                tenant_fiscal_store_factory,
+                task,
+                cid=context.get("conversation_id"),
+            )
+            return _plain({**result, "execution_authorized": False})
         intelligence_route = shared.route(
             area=ApplicationArea.ECOSYSTEM_ASSISTANT, task=task
         )
         architecture = shared.architecture_status()
         result = assistant.ask(
-            identity=(trusted_tenant_context or trusted_identity),
+            identity=assistant_context,
             message=task,
             fiscal_owner_id=fiscal_owner_id,
             cid=context.get("conversation_id"),
@@ -591,6 +815,27 @@ def build_standalone_application(
         return _plain({**result, "execution_authorized": False})
 
     def control_center(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        request_context = context.get("tenant_context")
+        center_context = strategy_trial_context or trusted_tenant_context
+        if center_context is None and isinstance(request_context, TenantContext):
+            center_context = request_context
+        if center_context is not None and center_context.tenant_id != "local-single-user":
+            # Provider connection and preference readers are not yet wired to
+            # an owner-bound request context; global runtime state is not a
+            # safe substitute.
+            return {
+                "status": "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED",
+                "connections": {"status": "TENANT_SCOPED_NOT_CONNECTED", "items": []},
+                "preferences": {"status": "TENANT_SCOPED_NOT_CONNECTED"},
+                "market_data_providers": {"status": "TENANT_SCOPED_NOT_CONNECTED", "count": 0},
+                "saas": {"status": "PLATFORM_FOUNDATION"},
+                "execution_authorized": False,
+            }
+        if trusted_identity and center_context is None:
+            return {
+                "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                "execution_authorized": False,
+            }
         return _plain({
             "connections": ecosystem_service.connections(),
             "saas": ecosystem_service.saas_status(),
@@ -609,7 +854,6 @@ def build_standalone_application(
     app.register_handler(ApplicationArea.COMMAND_CABIN, command_cabin)
     app.register_handler(ApplicationArea.ANALYSIS, analysis)
     app.register_handler(ApplicationArea.STUDY, study)
-    # Memory is a visible area and reuses the same tenant-scoped decision store.
     app.register_handler(ApplicationArea.MEMORY, memory)
     # Register every visible area even when a dependency is absent. The handler
     # returns an explicit NOT_CONFIGURED state instead of making the area vanish

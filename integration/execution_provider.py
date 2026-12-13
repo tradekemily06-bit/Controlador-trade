@@ -13,8 +13,9 @@ class ExecutionProviderConfigurationError(ValueError):
 def build_demo_execution_port(provider: str = "paper", *, symbol: str | None = None) -> ExecutionPort:
     """Build an explicitly selected executor at the integration boundary.
 
-    The safe default remains PAPER. DEMO and REAL MT5 providers are explicit; REAL
-    is only useful through the REAL gateway and manual confirmation path. No credentials are handled here.
+    The safe default remains PAPER. The MT5 DEMO provider is read-only in the
+    current safety phase. The REAL provider is also explicitly blocked. No
+    credentials are handled here.
     """
     normalized = provider.strip().lower() if isinstance(provider, str) else ""
     if normalized == "paper":

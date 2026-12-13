@@ -7,7 +7,9 @@ Este é o desenho de uso diário do Controlador Trading: um único runtime Windo
 - terminal MetaTrader 5 conectado à conta IC Markets DEMO
 - Python + dependências do projeto
 - pacote MetaTrader5 de requirements-mt5.txt
-- Controlador Trading ouvindo somente em 127.0.0.1:8000
+- Controlador Trading legado (`app.py`) ouvindo somente em 127.0.0.1:8000
+- EA/painel MQL5 legado usando a mesma porta 8000
+- Aplicativo analista standalone (`standalone_app.py`) é outro serviço e usa 8765 por padrão; não misture as portas dos dois runtimes
 - Cloudflare Tunnel como transporte HTTPS sem porta inbound pública
 - Cloudflare Access como identidade na frente do hostname
 
@@ -49,7 +51,11 @@ O supervisor do Controlador separa dois tipos de verificação:
 
 Somente a falha persistente do liveness pode acionar a recuperação do processo. A resposta de liveness nunca concede permissão de execução nem declara a conta DEMO saudável.
 
-Antes de uma recuperação automática, os supervisores consultam a política comum `core/self_repair_policy.py` por meio de `deployment/authorize_self_repair.py`. O início do terminal configurado é limitado e não concede autorização para operar. Reinícios do Controlador/MT5 só são autorizados quando uma verificação independente confirma conta DEMO, posições/ordens consultáveis e vazias, orçamento de tentativas disponível, cooldown concluído e ausência de `.runtime/maintenance.lock`. Qualquer estado desconhecido bloqueia o reinício e registra `ATTENTION` para intervenção humana. A autorização não executa ordens nem altera permissões REAL.
+Antes de uma recuperação automática, os supervisores consultam a política comum `core/self_repair_policy.py` por meio de `deployment/authorize_self_repair.py`. O início do terminal configurado é limitado e não concede autorização para operar.
+
+No supervisor do Controlador, quando a consulta de processos do Windows confirma que **nenhum** `terminal64.exe` está ativo, pode ser reiniciado somente o processo `app.py`: o supervisor não inicia/encerra o MT5, não consulta nem altera posições/ordens no broker, e o health detalhado do aplicativo continua responsável por manter a execução bloqueada quando qualquer pré-requisito estiver inseguro. Se existir qualquer `terminal64.exe`, o caminho do executável configurado precisa ser confirmado exatamente; terminal ativo com caminho desconhecido bloqueia a recuperação. Para o terminal configurado em execução, a recuperação automática continua exigindo conta DEMO confirmada, consulta bem-sucedida de posições/ordens e ausência de qualquer posição/ordem com `magic != 0`. Posições/ordens externas ou manuais com `magic = 0` são preservadas e não são fechadas nem alteradas pelo supervisor.
+
+O orçamento de tentativas, cooldown e ausência de `.runtime/maintenance.lock` continuam obrigatórios. Falha ao consultar processos, identidade do terminal, conta ou posições/ordens permanece fail-closed e registra `ATTENTION` para intervenção humana. A autorização não executa ordens nem altera permissões REAL.
 
 O supervisor do MT5 não encerra automaticamente um terminal quando a conta não pode ser confirmada como DEMO, quando não é possível verificar posições/ordens, ou quando existem posições/ordens abertas. Nesses casos, registra a razão e exige supervisão humana. Uma parada controlada explicitamente solicitada é tratada separadamente, mas ainda exige confirmação de conta DEMO.
 

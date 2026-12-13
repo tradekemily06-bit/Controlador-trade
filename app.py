@@ -22,6 +22,18 @@ from security_guard import MAX_BODY_BYTES, SECURITY
 from security_audit import AUDIT
 
 ROOT = Path(__file__).resolve().parent
+READ_ONLY_MISSION = True
+READ_ONLY_BLOCKED_RUNTIME_POST_PATHS = frozenset({
+    "/api/runtime/cycle",
+    "/api/runtime/close",
+    "/api/runtime/real/prepare",
+    "/api/runtime/real/confirm",
+    "/api/runtime/real/reconcile",
+    "/api/runtime/real/close",
+    # Reconciliação DEMO também altera o estado interno do runtime; nesta missão,
+    # nenhuma rota de ciclo/fechamento/reconciliação pode despachar operações.
+    "/api/runtime/reconcile",
+})
 WEB_DIR = ROOT / "web"
 RUNTIME_DIR = Path(os.environ.get("CONTROLADOR_RUNTIME_DIR", str(ROOT / ".runtime")))
 EXECUTION_PROVIDER = os.environ.get("CONTROLADOR_EXECUTION_PROVIDER", "paper")
@@ -204,6 +216,28 @@ def application(environ, start_response):
     request_id = SECURITY.request_id()
     path = environ.get("PATH_INFO", "/")
     method = environ.get("REQUEST_METHOD", "GET").upper()
+    # Missão permanente somente leitura: bloquear antes de ler payload, validar
+    # credenciais de mutação ou alcançar qualquer serviço/adaptador de execução.
+    if READ_ONLY_MISSION and method == "POST" and path in READ_ONLY_BLOCKED_RUNTIME_POST_PATHS:
+        return _json_response(
+            start_response,
+            HTTPStatus.FORBIDDEN,
+            {
+                "status": "BLOCKED",
+                "stopped": True,
+                "closed": False,
+                "decision": "AGUARDAR",
+                "signal": "AGUARDAR",
+                "error": "operação de ciclo, fechamento ou reconciliação desabilitada na missão somente leitura.",
+                "execution_allowed": False,
+                "execution_authorized": False,
+                "real_execution_allowed": False,
+                "explicitly_enabled": False,
+                "real": "DESABILITADO",
+            },
+            request_id,
+            environ,
+        )
     # O supervisor local precisa consultar o health com frequência. Esse probe é
     # somente leitura e só pode ser isento do rate limit quando vem do loopback.
     # O limite continua valendo para health remoto e para toda a API restante.
@@ -281,70 +315,41 @@ def application(environ, start_response):
         if path == "/api/runtime/real/status" and method == "GET":
             return _json_response(start_response, HTTPStatus.OK, REAL_RUNTIME.status(), request_id, environ)
         if path == "/api/runtime/real/prepare" and method == "POST":
-            data = _read_json(environ)
-            prepared = REAL_RUNTIME.prepare(
-                request_id=str(data.get("request_id", "")),
-                symbol=str(data.get("symbol", "")),
-                signal=str(data.get("signal", "")),
-                amount=float(data.get("amount", 0)),
-                duration_seconds=int(data.get("duration_seconds", 0)),
+            return _json_response(
+                start_response,
+                HTTPStatus.FORBIDDEN,
+                {"error": "execução REAL está desabilitada nesta fase.", "real_execution": {"status": "BLOCKED", "accepted": False}, "execution_allowed": False, "real": "DESABILITADO"},
+                request_id,
+                environ,
             )
-            return _json_response(start_response, HTTPStatus.OK, {"real_confirmation": prepared}, request_id, environ)
         if path == "/api/runtime/real/confirm" and method == "POST":
-            data = _read_json(environ)
-            result = REAL_RUNTIME.confirm(
-                confirmation_id=str(data.get("confirmation_id", "")),
-                request_id=str(data.get("request_id", "")),
-                symbol=str(data.get("symbol", "")),
-                signal=str(data.get("signal", "")),
-                amount=float(data.get("amount", 0)),
-                duration_seconds=int(data.get("duration_seconds", 0)),
+            return _json_response(
+                start_response,
+                HTTPStatus.FORBIDDEN,
+                {"error": "execução REAL está desabilitada nesta fase.", "real_execution": {"status": "BLOCKED", "accepted": False}, "execution_allowed": False, "real": "DESABILITADO"},
+                request_id,
+                environ,
             )
-            execution = result.execution
-            return _json_response(start_response, HTTPStatus.OK, {
-                "real_execution": {
-                    "status": result.status,
-                    "message": result.message,
-                    "accepted": bool(execution and execution.accepted),
-                    "external_id": execution.external_id if execution else None,
-                }
-            }, request_id, environ)
         if path == "/api/runtime/real/reconcile" and method == "POST":
             data = _read_json(environ)
             REAL_RUNTIME.reconcile(request_id=str(data.get("request_id", "")), executed=bool(data.get("executed", False)))
             return _json_response(start_response, HTTPStatus.OK, {"reconciled": True}, request_id, environ)
         if path == "/api/runtime/real/close" and method == "POST":
-            data = _read_json(environ)
-            close = REAL_RUNTIME.close_and_reconcile(
-                request_id=str(data.get("request_id", "")),
-                external_id=str(data.get("external_id", "")),
+            return _json_response(
+                start_response,
+                HTTPStatus.FORBIDDEN,
+                {"error": "fechamento REAL está desabilitado nesta fase.", "closed": False, "execution_allowed": False, "real": "DESABILITADO"},
+                request_id,
+                environ,
             )
-            return _json_response(start_response, HTTPStatus.OK, {
-                "closed": bool(close.accepted),
-                "message": close.message,
-                "close_external_id": close.external_id,
-                "reconciled": bool(close.accepted),
-            }, request_id, environ)
         if path == "/api/runtime/close" and method == "POST":
-            data = _read_json(environ)
-            external_id = str(data.get("external_id", ""))
-            cycle_id = str(data.get("cycle_id", ""))
-            SERVICE.validate_mt5_cycle_identity(cycle_id=cycle_id, external_id=external_id)
-            close_result = SERVICE.close_mt5_position(external_id=external_id)
-            reconciliation = None
-            if close_result.accepted:
-                snapshot = SERVICE.reconcile_mt5_cycle(cycle_id=cycle_id, external_id=external_id)
-                reconciliation = None if snapshot is None else {
-                    "cycle_id": snapshot.cycle_id,
-                    "terminal_state": snapshot.terminal_state,
-                    "reconciliation_state": snapshot.reconciliation_state.value,
-                }
-            return _json_response(start_response, HTTPStatus.OK, {
-                "closed": close_result.accepted,
-                "message": close_result.message,
-                "close_external_id": close_result.external_id,
-                "reconciliation": reconciliation,
-            }, request_id, environ)
+            return _json_response(
+                start_response,
+                HTTPStatus.FORBIDDEN,
+                {"error": "fechamento de posições MT5 está desabilitado nesta fase somente leitura.", "closed": False, "execution_allowed": False, "real": "DESABILITADO"},
+                request_id,
+                environ,
+            )
         if path == "/api/runtime/reconcile" and method == "POST":
             data = _read_json(environ)
             snapshot = SERVICE.reconcile_mt5_cycle(
@@ -360,113 +365,13 @@ def application(environ, start_response):
             }
             return _json_response(start_response, HTTPStatus.OK, {"runtime_reconciliation": payload}, request_id, environ)
         if path == "/api/runtime/cycle" and method == "POST":
-            data = _read_json(environ)
-            confirmed = data.get("confirmed", False)
-            filters_ok = data.get("filters_ok", True)
-            if not isinstance(confirmed, bool) or not isinstance(filters_ok, bool):
-                raise ValueError("confirmed e filters_ok devem ser booleanos JSON")
-            mode_block_reason = _mode_execution_block_reason(SERVICE.get_preferences())
-            if mode_block_reason:
-                from execution.icmarkets_mt5_market_data import MT5MarketDataError
-                try:
-                    orchestration = SERVICE.analyze_mt5_market(
-                        symbol=str(data.get("symbol", "")),
-                        timeframe=str(data.get("timeframe", "5m")),
-                        limit=int(data.get("limit", 100)),
-                        confirmed=confirmed,
-                        filters_ok=filters_ok,
-                    )
-                except (MT5MarketDataError, RuntimeError) as exc:
-                    return _json_response(
-                        start_response,
-                        HTTPStatus.SERVICE_UNAVAILABLE,
-                        {"error": "dados de mercado indisponíveis", "detail": str(exc), "execution_allowed": False},
-                        request_id,
-                        environ,
-                    )
-                return _json_response(
-                    start_response,
-                    HTTPStatus.OK,
-                    {"runtime": _blocked_cycle_payload(orchestration, mode_block_reason), "execution_allowed": False},
-                    request_id,
-                    environ,
-                )
-            result = SERVICE.run_mt5_cycle(
-                symbol=str(data.get("symbol", "")),
-                timeframe=str(data.get("timeframe", "5m")),
-                limit=int(data.get("limit", 100)),
-                amount=float(data.get("amount", 0.01)),
-                duration_seconds=int(data.get("duration_seconds", 60)),
-                confirmed=confirmed,
-                filters_ok=filters_ok,
-                entry_conditions=tuple(data.get("entry_conditions", ()) or ()),
+            return _json_response(
+                start_response,
+                HTTPStatus.FORBIDDEN,
+                {"error": "ciclos de execução DEMO estão desabilitados nesta fase somente leitura; use a rota de análise.", "stopped": True, "decision": "AGUARDAR", "signal": "AGUARDAR", "execution_allowed": False, "real": "DESABILITADO"},
+                request_id,
+                environ,
             )
-            if not result.cycles:
-                return _json_response(
-                    start_response,
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                    {
-                        "error": "ciclo indisponível",
-                        "detail": result.stop_reason or "nenhum ciclo concluído pelo runtime",
-                        "stopped": result.stopped,
-                        "stop_reason": result.stop_reason,
-                        "execution_allowed": False,
-                    },
-                    request_id,
-                    environ,
-                )
-            cycle = result.cycles[-1]
-            execution = cycle.execution
-            orchestration = cycle.orchestration
-            decision_value = getattr(orchestration.decision.decision, "value", orchestration.decision.decision)
-            candidate_signal = orchestration.analysis.signal.value
-            display_signal = candidate_signal if decision_value == "EXECUTAR" else "AGUARDAR"
-            display_reason = (
-                orchestration.analysis.reason
-                if decision_value == "EXECUTAR"
-                else orchestration.decision.reason
-            )
-            payload = {
-                "stopped": result.stopped,
-                "stop_reason": result.stop_reason,
-                "analysis_cycle": {
-                    "timestamp": orchestration.timestamp.isoformat(),
-                    "symbol": orchestration.analysis.symbol,
-                    "timeframe": orchestration.analysis.timeframe,
-                },
-                "decision": decision_value,
-                "signal": display_signal,
-                "candidate_signal": candidate_signal,
-                "score": orchestration.analysis.score,
-                "reason": display_reason,
-                "analysis": {
-                    "signal": display_signal,
-                    "candidate_signal": candidate_signal,
-                    "score": orchestration.analysis.score,
-                    "reason": orchestration.analysis.reason,
-                    "confirmed": orchestration.analysis.confirmed,
-                    "symbol": orchestration.analysis.symbol,
-                    "timeframe": orchestration.analysis.timeframe,
-                },
-                "quality": {
-                    "score": orchestration.quality.score,
-                    "level": orchestration.quality.level.value,
-                    "actionable": orchestration.quality.actionable and decision_value == "EXECUTAR",
-                },
-                "market_context": orchestration.snapshot.market_context.context.value if orchestration.snapshot.market_context else None,
-                "market_data_source": orchestration.market_data.source,
-                "candles": len(orchestration.market_data.candles),
-                "request_id": cycle.plan.request_id if cycle.plan else None,
-                "cycle_id": (
-                    orchestration.senior_context.cycle_id
-                    if orchestration.senior_context is not None
-                    else (cycle.automation_lifecycle.cycle_id if cycle.automation_lifecycle is not None else None)
-                ),
-                "external_id": execution.external_id if execution else None,
-                "execution_status": execution.status.value if execution else None,
-                "execution": {"accepted": execution.accepted, "status": execution.status.value, "message": execution.message, "external_id": execution.external_id} if execution else None,
-            }
-            return _json_response(start_response, HTTPStatus.OK, {"runtime": payload, "execution_allowed": bool(execution and execution.accepted)}, request_id, environ)
         if path == "/api/market/assets" and method == "GET":
             query = parse_qs(environ.get("QUERY_STRING") or "", keep_blank_values=True)
             include_invisible = (query.get("include_invisible", ["false"])[-1].lower() in {"1", "true", "yes"})

@@ -1,29 +1,32 @@
-# IC Markets — MT5 DEMO
+# IC Markets — MT5 DEMO (somente leitura)
 
-O Controlador Trading agora possui uma boundary de execução para **IC Markets via MetaTrader 5 (DEMO)**.
+## Estado de segurança atual
 
-## Arquitetura
+A integração MT5 está temporariamente limitada a consultas. Nenhum caminho do Controlador pode abrir, fechar, alterar ou enviar ordens nesta fase.
 
-`decision core → risk/gateway → BrokerAdapter → IC Markets MT5 DEMO → terminal MT5`
+- ICMarketsMT5DemoAdapter.execute() sempre bloqueia.
+- ICMarketsMT5DemoAdapter.close_position() sempre bloqueia.
+- ICMarketsMT5RealAdapter.execute() sempre bloqueia.
+- O executor da ponte MT5 remota sempre bloqueia despacho.
+- Os antigos scripts de validação física e fechamento permanecem no repositório apenas como entrypoints desativados.
+- REAL permanece desabilitado.
+- A leitura DEMO de conta, estado operacional, posições, histórico, reconciliação e cotações permanece disponível.
 
-O núcleo de decisão não depende do MT5. O adapter pode ser substituído por outra integração sem reescrever score, filtros, risco, auditoria ou gateway.
+## Arquitetura de leitura
 
-## Runtime
+O terminal MT5 é uma fonte de dados. O pacote Python MetaTrader5 é usado para consultar conta, posições, histórico, símbolos, cotações e candles concluídos. Nenhuma consulta de leitura deve chamar order_send().
 
-A integração usa o pacote oficial `MetaTrader5` da MetaQuotes e comunica-se com um terminal MT5 em execução. Por isso, `MetaTrader5` fica em `requirements-mt5.txt`, separado da suíte normal do projeto. O runtime operacional deve ser Windows com o terminal MT5 instalado e conectado.
+## Validação
 
-## Segurança atual
+Os testes automatizados verificam:
+- bloqueio de execute() e close_position() antes de inicializar o MT5;
+- bloqueio explícito do adapter REAL;
+- bloqueio do despacho remoto sem contactar o terminal remoto;
+- ausência de chamadas mt5.order_send() em código Python de produção;
+- continuidade das rotinas de leitura.
 
-- somente `ExecutionMode.DEMO` é aceito;
-- a conta precisa ser identificada pelo terminal como conta DEMO;
-- `AGUARDAR` nunca gera ordem;
-- `order_check()` é executado antes de `order_send()`;
-- nenhuma credencial é gravada no repositório;
-- o adapter não contém lógica de sinal, score ou gestão de risco;
-- `duration_seconds` não é convertido em expiração, porque MT5 trabalha com posições/ordens e não com expiração binária. O fechamento deve ser tratado pelo ciclo de execução apropriado.
+A suíte automatizada não substitui a validação local do Windows/MT5. Uma conexão física só pode ser declarada depois de executar probes read-only no computador que hospeda o terminal.
 
-## Limite importante
+## Reativação futura
 
-Esta etapa cria e testa a **boundary de software**. Ela não comprova uma conexão real com a conta IC Markets até o runtime Windows/MT5 ser executado com uma conta DEMO válida.
-
-O cTrader permanece preservado como adapter futuro, mas não é mais uma dependência para continuar o projeto.
+Qualquer futura mudança que volte a permitir ordens DEMO exige uma nova decisão explícita, revisão de segurança, autorização separada, testes de isolamento e atualização desta documentação. Não remover os bloqueios por conveniência operacional.

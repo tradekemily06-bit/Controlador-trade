@@ -25,4 +25,4 @@ def evaluate_execution_gate(preflight: MT5RuntimePreflight) -> MT5DemoExecutionG
         return MT5DemoExecutionGate(False, "limites de volume ausentes")
     if preflight.volume_min <= 0 or preflight.volume_step <= 0:
         return MT5DemoExecutionGate(False, "limites de volume inválidos")
-    return MT5DemoExecutionGate(True, "MT5 DEMO liberado para próxima camada de execução")
+    return MT5DemoExecutionGate(False, "MT5 DEMO está em modo somente leitura; execução permanece bloqueada.")

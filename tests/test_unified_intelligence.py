@@ -18,6 +18,14 @@ class UnifiedIntelligenceTests(unittest.TestCase):
         self.assertEqual(intelligence.architecture_status()["visible_area_count"], 7)
         self.assertIn("decision_memory", intelligence.architecture_status()["internal_capabilities"])
 
+    def test_memory_is_the_seventh_visible_area(self):
+        intelligence = UnifiedIntelligence()
+        self.assertIn(ApplicationArea.MEMORY, VISIBLE_APPLICATION_AREAS)
+        self.assertIn("decision_memory", intelligence.architecture_status()["internal_capabilities"])
+        route = intelligence.route(area=ApplicationArea.MEMORY, task="consultar")
+        self.assertEqual(route.area, ApplicationArea.MEMORY)
+        self.assertFalse(route.execution_authorized)
+
     def test_senior_knowledge_is_internal_not_an_eighth_area(self):
         intelligence = UnifiedIntelligence()
         status = intelligence.architecture_status()
@@ -27,7 +35,7 @@ class UnifiedIntelligenceTests(unittest.TestCase):
 
     def test_all_routes_are_non_executing(self):
         intelligence = UnifiedIntelligence()
-        for area in ApplicationArea:
+        for area in VISIBLE_APPLICATION_AREAS:
             route = intelligence.route(area=area, task="consultar")
             self.assertFalse(route.execution_authorized)
             self.assertIn("shared_intelligence", route.selected_capabilities)

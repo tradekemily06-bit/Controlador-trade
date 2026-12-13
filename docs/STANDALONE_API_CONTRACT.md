@@ -24,7 +24,7 @@ This is a backend foundation contract only. No HTTP registration/revocation rout
 ## Core application
 
 ### `GET /api/health`
-Liveness response: service name, architecture identifier, visible area count and `execution_authorized: false`.
+Liveness response: `ok`, `live`, service name and `execution_authorized: false`; no tenant, provider, architecture or storage details are exposed.
 
 ### `GET /api/backup/status` and `GET /api/bridge/mt5/status`
 Local single-user operators receive detailed local backup/relay status. Verified remote tenants receive only a minimal `INFRASTRUCTURE_ONLY` response: shared backup result paths/history, relay source identifiers, candle totals and global heartbeat metadata are not exposed. These are host-wide operational resources, not tenant-owned records. Neither endpoint authorizes execution.
@@ -214,7 +214,7 @@ Returns relay inbox status. A configured relay is not proof that the user's PC i
 
 ## Product and safety invariants
 
-- Seven visible areas remain fixed: Cabine de Comando, Análise, Estudo, Memória, Reserva Fiscal, Assistente do Ecossistema and Central.
+- Six visible areas remain fixed: Cabine de Comando, Análise, Estudo, Reserva Fiscal, Assistente do Ecossistema and Central. Decision memory remains an internal capability exposed through dedicated memory APIs and existing Análise/Estudo workflows.
 - The approved frontend design is unchanged by this backend contract.
 - Signal direction is informational; manual review is required.
 - No endpoint authorizes broker orders, trades, or money movement.

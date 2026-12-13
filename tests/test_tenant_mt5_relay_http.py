@@ -4,11 +4,23 @@ import io
 import json
 from uuid import uuid4
 
+import pytest
+
+from security_guard import SECURITY
+
 from standalone_app import StandaloneWSGIApplication
 from security.tenant_context import TenantContext
 
 
 CONNECTION_ID = "a" * 32
+
+
+
+@pytest.fixture(autouse=True)
+def reset_shared_http_rate_limit_between_tests():
+    # Route tests are independent; the global rate-limit budget is tested separately.
+    SECURITY._buckets.clear()
+    yield
 
 
 class TokenResolver:

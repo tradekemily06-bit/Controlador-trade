@@ -1,4 +1,4 @@
-"""One shared intelligence core for the seven visible application areas.
+"""One shared intelligence core for the seven approved visible application areas.
 
 This is an integration/orchestration layer over verified ecosystem capabilities.
 It is not a claim of AGI/ASI and it does not provide execution authority.
@@ -18,7 +18,7 @@ from core.senior_module_expertise import SeniorModuleExpertiseRegistry
 
 
 class ApplicationArea(str, Enum):
-    """The seven user-facing areas of the standalone ecosystem."""
+    """The seven visible areas, including the user-facing MEMORY area."""
 
     COMMAND_CABIN = "command_cabin"
     ANALYSIS = "analysis"
@@ -160,6 +160,8 @@ class UnifiedIntelligence:
                 raise ValueError("área do aplicativo desconhecida") from exc
         if not isinstance(area, ApplicationArea):
             raise ValueError("area must be an ApplicationArea")
+        if area not in VISIBLE_APPLICATION_AREAS:
+            raise ValueError("area is not part of the approved visible application areas")
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task is required")
         contract = _AREA_CONTRACTS[area]

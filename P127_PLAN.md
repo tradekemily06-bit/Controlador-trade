@@ -1,28 +1,32 @@
-# P127 — Integração DEMO IC Markets MT5
-
-## Objetivo
-Tornar a integração IC Markets MT5 DEMO a primeira fronteira concreta de execução do Controlador Trading, mantendo o núcleo independente do broker e sem abrir qualquer caminho para REAL.
+# P127 — Integração IC Markets MT5
 
 ## Estado atual
-O adapter `ICMarketsMT5DemoAdapter` já implementa a fronteira MT5 DEMO. O registro padrão agora expõe o broker como `ic_markets_mt5_demo`, sem inicializar o terminal durante a construção do registro e sem armazenar credenciais.
 
-## Escopo
-- aceitar somente `ExecutionMode.DEMO`;
-- manter `ExecutionRequest` como contrato comum do ecossistema;
-- registrar o adapter por uma camada explícita de broker, isolada do motor de decisão;
-- preservar `external_id` e resultado do MT5 para reconciliação e auditoria;
-- validar conta DEMO, símbolo, cotação e `order_check()` antes de `order_send()`;
-- rejeitar `AGUARDAR`, modo REAL, volume inválido e resultados não confirmados de forma fail-closed;
-- manter credenciais e secrets fora do código e do repositório.
+A integração foi colocada deliberadamente em modo somente leitura durante a fase de segurança operacional.
+
+- O adapter DEMO lê conta, estado operacional, posições, histórico e reconciliação.
+- O adapter DEMO bloqueia sempre execute() e close_position().
+- O adapter REAL bloqueia sempre execute().
+- O executor da ponte remota bloqueia despacho.
+- Scripts antigos de abertura/fechamento foram desativados.
+- A camada de dados de mercado continua separada e read-only.
+
+## Escopo desta fase
+
+- confirmar terminal e conta DEMO;
+- preservar leitura de conta, posições, histórico, símbolos, cotações e candles;
+- garantir que nenhuma fonte Python de produção chama mt5.order_send();
+- testar bloqueio antes de inicialização/contato com broker;
+- preservar REAL desabilitado;
+- validar no Windows local sem tocar em posições existentes.
 
 ## Fora do escopo
+
+- qualquer abertura, fechamento ou modificação de posição;
 - execução REAL;
-- alteração do motor de decisão ou do Risk Gate para favorecer o broker;
-- conexão automática sem um terminal MT5 DEMO disponível;
-- cTrader/Open API.
+- migração de conta, credenciais ou ambiente;
+- deploy, merge ou mudança na interface Lovable.
 
-## Próxima expansão
-O caminho cTrader/Open API permanece futuro e não bloqueante. O próximo trabalho de integração deve fortalecer o fluxo IC Markets MT5 DEMO — disponibilidade, execução controlada, reconciliação, auditoria e interface — antes de qualquer expansão para outro broker.
+## Critério para encerrar a fase
 
-## Observação
-`duration_seconds` continua sendo parte do contrato comum do Controlador. No adapter MT5, esse campo é metadado e não cria expiração automática de posição; o fechamento é uma operação separada e controlada.
+A fase só estará concluída quando CI e testes automatizados passarem e a validação read-only no Windows conectado ao MT5 DEMO comprovar os gates de segurança e a preservação das posições existentes.

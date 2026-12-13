@@ -353,12 +353,14 @@ def run_postgres_backup_restore_drill(
                     signer_key_id=runtime_signer_key_id,
                     signer=manifest_signer,
                     trusted_public_key=trusted_runtime_key,
+                    now=issued_at,
                 )
                 _atomic_write_manifest(runtime_destination, envelope)
                 persisted = json.loads(runtime_destination.read_text(encoding="utf-8"))
                 verified_runtime = verify_backup_restore_attestation(
                     persisted,
                     trusted_public_keys={runtime_signer_key_id: trusted_runtime_key},
+                    now=issued_at,
                 )
             except Exception:
                 runtime_destination.unlink(missing_ok=True)

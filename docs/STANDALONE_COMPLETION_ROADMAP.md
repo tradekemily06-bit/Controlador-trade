@@ -4,7 +4,7 @@ This roadmap defines the evidence required to call the independent application c
 
 ## Delivery boundaries
 
-- One standalone application, backed by the six approved visible areas: Cabine de Comando, Análise, Estudo, Reserva Fiscal, Assistente do Ecossistema and Central. Decision memory remains an internal capability, not a seventh area.
+- One standalone application, backed by the seven approved visible areas: Cabine de Comando, Análise, Estudo, Memória, Reserva Fiscal, Assistente do Ecossistema and Central. The tenant-scoped decision-memory store remains shared internal infrastructure behind the visible Memória area.
 - Preserve the approved Lovable UI. Backend work must connect to its existing screens and controls; visual redesign is out of scope.
 - No EA. The app is standalone and provider-neutral; broker adapters are connected through the backend.
 - REAL dispatch, order submission and money movement remain disabled. No historical contract, prior note, successful DEMO test, deployment prerequisite or UI selection authorizes REAL. Any future change requires a separate explicit owner decision after the complete security and production review; until then, all REAL entry points must fail closed.
@@ -32,7 +32,7 @@ The current automated CI run is evidence of code/test/build behavior only. It do
 - Provider-neutral market-data contracts, provider registry and timeframe normalization.
 - API contract, identity boundary, process lifecycle and fail-closed safety defaults.
 
-**Exit evidence:** migrations and persistence tests pass; API schemas are documented; all six visible areas are represented; no hidden order/money-movement route exists; a clean startup and shutdown succeeds.
+**Exit evidence:** migrations and persistence tests pass; API schemas are documented; all seven visible areas are represented; no hidden order/money-movement route exists; a clean startup and shutdown succeeds.
 
 ## Phase B — Frontend/API integration
 
@@ -78,11 +78,11 @@ The current automated CI run is evidence of code/test/build behavior only. It do
 - Configure production HTTPS, identity, access token/session policy, secret rotation, CORS/CSRF policy where applicable, rate limits and audit logging.
 - Verify tenant/owner isolation, least privilege, backup encryption/retention and incident response.
 - Deploy backend and frontend integration to the intended environment; verify DNS/TLS, persistent volumes, environment variables and migrations.
-- Run end-to-end scenarios across all six visible areas, including unavailable provider, lost bridge, stale feed, server restart, notification failure, unauthorized access and recovery.
+- Run end-to-end scenarios across all seven visible areas, including unavailable provider, lost bridge, stale feed, server restart, notification failure, unauthorized access and recovery.
 - Run automated tests, security scans, dependency checks and manual acceptance against the approved interface.
 - Publish known limitations and a rollback plan.
 
-**Exit evidence:** production deployment is reachable over HTTPS; all six visible areas pass their acceptance scenarios; live data and notification tests are evidenced; security and restore checks pass; no unresolved critical/high findings; owner accepts the release.
+**Exit evidence:** production deployment is reachable over HTTPS; all seven visible areas pass their acceptance scenarios; live data and notification tests are evidenced; security and restore checks pass; no unresolved critical/high findings; owner accepts the release.
 
 ## Explicit current limitations to close
 
@@ -99,4 +99,4 @@ The full repository audit, PR dependency graph, retained-scope inventory and ope
 
 ## Release definition
 
-The application is complete only when Phases A–E have their exit evidence, the existing Lovable UI is connected without visual changes, all six visible areas pass end-to-end acceptance, live data and claimed notification channels are demonstrated, and the release is deployed with security, monitoring, backup and rollback in place.
+The application is complete only when Phases A–E have their exit evidence, the existing Lovable UI is connected without visual changes, all seven visible areas pass end-to-end acceptance, live data and claimed notification channels are demonstrated, and the release is deployed with security, monitoring, backup and rollback in place.

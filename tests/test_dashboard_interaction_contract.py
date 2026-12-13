@@ -77,12 +77,18 @@ def test_mql5_visible_buttons_dispatch_chart_click_events():
         "V6",
         "V7",
         "ANALYZE",
-        "CYCLE",
         "SAVE",
-        "CLOSE",
         "MODE_TOGGLE",
         "LEVERAGE_TOGGLE",
     )
     assert "if(id!=CHARTEVENT_OBJECT_CLICK) return;" in handler
     for button in required_buttons:
         assert f'Obj("{button}")' in handler, f"MQL5 button has no click dispatch: {button}"
+
+
+def test_mql5_cycle_and_close_controls_are_replaced_with_read_only_notice():
+    assert 'SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS"' in PANEL
+    assert 'Obj("CYCLE")' not in PANEL
+    assert 'Obj("CLOSE")' not in PANEL
+    assert '"/api/runtime/cycle"' not in PANEL
+    assert '"/api/runtime/close"' not in PANEL

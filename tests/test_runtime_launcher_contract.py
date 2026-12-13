@@ -261,3 +261,39 @@ def test_container_healthcheck_uses_lightweight_liveness_endpoint():
     text = _read("Dockerfile")
     assert "/api/health/live" in text
     assert "'/api/health'" not in text
+
+
+
+def test_all_runtime_tools_resolve_the_same_preferred_or_existing_legacy_directory():
+    for name in (
+        "deployment/start_controlador_runtime.ps1",
+        "deployment/start_mt5_runtime.ps1",
+        "deployment/install_windows_autostart.ps1",
+        "deployment/bootstrap_windows_runtime.ps1",
+        "deployment/backup_runtime.ps1",
+        "deployment/restore_runtime.ps1",
+        "deployment/validate_windows_runtime.ps1",
+    ):
+        text = _read(name)
+        assert "deployment\\.runtime" in text
+        assert "Join-Path $ProjectRoot '.runtime'" in text
+        assert "Test-Path -LiteralPath $preferredRuntimeDir -PathType Container" in text
+        assert "Test-Path -LiteralPath $legacyRuntimeDir -PathType Container" in text
+        assert "$RuntimeDir = [System.IO.Path]::GetFullPath($RuntimeDir)" in text
+
+
+def test_mt5_preflight_uses_a_bounded_owned_process_and_never_kills_by_name():
+    controller = _read("deployment/start_controlador_runtime.ps1")
+    helper = _read("deployment/mt5_preflight_process.ps1")
+    function = controller.split("function Test-Mt5Demo {", 1)[1].split("function Invoke-RuntimeHttpProbe", 1)[0]
+    assert "Invoke-ControlledPreflightProcess" in function
+    assert "TimeoutMilliseconds" in function
+    assert "run_preflight(mt5)" in function
+    assert "Start-Process -FilePath $FilePath" in helper
+    assert "$process.WaitForExit($TimeoutMilliseconds)" in helper
+    assert "$process.Kill()" in helper
+    assert "$process.WaitForExit(5000)" in helper
+    assert "Do not kill its process tree" in helper
+    assert "taskkill.exe" not in helper
+    assert "Stop-Process -Name" not in helper
+    assert "Get-Process -Name" not in helper

@@ -10,6 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$ProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot)
 
 if ($PythonExe -eq 'python' -or $PythonExe -eq 'python.exe') {
     $resolvedPython = Get-Command $PythonExe -ErrorAction SilentlyContinue
@@ -23,8 +24,20 @@ if (-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($RuntimeDir)) {
-    $RuntimeDir = Join-Path $ProjectRoot '.runtime'
+    $preferredRuntimeDir = Join-Path $ProjectRoot 'deployment\.runtime'
+    $legacyRuntimeDir = Join-Path $ProjectRoot '.runtime'
+    if (Test-Path -LiteralPath $preferredRuntimeDir -PathType Container) {
+        $RuntimeDir = $preferredRuntimeDir
+    } elseif (Test-Path -LiteralPath $legacyRuntimeDir -PathType Container) {
+        # Keep an existing legacy state directory instead of silently starting empty.
+        $RuntimeDir = $legacyRuntimeDir
+    } else {
+        $RuntimeDir = $preferredRuntimeDir
+    }
+} elseif (-not [System.IO.Path]::IsPathRooted($RuntimeDir)) {
+    $RuntimeDir = Join-Path $ProjectRoot $RuntimeDir
 }
+$RuntimeDir = [System.IO.Path]::GetFullPath($RuntimeDir)
 
 $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($currentIdentity)

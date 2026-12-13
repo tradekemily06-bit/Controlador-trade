@@ -1,6 +1,6 @@
 """Read-only MT5 DEMO order validation.
 
-This module intentionally calls order_check() but never calls order_send().
+This module validates broker acceptance metadata without submitting an order.
 It is for the first live-terminal validation of the IC Markets DEMO boundary.
 """
 from __future__ import annotations
@@ -63,4 +63,4 @@ if __name__ == "__main__":
 
     result = run_order_check(mt5)
     print(result)
-    print("READ_ONLY=True; order_send NÃO foi chamado.")
+    print("READ_ONLY=True; nenhuma ordem foi enviada.")

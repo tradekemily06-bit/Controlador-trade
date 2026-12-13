@@ -9,8 +9,6 @@ input int    InpPanelWidth = 360;
 input int    InpPanelHeight = 440;
 
 string P="CTP_";
-string last_cycle_id="";
-string last_external_id="";
 string active_view="COCKPIT";
 string selected_mode="DEMO";
 bool leverage_enabled=false;
@@ -192,9 +190,8 @@ void Panel(){
    SetLabel(Obj("MARKET"),"Ativos/Mercados: consultando...",20,278,8,C'145,160,180');
 
    SetButton(Obj("ANALYZE"),"ANALISAR",20,294,172,30);
-   SetButton(Obj("CYCLE"),"RODAR CICLO DEMO",202,294,177,30);
+    SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS",202,301,8,C'255,155,155');
    SetButton(Obj("SAVE"),"SALVAR CONFIG",20,330,172,28);
-   SetButton(Obj("CLOSE"),"FECHAR + RECONCILIAR",202,330,177,28);
 
    SetLabel(Obj("INFO1"),"Decisao: —",20,361,9,C'205,215,230');
    SetLabel(Obj("INFO2"),"Risco: verificando...",20,381,9,C'205,215,230');
@@ -202,8 +199,6 @@ void Panel(){
    SetLabel(Obj("INFO4"),"Estatisticas: verificando...",20,421,9,C'205,215,230');
    SetLabel(Obj("INFO5"),"Noticias: verificando...",20,441,9,C'205,215,230');
 
-   SetLabel(Obj("CYCLEID"),"Ciclo DEMO: aguardando",20,465,8,C'145,160,180');
-   SetLabel(Obj("EXTID"),"Execucao: sem atividade",20,483,8,C'145,160,180');
    SetLabel(Obj("PRICE"),"Preco atual: —",20,501,9,C'190,200,215');
    SetLabel(Obj("SAFE"),"REAL: BLOQUEADO • barreiras mantidas",20,520,8,C'255,155,155');
 }
@@ -361,20 +356,18 @@ void RenderView(){
       SetLabel(Obj("INFO4"),"Estatisticas: atualizando...",20,421,9,C'205,215,230');
       SetLabel(Obj("INFO5"),"Noticias: atualizando...",20,441,9,C'205,215,230');
       SetButton(Obj("ANALYZE"),"ANALISAR",20,284,172,30);
-      SetButton(Obj("CYCLE"),"RODAR CICLO DEMO",202,284,177,30);
+    SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS",202,301,8,C'255,155,155');
       SetButton(Obj("SAVE"),"SALVAR CONFIG",20,320,172,28);
-      SetButton(Obj("CLOSE"),"FECHAR + RECONCILIAR",202,320,177,28);
-      SetLabel(Obj("CYCLEID"),"Ciclo DEMO: "+(last_cycle_id==""?"aguardando":"atualizado"),20,465,8,C'145,160,180');
-      SetLabel(Obj("EXTID"),"Execucao: "+(last_external_id==""?"sem atividade":"registrada"),20,483,8,C'145,160,180');
+
       SetLabel(Obj("PRICE"),"Preco atual: —",20,501,9,C'190,200,215');
       SetLabel(Obj("SAFE"),"REAL: BLOQUEADO • barreiras mantidas",20,520,8,C'255,155,155');
       RefreshSecondary();
    }else if(active_view=="ANALISE"){
       SetLabel(Obj("SUB"),"ANALISE • leitura atual do ecossistema",20,47,9,C'150,165,185');
       SetButton(Obj("ANALYZE"),"ATUALIZAR LEITURA",20,284,172,30);
-      SetButton(Obj("CYCLE"),"RODAR CICLO DEMO",202,284,177,30);
+    SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS",202,301,8,C'255,155,155');
       SetButton(Obj("SAVE"),"SALVAR CONFIG",20,320,172,28);
-      SetButton(Obj("CLOSE"),"FECHAR + RECONCILIAR",202,320,177,28);
+
       Analyze();
       SetLabel(Obj("INFO2"),"Risco: "+(runtime_ok?"atualizado":"sistema indisponivel"),20,381,9,runtime_ok?C'205,215,230':C'255,118,118');
       SetLabel(Obj("INFO3"),"Fonte: analise atual do ecossistema",20,401,9,C'205,215,230');
@@ -383,9 +376,9 @@ void RenderView(){
    }else if(active_view=="MEMORIA"){
       SetLabel(Obj("SUB"),"MEMORIA • historico, WIN/LOSS, estatisticas e auditoria",20,47,9,C'150,165,185');
       SetButton(Obj("ANALYZE"),"ATUALIZAR MEMORIA",20,284,172,30);
-      SetButton(Obj("CYCLE"),"RODAR CICLO DEMO",202,284,177,30);
+    SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS",202,301,8,C'255,155,155');
       SetButton(Obj("SAVE"),"ATUALIZAR ESTAT.",20,320,172,28);
-      SetButton(Obj("CLOSE"),"FECHAR + RECONCILIAR",202,320,177,28);
+
       RefreshSecondary();
       SetLabel(Obj("INFO1"),"Memoria: registros disponiveis",20,361,9,C'205,215,230');
       SetLabel(Obj("INFO2"),"Risco: situacao atual",20,381,9,C'205,215,230');
@@ -395,9 +388,9 @@ void RenderView(){
    }else if(active_view=="LAB"){
       SetLabel(Obj("SUB"),"LAB • simulacao, replay e validacao isolados da operacao REAL",20,47,9,C'150,165,185');
       SetButton(Obj("ANALYZE"),"VALIDAR AMBIENTE",20,284,172,30);
-      SetButton(Obj("CYCLE"),"RODAR CICLO DEMO",202,284,177,30);
+    SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS",202,301,8,C'255,155,155');
       SetButton(Obj("SAVE"),"SALVAR CONFIG",20,320,172,28);
-      SetButton(Obj("CLOSE"),"FECHAR + RECONCILIAR",202,320,177,28);
+
       RefreshHealth();
       RefreshSecondary();
       SetLabel(Obj("INFO1"),"Ambiente: DEMO / SIMULACAO",20,361,9,C'88,214,141');
@@ -408,25 +401,22 @@ void RenderView(){
    }else if(active_view=="ENSINO"){
       SetLabel(Obj("SUB"),"ENSINO • estudo separado da autorizacao operacional",20,47,9,C'150,165,185');
       SetButton(Obj("ANALYZE"),"ATUALIZAR ENSINO",20,284,172,30);
-      SetButton(Obj("CYCLE"),"RODAR CICLO DEMO",202,284,177,30);
+    SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS",202,301,8,C'255,155,155');
       SetButton(Obj("SAVE"),"SALVAR CONFIG",20,320,172,28);
-      SetButton(Obj("CLOSE"),"FECHAR + RECONCILIAR",202,320,177,28);
+
       RefreshLearning();
    }else if(active_view=="NOTIF"){
       SetLabel(Obj("SUB"),"NOTIFICACOES • alertas e avisos do sistema",20,47,9,C'150,165,185');
       SetButton(Obj("ANALYZE"),"ATUALIZAR NOTIF.",20,284,172,30);
-      SetButton(Obj("CYCLE"),"RODAR CICLO DEMO",202,284,177,30);
+    SetLabel(Obj("READONLY"),"CICLO/FECHAMENTO DESABILITADOS",202,301,8,C'255,155,155');
       SetButton(Obj("SAVE"),"SALVAR CONFIG",20,320,172,28);
-      SetButton(Obj("CLOSE"),"FECHAR + RECONCILIAR",202,320,177,28);
+
       RefreshNotifications();
    }else if(active_view=="CONFIG"){
       SetLabel(Obj("SUB"),"CONFIG • preferencias e seguranca",20,47,9,C'150,165,185');
       SetButton(Obj("ANALYZE"),"ATUALIZAR CONFIG",20,284,172,30);
       SetButton(Obj("SAVE"),"SALVAR CONFIG",20,320,172,28);
-      if(ObjectFind(0,Obj("CYCLE"))>=0) ObjectDelete(0,Obj("CYCLE"));
-      if(ObjectFind(0,Obj("CLOSE"))>=0) ObjectDelete(0,Obj("CLOSE"));
-      if(ObjectFind(0,Obj("CYCLEID"))>=0) ObjectDelete(0,Obj("CYCLEID"));
-      if(ObjectFind(0,Obj("EXTID"))>=0) ObjectDelete(0,Obj("EXTID"));
+
       if(ObjectFind(0,Obj("PRICE"))>=0) ObjectDelete(0,Obj("PRICE"));
       if(ObjectFind(0,Obj("SAFE"))>=0) ObjectDelete(0,Obj("SAFE"));
       RefreshPreferences();
@@ -558,50 +548,6 @@ void Analyze(bool render=true){
    SetLabel(Obj("INFO1"),"Decisao atualizada",20,361,9,c);
    ChartRedraw();
 }
-void RunCycle(){
-   string sym=ObjectGetString(0,Obj("SYM"),OBJPROP_TEXT);
-   string tf=ObjectGetString(0,Obj("TF"),OBJPROP_TEXT);
-   if(sym=="") sym=_Symbol;
-   if(tf=="") tf=NormalizeTimeframe(EnumToString((ENUM_TIMEFRAMES)_Period));
-   tf=NormalizeTimeframe(tf);
-   string body="{\"symbol\":\""+JsonEscape(sym)+"\",\"timeframe\":\""+JsonEscape(tf)+"\",\"limit\":100,\"amount\":0.01,\"duration_seconds\":60,\"confirmed\":true,\"filters_ok\":true,\"entry_conditions\":[]}";
-   string r; int code=0;
-   SetLabel(Obj("INFO1"),"Validando ciclo DEMO...",20,361,9,C'255,209,102');
-   if(!Http("POST","/api/runtime/cycle",body,r,code)){
-      UpdateCompactSignal("INDISPONIVEL","",false);
-      SetLabel(Obj("INFO1"),"Ciclo indisponivel ou bloqueado",20,361,9,C'255,118,118');
-      return;
-   }
-   string signal=JsonValue(r,"signal");
-   if(signal=="") signal=JsonValue(r,"decision");
-   if(signal=="") signal="AGUARDAR";
-   string score=JsonObjectValue(r,"quality","score");
-   UpdateCompactSignal(signal,score,true);
-   string reason=JsonValue(r,"reason");
-   string cid=JsonValue(r,"cycle_id");
-   string eid=JsonValue(r,"external_id");
-   string allowed=JsonValue(r,"execution_allowed");
-   color c=signal=="COMPRA"?C'88,214,141':signal=="VENDA"?C'255,118,118':C'255,209,102';
-   SetLabel(Obj("SIGNAL"),CompactSignalText(signal),20,154,22,c);
-   SetLabel(Obj("SCORE"),"Qualidade: "+(score==""?"—":DoubleToString(StringToDouble(score),0))+"%",20,184,10,clrWhite);
-   SetLabel(Obj("REASON"),StringSubstr(reason==""?"Ciclo concluido.":reason,0,62),20,204,9,C'180,190,205');
-   last_cycle_id=cid; last_external_id=eid;
-   SetLabel(Obj("CYCLEID"),"Ciclo DEMO: "+(cid==""?"concluido":"atualizado"),20,465,8,C'145,160,180');
-   SetLabel(Obj("EXTID"),"Execucao: "+(eid==""?"sem atividade":"registrada"),20,483,8,C'145,160,180');
-   SetLabel(Obj("INFO1"),"Ciclo DEMO validado",20,361,9,C'205,215,230');
-}
-void CloseCycle(){
-   if(last_cycle_id=="" || last_external_id==""){
-      SetLabel(Obj("INFO1"),"Nao ha ciclo DEMO para fechar/reconciliar.",20,361,9,C'255,209,102');
-      return;
-   }
-   string body="{\"cycle_id\":\""+JsonEscape(last_cycle_id)+"\",\"external_id\":\""+JsonEscape(last_external_id)+"\"}";
-   string r; int code=0;
-   if(Http("POST","/api/runtime/close",body,r,code)){
-      SetLabel(Obj("INFO1"),"Fechamento DEMO + reconciliacao confirmado.",20,361,9,C'88,214,141');
-      last_cycle_id=""; last_external_id="";
-   }else SetLabel(Obj("INFO1"),"Fechamento bloqueado ou indisponivel",20,361,9,C'255,118,118');
-}
 int OnInit(){
    active_view="COCKPIT";
    LoadPanelVisibility();
@@ -665,9 +611,9 @@ void OnChartEvent(const int id,const long &lparam,const double &dparam,const str
       else if(active_view=="NOTIF") RefreshNotifications();
       else Analyze();
    }
-   else if(sparam==Obj("CYCLE")) RunCycle();
+
    else if(sparam==Obj("SAVE")) SaveConfig();
    else if(sparam==Obj("MODE_TOGGLE")) { selected_mode=(selected_mode=="DEMO"?"REAL":"DEMO"); SaveConfig(); }
    else if(sparam==Obj("LEVERAGE_TOGGLE")) { leverage_enabled=!leverage_enabled; SaveConfig(); }
-   else if(sparam==Obj("CLOSE")) CloseCycle();
+
 }

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from core.real_runtime_controller import RealRuntimeController
 
 
@@ -44,7 +46,7 @@ def test_real_controller_fails_closed_without_explicit_deployment_flags(monkeypa
     assert status["admitted"] is False
 
 
-def test_real_controller_prepare_requires_all_explicit_prerequisites(monkeypatch, tmp_path):
+def test_real_controller_prepare_stays_blocked_with_all_environment_flags_enabled(monkeypatch, tmp_path):
     monkeypatch.setenv("CONTROLADOR_REAL_AUTHORIZATION_ID", "auth")
     monkeypatch.setenv("CONTROLADOR_REAL_AUDIT_ID", "audit")
     monkeypatch.setenv("CONTROLADOR_REAL_ADMISSION_ID", "admission")
@@ -55,5 +57,17 @@ def test_real_controller_prepare_requires_all_explicit_prerequisites(monkeypatch
 
     controller = RealRuntimeController(runtime=FakeRuntime(tmp_path), root=tmp_path, symbol="EURUSD")
     status = controller.status()
-    assert status["authorization_active"] is True
-    assert status["safety_ready"] is False or status["admitted"] is False
+    assert status["authorization_active"] is False
+    assert status["explicitly_enabled"] is False
+    assert status["real_execution_allowed"] is False
+    assert status["real"] == "DESABILITADO"
+    assert status["execution_allowed"] is False
+
+    with pytest.raises(PermissionError, match="permanentemente desabilitada"):
+        controller.prepare(
+            request_id="request-1",
+            symbol="EURUSD",
+            signal="COMPRAR",
+            amount=0.01,
+            duration_seconds=60,
+        )
