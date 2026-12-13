@@ -236,3 +236,82 @@ def test_analysis_statistics_and_reports_use_only_tenant_owned_decisions():
     assert report["result"]["report"]["scope"] == "TENANT_AND_SUBJECT"
     assert statistics["execution_authorized"] is False
     assert report["execution_authorized"] is False
+
+
+
+def test_fiscal_area_uses_tenant_fiscal_repositories_for_non_local_context():
+    tenant_context = TenantContext(tenant_id="tenant-fiscal", subject_id="subject-fiscal")
+
+    class Summary:
+        def __init__(self, label):
+            self.label = label
+
+        def summary(self, owner_id):
+            assert owner_id == "tenant:fiscal-owner"
+            return {"source": self.label}
+
+    class Repositories:
+        owner_id = "tenant:fiscal-owner"
+        reserve = Summary("tenant-reserve")
+        foreign_pending = Summary("tenant-foreign")
+        domestic_pending = Summary("tenant-domestic")
+
+    class TenantFiscalFactory:
+        def get(self, context):
+            assert context is tenant_context
+            return Repositories()
+
+    application = build_standalone_application(
+        ecosystem_service=SimulationEcosystemService(),
+        trusted_identity="subject-fiscal",
+        strategy_trial_context=tenant_context,
+        tenant_fiscal_store_factory=TenantFiscalFactory(),
+    )
+    result = application.handle(
+        area=ApplicationArea.TAX_RESERVE,
+        task="consultar reserva",
+        context={},
+    )
+
+    assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
+    assert result["result"]["reserve"]["source"] == "tenant-reserve"
+    assert result["result"]["foreign_pending"]["source"] == "tenant-foreign"
+    assert result["result"]["domestic_pending"]["source"] == "tenant-domestic"
+    assert result["result"]["execution_authorized"] is False
+
+
+def test_assistant_uses_tenant_scoped_fiscal_context_for_non_local_context():
+    tenant_context = TenantContext(tenant_id="tenant-assistant", subject_id="subject-assistant")
+
+    class TenantAssistant:
+        def ask_tenant(self, context, factory, message, *, cid=None):
+            assert context is tenant_context
+            assert factory is tenant_factory
+            assert message == "resuma minha reserva"
+            assert cid == "conversation-1"
+            return {
+                "answer": "Contexto fiscal isolado.",
+                "scope": "TENANT_AND_SUBJECT",
+                "read_only": True,
+            }
+
+    class TenantFiscalFactory:
+        pass
+
+    tenant_factory = TenantFiscalFactory()
+    application = build_standalone_application(
+        ecosystem_service=SimulationEcosystemService(),
+        assistant=TenantAssistant(),
+        trusted_identity="subject-assistant",
+        fiscal_owner_id="legacy-local-owner",
+        strategy_trial_context=tenant_context,
+        tenant_fiscal_store_factory=tenant_factory,
+    )
+    result = application.handle(
+        area=ApplicationArea.ECOSYSTEM_ASSISTANT,
+        task="resuma minha reserva",
+        context={"conversation_id": "conversation-1"},
+    )
+
+    assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
+    assert result["result"]["execution_authorized"] is False
