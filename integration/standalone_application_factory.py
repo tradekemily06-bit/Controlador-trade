@@ -23,6 +23,7 @@ from core.unified_intelligence import ApplicationArea, UnifiedIntelligence
 from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
 from finance.fiscal_pending_queue import FiscalPendingQueue
 from finance.fiscal_reserve import FiscalReserve
+from finance.tenant_fiscal_store import TenantFiscalStoreFactory
 from security.tenant_context import TenantContext
 from integration.unified_ecosystem_application import UnifiedEcosystemApplication
 
@@ -58,6 +59,7 @@ def build_standalone_application(
     strategy_trial_context: Any | None = None,
     market_snapshot_store: Any | None = None,
     operation_learning_store: Any | None = None,
+    tenant_fiscal_store_factory: TenantFiscalStoreFactory | None = None,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
 
@@ -696,9 +698,35 @@ def build_standalone_application(
         }
 
     def fiscal(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        request_context = context.get("tenant_context")
+        fiscal_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context
+        )
+        if fiscal_context is not None and fiscal_context.tenant_id != "local-single-user":
+            if tenant_fiscal_store_factory is None:
+                return {
+                    "status": "TENANT_FISCAL_STORE_NOT_CONNECTED",
+                    "execution_authorized": False,
+                }
+            repositories = tenant_fiscal_store_factory.get(fiscal_context)
+            return _plain({
+                "scope": "TENANT_AND_SUBJECT",
+                "reserve": repositories.reserve.summary(repositories.owner_id),
+                "foreign_pending": repositories.foreign_pending.summary(repositories.owner_id),
+                "domestic_pending": repositories.domestic_pending.summary(repositories.owner_id),
+                "tax_calculation_authorized": False,
+                "execution_authorized": False,
+            })
+        if trusted_identity and fiscal_context is None:
+            return {
+                "status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED",
+                "execution_authorized": False,
+            }
         if fiscal_reserve is None or not fiscal_owner_id:
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
         return _plain({
+            "scope": "LOCAL_SINGLE_USER",
             "reserve": fiscal_reserve.summary(fiscal_owner_id),
             "foreign_pending": (
                 foreign_pending.summary(fiscal_owner_id)
@@ -717,12 +745,29 @@ def build_standalone_application(
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
         if not trusted_identity or not fiscal_owner_id:
             return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
+        request_context = context.get("tenant_context")
+        assistant_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else trusted_tenant_context
+        )
+        if assistant_context is None:
+            return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
+        if assistant_context.tenant_id != "local-single-user":
+            if tenant_fiscal_store_factory is None:
+                return {"status": "TENANT_FISCAL_STORE_NOT_CONNECTED", "execution_authorized": False}
+            result = assistant.ask_tenant(
+                assistant_context,
+                tenant_fiscal_store_factory,
+                task,
+                cid=context.get("conversation_id"),
+            )
+            return _plain({**result, "execution_authorized": False})
         intelligence_route = shared.route(
             area=ApplicationArea.ECOSYSTEM_ASSISTANT, task=task
         )
         architecture = shared.architecture_status()
         result = assistant.ask(
-            identity=(trusted_tenant_context or trusted_identity),
+            identity=assistant_context,
             message=task,
             fiscal_owner_id=fiscal_owner_id,
             cid=context.get("conversation_id"),
