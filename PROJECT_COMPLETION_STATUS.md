@@ -52,7 +52,7 @@ O preflight físico é somente leitura e confirma:
 4. bid/ask disponíveis e válidos;
 5. limites mínimo/step de volume.
 
-A camada seguinte do adapter DEMO exige conta DEMO, símbolo/cotação válidos, volume compatível, `order_check()` aprovado, `order_send()` confirmado e identificador externo. A reconciliação consulta o histórico do MT5 e não reenviará uma ordem em caso de estado incerto.
+A descrição histórica de um fluxo DEMO com `order_send()` e reconciliação pertence à validação física de 2026-10-01 e não descreve a capacidade habilitada nesta missão. No código atual, o adapter DEMO é somente leitura: `execute()` e `close_position()` recusam mutações, os entrypoints físicos antigos estão desativados e o teste de superfície proíbe `order_send()` no código de produção. O utilitário `order_check()` permanece apenas como validação não executora; nenhuma nova ordem ou fechamento está autorizado.
 
 **Validação física da primeira ordem: CONCLUÍDA em 2026-10-01.**
 
