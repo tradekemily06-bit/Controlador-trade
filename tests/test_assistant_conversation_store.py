@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from assistant.conversation_store import AssistantConversationStore
+from security.tenant_context import TenantContext
 
 
 def test_conversation_store_isolates_list_history_append_and_delete_by_owner(tmp_path):
@@ -77,3 +78,16 @@ def test_conversation_store_rejects_invalid_message_types(tmp_path, role, conten
     with pytest.raises(ValueError, match="mensagem inválida"):
         store.append("owner-a", None, role, content)
     assert store.list("owner-a") == []
+
+
+
+def test_tenant_conversation_owners_preserve_case_sensitive_subject_and_tenant_ids(tmp_path):
+    store = AssistantConversationStore(tmp_path / "assistant.sqlite3")
+    owner_a = TenantContext("Tenant-A", "Subject-A")
+    owner_b = TenantContext("tenant-a", "subject-a")
+    conversation_id = store.append(owner_a, None, "user", "Mensagem privada")
+
+    assert len(store.list(owner_a)) == 1
+    assert store.list(owner_b) == []
+    with pytest.raises(PermissionError):
+        store.history(owner_b, conversation_id)
