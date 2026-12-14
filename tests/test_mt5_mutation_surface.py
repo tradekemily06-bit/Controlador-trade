@@ -3,7 +3,7 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ORDER_SEND_CALL = re.compile(r"\border_send\b", re.IGNORECASE)
+MT5_MUTATION_CALL = re.compile(r"\b(?:order_send|order_check)\b", re.IGNORECASE)
 
 
 def _production_python_files():
@@ -23,10 +23,10 @@ def test_no_production_python_path_references_mt5_order_submission():
     violations = []
     for path in _production_python_files():
         source = path.read_text(encoding="utf-8")
-        if ORDER_SEND_CALL.search(source):
+        if MT5_MUTATION_CALL.search(source):
             violations.append(str(path.relative_to(ROOT)))
     assert violations == [], (
-        "MT5 order submission is forbidden in the current read-only phase: "
+        "MT5 order APIs are forbidden in the current read-only phase: "
         + ", ".join(violations)
     )
 
@@ -37,6 +37,17 @@ def test_mt5_adapters_contain_no_order_mutation_api():
     ).read_text(encoding="utf-8")
     assert "order_send" not in source
     assert "order_check" not in source
+
+
+def test_order_check_entrypoint_is_disabled_without_mt5_initialization():
+    source = (
+        ROOT / "execution" / "mt5_demo_order_check.py"
+    ).read_text(encoding="utf-8")
+    assert "MetaTrader5" not in source
+    assert "mt5.initialize" not in source
+    assert "ORDER_CHECK=BLOCKED" in source
+    assert "MT5_INITIALIZED=False" in source
+    assert "order_check(" not in source
 
 
 def test_legacy_physical_validation_and_close_entrypoints_are_disabled():
