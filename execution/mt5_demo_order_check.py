@@ -1,15 +1,4 @@
-"""Disabled legacy entrypoint: MT5 order_check is outside the current read-only mission.
-
-The previous implementation initialized the terminal, selected a symbol and called
-order_check(). Although order_check does not submit an order, it constructs and
-validates a trade request. This mission permits no order workflow at all.
-"""
-
-
-def run_order_check(*args, **kwargs):
-    raise RuntimeError(
-        "MT5 order_check bloqueado: a missão atual permite somente leitura de dados."
-    )
+"""Disabled legacy entrypoint for the current read-only mission."""
 
 
 def main() -> int:
