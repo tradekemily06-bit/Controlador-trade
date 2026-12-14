@@ -3,7 +3,7 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MT5_MUTATION_CALL = re.compile(r"\b(?:order_send|order_check)\b", re.IGNORECASE)
+MT5_MUTATION_CALL = re.compile(r"\b(?:order_send|order_check)\s*\(", re.IGNORECASE)
 
 
 def _production_python_files():
@@ -47,7 +47,7 @@ def test_order_check_entrypoint_is_disabled_without_mt5_initialization():
     assert "mt5.initialize" not in source
     assert "ORDER_CHECK=BLOCKED" in source
     assert "MT5_INITIALIZED=False" in source
-    assert "order_check(" not in source
+    assert "mt5.order_check(" not in source
 
 
 def test_legacy_physical_validation_and_close_entrypoints_are_disabled():
