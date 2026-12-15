@@ -53,5 +53,8 @@ def test_assistant_consent_policy_discloses_scope_and_revocation_limit():
     assert policy["provider"] == "OpenAI API"
     assert "contexto fiscal individual" in policy["disclosure"]
     assert "mensagens recentes" in policy["disclosure"]
-    assert "Revogar bloqueia envios futuros" in policy["disclosure"]
+    assert "não são usados para treinar modelos por padrão" in policy["disclosure"]
+    assert "30 dias" in policy["disclosure"]
+    assert policy["provider_data_controls_url"].startswith("https://developers.openai.com/")
+    assert "Revogar" in policy["disclosure"]
     assert policy["scope"] == TenantAssistantDataConsentStore.SCOPE
