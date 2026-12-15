@@ -15,6 +15,11 @@ def test_single_market_connection_indicator_has_only_the_five_allowed_states():
     assert "get_market_connection_status" in SERVICE
 
 
+def test_market_indicator_ignores_out_of_order_polling_responses():
+    assert "let marketConnectionRequestSequence=0;" in WEB
+    assert "requestSequence!==marketConnectionRequestSequence" in WEB
+
+
 def test_market_indicator_is_not_based_on_account_registration_or_user_presence():
     assert "get_account_mode()" in SERVICE
     assert "fetch_market_data(" in SERVICE

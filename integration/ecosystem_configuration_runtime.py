@@ -388,18 +388,34 @@ class ConfiguredEcosystemService(EcosystemService):
                 return {**base, "state": "ERRO", "message": "A fonte respondeu sem candles válidos."}
             now = datetime.now(timezone.utc)
             interval = int(get_timeframe_interval(normalize_timeframe(selected_timeframe)).total_seconds())
-            integrity = MarketDataIntegrity(max_age_seconds=max(300, interval * 2)).assess(
+            # Candle timestamps represent the bar opening time. Allow the current
+            # forming bar plus one interval of delivery tolerance, but do not
+            # reuse a fixed five-minute floor for M1 data.
+            integrity = MarketDataIntegrity(max_age_seconds=interval * 2 + 60).assess(
                 candles, now=now, expected_interval_seconds=interval
             )
             result = {**base, "last_update": candles[-1].timestamp.isoformat(),
                       "checked_at": now.isoformat(), "candle_count": len(candles),
+                      "data_quality": integrity.health.value,
+                      "gap_count": integrity.gap_count,
                       "message": integrity.message}
             if integrity.health is MarketDataHealth.STALE:
                 return {**result, "state": "DESATUALIZADO"}
             if integrity.health in (MarketDataHealth.INVALID, MarketDataHealth.UNKNOWN):
                 return {**result, "state": "ERRO", "message": integrity.message}
-            # GAP alone is not proof of a broken live connection: provider session closures can create legitimate historical discontinuities.
-            return {**result, "state": "ONLINE", "message": "Conexão DEMO e candle recente confirmados."}
+            if integrity.health is MarketDataHealth.GAP:
+                # Without a broker session calendar, a gap may be a legitimate
+                # market closure or missing data. Do not label it ONLINE.
+                return {
+                    **result,
+                    "state": "ERRO",
+                    "message": (
+                        "Conexão DEMO respondeu, mas há lacunas temporais sem "
+                        "calendário de sessão para classificá-las. Dados não "
+                        "confirmados para uso operacional."
+                    ),
+                }
+            return {**result, "state": "ONLINE", "message": "Conexão DEMO e candles recentes e contínuos confirmados."}
         except MT5MarketDataError as exc:
             message = str(exc)
             lowered = message.lower()

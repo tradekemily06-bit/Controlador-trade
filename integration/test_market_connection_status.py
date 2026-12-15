@@ -31,11 +31,11 @@ def _service(provider, adapter=None):
     return service
 
 
-def _candles(*, age_seconds=300, count=20):
+def _candles(*, age_seconds=300, count=20, interval_seconds=300):
     now = datetime.now(timezone.utc)
     last = now - timedelta(seconds=age_seconds)
     return tuple(
-        Candle(last - timedelta(minutes=5 * (count - index - 1)), 1, 2, 0.5, 1.5, 10)
+        Candle(last - timedelta(seconds=interval_seconds * (count - index - 1)), 1, 2, 0.5, 1.5, 10)
         for index in range(count)
     )
 
@@ -65,6 +65,38 @@ def test_connected_but_old_market_data_reports_stale():
     result = _service("ic_markets_mt5_demo", FakeMarketAdapter(_candles(age_seconds=7200, count=1))).get_market_connection_status()
     assert result["state"] == "DESATUALIZADO"
     assert result["last_update"]
+
+
+
+def test_recent_m1_data_uses_m1_freshness_and_interval_not_m5_defaults():
+    adapter = FakeMarketAdapter(_candles(age_seconds=150, count=3, interval_seconds=60))
+    result = _service("ic_markets_mt5_demo", adapter).get_market_connection_status(timeframe="1m")
+    assert result["state"] == "ONLINE"
+    assert result["data_quality"] == "HEALTHY"
+
+
+def test_recent_data_with_unclassified_session_gap_is_not_reported_online():
+    initial = _candles(age_seconds=300, count=3)
+    first = initial[0].timestamp
+    candles = (
+        initial[0],
+        Candle(first + timedelta(minutes=10), 1, 2, 0.5, 1.5, 10),
+        Candle(first + timedelta(minutes=15), 1, 2, 0.5, 1.5, 10),
+    )
+    adapter = FakeMarketAdapter(candles)
+    result = _service("ic_markets_mt5_demo", adapter).get_market_connection_status(timeframe="5m")
+    assert result["state"] == "ERRO"
+    assert result["data_quality"] == "GAP"
+    assert result["gap_count"] == 1
+    assert "calendário de sessão" in result["message"]
+
+
+def test_non_demo_account_never_reports_online():
+    adapter = FakeMarketAdapter(_candles(), mode="REAL")
+    result = _service("ic_markets_mt5_demo", adapter).get_market_connection_status()
+    assert result["state"] == "ERRO"
+    assert result["last_update"] is None
+    assert adapter.fetch_calls == 0
 
 
 def test_missing_terminal_communication_reports_disconnected():
