@@ -468,10 +468,16 @@ class StandaloneWSGITests(unittest.TestCase):
             SQLiteTenantStorage(Path(tempfile.mkdtemp()) / "tenant-consent.sqlite3")
         )
         app = StandaloneWSGIApplication(runtime)
-        with patch.dict("os.environ", {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1"}):
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+        }
+        with patch.dict("os.environ", settings):
             status, body = call_wsgi(
                 app, "/api/assistant/data-consent",
                 remote_addr="203.0.113.10",
+                authorization="Bearer shared-gateway-secret",
             )
         self.assertEqual(status, "403 Forbidden")
         self.assertFalse(body["execution_authorized"])
@@ -548,7 +554,7 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(status, "200 OK")
         self.assertEqual(body["scope"], "LOCAL_SINGLE_USER")
         self.assertFalse(body["execution_authorized"])
-        call = runtime.assistant.calls[0][1]
+        call = next(call[1] for call in runtime.assistant.calls if call[0] == "ask")
         self.assertEqual(call["identity"], "tenant:local-single-user:subject:local-owner")
         self.assertEqual(call["fiscal_owner_id"], "local-fiscal-owner")
         self.assertEqual(call["message"], "Explique meu resumo fiscal")
