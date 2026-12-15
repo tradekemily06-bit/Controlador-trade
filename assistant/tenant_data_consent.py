@@ -9,7 +9,7 @@ from security.tenant_storage import TenantAtomicListStorage, require_tenant_cont
 
 
 class TenantAssistantDataConsentStore:
-    """Tenant/subject-scoped append-only event log for external AI data consent."""
+    """Tenant/subject-scoped append-based event log for external AI data consent."""
 
     STORAGE_KEY = "assistant.external_data_consent.events.v1"
     POLICY_VERSION = "2026-12-15-v1"
