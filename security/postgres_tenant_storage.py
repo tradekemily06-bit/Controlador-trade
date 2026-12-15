@@ -879,15 +879,22 @@ class PostgresTenantStorage(TenantStorageBoundary):
             functions = tuple(cursor.fetchone())
             cursor.execute(
                 """
-                SELECT tablename, policyname, qual, with_check
+                SELECT tablename, policyname, permissive, roles, cmd, qual, with_check
                 FROM pg_policies WHERE schemaname=current_schema()
                 """
             )
             policy_rows = cursor.fetchall()
-            policies: dict[str, list[tuple[str, str, str]]] = {}
-            for table_name, policy_name, qual, with_check in policy_rows:
+            policies: dict[str, list[dict[str, Any]]] = {}
+            for table_name, policy_name, permissive, roles, command, qual, with_check in policy_rows:
                 policies.setdefault(str(table_name), []).append(
-                    (str(policy_name), str(qual or ""), str(with_check or ""))
+                    {
+                        "name": str(policy_name),
+                        "permissive": str(permissive).upper(),
+                        "roles": {str(role).lower() for role in (roles or [])},
+                        "command": str(command).upper(),
+                        "qual": str(qual or "").lower(),
+                        "with_check": str(with_check or "").lower(),
+                    }
                 )
             direct_tables = expected_tables - {
                 "controlador_assistant_conversations",
@@ -904,27 +911,54 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "controlador_economic_calendar_observations",
             }
             policy_errors = []
+            expected_policy_contracts: dict[str, dict[str, tuple[str, set[str], str, tuple[str, ...], tuple[str, ...]]]] = {}
+
+            def expect_policy(
+                table_name: str,
+                policy_name: str,
+                *,
+                roles: set[str],
+                command: str,
+                qual_tokens: tuple[str, ...] = (),
+                check_tokens: tuple[str, ...] = (),
+            ) -> None:
+                expected_policy_contracts.setdefault(table_name, {})[policy_name] = (
+                    "PERMISSIVE", roles, command, qual_tokens, check_tokens
+                )
+
             for table_name in direct_tables:
-                matching = policies.get(table_name, [])
-                if not any(
-                    name == "tenant_subject_isolation"
-                    and "current_tenant_id" in qual
-                    and "current_subject_id" in qual
-                    and "current_tenant_id" in check
-                    and "current_subject_id" in check
-                    for name, qual, check in matching
-                ):
-                    policy_errors.append(table_name)
-            if not any(
-                name == "assistant_owner_isolation" and "assistant_owner_is_current" in qual
-                for name, qual, _ in policies.get("controlador_assistant_conversations", [])
-            ):
-                policy_errors.append("controlador_assistant_conversations")
-            if not any(
-                name == "assistant_message_owner_isolation" and "assistant_owner_is_current" in qual
-                for name, qual, _ in policies.get("controlador_assistant_messages", [])
-            ):
-                policy_errors.append("controlador_assistant_messages")
+                expect_policy(
+                    table_name, "tenant_subject_isolation",
+                    roles={"public"}, command="ALL",
+                    qual_tokens=("current_tenant_id", "current_subject_id"),
+                    check_tokens=("current_tenant_id", "current_subject_id"),
+                )
+
+            worker_claim_tables = {
+                "controlador_tenant_connection_timeframe_watch",
+                "controlador_market_timeframe_watch_v2",
+                "controlador_tenant_connection_notification_outbox",
+            }
+            for table_name in worker_claim_tables:
+                expect_policy(
+                    table_name, "worker_claim_read",
+                    roles={"controlador_rls_verifier"}, command="SELECT",
+                    qual_tokens=("true",),
+                )
+
+            expect_policy(
+                "controlador_assistant_conversations", "assistant_owner_isolation",
+                roles={"public"}, command="ALL",
+                qual_tokens=("assistant_owner_is_current",),
+                check_tokens=("assistant_owner_is_current",),
+            )
+            expect_policy(
+                "controlador_assistant_messages", "assistant_message_owner_isolation",
+                roles={"public"}, command="ALL",
+                qual_tokens=("exists", "assistant_owner_is_current"),
+                check_tokens=("exists", "assistant_owner_is_current"),
+            )
+
             fiscal_tables = {
                 "controlador_fiscal_reserve_settings",
                 "controlador_fiscal_reserve_entries",
@@ -934,26 +968,83 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "controlador_fiscal_domestic_pending_reviews",
             }
             for table_name in fiscal_tables:
-                if not any(
-                    name == "fiscal_owner_isolation" and "fiscal_owner_is_current" in qual
-                    for name, qual, _ in policies.get(table_name, [])
-                ):
-                    policy_errors.append(table_name)
-            required_policies = {
-                "controlador_tenant_directory": "identity_verifier_select",
-                "controlador_tenant_memberships": "identity_verifier_select",
-                "controlador_tenant_membership_audit": "membership_audit_admin_insert",
-                "controlador_economic_calendar_observations": "economic_calendar_read",
-                "controlador_tenant_connection_timeframe_watch": "worker_claim_read",
-                "controlador_market_timeframe_watch_v2": "worker_claim_read",
-                "controlador_tenant_connection_notification_outbox": "worker_claim_read",
-            }
-            for table_name, required_policy in required_policies.items():
-                if not any(
-                    name == required_policy
-                    for name, _, _ in policies.get(table_name, [])
-                ):
-                    policy_errors.append(table_name + ":" + required_policy)
+                expect_policy(
+                    table_name, "fiscal_owner_isolation",
+                    roles={"public"}, command="ALL",
+                    qual_tokens=("fiscal_owner_is_current",),
+                    check_tokens=("fiscal_owner_is_current",),
+                )
+
+            for table_name in ("controlador_tenant_directory", "controlador_tenant_memberships"):
+                expect_policy(
+                    table_name, "identity_verifier_select",
+                    roles={"controlador_identity_verifier"}, command="SELECT",
+                    qual_tokens=("true",),
+                )
+                expect_policy(
+                    table_name, "membership_admin_manage",
+                    roles={"controlador_membership_admin"}, command="ALL",
+                    qual_tokens=("true",), check_tokens=("true",),
+                )
+            expect_policy(
+                "controlador_tenant_membership_audit", "membership_audit_admin_insert",
+                roles={"controlador_membership_admin"}, command="INSERT",
+                check_tokens=("true",),
+            )
+            expect_policy(
+                "controlador_tenant_membership_audit", "membership_audit_reader_select",
+                roles={"controlador_audit_reader"}, command="SELECT",
+                qual_tokens=("true",),
+            )
+            expect_policy(
+                "controlador_economic_calendar_observations", "economic_calendar_read",
+                roles={"controlador_app"}, command="SELECT",
+                qual_tokens=("true",),
+            )
+            expect_policy(
+                "controlador_economic_calendar_observations", "economic_calendar_ingest_key_select",
+                roles={"controlador_calendar_ingester"}, command="SELECT",
+                qual_tokens=("true",),
+            )
+            expect_policy(
+                "controlador_economic_calendar_observations", "economic_calendar_ingest",
+                roles={"controlador_calendar_ingester"}, command="INSERT",
+                check_tokens=("true",),
+            )
+
+            # The catalog is an allowlist: extra permissive or restrictive policies
+            # can change PostgreSQL's OR/AND policy composition and must fail closed.
+            for table_name, expected in expected_policy_contracts.items():
+                actual = policies.get(table_name, [])
+                expected_names = set(expected)
+                actual_names = {policy["name"] for policy in actual}
+                if actual_names != expected_names or len(actual) != len(expected):
+                    actual_details = [
+                        (
+                            policy["name"], policy["permissive"],
+                            sorted(policy["roles"]), policy["command"],
+                            policy["qual"], policy["with_check"],
+                        )
+                        for policy in actual
+                    ]
+                    policy_errors.append(
+                        f"{table_name}:policy_set_expected={sorted(expected_names)}_actual={sorted(actual_names)}_details={actual_details}"
+                    )
+                    continue
+                for policy in actual:
+                    contract = expected[policy["name"]]
+                    permissive, roles, command, qual_tokens, check_tokens = contract
+                    if (
+                        policy["permissive"] != permissive
+                        or policy["roles"] != roles
+                        or policy["command"] != command
+                        or not all(token in policy["qual"] for token in qual_tokens)
+                        or not all(token in policy["with_check"] for token in check_tokens)
+                        or (not check_tokens and policy["with_check"])
+                    ):
+                        policy_errors.append(
+                            f"{table_name}:{policy['name']}:contract_mismatch"
+                        )
 
             cursor.execute(
                 """
