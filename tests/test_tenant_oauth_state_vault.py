@@ -37,7 +37,7 @@ def test_oauth_state_cannot_be_issued_for_another_tenant_or_non_pending_connecti
         raise AssertionError("another tenant must not issue state for this connection")
     connected = connections.record_verified_connection(
         owner, provider_id="ctrader_open_api", account_alias="already connected",
-        account_reference="already-connected", capabilities=["candles:read"], adapter_verified=True)
+        account_reference="already-connected", capabilities=["candles:read", "account-mode:demo"], adapter_verified=True)
     try:
         vault.issue(owner, connection_id=connected["connection_id"], provider_id="ctrader_open_api")
     except PermissionError:
