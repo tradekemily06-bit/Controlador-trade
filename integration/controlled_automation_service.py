@@ -37,8 +37,16 @@ class ControlledAutomationService:
     execution gateway and is never called here.
     """
 
-    def __init__(self, lifecycle_store: AutomationLifecycleStore | None = None) -> None:
+    def __init__(
+        self,
+        lifecycle_store: AutomationLifecycleStore | None = None,
+        *,
+        post_demo_learning_boundary: PostDemoLearningBoundary | None = None,
+    ) -> None:
         self._gate = ControlledAutomationGate()
+        self._post_demo_learning_boundary = (
+            post_demo_learning_boundary or PostDemoLearningBoundary()
+        )
         self._lifecycle_store = lifecycle_store
         self._cycle_orchestrator = AutomationCycleOrchestrator()
         self._admission = AutomationAdmission()
@@ -146,7 +154,7 @@ class ControlledAutomationService:
 
     def post_demo_learning(self, **kwargs) -> PostDemoLearningResult:
         """Continue a terminal cycle through the existing P47-P128 learning boundary."""
-        return PostDemoLearningBoundary().process(**kwargs)
+        return self._post_demo_learning_boundary.process(**kwargs)
 
     def _current(self, cycle_id: str) -> AutomationLifecycle:
         if not isinstance(cycle_id, str) or not cycle_id.strip():
