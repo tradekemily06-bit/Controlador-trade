@@ -267,6 +267,73 @@ def test_runtime_schema_verification_is_read_only_and_requires_restricted_role()
         PostgresTenantStorage(_AttestedTestFactory()).verify_schema()
 
 
+def test_runtime_schema_verification_rejects_extra_permissive_policy():
+    _prepare_schema()
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            """
+            CREATE POLICY unexpected_public_access
+            ON public.controlador_tenant_state
+            USING (TRUE) WITH CHECK (TRUE)
+            """
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="policy_set_expected",
+        ):
+            PostgresTenantStorage(AppFactory()).verify_schema()
+    finally:
+        with psycopg.connect(OWNER_DSN) as owner:
+            owner.execute(
+                "DROP POLICY IF EXISTS unexpected_public_access "
+                "ON public.controlador_tenant_state"
+            )
+
+
+def test_runtime_schema_verification_rejects_policy_role_drift():
+    _prepare_schema()
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            """
+            ALTER POLICY tenant_subject_isolation
+            ON public.controlador_tenant_state
+            TO controlador_app
+            """
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="contract_mismatch",
+        ):
+            PostgresTenantStorage(AppFactory()).verify_schema()
+    finally:
+        with psycopg.connect(OWNER_DSN) as owner:
+            owner.execute(
+                """
+                ALTER POLICY tenant_subject_isolation
+                ON public.controlador_tenant_state
+                TO PUBLIC
+                """
+            )
+
+
 def test_runtime_schema_verification_rejects_new_unclassified_tables():
     _prepare_schema()
 
