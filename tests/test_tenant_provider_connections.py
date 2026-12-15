@@ -157,7 +157,7 @@ def test_concurrent_reverification_preserves_connection_identity(tmp_path):
     def verify(index):
         return registry.record_verified_connection(
             alice, provider_id="broker_x", account_alias=f"Conta {index}",
-            account_reference="account-123", adapter_verified=True,
+            account_reference="account-123", capabilities=["candles:read", "account-mode:demo"], adapter_verified=True,
         )
 
     with ThreadPoolExecutor(max_workers=8) as pool:
