@@ -86,9 +86,12 @@ class TenantAssistantDataConsentStore:
             isinstance(event, dict)
             and event.get("action") in {"GRANTED", "REVOKED"}
             and event.get("scope") == self.SCOPE
+            and event.get("provider") == "OpenAI API"
             and event.get("policy_version") == self.POLICY_VERSION
             and isinstance(event.get("event_id"), str)
+            and bool(event.get("event_id"))
             and isinstance(event.get("recorded_at"), str)
+            and bool(event.get("recorded_at"))
             for event in events
         )
         # Any unknown or stale event format invalidates the log for authorization.
