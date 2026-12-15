@@ -135,3 +135,35 @@ def test_durable_post_demo_boundary_requires_trusted_tenant_context(tmp_path):
             what_happened="Resultado observado.",
             why_assessment="Sem identidade confiável.",
         )
+
+
+
+def test_controlled_automation_persists_post_demo_learning_through_injected_boundary(tmp_path):
+    from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+    from security.tenant_context import TenantContext
+    from integration.controlled_automation_service import ControlledAutomationService
+
+    closure, analysis, context, observation = _inputs()
+    owner = TenantContext("tenant-automation", "subject-automation")
+    store = TenantOperationLearningStore(tmp_path / "automation-learning.sqlite3")
+    service = ControlledAutomationService(
+        post_demo_learning_boundary=PostDemoLearningBoundary(store=store)
+    )
+
+    result = service.post_demo_learning(
+        closure=closure,
+        observed_at=datetime(2026, 9, 14, 2, 1, tzinfo=timezone.utc),
+        outcome="WIN",
+        financial_result=25.0,
+        external_observation=observation,
+        analysis=analysis,
+        market_context=context,
+        note_id="automation-learning-note",
+        what_happened="Resultado DEMO observado.",
+        why_assessment="Reconciliação registrada para investigação.",
+        tenant_context=owner,
+    )
+
+    assert result.persistence_status == "RECORDED"
+    assert result.execution_authorized is False
+    assert len(store.list_for_owner(owner)) == 1

@@ -265,3 +265,23 @@ def test_news_status_keeps_unconfigured_source_out_of_corroboration(tmp_path):
     assert result["evidence_processing"]["status"] == "PARTIAL"
     assert result["evidence_processing"]["errors"] == 1
     assert result["evidence_processing"]["records"] == []
+
+
+
+def test_post_demo_learning_uses_runtime_injected_tenant_boundary():
+    class RecordingBoundary:
+        def __init__(self):
+            self.received = None
+
+        def process(self, **kwargs):
+            self.received = kwargs
+            return "persisted-result"
+
+    boundary = RecordingBoundary()
+    service = EcosystemService(post_demo_learning_boundary=boundary)
+    context = object()
+
+    result = service.automation.post_demo_learning(tenant_context=context)
+
+    assert result == "persisted-result"
+    assert boundary.received == {"tenant_context": context}

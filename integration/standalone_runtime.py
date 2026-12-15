@@ -1003,6 +1003,7 @@ class StandaloneRuntime:
                 tenant_decision_memory=self.tenant_decision_memory,
                 default_tenant_context=self.local_tenant_context,
                 tenant_notification_dispatcher=self.tenant_notification_dispatcher,
+                post_demo_learning_boundary=self.post_demo_learning_boundary,
             )
             self.news_provider = self.ecosystem_service.news
             calendar_context_provider = CachedEconomicCalendarContextProvider(
