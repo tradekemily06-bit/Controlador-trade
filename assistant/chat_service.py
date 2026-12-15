@@ -153,7 +153,7 @@ class EcosystemAssistant:
                 messages=[{"role": "user", "content": "Responda somente: OK"}],
                 temperature=0,
                 max_completion_tokens=5,
-                store=False,
+                extra_body={"store": False},
             )
             answer = response.choices[0].message.content
             if not isinstance(answer, str) or not answer.strip():
@@ -224,7 +224,7 @@ class EcosystemAssistant:
         })
         messages += _bounded_history(history)
         try:
-            response=self._client().chat.completions.create(model=self.model,messages=messages,temperature=0.2,max_completion_tokens=600,store=False)
+            response=self._client().chat.completions.create(model=self.model,messages=messages,temperature=0.2,max_completion_tokens=600,extra_body={"store": False})
             answer=response.choices[0].message.content
             if not isinstance(answer,str) or not answer.strip(): raise ValueError("resposta vazia")
         except AssistantUnavailableError as exc:
