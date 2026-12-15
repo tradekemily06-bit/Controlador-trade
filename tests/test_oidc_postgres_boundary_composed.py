@@ -45,7 +45,16 @@ def test_postgres_oidc_boundary_supplies_verified_issuer_to_standalone_authoriza
         "iat": 1_999_999_900,
         "exp": 2_000_000_000,
     }
-    fake_jwt = SimpleNamespace(decode=lambda *args, **kwargs: claims)
+    def decode(token, key, **kwargs):
+        assert token == "signed.jwt"
+        assert key == "verified-public-key"
+        assert kwargs["algorithms"] == ["RS256", "ES256"]
+        assert kwargs["audience"] == AUDIENCE
+        assert kwargs["issuer"] == ISSUER
+        assert kwargs["options"]["require"] == ["exp", "iat", "iss", "aud", "sub"]
+        return claims
+
+    fake_jwt = SimpleNamespace(decode=decode)
     monkeypatch.setitem(sys.modules, "jwt", fake_jwt)
 
     membership = FakeMembership()
