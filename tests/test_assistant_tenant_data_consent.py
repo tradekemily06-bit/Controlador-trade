@@ -60,3 +60,25 @@ def test_assistant_consent_policy_discloses_scope_and_revocation_limit():
     assert policy["provider_data_controls_url"].startswith("https://developers.openai.com/")
     assert "Revogar" in policy["disclosure"]
     assert policy["scope"] == TenantAssistantDataConsentStore.SCOPE
+
+def test_assistant_consent_policy_update_requires_new_grant_but_preserves_history(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant-consent-policy.sqlite3")
+    consents = TenantAssistantDataConsentStore(storage)
+    alice = TenantContext("tenant-a", "alice")
+
+    old_version = consents.POLICY_VERSION
+    consents.record(alice, action="GRANTED", policy_version=old_version)
+    assert consents.is_granted(alice) is True
+
+    consents.POLICY_VERSION = "new-policy-version"
+    assert consents.is_granted(alice) is False
+
+    renewed = consents.record(
+        alice, action="GRANTED", policy_version=consents.POLICY_VERSION
+    )
+    assert renewed["granted"] is True
+    events = storage.get(alice, consents.STORAGE_KEY)
+    assert [event["policy_version"] for event in events] == [
+        old_version, "new-policy-version"
+    ]
+
