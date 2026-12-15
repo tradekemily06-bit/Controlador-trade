@@ -57,6 +57,7 @@ def test_assistant_consent_policy_discloses_scope_and_revocation_limit():
     assert "30 dias" in policy["disclosure"]
     assert "store=false" in policy["disclosure"]
     assert "não desativa os logs" in policy["disclosure"]
+    assert "1.000 eventos" in policy["disclosure"]
     assert policy["provider_data_controls_url"].startswith("https://developers.openai.com/")
     assert "Revogar" in policy["disclosure"]
     assert policy["scope"] == TenantAssistantDataConsentStore.SCOPE
