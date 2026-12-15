@@ -403,7 +403,7 @@ class ConfiguredEcosystemService(EcosystemService):
         except MT5MarketDataError as exc:
             message = str(exc)
             lowered = message.lower()
-            state = "DESCONECTADO" if any(token in lowered for token in ("indisponível", "não está conectado", "não instalado", "initialize")) else "ERRO"
+            state = "DESCONECTADO" if any(token in lowered for token in ("mt5 indisponível", "terminal mt5 não está conectado", "metatrader5 não instalado", "no ipc connection", "ipc timeout", "ipc initialize failed")) else "ERRO"
             return {**base, "state": state, "message": message}
         except (ValueError, TypeError) as exc:
             return {**base, "state": "ERRO", "message": f"Falha de validação/processamento: {type(exc).__name__}"}
