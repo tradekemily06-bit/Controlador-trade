@@ -1002,6 +1002,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 qual_tokens=("true",),
             )
             expect_policy(
+                "controlador_economic_calendar_observations", "economic_calendar_ingest_key_select",
+                roles={"controlador_calendar_ingester"}, command="SELECT",
+                qual_tokens=("true",),
+            )
+            expect_policy(
                 "controlador_economic_calendar_observations", "economic_calendar_ingest",
                 roles={"controlador_calendar_ingester"}, command="INSERT",
                 check_tokens=("true",),
