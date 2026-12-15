@@ -553,6 +553,26 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(call["fiscal_owner_id"], "local-fiscal-owner")
         self.assertEqual(call["message"], "Explique meu resumo fiscal")
 
+    def test_assistant_ask_returns_precondition_required_without_external_data_consent(self):
+        from assistant.chat_service import AssistantConsentRequiredError
+
+        runtime = FakeRuntime()
+        runtime.assistant = FakeRuntime.Assistant()
+        runtime.assistant.require_external_data_consent = lambda context: (
+            (_ for _ in ()).throw(AssistantConsentRequiredError("consent required"))
+        )
+        app = StandaloneWSGIApplication(runtime)
+        with patch.dict("os.environ", {"CONTROLADOR_SINGLE_USER_IDENTITY": "local-owner"}):
+            status, body = call_wsgi(
+                app, "/api/assistant/ask", method="POST",
+                body={"message": "Explique meu resumo fiscal"},
+            )
+        self.assertEqual(status, "428 Precondition Required")
+        self.assertEqual(body["state"], "EXTERNAL_DATA_CONSENT_REQUIRED")
+        self.assertFalse(body["execution_authorized"])
+        self.assertFalse(any(call[0] == "ask" for call in runtime.assistant.calls))
+
+
     def test_remote_assistant_ask_is_blocked_until_fiscal_storage_is_tenant_scoped(self):
         runtime = FakeRuntime()
         runtime.assistant = FakeRuntime.Assistant()
