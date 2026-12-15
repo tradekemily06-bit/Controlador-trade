@@ -1,0 +1,55 @@
+import pytest
+
+from assistant.tenant_data_consent import TenantAssistantDataConsentStore
+from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_context import TenantContext
+
+
+def test_assistant_external_data_consent_is_tenant_and_subject_scoped_and_revocable(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant-consent.sqlite3")
+    consents = TenantAssistantDataConsentStore(storage)
+    alice = TenantContext("tenant-a", "alice")
+    bob = TenantContext("tenant-a", "bob")
+
+    assert consents.status(alice)["granted"] is False
+    assert consents.status(bob)["granted"] is False
+
+    granted = consents.record(
+        alice, action="GRANTED", policy_version=consents.POLICY_VERSION
+    )
+    assert granted["granted"] is True
+    assert consents.is_granted(alice) is True
+    assert consents.is_granted(bob) is False
+
+    revoked = consents.record(
+        alice, action="REVOKED", policy_version=consents.POLICY_VERSION
+    )
+    assert revoked["granted"] is False
+    assert consents.is_granted(alice) is False
+
+    events = storage.get(alice, consents.STORAGE_KEY)
+    assert [event["action"] for event in events] == ["GRANTED", "REVOKED"]
+    assert events[0]["event_id"] != events[1]["event_id"]
+
+
+def test_assistant_external_data_consent_rejects_stale_policy_and_untrusted_identity(tmp_path):
+    consents = TenantAssistantDataConsentStore(
+        SQLiteTenantStorage(tmp_path / "tenant-consent.sqlite3")
+    )
+    alice = TenantContext("tenant-a", "alice")
+
+    with pytest.raises(ValueError, match="not current"):
+        consents.record(alice, action="GRANTED", policy_version="old-policy")
+
+    with pytest.raises(PermissionError):
+        consents.status({"tenant_id": "tenant-a", "subject_id": "alice"})
+
+
+def test_assistant_consent_policy_discloses_scope_and_revocation_limit():
+    policy = TenantAssistantDataConsentStore.policy()
+
+    assert policy["provider"] == "OpenAI API"
+    assert "contexto fiscal individual" in policy["disclosure"]
+    assert "mensagens recentes" in policy["disclosure"]
+    assert "Revogar bloqueia envios futuros" in policy["disclosure"]
+    assert policy["scope"] == TenantAssistantDataConsentStore.SCOPE
