@@ -315,8 +315,8 @@ class ConfiguredEcosystemService(EcosystemService):
             )
         market_data_report = None
         try:
-            operational_state = self.mt5_operational_adapter.read_operational_state()
             with self._market_data_lock:
+                operational_state = self.mt5_operational_adapter.read_operational_state()
                 orchestration = self.trading_runtime.orchestrator.evaluate(
                     request,
                     operational_state=operational_state,
