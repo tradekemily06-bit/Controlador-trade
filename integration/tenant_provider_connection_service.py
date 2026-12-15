@@ -133,6 +133,13 @@ class TenantProviderConnectionService:
                 raise PermissionError(
                     "provider anunciou capabilities fora do escopo somente leitura"
                 )
+            # Every generic broker adapter must attest DEMO mode explicitly.
+            # Market-data read scope alone is not proof that the linked account
+            # is a demo account; missing or REAL mode must fail closed.
+            if "account-mode:demo" not in clean_capabilities:
+                raise PermissionError(
+                    "provider não comprovou explicitamente que a conta está em modo DEMO"
+                )
             if not {"candles:read", "candles:stream"}.intersection(clean_capabilities):
                 raise PermissionError(
                     "provider não oferece candles em modo somente leitura"
