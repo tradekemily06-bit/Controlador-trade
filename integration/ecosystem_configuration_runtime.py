@@ -315,7 +315,7 @@ class ConfiguredEcosystemService(EcosystemService):
             )
         market_data_report = None
         try:
-            with self._market_data_lock:
+            with getattr(self, "_market_data_lock", threading.RLock()):
                 operational_state = self.mt5_operational_adapter.read_operational_state()
                 orchestration = self.trading_runtime.orchestrator.evaluate(
                     request,
@@ -378,7 +378,7 @@ class ConfiguredEcosystemService(EcosystemService):
         if self.execution_provider != "ic_markets_mt5_demo":
             return {**base, "state": "SIMULAÇÃO", "source": "Origem simulada", "message": "A origem configurada não é uma conexão de mercado real."}
         try:
-            with self._market_data_lock:
+            with getattr(self, "_market_data_lock", threading.RLock()):
                 if self.mt5_market_adapter.get_account_mode() != "DEMO":
                     return {**base, "state": "ERRO", "message": "A conta não foi confirmada como DEMO."}
                 candles = self.mt5_market_adapter.fetch_market_data(
