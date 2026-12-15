@@ -5,7 +5,7 @@ from uuid import uuid4
 from typing import Any
 
 from security.tenant_context import TenantContext
-from security.tenant_storage import require_tenant_context
+from security.tenant_storage import TenantAtomicListStorage, require_tenant_context
 
 
 class TenantAssistantDataConsentStore:
@@ -16,11 +16,8 @@ class TenantAssistantDataConsentStore:
     SCOPE = "fiscal_context_and_recent_conversation_to_openai"
 
     def __init__(self, storage: Any) -> None:
-        if (
-            not callable(getattr(storage, "get", None))
-            or not callable(getattr(storage, "append_unique_list_item", None))
-        ):
-            raise TypeError("assistant consent storage must implement tenant reads and atomic append")
+        if not isinstance(storage, TenantAtomicListStorage):
+            raise TypeError("assistant consent storage must implement atomic tenant list storage")
         self.storage = storage
 
     @classmethod
