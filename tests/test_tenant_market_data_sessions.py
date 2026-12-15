@@ -21,7 +21,7 @@ def _setup(tmp_path):
 def _verified(connections, owner, alias, reference):
     return connections.record_verified_connection(
         owner, provider_id="broker_x", account_alias=alias,
-        account_reference=reference, capabilities=["candles:read"],
+        account_reference=reference, capabilities=["candles:read", "account-mode:demo"],
         adapter_verified=True,
     )
 
