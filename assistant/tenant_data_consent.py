@@ -88,7 +88,8 @@ class TenantAssistantDataConsentStore:
             and event.get("action") in {"GRANTED", "REVOKED"}
             and event.get("scope") == self.SCOPE
             and event.get("provider") == "OpenAI API"
-            and event.get("policy_version") == self.POLICY_VERSION
+            and isinstance(event.get("policy_version"), str)
+            and bool(event.get("policy_version"))
             and isinstance(event.get("event_id"), str)
             and bool(event.get("event_id"))
             and isinstance(event.get("recorded_at"), str)
@@ -97,7 +98,11 @@ class TenantAssistantDataConsentStore:
         )
         # Any unknown or stale event format invalidates the log for authorization.
         last = events[-1] if events and valid_events else None
-        granted = bool(last and last.get("action") == "GRANTED")
+        granted = bool(
+            last
+            and last.get("policy_version") == self.POLICY_VERSION
+            and last.get("action") == "GRANTED"
+        )
         return {
             "granted": granted,
             "scope": self.SCOPE,
