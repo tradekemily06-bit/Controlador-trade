@@ -1014,8 +1014,16 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 expected_names = set(expected)
                 actual_names = {policy["name"] for policy in actual}
                 if actual_names != expected_names or len(actual) != len(expected):
+                    actual_details = [
+                        (
+                            policy["name"], policy["permissive"],
+                            sorted(policy["roles"]), policy["command"],
+                            policy["qual"], policy["with_check"],
+                        )
+                        for policy in actual
+                    ]
                     policy_errors.append(
-                        f"{table_name}:policy_set_expected={sorted(expected_names)}_actual={sorted(actual_names)}"
+                        f"{table_name}:policy_set_expected={sorted(expected_names)}_actual={sorted(actual_names)}_details={actual_details}"
                     )
                     continue
                 for policy in actual:
