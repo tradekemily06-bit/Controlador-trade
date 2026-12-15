@@ -6,6 +6,23 @@ from integration.standalone_runtime import _select_tenant_state_storage
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+from security.tenant_storage import TenantStorageBoundary
+
+
+class NonAtomicTenantStorage(TenantStorageBoundary):
+    production_durable = False
+
+    def get(self, context, key):
+        return None
+
+    def put(self, context, key, value):
+        return None
+
+    def delete(self, context, key):
+        return None
+
+    def append_unique_list_item(self, context, key, item, *, unique_field, limit):
+        return True
 
 
 def test_runtime_storage_selection_defaults_to_existing_sqlite(tmp_path):
@@ -33,4 +50,4 @@ def test_runtime_can_inject_only_the_ecosystem_state_storage(tmp_path):
 def test_runtime_rejects_injected_storage_without_atomic_append(tmp_path):
     default = SQLiteTenantStorage(tmp_path / "default-tenant-state.sqlite3")
     with pytest.raises(TypeError, match="TenantAtomicListStorage"):
-        _select_tenant_state_storage(default, object())
+        _select_tenant_state_storage(default, NonAtomicTenantStorage())
