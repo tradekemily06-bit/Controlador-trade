@@ -372,6 +372,12 @@ def application(environ, start_response):
                 request_id,
                 environ,
             )
+        if path == "/api/market/connection-status" and method == "GET":
+            query = parse_qs(environ.get("QUERY_STRING") or "", keep_blank_values=True)
+            symbol = query.get("symbol", ["EURUSD"])[-1]
+            timeframe = query.get("timeframe", ["5m"])[-1]
+            status = SERVICE.get_market_connection_status(symbol=symbol, timeframe=timeframe)
+            return _json_response(start_response, HTTPStatus.OK, status, request_id, environ)
         if path == "/api/market/assets" and method == "GET":
             query = parse_qs(environ.get("QUERY_STRING") or "", keep_blank_values=True)
             include_invisible = (query.get("include_invisible", ["false"])[-1].lower() in {"1", "true", "yes"})
