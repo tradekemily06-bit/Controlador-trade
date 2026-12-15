@@ -52,3 +52,19 @@ def test_market_assets_endpoint_exposes_session_and_247_evidence(monkeypatch):
     assert payload["count"] == 1
     assert payload["assets"][0]["symbol"] == "BTCUSD"
     assert payload["assets"][0]["is_24_7_capable"] is True
+
+
+def test_market_connection_status_endpoint_returns_one_detected_state(monkeypatch):
+    expected = {
+        "state": "SIMULAÇÃO",
+        "source": "Origem simulada",
+        "symbol": "EURUSD",
+        "timeframe": "5m",
+        "last_update": None,
+        "execution_allowed": False,
+        "real": "DESABILITADO",
+    }
+    monkeypatch.setattr(app.SERVICE, "get_market_connection_status", lambda **_: expected)
+    status, payload = _call("/api/market/connection-status?symbol=EURUSD&timeframe=5m")
+    assert status.startswith("200")
+    assert payload == expected
