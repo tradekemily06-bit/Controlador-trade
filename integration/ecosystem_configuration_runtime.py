@@ -392,9 +392,10 @@ class ConfiguredEcosystemService(EcosystemService):
                       "message": integrity.message}
             if integrity.health is MarketDataHealth.STALE:
                 return {**result, "state": "DESATUALIZADO"}
-            if integrity.health is not MarketDataHealth.HEALTHY:
+            if integrity.health in (MarketDataHealth.INVALID, MarketDataHealth.UNKNOWN):
                 return {**result, "state": "ERRO", "message": integrity.message}
-            return {**result, "state": "ONLINE", "message": "Conexão DEMO e dados de mercado confirmados."}
+            # GAP alone is not proof of a broken live connection: provider session closures can create legitimate historical discontinuities.
+            return {**result, "state": "ONLINE", "message": "Conexão DEMO e candle recente confirmados."}
         except MT5MarketDataError as exc:
             message = str(exc)
             lowered = message.lower()
