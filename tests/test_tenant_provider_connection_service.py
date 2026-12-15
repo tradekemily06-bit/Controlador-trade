@@ -33,7 +33,7 @@ class Adapter:
         return {
             "provider_id": self.provider_id,
             "account_reference": "account-123",
-            "capabilities": ["candles:read"],
+            "capabilities": ["candles:read", "account-mode:demo"],
             "verified": self.verified,
         }
 
@@ -93,6 +93,47 @@ def test_connection_service_rejects_unverified_provider_handshake(tmp_path):
         )
     assert sessions.status(owner) == []
     assert adapters[0].disconnected is True
+    assert connections.list_connections(owner) == []
+
+
+@pytest.mark.parametrize(
+    "capabilities",
+    [
+        ["candles:read"],
+        ["candles:read", "account-mode:real"],
+    ],
+)
+def test_connection_service_requires_explicit_demo_account_attestation(
+    tmp_path, capabilities
+):
+    vault = Vault()
+    adapters = []
+
+    class UnattestedAdapter(Adapter):
+        def handshake(self):
+            return {
+                "provider_id": self.provider_id,
+                "account_reference": "account-123",
+                "capabilities": capabilities,
+                "verified": True,
+            }
+
+    def factory(credentials):
+        adapter = UnattestedAdapter(credentials)
+        adapters.append(adapter)
+        return adapter
+
+    connections, sessions, service = _service(tmp_path, vault, factory)
+    owner = TenantContext("tenant-a", "alice")
+
+    with pytest.raises(PermissionError):
+        service.connect(
+            owner, provider_id="broker_a", account_alias="Conta",
+            credential_ref="vault://tenant-a/broker-a",
+        )
+
+    assert adapters[0].disconnected is True
+    assert sessions.status(owner) == []
     assert connections.list_connections(owner) == []
 
 
