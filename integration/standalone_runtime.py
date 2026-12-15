@@ -635,8 +635,11 @@ class StandaloneRuntime:
                 tenant_storage, tenant_state_storage
             )
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
-            self.assistant_data_consent_store = TenantAssistantDataConsentStore(
-                selected_tenant_state_storage
+            self.assistant_data_consent_store = (
+                TenantAssistantDataConsentStore(selected_tenant_state_storage)
+                if callable(getattr(selected_tenant_state_storage, "get", None))
+                and callable(getattr(selected_tenant_state_storage, "append_unique_list_item", None))
+                else None
             )
             cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
