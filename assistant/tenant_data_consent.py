@@ -9,10 +9,10 @@ from security.tenant_storage import TenantAtomicListStorage, require_tenant_cont
 
 
 class TenantAssistantDataConsentStore:
-    """Tenant/subject-scoped append-based event log for external AI data consent."""
+    """Tenant/subject-scoped bounded event history for external AI data consent."""
 
     STORAGE_KEY = "assistant.external_data_consent.events.v1"
-    POLICY_VERSION = "2026-12-15-v3"
+    POLICY_VERSION = "2026-12-15-v4"
     SCOPE = "fiscal_context_and_recent_conversation_to_openai"
 
     def __init__(self, storage: Any) -> None:
@@ -37,7 +37,9 @@ class TenantAssistantDataConsentStore:
                 "Completions, logs de monitoramento de abuso podem reter conteúdo por até 30 dias, "
                 "salvo controles aprovados e exceções descritas pelo provedor. O Controlador "
                 "envia store=false para não salvar a completion para recuperação posterior; "
-                "isso não desativa os logs de monitoramento de abuso. Revogar "
+                "isso não desativa os logs de monitoramento de abuso. O Controlador "
+                "mantém no máximo os 1.000 eventos de consentimento mais recentes por usuário. "
+                "Revogar "
                 "bloqueia novas solicitações; não desfaz processamento já realizado, "
                 "não apaga o histórico local e não cancela solicitações já iniciadas. "
                 "Leia os controles de dados do provedor antes de consentir."
