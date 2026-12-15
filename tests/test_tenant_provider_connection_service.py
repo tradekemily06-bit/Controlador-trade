@@ -291,7 +291,7 @@ def test_provider_handshake_promotion_updates_reference_and_rejects_duplicate(tm
     )
     assert connections.mark_connected_after_provider_handshake(
         owner, connection_id=first["connection_id"],
-        account_reference="12345", capabilities=["candles:read", "candles:stream"],
+        account_reference="12345", capabilities=["candles:read", "candles:stream", "account-mode:demo"],
     ) is True
     saved = next(item for item in connections.list_connections(owner) if item["connection_id"] == first["connection_id"])
     assert saved["status"] == "CONNECTED"
