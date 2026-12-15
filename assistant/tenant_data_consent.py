@@ -5,7 +5,7 @@ from uuid import uuid4
 from typing import Any
 
 from security.tenant_context import TenantContext
-from security.tenant_storage import TenantAtomicListStorage, require_tenant_context
+from security.tenant_storage import require_tenant_context
 
 
 class TenantAssistantDataConsentStore:
