@@ -16,8 +16,11 @@ class TenantAssistantDataConsentStore:
     SCOPE = "fiscal_context_and_recent_conversation_to_openai"
 
     def __init__(self, storage: TenantAtomicListStorage) -> None:
-        if not isinstance(storage, TenantAtomicListStorage):
-            raise TypeError("assistant consent storage must implement atomic tenant list storage")
+        if (
+            not callable(getattr(storage, "get", None))
+            or not callable(getattr(storage, "append_unique_list_item", None))
+        ):
+            raise TypeError("assistant consent storage must implement tenant reads and atomic append")
         self.storage = storage
 
     @classmethod
@@ -76,15 +79,17 @@ class TenantAssistantDataConsentStore:
             events = []
         if not isinstance(events, list):
             raise RuntimeError("assistant consent event log has an invalid shape")
-        last = events[-1] if events else None
-        if last is not None and (
-            not isinstance(last, dict)
-            or last.get("action") not in {"GRANTED", "REVOKED"}
-            or last.get("scope") != self.SCOPE
-            or last.get("policy_version") != self.POLICY_VERSION
-        ):
-            # Unknown or stale event formats never authorize external disclosure.
-            last = None
+        valid_events = all(
+            isinstance(event, dict)
+            and event.get("action") in {"GRANTED", "REVOKED"}
+            and event.get("scope") == self.SCOPE
+            and event.get("policy_version") == self.POLICY_VERSION
+            and isinstance(event.get("event_id"), str)
+            and isinstance(event.get("recorded_at"), str)
+            for event in events
+        )
+        # Any unknown or stale event format invalidates the log for authorization.
+        last = events[-1] if events and valid_events else None
         granted = bool(last and last.get("action") == "GRANTED")
         return {
             "granted": granted,
