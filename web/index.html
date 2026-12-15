@@ -40,6 +40,7 @@
 <script>
 const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const marketConnectionLabels=new Set(['ONLINE','DESATUALIZADO','DESCONECTADO','ERRO','SIMULAÇÃO']);
+let marketConnectionRequestSequence=0;
 function renderMarketConnection(d){
  const state=marketConnectionLabels.has(String(d?.state||''))?String(d.state):'ERRO';
  const colors={ONLINE:'#58d68d',DESATUALIZADO:'#ffd166',DESCONECTADO:'#ff7676',ERRO:'#ff7676','SIMULAÇÃO':'#8f99aa'};
@@ -51,9 +52,19 @@ function renderMarketConnection(d){
  $('marketConnectionIndicator').dataset.state=state;
 }
 async function refreshMarketConnection(){
+ const requestSequence=++marketConnectionRequestSequence;
  const symbol=$('symbolInput')?.value||'EURUSD',timeframe=$('tfInput')?.value||'5m';
- try{const q=new URLSearchParams({symbol,timeframe});renderMarketConnection(await getJson('/api/market/connection-status?'+q.toString()));}
- catch(e){const state=e instanceof TypeError?'DESCONECTADO':'ERRO';renderMarketConnection({state,source:'API do ecossistema',symbol,last_update:null,message:'Falha ao consultar estado da conexão: '+e.message});}
+ try{
+  const q=new URLSearchParams({symbol,timeframe});
+  const result=await getJson('/api/market/connection-status?'+q.toString());
+  if(requestSequence!==marketConnectionRequestSequence)return;
+  renderMarketConnection(result);
+ }
+ catch(e){
+  if(requestSequence!==marketConnectionRequestSequence)return;
+  const state=e instanceof TypeError?'DESCONECTADO':'ERRO';
+  renderMarketConnection({state,source:'API do ecossistema',symbol,last_update:null,message:'Falha ao consultar estado da conexão: '+e.message});
+ }
 }
 function render(d){$('headline').textContent=d.signal;$('headline').className='signal '+(d.signal==='COMPRA'?'buy':d.signal==='VENDA'?'sell':'wait');$('reason').textContent=d.reason;$('score').textContent=String(d.score)+'/100';$('scorebar').style.width=Math.max(0,Math.min(100,Number(d.score)||0))+'%';$('symbol').textContent=d.symbol||'—';$('timeframe').textContent=d.timeframe||'—';$('analysisResult').innerHTML='<b>'+esc(d.signal)+'</b> · '+esc(d.score)+'/100<br><span class="muted">'+esc(d.reason)+'</span>';}
 function renderRuntime(status,risk){
