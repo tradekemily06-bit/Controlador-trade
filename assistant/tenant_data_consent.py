@@ -12,7 +12,7 @@ class TenantAssistantDataConsentStore:
     """Tenant/subject-scoped append-based event log for external AI data consent."""
 
     STORAGE_KEY = "assistant.external_data_consent.events.v1"
-    POLICY_VERSION = "2026-12-15-v1"
+    POLICY_VERSION = "2026-12-15-v2"
     SCOPE = "fiscal_context_and_recent_conversation_to_openai"
 
     def __init__(self, storage: Any) -> None:
