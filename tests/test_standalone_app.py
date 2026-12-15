@@ -18,6 +18,8 @@ from standalone_app import StandaloneWSGIApplication, _runtime_from_environment,
 from integration.standalone_runtime import StandaloneRuntime
 from analysis.decision_record import DecisionRecord
 from security.push_subscription_registry import TenantPushSubscriptionRegistry
+from assistant.tenant_data_consent import TenantAssistantDataConsentStore
+from security.sqlite_tenant_storage import SQLiteTenantStorage
 
 
 
@@ -140,6 +142,10 @@ class FakeRuntime:
             if conversation_id not in self.owners.get(key, []):
                 raise PermissionError("conversa não encontrada")
             self.owners[key].remove(conversation_id)
+            return True
+
+        def require_external_data_consent(self, tenant_context):
+            self.calls.append(("consent", tenant_context.key))
             return True
 
         def ask(self, **kwargs):
@@ -402,6 +408,77 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertTrue(body["tenant_context_available"])
         self.assertFalse(body["execution_authorized"])
 
+    def test_assistant_external_data_consent_api_grants_revokes_and_isolates_subjects(self):
+        runtime = FakeRuntime()
+        storage = SQLiteTenantStorage(Path(tempfile.mkdtemp()) / "tenant-consent.sqlite3")
+        runtime.assistant_data_consent_store = TenantAssistantDataConsentStore(storage)
+        app = StandaloneWSGIApplication(runtime)
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+        }
+        identity = {
+            "remote_addr": "203.0.113.10",
+            "authorization": "Bearer shared-gateway-secret",
+            "identity_verified": True,
+            "remote_user": "alice",
+            "tenant_id": "tenant-a",
+        }
+        with patch.dict("os.environ", settings):
+            status, initial = call_wsgi(app, "/api/assistant/data-consent", **identity)
+            self.assertEqual(status, "200 OK")
+            self.assertFalse(initial["granted"])
+            self.assertIn("contexto fiscal individual", initial["disclosure"])
+
+            status, granted = call_wsgi(
+                app, "/api/assistant/data-consent", method="POST",
+                body={"action": "GRANT", "policy_version": initial["policy_version"]},
+                **identity,
+            )
+            self.assertEqual(status, "200 OK")
+            self.assertTrue(granted["granted"])
+
+            bob_status, bob = call_wsgi(
+                app, "/api/assistant/data-consent",
+                remote_addr="203.0.113.11",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True, remote_user="bob", tenant_id="tenant-a",
+            )
+            self.assertEqual(bob_status, "200 OK")
+            self.assertFalse(bob["granted"])
+
+            status, revoked = call_wsgi(
+                app, "/api/assistant/data-consent", method="POST",
+                body={"action": "REVOKE", "policy_version": initial["policy_version"]},
+                **identity,
+            )
+            self.assertEqual(status, "200 OK")
+            self.assertFalse(revoked["granted"])
+
+            status, final = call_wsgi(app, "/api/assistant/data-consent", **identity)
+            self.assertEqual(status, "200 OK")
+            self.assertFalse(final["granted"])
+            self.assertEqual(final["last_event"]["action"], "REVOKED")
+            self.assertFalse(final["execution_authorized"])
+
+    def test_assistant_external_data_consent_rejects_untrusted_identity(self):
+        runtime = FakeRuntime()
+        runtime.assistant_data_consent_store = TenantAssistantDataConsentStore(
+            SQLiteTenantStorage(Path(tempfile.mkdtemp()) / "tenant-consent.sqlite3")
+        )
+        app = StandaloneWSGIApplication(runtime)
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "",
+            "CONTROLADOR_SINGLE_USER_IDENTITY": "",
+        }
+        with patch.dict("os.environ", settings):
+            status, body = call_wsgi(
+                app, "/api/assistant/data-consent",
+            )
+        self.assertEqual(status, "403 Forbidden")
+        self.assertFalse(body["execution_authorized"])
+
     def test_assistant_conversations_are_scoped_to_verified_tenant_and_subject(self):
         runtime = FakeRuntime()
         runtime.assistant = FakeRuntime.Assistant()
@@ -474,10 +551,30 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(status, "200 OK")
         self.assertEqual(body["scope"], "LOCAL_SINGLE_USER")
         self.assertFalse(body["execution_authorized"])
-        call = runtime.assistant.calls[0][1]
+        call = next(call[1] for call in runtime.assistant.calls if call[0] == "ask")
         self.assertEqual(call["identity"], "tenant:local-single-user:subject:local-owner")
         self.assertEqual(call["fiscal_owner_id"], "local-fiscal-owner")
         self.assertEqual(call["message"], "Explique meu resumo fiscal")
+
+    def test_assistant_ask_returns_precondition_required_without_external_data_consent(self):
+        from assistant.chat_service import AssistantConsentRequiredError
+
+        runtime = FakeRuntime()
+        runtime.assistant = FakeRuntime.Assistant()
+        runtime.assistant.require_external_data_consent = lambda context: (
+            (_ for _ in ()).throw(AssistantConsentRequiredError("consent required"))
+        )
+        app = StandaloneWSGIApplication(runtime)
+        with patch.dict("os.environ", {"CONTROLADOR_SINGLE_USER_IDENTITY": "local-owner"}):
+            status, body = call_wsgi(
+                app, "/api/assistant/ask", method="POST",
+                body={"message": "Explique meu resumo fiscal"},
+            )
+        self.assertEqual(status, "428 Precondition Required")
+        self.assertEqual(body["state"], "EXTERNAL_DATA_CONSENT_REQUIRED")
+        self.assertFalse(body["execution_authorized"])
+        self.assertFalse(any(call[0] == "ask" for call in runtime.assistant.calls))
+
 
     def test_remote_assistant_ask_is_blocked_until_fiscal_storage_is_tenant_scoped(self):
         runtime = FakeRuntime()

@@ -151,6 +151,7 @@ def test_ask_uses_read_only_system_rules_bounded_history_and_no_execution(monkey
     assert sent[-1] == {"role": "user", "content": "Explique o resumo fiscal"}
     assert completion.calls[0]["model"] == "fake-model"
     assert completion.calls[0]["max_completion_tokens"] == 600
+    assert completion.calls[0]["extra_body"] == {"store": False}
     assert result["read_only"] is True
     assert result["execution_allowed"] is False
     assert result["may_execute_orders"] is False
@@ -370,6 +371,7 @@ def test_explicit_connection_test_sends_only_fixed_prompt_and_never_context_or_h
         "messages": [{"role": "user", "content": "Responda somente: OK"}],
         "temperature": 0,
         "max_completion_tokens": 5,
+        "extra_body": {"store": False},
     }]
     assert store.messages == []
 
