@@ -120,6 +120,23 @@ def test_pending_provider_cannot_be_promoted_without_demo_attestation(tmp_path):
     assert registry.list_connections(alice)[0]["status"] == "PENDING"
 
 
+def test_legacy_relay_promotion_requires_demo_scoped_pending_enrollment(tmp_path):
+    registry = _registry(tmp_path)
+    alice = TenantContext("tenant-a", "alice")
+    pending = registry.record_pending_connection(
+        alice, provider_id="mt5_relay", account_alias="MT5 relay",
+        account_reference="relay:opaque",
+        capabilities=["candles:read"],
+    )
+
+    with pytest.raises(PermissionError, match="DEMO"):
+        registry.mark_connected_after_relay_handshake(
+            alice, connection_id=pending["connection_id"],
+        )
+
+    assert registry.list_connections(alice)[0]["status"] == "PENDING"
+
+
 def test_registry_requires_trusted_tenant_context(tmp_path):
     registry = _registry(tmp_path)
     with pytest.raises(PermissionError, match="trusted tenant context"):
