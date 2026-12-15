@@ -76,8 +76,13 @@ def test_recent_m1_data_uses_m1_freshness_and_interval_not_m5_defaults():
 
 
 def test_recent_data_with_unclassified_session_gap_is_not_reported_online():
-    candles = list(_candles(age_seconds=300, count=3))
-    candles[1] = Candle(candles[1].timestamp + timedelta(minutes=1), 1, 2, 0.5, 1.5, 10)
+    initial = _candles(age_seconds=300, count=3)
+    first = initial[0].timestamp
+    candles = (
+        initial[0],
+        Candle(first + timedelta(minutes=10), 1, 2, 0.5, 1.5, 10),
+        Candle(first + timedelta(minutes=15), 1, 2, 0.5, 1.5, 10),
+    )
     adapter = FakeMarketAdapter(candles)
     result = _service("ic_markets_mt5_demo", adapter).get_market_connection_status(timeframe="5m")
     assert result["state"] == "ERRO"
