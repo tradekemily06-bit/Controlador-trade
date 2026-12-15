@@ -356,6 +356,55 @@ class ConfiguredEcosystemService(EcosystemService):
         self._record_analysis(orchestration.analysis)
         return orchestration
 
+    def get_market_connection_status(self, *, symbol: str = "EURUSD", timeframe: str = "5m") -> dict[str, Any]:
+        """Probe the configured market source without analysis, persistence or execution."""
+        from datetime import datetime, timezone
+        from core.p23_market_data_integrity import MarketDataHealth, MarketDataIntegrity
+        from data.timeframes import get_timeframe_interval, normalize_timeframe
+        from execution.icmarkets_mt5_market_data import MT5MarketDataError
+        from core.p122_broker_market_data import BrokerMarketDataRequest
+
+        selected_symbol = str(symbol or "EURUSD").strip().upper()
+        selected_timeframe = str(timeframe or "5m").strip().lower()
+        base = {
+            "source": "IC Markets MT5 DEMO" if self.execution_provider == "ic_markets_mt5_demo" else self.execution_provider,
+            "symbol": selected_symbol, "timeframe": selected_timeframe,
+            "last_update": None, "checked_at": datetime.now(timezone.utc).isoformat(),
+            "read_only": True, "execution_allowed": False, "real": "DESABILITADO",
+        }
+        if self.execution_provider != "ic_markets_mt5_demo":
+            return {**base, "state": "SIMULAÇÃO", "source": "Origem simulada", "message": "A origem configurada não é uma conexão de mercado real."}
+        try:
+            if self.mt5_market_adapter.get_account_mode() != "DEMO":
+                return {**base, "state": "ERRO", "message": "A conta não foi confirmada como DEMO."}
+            candles = self.mt5_market_adapter.fetch_market_data(
+                BrokerMarketDataRequest(symbol=selected_symbol, timeframe=selected_timeframe, limit=20)
+            )
+            if not candles:
+                return {**base, "state": "ERRO", "message": "A fonte respondeu sem candles válidos."}
+            now = datetime.now(timezone.utc)
+            interval = int(get_timeframe_interval(normalize_timeframe(selected_timeframe)).total_seconds())
+            integrity = MarketDataIntegrity(max_age_seconds=max(300, interval * 2)).assess(
+                candles, now=now, expected_interval_seconds=interval
+            )
+            result = {**base, "last_update": candles[-1].timestamp.isoformat(),
+                      "checked_at": now.isoformat(), "candle_count": len(candles),
+                      "message": integrity.message}
+            if integrity.health is MarketDataHealth.STALE:
+                return {**result, "state": "DESATUALIZADO"}
+            if integrity.health is not MarketDataHealth.HEALTHY:
+                return {**result, "state": "ERRO", "message": integrity.message}
+            return {**result, "state": "ONLINE", "message": "Conexão DEMO e dados de mercado confirmados."}
+        except MT5MarketDataError as exc:
+            message = str(exc)
+            lowered = message.lower()
+            state = "DESCONECTADO" if any(token in lowered for token in ("indisponível", "não está conectado", "não instalado", "initialize")) else "ERRO"
+            return {**base, "state": state, "message": message}
+        except (ValueError, TypeError) as exc:
+            return {**base, "state": "ERRO", "message": f"Falha de validação/processamento: {type(exc).__name__}"}
+        except Exception as exc:
+            return {**base, "state": "ERRO", "message": f"Falha de processamento: {type(exc).__name__}"}
+
     def get_mt5_assets(self, *, include_invisible: bool = False) -> tuple[dict[str, Any], ...]:
         """Return the broker-observed MT5 universe with session and 24/7 evidence."""
         if self.execution_provider != "ic_markets_mt5_demo":
