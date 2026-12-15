@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from security.tenant_storage import TenantAtomicListStorage
+from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary
 from security.tenant_context import TenantContext
 
 
@@ -18,7 +18,9 @@ class TenantScopedEcosystemState:
     _PREFERENCES_KEY = "ecosystem:preferences"
     _NOTIFICATIONS_KEY = "ecosystem:notifications"
 
-    def __init__(self, storage: TenantAtomicListStorage) -> None:
+    def __init__(self, storage: TenantStorageBoundary) -> None:
+        if not isinstance(storage, TenantStorageBoundary):
+            raise TypeError("TenantStorageBoundary implementation is required")
         if not isinstance(storage, TenantAtomicListStorage):
             raise TypeError("TenantAtomicListStorage implementation is required")
         self.storage = storage
