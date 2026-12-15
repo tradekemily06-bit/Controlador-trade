@@ -45,7 +45,9 @@ class ControlledAutomationService:
     ) -> None:
         self._gate = ControlledAutomationGate()
         self._post_demo_learning_boundary = (
-            post_demo_learning_boundary or PostDemoLearningBoundary()
+            post_demo_learning_boundary
+            if post_demo_learning_boundary is not None
+            else PostDemoLearningBoundary()
         )
         self._lifecycle_store = lifecycle_store
         self._cycle_orchestrator = AutomationCycleOrchestrator()
