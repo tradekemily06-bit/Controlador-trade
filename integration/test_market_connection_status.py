@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
+import threading
 
-from core.p23_market_data_integrity import MarketDataHealth
 from data.models import Candle
 from execution.icmarkets_mt5_market_data import MT5MarketDataError
 from integration.ecosystem_configuration_runtime import ConfiguredEcosystemService
@@ -27,6 +26,7 @@ class FakeMarketAdapter:
 def _service(provider, adapter=None):
     service = ConfiguredEcosystemService.__new__(ConfiguredEcosystemService)
     service.execution_provider = provider
+    service._market_data_lock = threading.RLock()
     service.mt5_market_adapter = adapter or FakeMarketAdapter()
     return service
 
