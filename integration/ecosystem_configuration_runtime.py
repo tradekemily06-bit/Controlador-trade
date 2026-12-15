@@ -4,6 +4,7 @@ from dataclasses import asdict
 from typing import Any
 from pathlib import Path
 import tempfile
+import threading
 
 from core.ecosystem_notifications import EcosystemNotification, EcosystemNotificationCenter, NotificationKind, NotificationSeverity, UpdateKind
 from core.operational_alerts import build_operational_incidents
@@ -51,6 +52,7 @@ class ConfiguredEcosystemService(EcosystemService):
         super().__init__(*args, **kwargs)
         normalized_provider = execution_provider.strip().lower() if isinstance(execution_provider, str) else ""
         self.execution_provider = normalized_provider or "paper"
+        self._market_data_lock = threading.RLock()
         if self.operational_runtime is not None:
             state_path = self.operational_runtime.checkpoint_store.path.parent / "ecosystem-state.sqlite"
         else:
@@ -314,14 +316,15 @@ class ConfiguredEcosystemService(EcosystemService):
         market_data_report = None
         try:
             operational_state = self.mt5_operational_adapter.read_operational_state()
-            orchestration = self.trading_runtime.orchestrator.evaluate(
-                request,
-                operational_state=operational_state,
-                market_context=None,
-                confirmed=effective_confirmed,
-                filters_ok=effective_filters,
-                filters_required=prefs.require_filters,
-            )
+            with self._market_data_lock:
+                orchestration = self.trading_runtime.orchestrator.evaluate(
+                    request,
+                    operational_state=operational_state,
+                    market_context=None,
+                    confirmed=effective_confirmed,
+                    filters_ok=effective_filters,
+                    filters_required=prefs.require_filters,
+                )
             if self.trading_runtime.market_data_state is not None:
                 from core.p122_broker_market_data import BrokerMarketDataSnapshot
                 market_data_report = self.trading_runtime.market_data_state.update(
@@ -375,11 +378,12 @@ class ConfiguredEcosystemService(EcosystemService):
         if self.execution_provider != "ic_markets_mt5_demo":
             return {**base, "state": "SIMULAÇÃO", "source": "Origem simulada", "message": "A origem configurada não é uma conexão de mercado real."}
         try:
-            if self.mt5_market_adapter.get_account_mode() != "DEMO":
-                return {**base, "state": "ERRO", "message": "A conta não foi confirmada como DEMO."}
-            candles = self.mt5_market_adapter.fetch_market_data(
-                BrokerMarketDataRequest(symbol=selected_symbol, timeframe=selected_timeframe, limit=20)
-            )
+            with self._market_data_lock:
+                if self.mt5_market_adapter.get_account_mode() != "DEMO":
+                    return {**base, "state": "ERRO", "message": "A conta não foi confirmada como DEMO."}
+                candles = self.mt5_market_adapter.fetch_market_data(
+                    BrokerMarketDataRequest(symbol=selected_symbol, timeframe=selected_timeframe, limit=20)
+                )
             if not candles:
                 return {**base, "state": "ERRO", "message": "A fonte respondeu sem candles válidos."}
             now = datetime.now(timezone.utc)
