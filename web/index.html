@@ -53,7 +53,7 @@ function renderMarketConnection(d){
 async function refreshMarketConnection(){
  const symbol=$('symbolInput')?.value||'EURUSD',timeframe=$('tfInput')?.value||'5m';
  try{const q=new URLSearchParams({symbol,timeframe});renderMarketConnection(await getJson('/api/market/connection-status?'+q.toString()));}
- catch(e){renderMarketConnection({state:'ERRO',source:'API do ecossistema',symbol,last_update:null,message:'Falha ao consultar estado da conexão: '+e.message});}
+ catch(e){const state=e instanceof TypeError?'DESCONECTADO':'ERRO';renderMarketConnection({state,source:'API do ecossistema',symbol,last_update:null,message:'Falha ao consultar estado da conexão: '+e.message});}
 }
 function render(d){$('headline').textContent=d.signal;$('headline').className='signal '+(d.signal==='COMPRA'?'buy':d.signal==='VENDA'?'sell':'wait');$('reason').textContent=d.reason;$('score').textContent=String(d.score)+'/100';$('scorebar').style.width=Math.max(0,Math.min(100,Number(d.score)||0))+'%';$('symbol').textContent=d.symbol||'—';$('timeframe').textContent=d.timeframe||'—';$('analysisResult').innerHTML='<b>'+esc(d.signal)+'</b> · '+esc(d.score)+'/100<br><span class="muted">'+esc(d.reason)+'</span>';}
 function renderRuntime(status,risk){
