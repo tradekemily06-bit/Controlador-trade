@@ -35,8 +35,9 @@ class TenantAssistantDataConsentStore:
                 "conversa para gerar respostas. O envio é limitado ao seu tenant e "
                 "usuário autenticados. Revogar bloqueia envios futuros; não desfaz "
                 "processamentos já realizados pelo provedor nem apaga o histórico "
-                "armazenado pelo Controlador. Consulte os termos e a política de "
-                "privacidade do provedor antes de consentir."
+                "armazenado pelo Controlador. Solicitações já iniciadas não podem ser "
+                "canceladas pela revogação. Consulte os termos e a política de privacidade "
+                "do provedor antes de consentir."
             ),
         }
 
