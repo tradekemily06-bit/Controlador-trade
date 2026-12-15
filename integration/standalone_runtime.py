@@ -18,6 +18,7 @@ from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
 from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
+from assistant.tenant_data_consent import TenantAssistantDataConsentStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary
@@ -634,6 +635,9 @@ class StandaloneRuntime:
                 tenant_storage, tenant_state_storage
             )
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
+            self.assistant_data_consent_store = TenantAssistantDataConsentStore(
+                selected_tenant_state_storage
+            )
             cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
             selected_provider_connection_storage = _select_provider_connection_storage(
@@ -1220,6 +1224,7 @@ class StandaloneRuntime:
                 fiscal=self.fiscal_reserve,
                 fiscal_pending_queue=self.foreign_pending,
                 fiscal_domestic_pending_queue=self.domestic_pending,
+                external_data_consent_store=self.assistant_data_consent_store,
             )
             self.application = build_standalone_application(
                 ecosystem_service=self.ecosystem_service,
