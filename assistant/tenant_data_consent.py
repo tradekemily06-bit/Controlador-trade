@@ -15,7 +15,7 @@ class TenantAssistantDataConsentStore:
     POLICY_VERSION = "2026-12-15-v1"
     SCOPE = "fiscal_context_and_recent_conversation_to_openai"
 
-    def __init__(self, storage: TenantAtomicListStorage) -> None:
+    def __init__(self, storage: Any) -> None:
         if (
             not callable(getattr(storage, "get", None))
             or not callable(getattr(storage, "append_unique_list_item", None))
