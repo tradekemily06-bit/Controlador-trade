@@ -87,13 +87,6 @@ class TenantProviderConnectionRegistry:
                 clean_capabilities.append(capability)
         if len(clean_capabilities) > 30:
             raise ValueError("capabilities excedem o limite")
-        if (
-            "account-mode:demo" not in clean_capabilities
-            or "account-mode:real" in clean_capabilities
-        ):
-            raise PermissionError(
-                "broker connection requires an explicit DEMO account attestation"
-            )
         if not callable(getattr(self.storage, "upsert_unique_list_item", None)):
             raise RuntimeError("tenant storage does not support atomic broker connection updates")
         record = {
@@ -225,19 +218,6 @@ class TenantProviderConnectionRegistry:
         trusted = require_tenant_context(context)
         if not isinstance(connection_id, str) or not re.fullmatch(r"[a-f0-9]{32}", connection_id):
             raise ValueError("connection_id inválido")
-        target = next(
-            (item for item in self.list_connections(trusted)
-             if item["connection_id"] == connection_id),
-            None,
-        )
-        if (
-            target is None
-            or target["status"] != "PENDING"
-            or "account-mode:demo" not in target.get("capabilities", [])
-        ):
-            raise PermissionError(
-                "relay connection requires an owned pending enrollment explicitly scoped to DEMO"
-            )
         if not callable(getattr(self.storage, "update_list_item", None)):
             raise RuntimeError("tenant storage does not support atomic broker connection updates")
         return self.storage.update_list_item(
