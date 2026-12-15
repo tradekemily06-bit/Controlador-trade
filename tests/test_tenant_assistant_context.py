@@ -88,6 +88,9 @@ def test_tenant_assistant_chat_uses_only_tenant_context_and_tenant_owned_history
             }
         )(),
         model="test-model",
+        external_data_consent_store=type(
+            "GrantedConsent", (), {"is_granted": staticmethod(lambda context: True)}
+        )(),
     )
     identity = TenantContext("tenant-a", "alice")
     factory = object()
@@ -134,3 +137,26 @@ def test_tenant_assistant_chat_rejects_untrusted_identity_before_persisting():
     )
     with pytest.raises(TypeError):
         assistant.ask_tenant({"tenant_id": "tenant-a", "subject_id": "alice"}, object(), "Olá")
+
+
+def test_tenant_assistant_refuses_external_send_without_explicit_consent(monkeypatch):
+    from assistant.chat_service import AssistantConsentRequiredError, EcosystemAssistant
+    from security.tenant_context import TenantContext
+
+    class Store:
+        def append(self, *args):
+            raise AssertionError("message must not be persisted before consent")
+        def history(self, *args):
+            raise AssertionError("history must not be read before consent")
+
+    assistant = EcosystemAssistant(
+        store=Store(), service=object(), fiscal=object(),
+        client_factory=lambda: (_ for _ in ()).throw(AssertionError("provider must not be called")),
+        external_data_consent_store=type(
+            "DeniedConsent", (), {"is_granted": staticmethod(lambda context: False)}
+        )(),
+    )
+    with pytest.raises(AssistantConsentRequiredError):
+        assistant.ask_tenant(
+            TenantContext("tenant-a", "alice"), object(), "Qual é minha reserva?"
+        )
