@@ -7,6 +7,9 @@ class AssistantUnavailableError(RuntimeError):
         super().__init__(message)
         self.conversation_id = conversation_id
 
+class AssistantConsentRequiredError(PermissionError):
+    """External AI disclosure is blocked until this tenant subject consents."""
+
 # Bound model input independently from the output-token cap.
 MAX_CONTEXT_CHARS = 24000
 MAX_HISTORY_CHARS = 12000
@@ -66,11 +69,23 @@ SYSTEM_PROMPT=(
     "Não afirme que executou ações, consultou fontes externas ou alterou dados quando isso não ocorreu."
 )
 class EcosystemAssistant:
-    def __init__(self,store,service,fiscal,client_factory=None,model=None,fiscal_pending_queue=None,fiscal_domestic_pending_queue=None):
+    def __init__(self,store,service,fiscal,client_factory=None,model=None,fiscal_pending_queue=None,fiscal_domestic_pending_queue=None,external_data_consent_store=None):
         self.store,self.service,self.fiscal=store,service,fiscal
         self.fiscal_pending_queue=fiscal_pending_queue
         self.fiscal_domestic_pending_queue=fiscal_domestic_pending_queue
+        self.external_data_consent_store = external_data_consent_store
         self.client_factory=client_factory; self.model=model or os.getenv("OPENAI_MODEL","gpt-4o-mini")
+
+    def require_external_data_consent(self, tenant_context):
+        consent_store = self.external_data_consent_store
+        if consent_store is None or not callable(getattr(consent_store, "is_granted", None)):
+            raise AssistantConsentRequiredError(
+                "Consentimento para envio de dados ao provedor externo não está configurado."
+            )
+        if consent_store.is_granted(tenant_context) is not True:
+            raise AssistantConsentRequiredError(
+                "Consentimento explícito para envio do contexto fiscal e histórico recente à OpenAI é necessário."
+            )
     def _client(self):
         if self.client_factory: return self.client_factory()
         key=os.getenv("OPENAI_API_KEY","").strip()
@@ -243,6 +258,7 @@ class EcosystemAssistant:
             raise TypeError("TenantContext confiável é obrigatório")
         if not isinstance(message, str) or not message.strip() or len(message) > 4000:
             raise ValueError("Mensagem deve ter de 1 a 4.000 caracteres.")
+        self.require_external_data_consent(tenant_context)
 
         context = collect_tenant_fiscal_context(fiscal_store_factory, tenant_context)
         try:
