@@ -6,7 +6,6 @@ from integration.standalone_runtime import _select_tenant_state_storage
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
-from security.tenant_storage import TenantStorageBoundary
 
 
 def test_runtime_storage_selection_defaults_to_existing_sqlite(tmp_path):
