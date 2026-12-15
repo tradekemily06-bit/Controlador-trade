@@ -30,6 +30,7 @@ def test_runtime_can_inject_only_the_ecosystem_state_storage(tmp_path):
     assert state.readiness()["production_ready"] is False
 
 
-def test_runtime_rejects_injected_storage_without_atomic_append():
+def test_runtime_rejects_injected_storage_without_atomic_append(tmp_path):
+    default = SQLiteTenantStorage(tmp_path / "default-tenant-state.sqlite3")
     with pytest.raises(TypeError, match="TenantAtomicListStorage"):
-        TenantScopedEcosystemState(object())
+        _select_tenant_state_storage(default, object())
