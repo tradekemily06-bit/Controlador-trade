@@ -202,6 +202,10 @@ class OIDCPostgresTenantBoundary:
         environ["REMOTE_USER"] = subject_id
         environ["controlador.tenant_id"] = tenant_id
         environ["controlador.identity_verified"] = True
+        # The standalone authorization boundary requires the issuer as well
+        # as the verified tenant and subject. Inject it only after this class
+        # has validated the JWT signature, issuer, audience and membership.
+        environ["controlador.identity_issuer"] = self.issuer
 
         # Cover eager DB work performed while the WSGI app is called.
         from security.postgres_tenant_context import postgres_tenant_assertion_scope
