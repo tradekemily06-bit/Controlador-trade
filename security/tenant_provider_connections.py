@@ -87,6 +87,13 @@ class TenantProviderConnectionRegistry:
                 clean_capabilities.append(capability)
         if len(clean_capabilities) > 30:
             raise ValueError("capabilities excedem o limite")
+        if (
+            "account-mode:demo" not in clean_capabilities
+            or "account-mode:real" in clean_capabilities
+        ):
+            raise PermissionError(
+                "broker connection requires an explicit DEMO account attestation"
+            )
         if not callable(getattr(self.storage, "upsert_unique_list_item", None)):
             raise RuntimeError("tenant storage does not support atomic broker connection updates")
         record = {
@@ -168,6 +175,13 @@ class TenantProviderConnectionRegistry:
                 raise ValueError("capability inválida")
             if value not in clean:
                 clean.append(value)
+        if (
+            "account-mode:demo" not in clean
+            or "account-mode:real" in clean
+        ):
+            raise PermissionError(
+                "provider handshake requires an explicit DEMO account attestation"
+            )
         records = self.list_connections(trusted)
         target = next((item for item in records if item["connection_id"] == connection_id), None)
         if target is None or target["status"] != "PENDING":
