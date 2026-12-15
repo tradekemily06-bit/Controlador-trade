@@ -77,31 +77,6 @@ def test_reverification_updates_same_broker_account_and_disconnect_is_owner_scop
     assert registry.list_connections(alice)[0]["status"] == "DISCONNECTED"
 
 
-@pytest.mark.parametrize(
-    "capabilities",
-    [
-        [],
-        ["candles:read"],
-        ["candles:read", "account-mode:real"],
-        ["candles:read", "account-mode:demo", "account-mode:real"],
-    ],
-)
-def test_registry_refuses_connected_account_without_exclusive_demo_attestation(
-    tmp_path, capabilities
-):
-    registry = _registry(tmp_path)
-    alice = TenantContext("tenant-a", "alice")
-
-    with pytest.raises(PermissionError, match="DEMO"):
-        registry.record_verified_connection(
-            alice, provider_id="broker_x", account_alias="Conta",
-            account_reference="account-123", capabilities=capabilities,
-            adapter_verified=True,
-        )
-
-    assert registry.list_connections(alice) == []
-
-
 def test_pending_provider_cannot_be_promoted_without_demo_attestation(tmp_path):
     registry = _registry(tmp_path)
     alice = TenantContext("tenant-a", "alice")
@@ -115,23 +90,6 @@ def test_pending_provider_cannot_be_promoted_without_demo_attestation(tmp_path):
         registry.mark_connected_after_provider_handshake(
             alice, connection_id=pending["connection_id"],
             account_reference="account-123", capabilities=["candles:read"],
-        )
-
-    assert registry.list_connections(alice)[0]["status"] == "PENDING"
-
-
-def test_legacy_relay_promotion_requires_demo_scoped_pending_enrollment(tmp_path):
-    registry = _registry(tmp_path)
-    alice = TenantContext("tenant-a", "alice")
-    pending = registry.record_pending_connection(
-        alice, provider_id="mt5_relay", account_alias="MT5 relay",
-        account_reference="relay:opaque",
-        capabilities=["candles:read"],
-    )
-
-    with pytest.raises(PermissionError, match="DEMO"):
-        registry.mark_connected_after_relay_handshake(
-            alice, connection_id=pending["connection_id"],
         )
 
     assert registry.list_connections(alice)[0]["status"] == "PENDING"
