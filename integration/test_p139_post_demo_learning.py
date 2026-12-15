@@ -164,6 +164,6 @@ def test_controlled_automation_persists_post_demo_learning_through_injected_boun
         tenant_context=owner,
     )
 
-    assert result.persistence_status == "PERSISTED"
+    assert result.persistence_status == "RECORDED"
     assert result.execution_authorized is False
     assert len(store.list_for_owner(owner)) == 1
