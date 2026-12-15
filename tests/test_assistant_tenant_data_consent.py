@@ -53,7 +53,7 @@ def test_assistant_consent_policy_discloses_scope_and_revocation_limit():
     assert policy["provider"] == "OpenAI API"
     assert "contexto fiscal individual" in policy["disclosure"]
     assert "mensagens recentes" in policy["disclosure"]
-    assert "não são usados para treinar modelos por padrão" in policy["disclosure"]
+    assert "não são usados para treinar modelos por padrão, salvo se" in policy["disclosure"]
     assert "30 dias" in policy["disclosure"]
     assert "store=false" in policy["disclosure"]
     assert "não desativa os logs" in policy["disclosure"]
