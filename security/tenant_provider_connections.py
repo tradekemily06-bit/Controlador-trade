@@ -168,6 +168,13 @@ class TenantProviderConnectionRegistry:
                 raise ValueError("capability inválida")
             if value not in clean:
                 clean.append(value)
+        if (
+            "account-mode:demo" not in clean
+            or "account-mode:real" in clean
+        ):
+            raise PermissionError(
+                "provider handshake requires an explicit DEMO account attestation"
+            )
         records = self.list_connections(trusted)
         target = next((item for item in records if item["connection_id"] == connection_id), None)
         if target is None or target["status"] != "PENDING":

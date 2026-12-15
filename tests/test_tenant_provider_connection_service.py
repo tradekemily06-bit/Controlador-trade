@@ -33,7 +33,7 @@ class Adapter:
         return {
             "provider_id": self.provider_id,
             "account_reference": "account-123",
-            "capabilities": ["candles:read"],
+            "capabilities": ["candles:read", "account-mode:demo"],
             "verified": self.verified,
         }
 
@@ -93,6 +93,47 @@ def test_connection_service_rejects_unverified_provider_handshake(tmp_path):
         )
     assert sessions.status(owner) == []
     assert adapters[0].disconnected is True
+    assert connections.list_connections(owner) == []
+
+
+@pytest.mark.parametrize(
+    "capabilities",
+    [
+        ["candles:read"],
+        ["candles:read", "account-mode:real"],
+    ],
+)
+def test_connection_service_requires_explicit_demo_account_attestation(
+    tmp_path, capabilities
+):
+    vault = Vault()
+    adapters = []
+
+    class UnattestedAdapter(Adapter):
+        def handshake(self):
+            return {
+                "provider_id": self.provider_id,
+                "account_reference": "account-123",
+                "capabilities": capabilities,
+                "verified": True,
+            }
+
+    def factory(credentials):
+        adapter = UnattestedAdapter(credentials)
+        adapters.append(adapter)
+        return adapter
+
+    connections, sessions, service = _service(tmp_path, vault, factory)
+    owner = TenantContext("tenant-a", "alice")
+
+    with pytest.raises(PermissionError):
+        service.connect(
+            owner, provider_id="broker_a", account_alias="Conta",
+            credential_ref="vault://tenant-a/broker-a",
+        )
+
+    assert adapters[0].disconnected is True
+    assert sessions.status(owner) == []
     assert connections.list_connections(owner) == []
 
 
@@ -223,7 +264,7 @@ def test_disconnect_service_can_revoke_account_without_vault_provisioned(tmp_pat
     owner = TenantContext("tenant-a", "alice")
     saved = connections.record_verified_connection(
         owner, provider_id="broker_a", account_alias="Conta",
-        account_reference="account-123", capabilities=["candles:read"],
+        account_reference="account-123", capabilities=["candles:read", "account-mode:demo"],
         adapter_verified=True,
     )
     result = service.disconnect(owner, connection_id=saved["connection_id"])
@@ -250,16 +291,16 @@ def test_provider_handshake_promotion_updates_reference_and_rejects_duplicate(tm
     )
     assert connections.mark_connected_after_provider_handshake(
         owner, connection_id=first["connection_id"],
-        account_reference="12345", capabilities=["candles:read", "candles:stream"],
+        account_reference="12345", capabilities=["candles:read", "candles:stream", "account-mode:demo"],
     ) is True
     saved = next(item for item in connections.list_connections(owner) if item["connection_id"] == first["connection_id"])
     assert saved["status"] == "CONNECTED"
     assert saved["account_reference"] == "12345"
-    assert saved["capabilities"] == ["candles:read", "candles:stream"]
+    assert saved["capabilities"] == ["candles:read", "candles:stream", "account-mode:demo"]
     with pytest.raises(ValueError, match="já está vinculada"):
         connections.mark_connected_after_provider_handshake(
             owner, connection_id=second["connection_id"],
-            account_reference="12345", capabilities=["candles:read"],
+            account_reference="12345", capabilities=["candles:read", "account-mode:demo"],
         )
 
 
