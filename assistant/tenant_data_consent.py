@@ -12,7 +12,7 @@ class TenantAssistantDataConsentStore:
     """Tenant/subject-scoped append-based event log for external AI data consent."""
 
     STORAGE_KEY = "assistant.external_data_consent.events.v1"
-    POLICY_VERSION = "2026-12-15-v2"
+    POLICY_VERSION = "2026-12-15-v3"
     SCOPE = "fiscal_context_and_recent_conversation_to_openai"
 
     def __init__(self, storage: Any) -> None:
@@ -32,8 +32,9 @@ class TenantAssistantDataConsentStore:
                 "individual preparado pelo Controlador e das mensagens recentes desta "
                 "conversa para gerar respostas. O envio é limitado ao seu tenant e "
                 "usuário autenticados. Segundo a documentação da OpenAI, dados da API "
-                "não são usados para treinar modelos por padrão; para Chat Completions, "
-                "logs de monitoramento de abuso podem reter conteúdo por até 30 dias, "
+                "não são usados para treinar modelos por padrão, salvo se a organização "
+                "ou projeto tiver optado explicitamente por compartilhar dados; para Chat "
+                "Completions, logs de monitoramento de abuso podem reter conteúdo por até 30 dias, "
                 "salvo controles aprovados e exceções descritas pelo provedor. O Controlador "
                 "envia store=false para não salvar a completion para recuperação posterior; "
                 "isso não desativa os logs de monitoramento de abuso. Revogar "
