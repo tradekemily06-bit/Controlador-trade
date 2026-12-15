@@ -118,6 +118,7 @@ def test_tenant_assistant_chat_uses_only_tenant_context_and_tenant_owned_history
     assert store.items[0][0] == identity.key
     assert store.items[-1][0] == identity.key
     assert "fiscal_reserve" in completion.calls[0]["messages"][1]["content"]
+    assert completion.calls[0]["store"] is False
     assert "shared_intelligence" not in completion.calls[0]["messages"][1]["content"]
     assert "EcosystemService" not in completion.calls[0]["messages"][1]["content"]
 
