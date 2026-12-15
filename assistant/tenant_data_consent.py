@@ -26,15 +26,18 @@ class TenantAssistantDataConsentStore:
             "policy_version": cls.POLICY_VERSION,
             "scope": cls.SCOPE,
             "provider": "OpenAI API",
+            "provider_data_controls_url": "https://developers.openai.com/api/docs/guides/your-data",
             "disclosure": (
                 "Ao aceitar, você autoriza o envio à OpenAI API do contexto fiscal "
                 "individual preparado pelo Controlador e das mensagens recentes desta "
                 "conversa para gerar respostas. O envio é limitado ao seu tenant e "
-                "usuário autenticados. Revogar bloqueia envios futuros; não desfaz "
-                "processamentos já realizados pelo provedor nem apaga o histórico "
-                "armazenado pelo Controlador. Solicitações já iniciadas não podem ser "
-                "canceladas pela revogação. Consulte os termos e a política de privacidade "
-                "do provedor antes de consentir."
+                "usuário autenticados. Segundo a documentação da OpenAI, dados da API "
+                "não são usados para treinar modelos por padrão; para Chat Completions, "
+                "logs de monitoramento de abuso podem reter conteúdo por até 30 dias, "
+                "salvo controles aprovados e exceções descritas pelo provedor. Revogar "
+                "bloqueia novas solicitações; não desfaz processamento já realizado, "
+                "não apaga o histórico local e não cancela solicitações já iniciadas. "
+                "Leia os controles de dados do provedor antes de consentir."
             ),
         }
 
