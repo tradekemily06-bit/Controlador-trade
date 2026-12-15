@@ -78,3 +78,9 @@ def test_empty_provider_response_reports_error_not_online():
     result = _service("ic_markets_mt5_demo", FakeMarketAdapter()).get_market_connection_status()
     assert result["state"] == "ERRO"
     assert result["last_update"] is None
+
+
+def test_symbol_data_failure_is_error_not_disconnected():
+    adapter = FakeMarketAdapter(error=MT5MarketDataError("símbolo não disponível no MT5"))
+    result = _service("ic_markets_mt5_demo", adapter).get_market_connection_status()
+    assert result["state"] == "ERRO"
