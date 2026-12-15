@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from security_guard import MAX_BODY_BYTES, SECURITY
+from assistant.chat_service import AssistantConsentRequiredError
 from integration.standalone_runtime import StandaloneRuntime
 from integration.standalone_foundation_status import standalone_storage_status
 from security.identity_boundary import IdentityPolicy
@@ -2180,6 +2181,71 @@ class StandaloneWSGIApplication:
                 request_id,
             )
 
+        if path == "/api/assistant/data-consent":
+            tenant_context = _tenant_context_for_request(environ, reason)
+            if tenant_context is None:
+                return _json_response(
+                    start_response, HTTPStatus.FORBIDDEN,
+                    {"error": "identidade confiável necessária para gerenciar consentimento", "execution_authorized": False},
+                    request_id,
+                )
+            consent_store = getattr(self.runtime, "assistant_data_consent_store", None)
+            if consent_store is None:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "armazenamento de consentimento não configurado", "execution_authorized": False},
+                    request_id,
+                )
+            try:
+                from assistant.tenant_data_consent import TenantAssistantDataConsentStore
+                if method == "GET":
+                    return _json_response(
+                        start_response, HTTPStatus.OK,
+                        {
+                            **TenantAssistantDataConsentStore.policy(),
+                            **consent_store.status(tenant_context),
+                            "execution_authorized": False,
+                        },
+                        request_id,
+                    )
+                if method == "POST":
+                    payload = _read_json(environ)
+                    action = str(payload.get("action", "")).strip().upper()
+                    event_action = {"GRANT": "GRANTED", "REVOKE": "REVOKED"}.get(action)
+                    if event_action is None:
+                        raise ValueError("action deve ser GRANT ou REVOKE")
+                    status = consent_store.record(
+                        tenant_context,
+                        action=event_action,
+                        policy_version=payload.get("policy_version"),
+                    )
+                    return _json_response(
+                        start_response, HTTPStatus.OK,
+                        {
+                            **TenantAssistantDataConsentStore.policy(),
+                            **status,
+                            "execution_authorized": False,
+                        },
+                        request_id,
+                    )
+                return _json_response(
+                    start_response, HTTPStatus.METHOD_NOT_ALLOWED,
+                    {"error": "método não permitido para consentimento", "execution_authorized": False},
+                    request_id,
+                )
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                return _json_response(
+                    start_response, HTTPStatus.BAD_REQUEST,
+                    {"error": str(exc), "execution_authorized": False},
+                    request_id,
+                )
+            except Exception:
+                return _json_response(
+                    start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "não foi possível consultar ou registrar consentimento", "execution_authorized": False},
+                    request_id,
+                )
+
         if path.startswith("/api/assistant/conversations"):
             tenant_context = _tenant_context_for_request(environ, reason)
             if tenant_context is None:
@@ -2292,12 +2358,28 @@ class StandaloneWSGIApplication:
                         cid=payload.get("conversation_id"),
                     )
                 else:
+                    require_consent = getattr(assistant, "require_external_data_consent", None)
+                    if not callable(require_consent):
+                        raise AssistantConsentRequiredError(
+                            "Consentimento para envio de dados ao provedor externo não está configurado."
+                        )
+                    require_consent(tenant_context)
                     result = assistant.ask(
                         identity=tenant_context.key,
                         message=payload.get("message"),
                         fiscal_owner_id=self.runtime.fiscal_owner_id,
                         cid=payload.get("conversation_id"),
                     )
+            except AssistantConsentRequiredError as exc:
+                return _json_response(
+                    start_response, HTTPStatus.PRECONDITION_REQUIRED,
+                    {
+                        "error": str(exc),
+                        "state": "EXTERNAL_DATA_CONSENT_REQUIRED",
+                        "execution_authorized": False,
+                    },
+                    request_id,
+                )
             except PermissionError:
                 return _json_response(
                     start_response, HTTPStatus.NOT_FOUND,
