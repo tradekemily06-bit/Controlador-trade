@@ -469,15 +469,12 @@ class StandaloneWSGITests(unittest.TestCase):
         )
         app = StandaloneWSGIApplication(runtime)
         settings = {
-            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
-            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
-            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "",
+            "CONTROLADOR_SINGLE_USER_IDENTITY": "",
         }
         with patch.dict("os.environ", settings):
             status, body = call_wsgi(
                 app, "/api/assistant/data-consent",
-                remote_addr="203.0.113.10",
-                authorization="Bearer shared-gateway-secret",
             )
         self.assertEqual(status, "403 Forbidden")
         self.assertFalse(body["execution_authorized"])
