@@ -6,34 +6,124 @@ import unittest
 from pathlib import Path
 
 from security.sqlite_tenant_storage import SQLiteTenantStorage
-from security.tenant_storage import TenantStorageBoundary
+from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary
 from security.tenant_context import TenantContext
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
 
 
-class InMemoryTenantStorage(TenantStorageBoundary):
+class InMemoryTenantStorage(TenantStorageBoundary, TenantAtomicListStorage):
     production_durable = False
 
     def __init__(self):
+        from threading import RLock
         self.values = {}
+        self._lock = RLock()
 
     def get(self, context, key):
-        return self.values.get((context.tenant_id, context.subject_id, key))
+        with self._lock:
+            return self.values.get((context.tenant_id, context.subject_id, key))
 
     def put(self, context, key, value):
-        self.values[(context.tenant_id, context.subject_id, key)] = value
+        with self._lock:
+            self.values[(context.tenant_id, context.subject_id, key)] = value
 
     def delete(self, context, key):
-        self.values.pop((context.tenant_id, context.subject_id, key), None)
+        with self._lock:
+            self.values.pop((context.tenant_id, context.subject_id, key), None)
 
     def append_unique_list_item(self, context, key, item, *, unique_field, limit):
-        current = list(self.get(context, key) or [])
-        if any(entry.get(unique_field) == item.get(unique_field) for entry in current):
-            return False
-        current.append(dict(item))
-        self.put(context, key, current[-limit:])
-        return True
+        with self._lock:
+            current = list(self.get(context, key) or [])
+            if any(entry.get(unique_field) == item.get(unique_field) for entry in current):
+                return False
+            current.append(dict(item))
+            self.put(context, key, current[-limit:])
+            return True
 
+    def put_if_absent_with_index(
+        self, context, record_key, record_value, index_key, index_item,
+        *, unique_field, limit,
+    ):
+        with self._lock:
+            record = (context.tenant_id, context.subject_id, record_key)
+            if record in self.values:
+                return False
+            if not self.append_unique_list_item(
+                context, index_key, index_item,
+                unique_field=unique_field, limit=limit,
+            ):
+                return False
+            self.values[record] = record_value
+            return True
+
+    def upsert_unique_list_item(
+        self, context, key, item, *, unique_fields, limit,
+    ):
+        with self._lock:
+            current = list(self.get(context, key) or [])
+            match = next(
+                (
+                    index for index, existing in enumerate(current)
+                    if all(existing.get(field) == item.get(field) for field in unique_fields)
+                ),
+                None,
+            )
+            if match is None:
+                current.append(dict(item))
+                result = dict(item)
+            else:
+                current[match] = {**current[match], **item}
+                result = dict(current[match])
+            self.put(context, key, current[-limit:])
+            return result
+
+    def update_list_item(self, context, key, *, match_field, match_value, updates):
+        with self._lock:
+            current = list(self.get(context, key) or [])
+            for index, item in enumerate(current):
+                if item.get(match_field) == match_value:
+                    current[index] = {**item, **updates}
+                    self.put(context, key, current)
+                    return True
+            return False
+
+    def update_list_item_unique(
+        self, context, key, *, match_field, match_value, updates, unique_fields,
+    ):
+        with self._lock:
+            current = list(self.get(context, key) or [])
+            for index, item in enumerate(current):
+                if item.get(match_field) == match_value:
+                    candidate = {**item, **updates}
+                    if any(
+                        other_index != index
+                        and all(
+                            other.get(field) == candidate.get(field)
+                            for field in unique_fields
+                        )
+                        for other_index, other in enumerate(current)
+                    ):
+                        return False
+                    current[index] = candidate
+                    self.put(context, key, current)
+                    return True
+            return False
+
+
+class NonAtomicTenantStorage(TenantStorageBoundary):
+    production_durable = False
+
+    def get(self, context, key):
+        return None
+
+    def put(self, context, key, value):
+        return None
+
+    def delete(self, context, key):
+        return None
+
+    def append_unique_list_item(self, context, key, item, *, unique_field, limit):
+        return True
 
 class TenantScopedEcosystemStateTests(unittest.TestCase):
     def test_preferences_and_notifications_are_isolated_and_persistent(self):
@@ -74,6 +164,10 @@ class TenantScopedEcosystemStateTests(unittest.TestCase):
                 state.save_preferences(tenant, [])  # type: ignore[arg-type]
             with self.assertRaises(ValueError):
                 state.save_notifications(tenant, ["not-an-object"])  # type: ignore[list-item]
+
+    def test_rejects_storage_without_full_atomic_list_contract(self):
+        with self.assertRaisesRegex(TypeError, "TenantAtomicListStorage"):
+            TenantScopedEcosystemState(NonAtomicTenantStorage())
 
     def test_accepts_provider_neutral_tenant_storage_contract(self):
         state = TenantScopedEcosystemState(InMemoryTenantStorage())

@@ -140,8 +140,15 @@ def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: st
 
 
 def _select_tenant_state_storage(default_storage: Any, injected_storage: Any = None) -> Any:
-    """Select only the ecosystem-state store; other tenant repositories remain unchanged."""
-    return default_storage if injected_storage is None else injected_storage
+    """Select only the ecosystem-state store with atomic list operations."""
+    selected = default_storage if injected_storage is None else injected_storage
+    if not isinstance(selected, TenantStorageBoundary):
+        raise TypeError("ecosystem tenant state storage must implement TenantStorageBoundary")
+    if not isinstance(selected, TenantAtomicListStorage):
+        raise TypeError(
+            "ecosystem tenant state storage must implement all TenantAtomicListStorage operations"
+        )
+    return selected
 
 
 def _select_provider_connection_storage(default_storage: Any, injected_storage: Any = None) -> Any:

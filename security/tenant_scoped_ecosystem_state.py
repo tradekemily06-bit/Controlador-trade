@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from security.tenant_storage import TenantStorageBoundary
+from security.tenant_storage import TenantAtomicListStorage, TenantStorageBoundary
 from security.tenant_context import TenantContext
 
 
@@ -21,8 +21,8 @@ class TenantScopedEcosystemState:
     def __init__(self, storage: TenantStorageBoundary) -> None:
         if not isinstance(storage, TenantStorageBoundary):
             raise TypeError("TenantStorageBoundary implementation is required")
-        if not callable(getattr(storage, "append_unique_list_item", None)):
-            raise TypeError("tenant storage must implement atomic list append")
+        if not isinstance(storage, TenantAtomicListStorage):
+            raise TypeError("TenantAtomicListStorage implementation is required")
         self.storage = storage
 
     @staticmethod
