@@ -264,7 +264,7 @@ def test_disconnect_service_can_revoke_account_without_vault_provisioned(tmp_pat
     owner = TenantContext("tenant-a", "alice")
     saved = connections.record_verified_connection(
         owner, provider_id="broker_a", account_alias="Conta",
-        account_reference="account-123", capabilities=["candles:read"],
+        account_reference="account-123", capabilities=["candles:read", "account-mode:demo"],
         adapter_verified=True,
     )
     result = service.disconnect(owner, connection_id=saved["connection_id"])
