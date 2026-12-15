@@ -26,3 +26,4 @@ def test_market_indicator_is_not_based_on_account_registration_or_user_presence(
 def test_indicator_starts_fail_closed_without_showing_multiple_statuses():
     assert 'id="marketConnectionState" style="font-size:17px;font-weight:850;margin-top:4px;color:#ff7676">DESCONECTADO</div>' in WEB
     assert "SIMULAÇÃO" in WEB
+    assert "e instanceof TypeError?'DESCONECTADO':'ERRO'" in WEB
