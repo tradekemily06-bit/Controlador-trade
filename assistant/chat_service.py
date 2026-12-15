@@ -293,7 +293,7 @@ class EcosystemAssistant:
                 messages=messages,
                 temperature=0.2,
                 max_completion_tokens=600,
-                store=False,
+                extra_body={"store": False},
             )
             answer = response.choices[0].message.content
             if not isinstance(answer, str) or not answer.strip():
