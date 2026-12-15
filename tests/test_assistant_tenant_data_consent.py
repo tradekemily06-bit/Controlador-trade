@@ -10,9 +10,11 @@ def test_assistant_external_data_consent_is_tenant_and_subject_scoped_and_revoca
     consents = TenantAssistantDataConsentStore(storage)
     alice = TenantContext("tenant-a", "alice")
     bob = TenantContext("tenant-a", "bob")
+    another_tenant = TenantContext("tenant-b", "alice")
 
     assert consents.status(alice)["granted"] is False
     assert consents.status(bob)["granted"] is False
+    assert consents.status(another_tenant)["granted"] is False
 
     granted = consents.record(
         alice, action="GRANTED", policy_version=consents.POLICY_VERSION
