@@ -629,11 +629,11 @@ class StandaloneRuntime:
             tenant_storage = SQLiteTenantStorage(
                 self.runtime_dir / "tenant-state.sqlite3"
             )
-            # This injection covers ecosystem preferences/notifications only.
-            # The legacy LearningStateStore still reads/writes the global
-            # learning_state document in ecosystem_state; the remote startup
-            # boundary blocks it until the tenant Study adapter is wired to
-            # request-verified contexts and legacy data has an audited migration.
+            # This storage backs tenant preferences/notifications and the
+            # request-scoped Study read adapter. The legacy LearningStateStore
+            # still reads/writes the global learning_state document in
+            # ecosystem_state; remote startup remains blocked until legacy data
+            # has an audited ownership migration and Study writes are integrated.
             # Provider connections and every other repository remain on SQLite.
             selected_tenant_state_storage = _select_tenant_state_storage(
                 tenant_storage, tenant_state_storage
