@@ -12,6 +12,7 @@ from data.models import Candle
 from security.tenant_context import TenantContext
 from core.unified_intelligence import ApplicationArea
 from integration.standalone_application_factory import build_standalone_application
+from integration.ecosystem_service import EcosystemService
 
 
 class FakeService:
@@ -521,6 +522,101 @@ if __name__ == "__main__":
             )
             self.assertFalse(history["execution_authorized"])
 
+
+
+def test_ecosystem_service_replay_for_tenant_uses_only_the_supplied_tenant():
+    service = EcosystemService()
+    owner = TenantContext("tenant-remote", "subject-remote")
+    received = []
+
+    class Record:
+        def __init__(self, symbol):
+            self.symbol = symbol
+
+        def to_dict(self):
+            return {"symbol": self.symbol, "execution_allowed": False}
+
+    def analyze_for_tenant(payload, context):
+        received.append((payload, context))
+        return Record(payload["symbol"])
+
+    service.analyze_for_tenant = analyze_for_tenant
+    result = service.replay_for_tenant(
+        [{"symbol": "EURUSD"}, {"symbol": "GBPUSD"}], owner
+    )
+
+    assert [item["symbol"] for item in result] == ["EURUSD", "GBPUSD"]
+    assert [context for _, context in received] == [owner, owner]
+
+
+def test_ecosystem_service_replay_for_tenant_rejects_local_context():
+    service = EcosystemService()
+    with unittest.TestCase().assertRaises(PermissionError):
+        service.replay_for_tenant([], TenantContext("local-single-user", "local"))
+
+
+def test_remote_study_replay_uses_verified_request_tenant_not_global_replay():
+    local_owner = TenantContext("local-single-user", "configured-user")
+    request_owner = TenantContext("tenant-remote", "subject-remote")
+
+    class ReplayService(FakeService):
+        def replay(self, cases):
+            raise AssertionError("global replay must never be used for a remote tenant")
+
+        def replay_for_tenant(self, cases, context):
+            self.received = (cases, context)
+            return [{"step": 1, "symbol": cases[0]["symbol"]}]
+
+    service = ReplayService()
+    app = build_standalone_application(
+        ecosystem_service=service,
+        strategy_trial_context=local_owner,
+        remote_access_required=True,
+    )
+    result = app.handle(
+        area=ApplicationArea.STUDY,
+        task="replay remoto",
+        context={
+            "operation": "replay",
+            "cases": [{"symbol": "EURUSD"}],
+            "verified_tenant_context": request_owner,
+        },
+    )
+
+    assert result["status"] == "CONNECTED"
+    assert service.received == ([{"symbol": "EURUSD"}], request_owner)
+    assert result["result"]["replay"][0]["symbol"] == "EURUSD"
+    assert result["execution_authorized"] is False
+    assert result["result"]["promotion_allowed"] is False
+
+
+def test_remote_study_replay_fails_closed_when_tenant_replay_is_missing():
+    local_owner = TenantContext("local-single-user", "configured-user")
+    request_owner = TenantContext("tenant-remote", "subject-remote")
+
+    class LegacyOnlyService(FakeService):
+        def replay(self, cases):
+            raise AssertionError("global replay must not be used as a fallback")
+
+    app = build_standalone_application(
+        ecosystem_service=LegacyOnlyService(),
+        strategy_trial_context=local_owner,
+        remote_access_required=True,
+    )
+    result = app.handle(
+        area=ApplicationArea.STUDY,
+        task="replay remoto sem adaptador",
+        context={
+            "operation": "laboratory_replay",
+            "cases": [{"symbol": "EURUSD"}],
+            "verified_tenant_context": request_owner,
+        },
+    )
+
+    assert result["status"] == "CONNECTED"
+    assert result["result"]["status"] == "TENANT_SCOPED_REPLAY_NOT_CONNECTED"
+    assert result["execution_authorized"] is False
+    assert result["result"]["promotion_allowed"] is False
 
 
 def test_study_handler_prefers_verified_request_tenant_over_local_context():
