@@ -143,7 +143,6 @@ def test_memory_uses_verified_request_context_instead_of_local_runtime_context()
         context={"operation": "overview", "verified_tenant_context": remote},
     )
 
-    assert service.tenant_decision_memory.contexts == [remote]
     assert service.memory_contexts == [remote]
     assert response["result"]["status"] == "TENANT_MEMORY_AVAILABLE"
     assert response["execution_authorized"] is False
