@@ -630,3 +630,74 @@ def test_seven_visible_areas_share_one_read_only_simulation_facade():
         item.get("result", {}).get("execution_authorized", False) is False
         for item in results
     )
+
+
+def test_fiscal_handler_prefers_verified_request_tenant_over_local_context():
+    from types import SimpleNamespace
+
+    local_owner = TenantContext("local-single-user", "configured-user")
+    request_owner = TenantContext("tenant-remote", "subject-remote")
+
+    class FiscalFactory:
+        def __init__(self):
+            self.received = None
+            self.repositories = SimpleNamespace(
+                owner_id="tenant:opaque-owner",
+                reserve=SimpleNamespace(summary=lambda owner_id: {"owner": owner_id}),
+                foreign_pending=SimpleNamespace(summary=lambda owner_id: {"owner": owner_id}),
+                domestic_pending=SimpleNamespace(summary=lambda owner_id: {"owner": owner_id}),
+            )
+
+        def get(self, context):
+            self.received = context
+            return self.repositories
+
+    factory = FiscalFactory()
+    app = build_standalone_application(
+        ecosystem_service=FakeService(),
+        trusted_identity="configured-user",
+        trusted_tenant_context=local_owner,
+        strategy_trial_context=local_owner,
+        tenant_fiscal_store_factory=factory,
+    )
+    result = app.handle(
+        area=ApplicationArea.TAX_RESERVE,
+        task="consultar reserva fiscal",
+        context={
+            "verified_tenant_context": request_owner,
+            "tenant_context": TenantContext("tenant-spoofed", "mallory"),
+        },
+    )
+
+    assert result["status"] == "CONNECTED"
+    assert factory.received == request_owner
+    assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
+    assert result["result"]["reserve"]["owner"] == "tenant:opaque-owner"
+    assert result["execution_authorized"] is False
+
+
+def test_fiscal_handler_does_not_trust_plain_request_tenant_context():
+    local_owner = TenantContext("local-single-user", "configured-user")
+    spoofed_owner = TenantContext("tenant-spoofed", "mallory")
+
+    class FiscalFactory:
+        def get(self, context):
+            raise AssertionError("unverified request context must not select a tenant repository")
+
+    app = build_standalone_application(
+        ecosystem_service=FakeService(),
+        trusted_identity="configured-user",
+        trusted_tenant_context=local_owner,
+        strategy_trial_context=local_owner,
+        tenant_fiscal_store_factory=FiscalFactory(),
+    )
+    result = app.handle(
+        area=ApplicationArea.TAX_RESERVE,
+        task="consultar reserva fiscal",
+        context={"tenant_context": spoofed_owner},
+    )
+
+    assert result["status"] == "CONNECTED"
+    assert result["result"]["status"] == "NOT_CONFIGURED"
+    assert result["result"]["scope"] == "LOCAL_SINGLE_USER"
+    assert result["execution_authorized"] is False
