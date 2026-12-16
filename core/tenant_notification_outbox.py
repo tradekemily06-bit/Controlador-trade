@@ -14,6 +14,11 @@ from security.tenant_context import TenantContext
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 
 
+def _notification_content(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Compare business payloads while ignoring the server-generated publish timestamp."""
+    return {str(key): item for key, item in value.items() if key != "_published_at"}
+
+
 def _finite_number(value: Any, field: str, *, positive: bool = False) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{field} must be a finite number")
@@ -159,11 +164,28 @@ class TenantNotificationOutbox:
             if not isinstance(inbox, list) or any(not isinstance(item, dict) for item in inbox):
                 raise ValueError("stored tenant inbox has invalid shape")
             already_queued = db.execute(
-                """SELECT 1 FROM tenant_notification_outbox
+                """SELECT payload_json FROM tenant_notification_outbox
                 WHERE tenant_id=? AND subject_id=? AND notification_id=?""",
                 (tenant_id, subject_id, notification_id),
             ).fetchone()
-            if already_queued or any(item.get("notification_id") == notification_id for item in inbox):
+            existing_inbox = next(
+                (item for item in inbox if item.get("notification_id") == notification_id),
+                None,
+            )
+            existing_payloads = []
+            if already_queued is not None:
+                existing_payloads.append(json.loads(already_queued["payload_json"]))
+            if existing_inbox is not None:
+                existing_payloads.append(existing_inbox)
+            if existing_payloads:
+                requested_content = _notification_content(persisted_notification)
+                if any(
+                    _notification_content(existing) != requested_content
+                    for existing in existing_payloads
+                ):
+                    raise ValueError(
+                        "notification_id already exists with different content"
+                    )
                 db.rollback()
                 return False
             inbox.append(json.loads(encoded))
