@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from core.unified_intelligence import ApplicationArea
 from integration.standalone_application_factory import build_standalone_application
 from security.tenant_context import TenantContext
@@ -60,6 +62,7 @@ def _application(assistant=None):
         assistant=assistant,
         fiscal_owner_id="local-owner",
         tenant_fiscal_store_factory=_FiscalFactory(),
+        remote_access_required=True,
     )
 
 
@@ -145,4 +148,56 @@ def test_memory_uses_verified_request_context_instead_of_local_runtime_context()
 
     assert service.memory_contexts == [remote]
     assert response["result"]["status"] == "TENANT_MEMORY_AVAILABLE"
+    assert response["execution_authorized"] is False
+
+
+@pytest.mark.parametrize(
+    "area",
+    [
+        ApplicationArea.COMMAND_CABIN,
+        ApplicationArea.ANALYSIS,
+        ApplicationArea.STUDY,
+        ApplicationArea.MEMORY,
+        ApplicationArea.TAX_RESERVE,
+        ApplicationArea.ECOSYSTEM_ASSISTANT,
+        ApplicationArea.CONTROL_CENTER,
+    ],
+)
+def test_all_seven_remote_areas_fail_closed_without_verified_request_context(area):
+    app = _application(assistant=_Assistant())
+    untrusted_payload_context = TenantContext("tenant-attacker", "subject-attacker")
+
+    response = app.handle(
+        area=area,
+        task="overview",
+        context={"tenant_context": untrusted_payload_context},
+    )
+
+    assert response["result"]["status"] == "VERIFIED_REQUEST_TENANT_CONTEXT_REQUIRED"
+    assert response["execution_authorized"] is False
+
+
+@pytest.mark.parametrize(
+    "area",
+    [
+        ApplicationArea.COMMAND_CABIN,
+        ApplicationArea.ANALYSIS,
+        ApplicationArea.STUDY,
+        ApplicationArea.MEMORY,
+        ApplicationArea.TAX_RESERVE,
+        ApplicationArea.ECOSYSTEM_ASSISTANT,
+        ApplicationArea.CONTROL_CENTER,
+    ],
+)
+def test_all_seven_remote_areas_reject_local_single_user_context(area):
+    app = _application(assistant=_Assistant())
+    local_context = TenantContext("local-single-user", "local-user")
+
+    response = app.handle(
+        area=area,
+        task="overview",
+        context={"verified_tenant_context": local_context},
+    )
+
+    assert response["result"]["status"] == "VERIFIED_REQUEST_TENANT_CONTEXT_REQUIRED"
     assert response["execution_authorized"] is False

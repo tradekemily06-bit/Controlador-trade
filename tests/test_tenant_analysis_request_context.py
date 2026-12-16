@@ -78,3 +78,43 @@ def test_remote_analysis_does_not_expose_process_global_news():
     assert response["result"]["status"] == "TENANT_SCOPED_NEWS_NOT_CONNECTED"
     assert response["result"]["news"] == []
     assert response["execution_authorized"] is False
+
+
+class _MarketAnalyzer:
+    def __init__(self):
+        self.decision_contexts = []
+
+    def analyze(self, **kwargs):
+        self.decision_contexts.append(kwargs.get("decision_context"))
+        return {"status": "ANALYSIS_RECORDED", "execution_authorized": False}
+
+
+def test_remote_market_analysis_uses_verified_request_context_not_local_runtime_context():
+    service = _Service()
+    analyzer = _MarketAnalyzer()
+    local_context = TenantContext("local-single-user", "configured-runtime-identity")
+    request_context = TenantContext("tenant-remote", "subject-remote")
+    app = build_standalone_application(
+        ecosystem_service=service,
+        trusted_identity="configured-runtime-identity",
+        trusted_tenant_context=local_context,
+        strategy_trial_context=local_context,
+        market_analyzer=analyzer,
+        market_analysis_context=local_context,
+        remote_access_required=True,
+    )
+
+    response = app.handle(
+        area=ApplicationArea.ANALYSIS,
+        task="analyze market",
+        context={
+            "operation": "market_analysis",
+            "symbol": "EURUSD",
+            "timeframe": "5m",
+            "verified_tenant_context": request_context,
+        },
+    )
+
+    assert analyzer.decision_contexts == [request_context]
+    assert response["result"]["status"] == "ANALYSIS_RECORDED"
+    assert response["execution_authorized"] is False
