@@ -1004,15 +1004,26 @@ class StandaloneRuntime:
                     evidence_store, self.runtime_dir, "news-evidence.sqlite3"
                 )
             self.ecosystem_service = EcosystemService(
-                decision_store=DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3")),
-                # Remote tenant mode must not even load the legacy global Study document.
+                # Remote mode must not even load global decision or Study history.
+                decision_store=(
+                    None if remote_notification_runtime
+                    else DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3"))
+                ),
                 learning_state_store=(
                     None if remote_notification_runtime
                     else LearningStateStore(ecosystem_state_store)
                 ),
                 legacy_learning_disabled=remote_notification_runtime,
-                notification_state_store=ecosystem_state_store,
-                notification_outbox=self.notification_outbox,
+                legacy_decision_history_disabled=remote_notification_runtime,
+                # The tenant dispatcher owns remote notification reads/writes;
+                # never hydrate or enqueue the legacy process-global inbox.
+                notification_state_store=(
+                    None if remote_notification_runtime else ecosystem_state_store
+                ),
+                notification_outbox=(
+                    None if remote_notification_runtime else self.notification_outbox
+                ),
+                legacy_notifications_disabled=remote_notification_runtime,
                 news_provider=RSSNewsProvider.from_environment(),
                 news_evidence_correlator=news_evidence_correlator,
                 tenant_decision_memory=self.tenant_decision_memory,
