@@ -155,15 +155,16 @@ def build_standalone_application(
     def analysis(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("verified_tenant_context")
-        analysis_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else strategy_trial_context
-            if strategy_trial_context is not None and strategy_trial_context.tenant_id != "local-single-user"
-            else trusted_tenant_context
-            if trusted_tenant_context is not None and trusted_tenant_context.tenant_id != "local-single-user"
-            else None if trusted_identity
-            else strategy_trial_context or trusted_tenant_context
-        )
+        if isinstance(request_context, TenantContext):
+            analysis_context = request_context
+        elif strategy_trial_context is not None and strategy_trial_context.tenant_id != "local-single-user":
+            analysis_context = strategy_trial_context
+        elif trusted_tenant_context is not None and trusted_tenant_context.tenant_id != "local-single-user":
+            analysis_context = trusted_tenant_context
+        elif trusted_identity:
+            analysis_context = None
+        else:
+            analysis_context = strategy_trial_context or trusted_tenant_context
         if operation in {"statistics", "performance"}:
             if analysis_context is not None:
                 statistics = tenant_decision_statistics(analysis_context)
