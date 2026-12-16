@@ -204,6 +204,12 @@ def build_standalone_application(
                 "execution_authorized": False,
             })
         if operation in {"news", "market_news"}:
+            if isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+                return {
+                    "status": "TENANT_SCOPED_NEWS_NOT_CONNECTED",
+                    "news": [],
+                    "execution_authorized": False,
+                }
             limit = context.get("limit", 10)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
                 raise ValueError("limit must be an integer from 1 to 50")
