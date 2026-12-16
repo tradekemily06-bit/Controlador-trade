@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import json
@@ -11,6 +12,7 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
+from security.tenant_context import TenantContext
 from security.postgres_tenant_assertion import (
     PostgresTenantAssertionSigner,
     set_postgres_tenant_assertion,
@@ -196,6 +198,62 @@ def _prepare_schema() -> None:
             ON CONFLICT (entry_id) DO NOTHING
             """
         )
+
+
+
+def test_postgres_learning_event_append_is_concurrency_safe_and_idempotent():
+    _prepare_schema()
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    storage = PostgresTenantStorage(
+        PostgresTenantAssertionConnectionFactory(AppFactory())
+    )
+    context = TenantContext("tenant-a", "user-a")
+    key = "learning-event-idempotency-proof"
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            "DELETE FROM controlador_tenant_state WHERE tenant_id=%s AND subject_id=%s AND key=%s",
+            (context.tenant_id, context.subject_id, key),
+        )
+
+    def append(item):
+        assertion = _signer().issue(
+            tenant_id=context.tenant_id, subject_id=context.subject_id
+        )
+        with postgres_tenant_assertion_scope(assertion):
+            return storage.append_idempotent_list_item(
+                context, key, item, unique_field="event_id", limit=20,
+            )
+
+    first = {"event_id": "event-a", "statement": "same content"}
+    second = {"event_id": "event-b", "statement": "same content"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(append, (first, second)))
+
+    assert results == [True, True]
+    assert append(first) is False
+    with pytest.raises(ValueError, match="event_id already exists with different content"):
+        append({"event_id": "event-a", "statement": "changed content"})
+
+    assertion = _signer().issue(
+        tenant_id=context.tenant_id, subject_id=context.subject_id
+    )
+    with postgres_tenant_assertion_scope(assertion):
+        stored = storage.get(context, key)
+    assert stored == [first, second] or stored == [second, first]
+
+    other_context = TenantContext("tenant-a", "user-b")
+    other_assertion = _signer().issue(
+        tenant_id=other_context.tenant_id, subject_id=other_context.subject_id
+    )
+    with postgres_tenant_assertion_scope(other_assertion):
+        assert storage.get(other_context, key) is None
 
 
 def test_all_35_tables_have_an_explicit_security_classification():

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, is_dataclass
 from typing import Any, Mapping
@@ -54,18 +53,6 @@ class TenantScopedLearningStateStore:
             return dict(value)
         raise ValueError("learning records must be dataclasses or mappings")
 
-    @staticmethod
-    def _fingerprint(item: dict[str, Any]) -> str:
-        canonical = json.dumps(
-            item, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-            allow_nan=False,
-        )
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-    @classmethod
-    def _stable_event_id(cls, item: dict[str, Any], ordinal: int) -> str:
-        return f"{cls._fingerprint(item)}:{ordinal}"
-
     def save(
         self,
         context: TenantContext,
@@ -86,6 +73,23 @@ class TenantScopedLearningStateStore:
         }
         if any(not isinstance(collection, (Mapping, list)) for collection in collections.values()):
             raise ValueError("learning collections have an invalid shape")
+
+        # Validate the complete event batch before writing any other collection.
+        for collection_name in ("observations", "attempts"):
+            event_ids: dict[str, str] = {}
+            for value in collections[collection_name]:
+                item = self._mapping(value)
+                event_id = item.get("event_id")
+                if not isinstance(event_id, str) or not event_id.strip():
+                    raise ValueError(f"{collection_name} require a stable source event_id")
+                normalized = json.dumps(
+                    item, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                )
+                previous = event_ids.get(event_id)
+                if previous is not None and previous != normalized:
+                    raise ValueError("event_id reused with different content in one batch")
+                event_ids[event_id] = normalized
 
         for collection_name in ("sources", "resources", "activities"):
             collection = collections[collection_name]
@@ -113,25 +117,13 @@ class TenantScopedLearningStateStore:
             if not isinstance(collection, list):
                 raise ValueError(f"{collection_name} must be a list")
             key = self._KEYS[collection_name]
-            existing = self.storage.get(trusted, key) or []
-            if not isinstance(existing, list) or any(not isinstance(item, dict) for item in existing):
-                raise ValueError(f"stored tenant learning {collection_name} have an invalid shape")
-            existing_counts: dict[str, int] = {}
-            for stored_item in existing:
-                canonical_item = {field: value for field, value in stored_item.items() if field != "_record_id"}
-                fingerprint = self._fingerprint(canonical_item)
-                existing_counts[fingerprint] = existing_counts.get(fingerprint, 0) + 1
-            incoming_counts: dict[str, int] = {}
             for value in collection:
                 item = self._mapping(value)
-                fingerprint = self._fingerprint(item)
-                ordinal = incoming_counts.get(fingerprint, 0)
-                incoming_counts[fingerprint] = ordinal + 1
-                if ordinal < existing_counts.get(fingerprint, 0):
-                    continue
-                item["_record_id"] = self._stable_event_id(item, ordinal)
-                self.storage.append_unique_list_item(
-                    trusted, key, item, unique_field="_record_id",
+                event_id = item.get("event_id")
+                if not isinstance(event_id, str) or not event_id.strip():
+                    raise ValueError(f"{collection_name} require a stable source event_id")
+                self.storage.append_idempotent_list_item(
+                    trusted, key, item, unique_field="event_id",
                     limit=self._EVENT_LIMIT,
                 )
 
@@ -188,6 +180,7 @@ class TenantScopedLearningStateStore:
                 evidence=item.get("evidence"),
                 confidence=item.get("confidence"),
                 validated=bool(item.get("validated", False)),
+                event_id=item.get("event_id"),
             )
             for item in raw["observations"]
         ]
@@ -197,6 +190,7 @@ class TenantScopedLearningStateStore:
                 answer=str(item["answer"]),
                 correct=item.get("correct"),
                 feedback=str(item.get("feedback", "")),
+                event_id=item.get("event_id"),
             )
             for item in raw["attempts"]
         ]

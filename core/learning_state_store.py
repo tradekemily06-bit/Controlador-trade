@@ -75,6 +75,7 @@ class LearningStateStore:
                     evidence=value.get("evidence"),
                     confidence=value.get("confidence"),
                     validated=bool(value.get("validated", False)),
+                    event_id=value.get("event_id"),
                 )
                 for value in raw.get("observations", [])
             ]
@@ -93,6 +94,7 @@ class LearningStateStore:
                     answer=str(value["answer"]),
                     correct=value.get("correct"),
                     feedback=str(value.get("feedback", "")),
+                    event_id=value.get("event_id"),
                 )
                 for value in raw.get("attempts", [])
             ]

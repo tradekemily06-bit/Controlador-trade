@@ -57,12 +57,15 @@ class LearningObservation:
     evidence: str | None = None
     confidence: float | None = None
     validated: bool = False
+    event_id: str | None = None
 
     def __post_init__(self) -> None:
         if not self.resource_id.strip() or not self.statement.strip():
             raise LearningContentError("resource_id and statement are required")
         if self.confidence is not None and not 0.0 <= self.confidence <= 1.0:
             raise LearningContentError("confidence must be between 0 and 1")
+        if self.event_id is not None and not self.event_id.strip():
+            raise LearningContentError("event_id must not be empty when provided")
 
 
 @dataclass(frozen=True)
@@ -85,10 +88,13 @@ class LearningAttempt:
     answer: str
     correct: bool | None = None
     feedback: str = ""
+    event_id: str | None = None
 
     def __post_init__(self) -> None:
         if not self.activity_id.strip():
             raise LearningContentError("activity_id must not be empty")
+        if self.event_id is not None and not self.event_id.strip():
+            raise LearningContentError("event_id must not be empty when provided")
 
 
 def normalize_tags(tags: tuple[str, ...] | list[str]) -> tuple[str, ...]:
