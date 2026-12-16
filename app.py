@@ -223,6 +223,22 @@ def application(environ, start_response):
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
     ).strip().lower() in {"1", "true", "yes"}
     if remote_access_required and (
+        path == "/api/preferences" or path.startswith("/api/preferences/")
+        or path == "/api/notifications" or path.startswith("/api/notifications/")
+    ):
+        return _json_response(
+            start_response,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "error": "Preferências e notificações indisponíveis remotamente até concluir o isolamento por tenant.",
+                "code": "TENANT_ISOLATION_NOT_IMPLEMENTED",
+                "execution_allowed": False,
+                "request_id": request_id,
+            },
+            request_id,
+            environ,
+        )
+    if remote_access_required and (
         path == "/api/learning" or path.startswith("/api/learning/")
     ):
         return _json_response(
