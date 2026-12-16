@@ -26,6 +26,9 @@ class _Service:
     def decision_report(self, *, limit=1000):
         raise AssertionError("remote Analysis must not read the global decision report")
 
+    def news_status(self, *, limit=10):
+        raise AssertionError("remote Analysis must not read the process-global news feed")
+
 
 def test_analysis_statistics_use_verified_request_context_not_local_runtime_context():
     service = _Service()
@@ -49,4 +52,29 @@ def test_analysis_statistics_use_verified_request_context_not_local_runtime_cont
 
     assert service.tenant_decision_memory.contexts == [request_context]
     assert response["result"]["statistics"]["scope"] == "TENANT_AND_SUBJECT"
+    assert response["execution_authorized"] is False
+
+
+def test_remote_analysis_does_not_expose_process_global_news():
+    service = _Service()
+    remote = TenantContext("tenant-remote", "subject-remote")
+    local = TenantContext("local-single-user", "local-user")
+    app = build_standalone_application(
+        ecosystem_service=service,
+        trusted_identity="configured-runtime-identity",
+        trusted_tenant_context=local,
+        strategy_trial_context=local,
+    )
+
+    response = app.handle(
+        area=ApplicationArea.ANALYSIS,
+        task="news",
+        context={
+            "operation": "news",
+            "verified_tenant_context": remote,
+        },
+    )
+
+    assert response["result"]["status"] == "TENANT_SCOPED_NEWS_NOT_CONNECTED"
+    assert response["result"]["news"] == []
     assert response["execution_authorized"] is False
