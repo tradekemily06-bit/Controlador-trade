@@ -180,6 +180,7 @@ class TenantScopedLearningStateStore:
                 evidence=item.get("evidence"),
                 confidence=item.get("confidence"),
                 validated=bool(item.get("validated", False)),
+                event_id=item.get("event_id"),
             )
             for item in raw["observations"]
         ]
@@ -189,6 +190,7 @@ class TenantScopedLearningStateStore:
                 answer=str(item["answer"]),
                 correct=item.get("correct"),
                 feedback=str(item.get("feedback", "")),
+                event_id=item.get("event_id"),
             )
             for item in raw["attempts"]
         ]
