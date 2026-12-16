@@ -206,3 +206,48 @@ def test_tenant_outbox_rejects_unsafe_retry_backoff_configuration(tmp_path, bad)
             SQLiteTenantStorage(tmp_path / "tenant.sqlite3"),
             base_backoff_seconds=bad,
         )
+
+
+def test_tenant_outbox_rejects_same_id_with_changed_payload(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+    owner = TenantContext("tenant-a", "alice")
+    original = {
+        "notification_id": "stable-event",
+        "title": "Original title",
+        "message": "Original message",
+    }
+
+    assert dispatcher.outbox.publish(owner, original, now=100) is True
+    assert dispatcher.outbox.publish(owner, original, now=200) is False
+    with pytest.raises(
+        ValueError, match="notification_id already exists with different content"
+    ):
+        dispatcher.outbox.publish(
+            owner, {**original, "message": "Changed message"}, now=300
+        )
+
+    assert dispatcher.outbox.status_counts(owner)["PENDING"] == 1
+    assert dispatcher.outbox.publish(
+        owner, {**original, "message": "Original message"}, now=400
+    ) is False
+
+
+def test_tenant_outbox_rejects_changed_payload_after_inbox_retention_evicts_event(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    dispatcher = TenantNotificationDispatcher(TenantScopedEcosystemState(storage))
+    owner = TenantContext("tenant-a", "alice")
+    original = {"notification_id": "evicted-event", "title": "First", "message": "Original"}
+
+    assert dispatcher.outbox.publish(owner, original, inbox_limit=1, now=100) is True
+    assert dispatcher.outbox.publish(
+        owner, {"notification_id": "newer-event", "title": "Newer"}, inbox_limit=1, now=101
+    ) is True
+    with pytest.raises(
+        ValueError, match="notification_id already exists with different content"
+    ):
+        dispatcher.outbox.publish(
+            owner, {**original, "message": "Changed"}, inbox_limit=1, now=102
+        )
+
+    assert dispatcher.outbox.status_counts(owner)["PENDING"] == 2
