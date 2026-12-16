@@ -515,6 +515,8 @@ class StandaloneRuntime:
             allowed_origin=tenant_push_allowed_origin,
         )
 
+        self.remote_persistence_required = remote_persistence_required
+
         configured_identity = os.getenv("CONTROLADOR_SINGLE_USER_IDENTITY", "").strip()
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
