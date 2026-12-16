@@ -257,6 +257,26 @@ def application(environ, start_response):
             request_id,
             environ,
         )
+    # News polling and connection observability are process-wide today.
+    # Until their providers/status are tenant-bound, do not expose shared state
+    # through remote requests.
+    if remote_access_required and (
+        (path == "/api/news" and method == "GET")
+        or (path == "/api/connections" and method == "GET")
+        or (path == "/api/saas/status" and method == "GET")
+    ):
+        return _json_response(
+            start_response,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "error": "Notícias, conexões e estado SaaS indisponíveis remotamente até concluir o isolamento por tenant.",
+                "code": "TENANT_ISOLATION_NOT_IMPLEMENTED",
+                "execution_allowed": False,
+                "request_id": request_id,
+            },
+            request_id,
+            environ,
+        )
     # RiskManager currently carries process-wide limits. Until risk policy is
     # loaded from the authenticated tenant/subject context, do not disclose or
     # serve one runtime-wide risk profile to remote users.
