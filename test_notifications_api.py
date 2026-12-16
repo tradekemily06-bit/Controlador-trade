@@ -69,3 +69,33 @@ def test_notification_preferences_endpoint_cannot_be_used_as_execution_authority
     assert status == "200 OK"
     assert payload["preferences"]["notifications"]["important_enabled"] is False
     assert payload["preferences"]["notifications"]["security_enabled"] is False
+
+
+
+def test_remote_global_preferences_and_notification_reads_fail_closed(monkeypatch):
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "true")
+
+    for path in (
+        "/api/preferences",
+        "/api/notifications",
+        "/api/notifications/all",
+    ):
+        status, payload = call_app(path)
+        assert status == "503 Service Unavailable"
+        assert payload["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
+        assert payload["execution_allowed"] is False
+
+
+def test_remote_global_preference_writes_fail_closed_before_service_mutation(monkeypatch):
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "1")
+
+    status, payload = call_app(
+        "/api/preferences/notifications",
+        method="POST",
+        payload={"important_enabled": False, "security_enabled": False},
+    )
+
+    assert status == "503 Service Unavailable"
+    assert payload["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
+    assert payload["execution_allowed"] is False
+    assert "preferences" not in payload
