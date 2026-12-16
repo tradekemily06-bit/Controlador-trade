@@ -284,7 +284,24 @@ def build_standalone_application(
             else strategy_trial_context or trusted_tenant_context
         )
         tenant_study_state = None
-        if isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+        remote_tenant_request = (
+            isinstance(request_context, TenantContext)
+            and request_context.tenant_id != "local-single-user"
+        )
+        tenant_study_read_operations = {
+            "overview", "attempts", "sources", "learning_sources",
+            "resources", "learning_resources", "observations",
+            "learning_observations", "activities", "learning_activities",
+            "attempts", "learning_attempts",
+        }
+        if remote_tenant_request:
+            if tenant_learning_state_store is None and operation in tenant_study_read_operations:
+                return {
+                    "status": "TENANT_STUDY_STORE_NOT_CONNECTED",
+                    "records": [],
+                    "execution_authorized": False,
+                    "learning_authorizes_trading": False,
+                }
             if tenant_learning_state_store is not None:
                 tenant_study_state = tenant_learning_state_store.load(request_context)
         if operation in {"overview", "attempts"}:
