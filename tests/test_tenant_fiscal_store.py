@@ -190,3 +190,71 @@ def test_remote_fiscal_readiness_does_not_infer_backup_restore_from_durability(t
     assert status["remote_storage_attested"] is False
     assert status["production_ready"] is False
     assert factory.remote_storage_ready() is False
+
+
+
+def test_shared_storage_injection_routes_all_three_fiscal_repositories(tmp_path):
+    import sqlite3
+
+    context = TenantContext("tenant-a", "alice")
+    owner_id = f"tenant:{TenantFiscalStoreFactory._owner_digest(context)}"
+    database = tmp_path / "shared-fiscal.sqlite3"
+    migrate_fiscal_schema(str(database), trusted_owner_id=owner_id)
+    # The domestic queue owns a separate schema initializer in the SQLite path.
+    from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
+    FiscalDomesticPendingQueue(str(database))
+
+    class SharedStorage:
+        fiscal_ready_for_production = True
+        backup_restore_verified = True
+
+        def initialize_schema(self):
+            # The schema is pre-created above; runtime initialization is verification-only.
+            return None
+
+        def connect(self):
+            connection = sqlite3.connect(database, timeout=10)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            return connection
+
+        def is_fiscal_owner_current(self, candidate):
+            return candidate == owner_id
+
+    storage = SharedStorage()
+    factory = TenantFiscalStoreFactory(tmp_path, storage=storage)
+    repositories = factory.get(context)
+    today = datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+
+    repositories.reserve.record_realized_result(
+        repositories.owner_id,
+        {
+            "category": "BR_DAY_TRADE",
+            "realized_result_brl": 250.0,
+            "reference": "SHARED-LEDGER",
+            "occurred_on": today,
+        },
+    )
+    repositories.foreign_pending.add(
+        repositories.owner_id, _foreign_item("SHARED-FOREIGN")
+    )
+    repositories.domestic_pending.add(
+        repositories.owner_id,
+        {
+            "reference": "SHARED-DOMESTIC",
+            "instrument": "FUTURES",
+            "market_scope": "B3",
+            "occurred_on": today,
+        },
+    )
+
+    assert repositories.database_path is None
+    assert repositories.reserve.summary(repositories.owner_id)["categories"]["BR_DAY_TRADE"]["entries"] == 1
+    assert [
+        item["reference"]
+        for item in repositories.foreign_pending.list_pending(repositories.owner_id)["items"]
+    ] == ["SHARED-FOREIGN"]
+    assert [
+        item["reference"]
+        for item in repositories.domestic_pending.list_pending(repositories.owner_id)["items"]
+    ] == ["SHARED-DOMESTIC"]
