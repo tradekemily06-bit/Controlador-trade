@@ -536,7 +536,9 @@ class StandaloneRuntime:
         # The current runtime uses local SQLite and process-local adapters.
         # Fail closed when the deployment declares multiple replicas; readiness
         # must not rely on operators remembering an undocumented topology limit.
-        self.deployment_topology = validate_single_replica_sqlite_topology()
+        self.deployment_topology = validate_single_replica_sqlite_topology(
+            remote_access_required=remote_access_required
+        )
 
         self.runtime_dir = Path(
             runtime_dir or os.getenv("CONTROLADOR_RUNTIME_DIR", ".runtime-standalone")
