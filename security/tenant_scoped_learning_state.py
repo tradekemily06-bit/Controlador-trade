@@ -33,7 +33,8 @@ class TenantScopedLearningStateStore:
         "activities": "study:activities",
         "attempts": "study:attempts",
     }
-    _INDEX_LIMIT = 200\n    _EVENT_LIMIT = 2000
+    _INDEX_LIMIT = 200
+    _EVENT_LIMIT = 2000
 
     def __init__(self, storage: TenantAtomicListStorage) -> None:
         if not isinstance(storage, TenantAtomicListStorage):
