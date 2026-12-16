@@ -1233,6 +1233,13 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 if any(not isinstance(item.get(field), str) or not item[field].strip() for field in fields):
                     raise ValueError("upsert identity fields must be non-empty strings")
                 self._validate_limit(limit, 200)
+            elif mode == "require_ids":
+                field, ids = operation.get("field"), operation.get("ids")
+                if not isinstance(field, str) or not field.strip() or not isinstance(ids, list):
+                    raise ValueError("reference assertion requires a field and ID list")
+                if any(not isinstance(value, str) or not value.strip() for value in ids):
+                    raise ValueError("reference assertion IDs must be non-empty strings")
+                fields, limit = field, ids
             elif mode == "append_idempotent":
                 fields, limit = operation.get("unique_field"), operation.get("limit")
                 if not isinstance(fields, str) or not isinstance(item.get(fields), str) or not item[fields].strip():
@@ -1248,7 +1255,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 current_by_key[key] = self._locked_list(connection, cursor, tenant_id, subject_id, key)
             for key, mode, item, identity, limit in prepared:
                 current = current_by_key[key]
-                if mode == "upsert":
+                if mode == "require_ids":
+                    existing_ids = {entry.get(identity) for entry in current}
+                    if any(required_id not in existing_ids for required_id in limit):
+                        raise ValueError("tenant learning reference points to an unknown record")
+                elif mode == "upsert":
                     match = next((entry for entry in current if all(entry.get(field) == item.get(field) for field in identity)), None)
                     if match is None:
                         if len(current) >= limit:
