@@ -291,7 +291,7 @@ def test_learning_save_rejects_unknown_resource_reference_before_any_write(tmp_p
         store.save(owner, sources=snapshot["sources"], resources=snapshot["resources"],
                    observations=[orphan], activities=snapshot["activities"], attempts=snapshot["attempts"])
     except ValueError as error:
-        assert "unknown resource" in str(error)
+        assert "unknown record" in str(error)
     else:
         raise AssertionError("unknown references must fail before storage writes")
     assert store.load(owner)["resources"] == {}
