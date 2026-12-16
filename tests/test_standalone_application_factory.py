@@ -677,6 +677,8 @@ def test_fiscal_handler_prefers_verified_request_tenant_over_local_context():
 
 
 def test_fiscal_handler_does_not_trust_plain_request_tenant_context():
+    from types import SimpleNamespace
+
     local_owner = TenantContext("local-single-user", "configured-user")
     spoofed_owner = TenantContext("tenant-spoofed", "mallory")
 
