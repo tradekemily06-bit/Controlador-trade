@@ -35,6 +35,7 @@ from security.production_operation_gate import ProductionOperationGate
 from security.request_context import ProductionRequestContext, require_production_context
 from storage.production_boundary import ProductionStoragePolicy
 from security.tenant_context import TenantContext
+from security.tenant_storage import require_tenant_context
 from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 
 
@@ -231,7 +232,8 @@ class EcosystemService:
         self, cases: Iterable[dict[str, Any]], context: TenantContext
     ) -> list[dict[str, Any]]:
         """Replay cases under the authenticated request tenant, never the global store."""
-        if not isinstance(context, TenantContext) or context.tenant_id == "local-single-user":
+        context = require_tenant_context(context)
+        if context.tenant_id == "local-single-user":
             raise PermissionError("verified remote tenant context is required")
         results: list[dict[str, Any]] = []
         for index, payload in enumerate(cases, start=1):
