@@ -219,3 +219,28 @@ def test_tenant_learning_store_rejects_events_without_source_ids(tmp_path):
         assert "stable source event_id" in str(error)
     else:
         raise AssertionError("tenant events without stable source IDs must fail closed")
+    assert store.load(owner)["resources"] == {}
+
+
+def test_conflicting_duplicate_event_ids_are_rejected_before_any_writes(tmp_path):
+    store = TenantScopedLearningStateStore(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    owner = TenantContext("tenant-a", "subject-a")
+    snapshot = _snapshot()
+    first = snapshot["observations"][0]
+    conflicting = LearningObservation(
+        resource_id=first.resource_id, statement="Different statement",
+        event_id=first.event_id,
+    )
+
+    try:
+        store.save(
+            owner, sources=snapshot["sources"], resources=snapshot["resources"],
+            observations=[first, conflicting], activities=snapshot["activities"],
+            attempts=snapshot["attempts"],
+        )
+    except ValueError as error:
+        assert "event_id reused with different content in one batch" in str(error)
+    else:
+        raise AssertionError("conflicting duplicate event IDs must fail before writes")
+
+    assert store.load(owner)["resources"] == {}
