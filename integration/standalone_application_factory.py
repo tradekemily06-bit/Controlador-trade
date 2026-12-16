@@ -731,10 +731,14 @@ def build_standalone_application(
         }
 
     def fiscal(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        request_context = context.get("tenant_context")
-        fiscal_context = strategy_trial_context or trusted_tenant_context
-        if fiscal_context is None and isinstance(request_context, TenantContext):
-            fiscal_context = request_context
+        request_context = context.get("verified_tenant_context")
+        # Remote tenant identity is supplied only by the authenticated WSGI
+        # boundary. It must override the local single-user runtime context.
+        # Plain tenant_context remains untrusted request data.
+        fiscal_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context or trusted_tenant_context
+        )
         if fiscal_context is not None and fiscal_context.tenant_id != "local-single-user":
             if tenant_fiscal_store_factory is None:
                 return {
