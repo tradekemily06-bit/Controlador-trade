@@ -455,11 +455,14 @@ class StandaloneRuntime:
             if economic_calendar_store is not None
             else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
         )
+        remote_access_required = (
+            os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+        )
         remote_persistence_required = (
             os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
             in {"1", "true", "yes"}
-            or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
-            in {"1", "true", "yes"}
+            or remote_access_required
         )
         # The tenant adapters below do not yet replace the runtime's legacy
         # global fiscal/state/decision/notification stores. Reject remote
@@ -472,7 +475,7 @@ class StandaloneRuntime:
                     "legacy_decision_history",
                     "legacy_notification_outbox",
                 )
-                if remote_persistence_required else ()
+                if remote_access_required else ()
             ),
         )
         validate_multi_tenant_storage_gate(
