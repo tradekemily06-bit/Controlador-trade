@@ -106,10 +106,11 @@ def build_standalone_application(
         return summarize_tenant_decisions(records)
 
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        request_context = context.get("tenant_context")
-        cabin_context = strategy_trial_context or trusted_tenant_context
-        if cabin_context is None and isinstance(request_context, TenantContext):
-            cabin_context = request_context
+        request_context = context.get("verified_tenant_context")
+        cabin_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context or trusted_tenant_context
+        )
         if cabin_context is not None and cabin_context.tenant_id != "local-single-user":
             # The current operational telemetry and notification inbox are
             # single-runtime views. Never expose them to another tenant until
@@ -842,14 +843,13 @@ def build_standalone_application(
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
         if not trusted_identity or not fiscal_owner_id:
             return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
-        request_context = context.get("tenant_context")
-        # Server-composed identity takes precedence over request payload data.
-        # A caller-supplied TenantContext must never replace the context bound
-        # to this runtime; middleware context is used only when no trusted
-        # runtime context was injected.
-        assistant_context = trusted_tenant_context or strategy_trial_context
-        if assistant_context is None and isinstance(request_context, TenantContext):
-            assistant_context = request_context
+        request_context = context.get("verified_tenant_context")
+        # The authenticated request owner must override the local runtime
+        # identity. Unverified request payloads are never accepted as owners.
+        assistant_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else trusted_tenant_context or strategy_trial_context
+        )
         if assistant_context is None and trusted_identity:
             assistant_context = TenantContext("local-single-user", trusted_identity)
         if assistant_context is None:
@@ -884,10 +884,11 @@ def build_standalone_application(
         return _plain({**result, "execution_authorized": False})
 
     def control_center(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        request_context = context.get("tenant_context")
-        center_context = strategy_trial_context or trusted_tenant_context
-        if center_context is None and isinstance(request_context, TenantContext):
-            center_context = request_context
+        request_context = context.get("verified_tenant_context")
+        center_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context or trusted_tenant_context
+        )
         if center_context is not None and center_context.tenant_id != "local-single-user":
             # Provider connection and preference readers are not yet wired to
             # an owner-bound request context; global runtime state is not a
