@@ -153,9 +153,15 @@ def build_standalone_application(
 
     def analysis(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
+        request_context = context.get("verified_tenant_context")
+        analysis_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else None if trusted_identity
+            else strategy_trial_context or trusted_tenant_context
+        )
         if operation in {"statistics", "performance"}:
-            if strategy_trial_context is not None:
-                statistics = tenant_decision_statistics(strategy_trial_context)
+            if analysis_context is not None:
+                statistics = tenant_decision_statistics(analysis_context)
                 status = (
                     "TENANT_SCOPED_STATISTICS_AVAILABLE"
                     if statistics.get("scope") == "TENANT_AND_SUBJECT"
@@ -176,8 +182,8 @@ def build_standalone_application(
             limit = context.get("limit", 1000)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
                 raise ValueError("limit must be an integer from 1 to 1000")
-            if strategy_trial_context is not None:
-                records = tenant_decision_records(strategy_trial_context, limit=2000)
+            if analysis_context is not None:
+                records = tenant_decision_records(analysis_context, limit=2000)
                 if records is None:
                     return {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED", "execution_authorized": False}
                 report = build_tenant_decision_report(records, limit=limit)
