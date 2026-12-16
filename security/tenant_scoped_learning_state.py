@@ -9,8 +9,9 @@ from core.learning_content import (
     ContentType, LearningActivity, LearningAttempt, LearningObservation,
     LearningResource, LearningStatus,
 )
-from core.p128_learning_source_gate import LearningSource
-from core.learning_state_store import LearningStateStore
+from core.p128_learning_source_gate import (
+    LearningSource, LearningSourceStatus, LearningSourceType,
+)
 from security.tenant_context import TenantContext
 from security.tenant_storage import TenantAtomicListStorage, require_tenant_context
 
@@ -146,7 +147,16 @@ class TenantScopedLearningStateStore:
             raw[name] = value
 
         sources = {
-            item["source_id"]: LearningStateStore._source(item)
+            item["source_id"]: LearningSource(
+                source_id=str(item["source_id"]),
+                source_type=LearningSourceType(item["source_type"]),
+                uri=str(item["uri"]),
+                status=LearningSourceStatus(item["status"]),
+                content_verified=bool(item.get("content_verified", False)),
+                security_checked=bool(item.get("security_checked", False)),
+                knowledge_validated=bool(item.get("knowledge_validated", False)),
+                operation_eligible=False,
+            )
             for item in raw["sources"]
         }
         resources = {
