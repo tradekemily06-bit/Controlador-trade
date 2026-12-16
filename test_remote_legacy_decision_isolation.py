@@ -47,3 +47,30 @@ def test_remote_decision_history_writes_fail_closed_before_service_mutation(monk
         assert status == "503 Service Unavailable"
         assert response["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
         assert response["execution_allowed"] is False
+
+
+
+def test_remote_market_routes_fail_closed_before_legacy_broker_service(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "true")
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "analyze_mt5_market",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("broker analysis must not run")),
+    )
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "get_mt5_assets",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("asset lookup must not run")),
+    )
+
+    cases = (
+        ("/api/runtime/analysis", "POST", {"symbol": "EURUSD", "timeframe": "5m"}),
+        ("/api/market/assets", "GET", None),
+    )
+    for path, method, payload in cases:
+        status, response = request(path, method, payload)
+        assert status == "503 Service Unavailable"
+        assert response["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
+        assert response["execution_allowed"] is False
