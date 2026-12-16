@@ -1212,6 +1212,66 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 cursor.close()
             connection.close()
 
+    def apply_list_batch(self, context: TenantContext, operations: list[dict[str, Any]]) -> None:
+        """Apply multiple tenant-list mutations in one PostgreSQL transaction."""
+        tenant_id, subject_id, _ = self._scope(context, "tenant-batch")
+        if not isinstance(operations, list) or not operations:
+            raise ValueError("operations must be a non-empty list")
+        prepared = []
+        for operation in operations:
+            if not isinstance(operation, dict):
+                raise ValueError("batch operations must be objects")
+            key = self._scope(context, operation.get("key"))[2]
+            mode, item = operation.get("mode"), operation.get("item")
+            if not isinstance(item, dict):
+                raise ValueError("batch item must be an object")
+            item = json.loads(self._encode(item))
+            if mode == "upsert":
+                fields, limit = operation.get("unique_fields"), operation.get("limit")
+                if not isinstance(fields, tuple) or not fields:
+                    raise ValueError("upsert unique_fields are required")
+                if any(not isinstance(item.get(field), str) or not item[field].strip() for field in fields):
+                    raise ValueError("upsert identity fields must be non-empty strings")
+                self._validate_limit(limit, 200)
+            elif mode == "append_idempotent":
+                fields, limit = operation.get("unique_field"), operation.get("limit")
+                if not isinstance(fields, str) or not isinstance(item.get(fields), str) or not item[fields].strip():
+                    raise ValueError("idempotent event identity is required")
+                self._validate_limit(limit)
+            else:
+                raise ValueError("unsupported tenant list batch operation")
+            prepared.append((key, mode, item, fields, limit))
+
+        def apply(connection: Any, cursor: Any) -> None:
+            current_by_key = {}
+            for key in sorted({entry[0] for entry in prepared}):
+                current_by_key[key] = self._locked_list(connection, cursor, tenant_id, subject_id, key)
+            for key, mode, item, identity, limit in prepared:
+                current = current_by_key[key]
+                if mode == "upsert":
+                    match = next((entry for entry in current if all(entry.get(field) == item.get(field) for field in identity)), None)
+                    if match is None:
+                        if len(current) >= limit:
+                            raise ValueError("tenant list limit reached")
+                        current.append(item)
+                    else:
+                        stable_id = match.get("connection_id")
+                        match.update(item)
+                        if stable_id is not None:
+                            match["connection_id"] = stable_id
+                else:
+                    existing = next((entry for entry in current if entry.get(identity) == item.get(identity)), None)
+                    if existing is not None and existing != item:
+                        raise ValueError("event_id already exists with different content")
+                    if existing is None:
+                        if len(current) >= limit:
+                            raise ValueError("tenant event list limit reached")
+                        current.append(item)
+            for key, current in current_by_key.items():
+                self._save_list(cursor, tenant_id, subject_id, key, current)
+
+        self._atomic(apply)
+
     def append_unique_list_item(self, context: TenantContext, key: str,
                                 item: dict[str, Any], *, unique_field: str,
                                 limit: int) -> bool:
