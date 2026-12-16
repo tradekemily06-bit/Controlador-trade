@@ -2512,10 +2512,14 @@ class StandaloneWSGIApplication:
 
 def create_application(runtime: StandaloneRuntime | None = None):
     owned_runtime = runtime or StandaloneRuntime.from_environment()
-    application = StandaloneWSGIApplication(owned_runtime)
     remote_required = os.getenv(
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
     ).strip().lower() in {"1", "true", "yes"}
+    if remote_required and getattr(owned_runtime, "remote_persistence_required", False) is not True:
+        raise RuntimeError(
+            "remote access requires a runtime constructed with all remote persistence gates enabled"
+        )
+    application = StandaloneWSGIApplication(owned_runtime)
     if remote_required:
         from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
 
