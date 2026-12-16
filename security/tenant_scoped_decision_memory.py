@@ -17,12 +17,15 @@ class TenantScopedDecisionMemory:
 
     _INDEX_KEY = "analysis:decision-index"
     _RECORD_PREFIX = "analysis:decision:"
+    _OUTCOMES_KEY = "analysis:decision-outcomes"
 
     def __init__(self, storage: TenantStorageBoundary) -> None:
         if not isinstance(storage, TenantStorageBoundary):
             raise TypeError("TenantStorageBoundary implementation is required")
         if not callable(getattr(storage, "put_if_absent_with_index", None)):
             raise TypeError("tenant decision storage must implement atomic indexed insert")
+        if not callable(getattr(storage, "append_unique_list_item", None)):
+            raise TypeError("tenant decision storage must implement atomic outcome append")
         self.storage = storage
 
     @staticmethod
@@ -105,6 +108,22 @@ class TenantScopedDecisionMemory:
             for item in index
         ):
             raise ValueError("stored decision index has an invalid shape")
+        outcomes = self.storage.get(trusted, self._OUTCOMES_KEY)
+        outcome_by_decision: dict[str, str] = {}
+        if outcomes is not None:
+            if not isinstance(outcomes, list):
+                raise ValueError("stored decision outcomes have an invalid shape")
+            for item in outcomes:
+                if (
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("decision_id"), str)
+                    or not item["decision_id"].strip()
+                    or item.get("outcome") not in {"WIN", "LOSS", "DRAW", "OPEN", "VOID"}
+                    or item.get("outcome_source") != "MANUAL_STUDY"
+                    or item["decision_id"] in outcome_by_decision
+                ):
+                    raise ValueError("stored decision outcomes have an invalid shape")
+                outcome_by_decision[item["decision_id"]] = item["outcome"]
         records: list[DecisionRecord] = []
         for item in index[-limit:]:
             raw = self.storage.get(
@@ -115,6 +134,11 @@ class TenantScopedDecisionMemory:
             record = self._record(raw)
             if record.decision_id != item["decision_id"]:
                 raise ValueError("decision index and record identifiers do not match")
+            appended_outcome = outcome_by_decision.get(record.decision_id)
+            if appended_outcome is not None:
+                if record.outcome is not None and record.outcome != appended_outcome:
+                    raise ValueError("legacy decision outcome conflicts with append-only outcome ledger")
+                record = record.with_outcome(appended_outcome, source="MANUAL_STUDY")
             records.append(record)
         return records
 
@@ -127,8 +151,39 @@ class TenantScopedDecisionMemory:
         raw = self.storage.get(trusted, self._RECORD_PREFIX + decision_id.strip())
         if raw is None:
             raise ValueError("decision_id não encontrado")
-        updated = self._record(raw).with_outcome(outcome, source="MANUAL_STUDY")
-        self.storage.put(trusted, self._RECORD_PREFIX + updated.decision_id, updated.to_dict())
+        current = self._record(raw)
+        updated = current.with_outcome(outcome, source="MANUAL_STUDY")
+        if current.outcome is not None:
+            if current.outcome != outcome:
+                raise ValueError("manual outcome already recorded; correction requires an audited correction flow")
+            return current
+        appended = self.storage.append_unique_list_item(
+            trusted,
+            self._OUTCOMES_KEY,
+            {
+                "decision_id": updated.decision_id,
+                "outcome": updated.outcome,
+                "outcome_source": "MANUAL_STUDY",
+            },
+            unique_field="decision_id",
+            limit=2000,
+        )
+        if appended:
+            return updated
+        # Another request may have won the unique append concurrently. Read
+        # its committed value and never silently replace a different outcome.
+        outcomes = self.storage.get(trusted, self._OUTCOMES_KEY)
+        existing = next(
+            (
+                item for item in outcomes or []
+                if isinstance(item, dict) and item.get("decision_id") == updated.decision_id
+            ),
+            None,
+        )
+        if existing is None or existing.get("outcome_source") != "MANUAL_STUDY":
+            raise ValueError("decision outcome append could not be verified")
+        if existing.get("outcome") != outcome:
+            raise ValueError("conflicting manual outcome was recorded concurrently")
         return updated
 
     def readiness(self) -> dict[str, object]:
