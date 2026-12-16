@@ -32,7 +32,7 @@ class _Service:
 
 def test_analysis_statistics_use_verified_request_context_not_local_runtime_context():
     service = _Service()
-    local_context = TenantContext("local-single-user", "local-user")
+    local_context = TenantContext("local-single-user", "configured-runtime-identity")
     request_context = TenantContext("tenant-remote", "subject-remote")
     app = build_standalone_application(
         ecosystem_service=service,
@@ -58,7 +58,7 @@ def test_analysis_statistics_use_verified_request_context_not_local_runtime_cont
 def test_remote_analysis_does_not_expose_process_global_news():
     service = _Service()
     remote = TenantContext("tenant-remote", "subject-remote")
-    local = TenantContext("local-single-user", "local-user")
+    local = TenantContext("local-single-user", "configured-runtime-identity")
     app = build_standalone_application(
         ecosystem_service=service,
         trusted_identity="configured-runtime-identity",
