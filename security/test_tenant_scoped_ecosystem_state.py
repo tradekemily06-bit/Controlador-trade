@@ -138,6 +138,36 @@ class TenantScopedEcosystemStateTests(unittest.TestCase):
                 {"worker-event", "request-event"},
             )
 
+    def test_concurrent_save_batches_and_single_appends_do_not_lose_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tenant-state.sqlite3"
+            tenant = TenantContext("tenant-a", "alice")
+            states = [
+                TenantScopedEcosystemState(SQLiteTenantStorage(path))
+                for _ in range(8)
+            ]
+
+            def write(index):
+                state = states[index % len(states)]
+                item = {
+                    "notification_id": f"mixed-event-{index}",
+                    "title": f"Event {index}",
+                }
+                if index % 2:
+                    state.save_notifications(tenant, [item])
+                else:
+                    state.append_notification(tenant, item)
+
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                list(pool.map(write, range(100)))
+
+            notifications = states[0].load_notifications(tenant)
+            self.assertEqual(len(notifications), 100)
+            self.assertEqual(
+                {item["notification_id"] for item in notifications},
+                {f"mixed-event-{index}" for index in range(100)},
+            )
+
     def test_save_notifications_rejects_missing_ids_before_writing_any_item(self):
         with tempfile.TemporaryDirectory() as directory:
             state = TenantScopedEcosystemState(
