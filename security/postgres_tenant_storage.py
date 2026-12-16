@@ -1244,16 +1244,17 @@ class PostgresTenantStorage(TenantStorageBoundary):
         if not isinstance(unique_value, str) or not unique_value.strip():
             raise ValueError(f"{unique_field} must be a non-empty string")
         encoded = self._encode(item)
+        normalized_item = json.loads(encoded)
         def op(connection: Any, cursor: Any) -> bool:
             current = self._locked_list(connection, cursor, tenant_id, subject_id, normalized)
             existing = next((entry for entry in current if entry.get(unique_field) == unique_value), None)
             if existing is not None:
-                if existing != item:
+                if existing != normalized_item:
                     raise ValueError("event_id already exists with different content")
                 return False
             if len(current) >= limit:
                 raise ValueError("tenant event list limit reached")
-            current.append(json.loads(encoded))
+            current.append(normalized_item)
             self._save_list(cursor, tenant_id, subject_id, normalized, current)
             return True
         return self._atomic(op)
