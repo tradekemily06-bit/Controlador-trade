@@ -106,7 +106,7 @@ def build_standalone_application(
 
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         # Only the WSGI route may supply this reserved key after OIDC and active-membership verification.
-        request_context = context.get("verified_tenant_context")
+        request_context = context.get("tenant_context")
         cabin_context = strategy_trial_context or trusted_tenant_context
         if cabin_context is None and isinstance(request_context, TenantContext):
             cabin_context = request_context
@@ -275,7 +275,7 @@ def build_standalone_application(
 
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
-        request_context = context.get("tenant_context")
+        request_context = context.get("verified_tenant_context")
         # The WSGI boundary inserts this context only after OIDC identity and
         # active tenant membership have been verified. Prefer it for every
         # tenant-owned Study operation; runtime defaults are local fallbacks.
