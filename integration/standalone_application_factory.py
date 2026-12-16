@@ -294,7 +294,10 @@ def build_standalone_application(
                 limit=limit,
                 confirmed=confirmed,
                 filters_ok=filters_ok,
-                decision_context=market_analysis_context,
+                decision_context=(
+                    request_context if isinstance(request_context, TenantContext)
+                    else market_analysis_context
+                ),
             )
             return _plain(result)
         request = context.get("senior_context_input")
