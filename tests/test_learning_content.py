@@ -27,3 +27,8 @@ def test_activity_accepts_open_concept_vocabulary():
 def test_invalid_confidence_is_rejected():
     with pytest.raises(LearningContentError):
         LearningObservation("x", "y", confidence=1.1)
+
+
+def test_event_id_must_not_be_blank():
+    with pytest.raises(LearningContentError):
+        LearningObservation("resource-1", "note", event_id=" ")
