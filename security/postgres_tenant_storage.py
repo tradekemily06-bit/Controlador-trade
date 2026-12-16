@@ -1222,7 +1222,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             if not isinstance(operation, dict):
                 raise ValueError("batch operations must be objects")
             key = self._scope(context, operation.get("key"))[2]
-            mode, item = operation.get("mode"), operation.get("item")
+            mode, item = operation.get("mode"), operation.get("item", {})
             if not isinstance(item, dict):
                 raise ValueError("batch item must be an object")
             item = json.loads(self._encode(item))
