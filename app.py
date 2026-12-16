@@ -257,6 +257,26 @@ def application(environ, start_response):
             request_id,
             environ,
         )
+    # Detailed health/status endpoints expose process-wide runtime, identity,
+    # storage and real-runtime telemetry. Keep only the isolated liveness probe
+    # remotely visible until an operator-scoped status boundary exists.
+    if remote_access_required and (
+        (path == "/api/health" and method == "GET")
+        or (path == "/api/status" and method == "GET")
+        or (path == "/api/runtime/real/status" and method == "GET")
+    ):
+        return _json_response(
+            start_response,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "error": "Telemetria detalhada do runtime indisponível remotamente até existir autorização de operador.",
+                "code": "REMOTE_OPERATOR_STATUS_NOT_CONFIGURED",
+                "execution_allowed": False,
+                "request_id": request_id,
+            },
+            request_id,
+            environ,
+        )
     # News polling and connection observability are process-wide today.
     # Until their providers/status are tenant-bound, do not expose shared state
     # through remote requests.
