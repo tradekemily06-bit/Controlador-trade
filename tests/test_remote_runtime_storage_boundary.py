@@ -43,3 +43,9 @@ def test_remote_runtime_blocks_before_creating_runtime_directory(tmp_path: Path)
             StandaloneRuntime(runtime_dir)
 
     assert not runtime_dir.exists()
+
+
+def test_legacy_global_learning_document_is_an_explicit_remote_blocker() -> None:
+    assert "legacy_global_learning_state" in REMOTE_LEGACY_STORE_BLOCKERS
+    with pytest.raises(RuntimeError, match="legacy_global_learning_state"):
+        validate_remote_legacy_store_boundary(required=True)
