@@ -67,3 +67,26 @@ def test_save_notifications_uses_conflict_detecting_idempotency(tmp_path):
             owner, [{**notification, "message": "Conflicting content"}]
         )
     assert state.load_notifications(owner) == [notification]
+
+
+def test_conflicting_ids_inside_batch_are_rejected_before_any_write(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite")
+    state = TenantScopedEcosystemState(storage)
+    owner = TenantContext("tenant-a", "subject-a")
+    first = {
+        "notification_id": "duplicate-in-batch",
+        "title": "First version",
+        "message": "Original",
+    }
+    conflicting = {
+        "notification_id": "duplicate-in-batch",
+        "title": "Changed version",
+        "message": "Conflicting payload",
+    }
+
+    with pytest.raises(
+        ValueError, match="notification_id reused with different content in one batch"
+    ):
+        state.save_notifications(owner, [first, conflicting])
+
+    assert state.load_notifications(owner) == []
