@@ -135,3 +135,84 @@ def test_decision_memory_readiness_reports_provider_without_claiming_production(
     assert readiness["production_durable"] is False
     assert readiness["production_ready"] is False
     assert readiness["execution_authorized"] is False
+
+
+def test_decision_outcome_is_append_only_and_idempotent(tmp_path):
+    memory = TenantScopedDecisionMemory(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    owner = TenantContext("tenant-a", "subject-a")
+    memory.save(owner, _record())
+
+    first = memory.record_outcome(owner, "decision-1", "WIN")
+    repeated = memory.record_outcome(owner, "decision-1", "WIN")
+
+    assert first.outcome == repeated.outcome == "WIN"
+    assert memory.load(owner)[0].outcome == "WIN"
+    outcomes = memory.storage.get(owner, memory._OUTCOMES_KEY)
+    assert len(outcomes) == 1
+
+
+def test_decision_outcome_rejects_silent_replacement(tmp_path):
+    memory = TenantScopedDecisionMemory(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    owner = TenantContext("tenant-a", "subject-a")
+    memory.save(owner, _record())
+    memory.record_outcome(owner, "decision-1", "WIN")
+
+    with pytest.raises(ValueError, match="correction requires an audited correction flow"):
+        memory.record_outcome(owner, "decision-1", "LOSS")
+    assert memory.load(owner)[0].outcome == "WIN"
+
+
+def test_concurrent_conflicting_outcomes_have_one_atomic_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    memory = TenantScopedDecisionMemory(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    owner = TenantContext("tenant-a", "subject-a")
+    memory.save(owner, _record())
+
+    def record(value):
+        try:
+            return memory.record_outcome(owner, "decision-1", value).outcome
+        except ValueError:
+            return "CONFLICT"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(record, ["WIN", "LOSS"] * 16))
+
+    assert results.count("CONFLICT") >= 1
+    assert set(results) <= {"WIN", "LOSS", "CONFLICT"}
+    stored = memory.load(owner)[0].outcome
+    assert stored in {"WIN", "LOSS"}
+    assert len(memory.storage.get(owner, memory._OUTCOMES_KEY)) == 1
+
+
+def test_decision_memory_reads_legacy_embedded_outcome_without_migration(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    memory = TenantScopedDecisionMemory(storage)
+    owner = TenantContext("tenant-a", "subject-a")
+    legacy_record = _record().with_outcome("WIN")
+    storage.put(owner, memory._RECORD_PREFIX + legacy_record.decision_id, legacy_record.to_dict())
+    storage.put(owner, memory._INDEX_KEY, [{"decision_id": legacy_record.decision_id}])
+
+    assert memory.load(owner)[0].outcome == "WIN"
+    assert storage.get(owner, memory._OUTCOMES_KEY) is None
+
+
+def test_decision_memory_rejects_conflict_between_legacy_outcome_and_ledger(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    memory = TenantScopedDecisionMemory(storage)
+    owner = TenantContext("tenant-a", "subject-a")
+    legacy_record = _record().with_outcome("WIN")
+    storage.put(owner, memory._RECORD_PREFIX + legacy_record.decision_id, legacy_record.to_dict())
+    storage.put(owner, memory._INDEX_KEY, [{"decision_id": legacy_record.decision_id}])
+    storage.append_unique_list_item(
+        owner,
+        memory._OUTCOMES_KEY,
+        {"decision_id": legacy_record.decision_id, "outcome": "LOSS", "outcome_source": "MANUAL_STUDY"},
+        unique_field="decision_id",
+        limit=2000,
+    )
+
+    with pytest.raises(ValueError, match="conflicts with append-only outcome ledger"):
+        memory.load(owner)
+    with pytest.raises(ValueError, match="conflicts with append-only outcome ledger"):
+        memory.record_outcome(owner, legacy_record.decision_id, "WIN")
