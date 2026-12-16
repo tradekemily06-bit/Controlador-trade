@@ -70,6 +70,13 @@ class TenantAtomicListStorage(Protocol):
     ) -> bool:
         ...
 
+    def append_idempotent_list_item(
+        self, context: TenantContext, key: str, item: dict[str, Any],
+        *, unique_field: str, limit: int,
+    ) -> bool:
+        """Append once; retries with identical content are no-ops, ID reuse with different content fails."""
+        ...
+
     def put_if_absent_with_index(
         self, context: TenantContext, record_key: str, record_value: Any,
         index_key: str, index_item: dict[str, Any],
