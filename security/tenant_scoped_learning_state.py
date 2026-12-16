@@ -113,25 +113,13 @@ class TenantScopedLearningStateStore:
             if not isinstance(collection, list):
                 raise ValueError(f"{collection_name} must be a list")
             key = self._KEYS[collection_name]
-            existing = self.storage.get(trusted, key) or []
-            if not isinstance(existing, list) or any(not isinstance(item, dict) for item in existing):
-                raise ValueError(f"stored tenant learning {collection_name} have an invalid shape")
-            existing_counts: dict[str, int] = {}
-            for stored_item in existing:
-                canonical_item = {field: value for field, value in stored_item.items() if field != "_record_id"}
-                fingerprint = self._fingerprint(canonical_item)
-                existing_counts[fingerprint] = existing_counts.get(fingerprint, 0) + 1
-            incoming_counts: dict[str, int] = {}
             for value in collection:
                 item = self._mapping(value)
-                fingerprint = self._fingerprint(item)
-                ordinal = incoming_counts.get(fingerprint, 0)
-                incoming_counts[fingerprint] = ordinal + 1
-                if ordinal < existing_counts.get(fingerprint, 0):
-                    continue
-                item["_record_id"] = self._stable_event_id(item, ordinal)
-                self.storage.append_unique_list_item(
-                    trusted, key, item, unique_field="_record_id",
+                event_id = item.get("event_id")
+                if not isinstance(event_id, str) or not event_id.strip():
+                    raise ValueError(f"{collection_name} require a stable source event_id")
+                self.storage.append_idempotent_list_item(
+                    trusted, key, item, unique_field="event_id",
                     limit=self._EVENT_LIMIT,
                 )
 
