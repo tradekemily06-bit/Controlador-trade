@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import asdict, is_dataclass
 from typing import Any, Mapping
 
@@ -53,18 +51,6 @@ class TenantScopedLearningStateStore:
         if isinstance(value, Mapping):
             return dict(value)
         raise ValueError("learning records must be dataclasses or mappings")
-
-    @staticmethod
-    def _fingerprint(item: dict[str, Any]) -> str:
-        canonical = json.dumps(
-            item, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-            allow_nan=False,
-        )
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-    @classmethod
-    def _stable_event_id(cls, item: dict[str, Any], ordinal: int) -> str:
-        return f"{cls._fingerprint(item)}:{ordinal}"
 
     def save(
         self,
