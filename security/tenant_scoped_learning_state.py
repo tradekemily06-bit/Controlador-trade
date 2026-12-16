@@ -33,7 +33,7 @@ class TenantScopedLearningStateStore:
         "activities": "study:activities",
         "attempts": "study:attempts",
     }
-    _LIMIT = 2000
+    _INDEX_LIMIT = 200\n    _EVENT_LIMIT = 2000
 
     def __init__(self, storage: TenantAtomicListStorage) -> None:
         if not isinstance(storage, TenantAtomicListStorage):
@@ -100,7 +100,7 @@ class TenantScopedLearningStateStore:
                 item[identity_field] = identity
                 self.storage.upsert_unique_list_item(
                     trusted, key, item, unique_fields=(identity_field,),
-                    limit=self._LIMIT,
+                    limit=self._INDEX_LIMIT,
                 )
 
         for collection_name in ("observations", "attempts"):
@@ -120,7 +120,7 @@ class TenantScopedLearningStateStore:
                 item["_record_id"] = self._stable_event_id(item, ordinal)
                 self.storage.append_unique_list_item(
                     trusted, key, item, unique_field="_record_id",
-                    limit=self._LIMIT,
+                    limit=self._EVENT_LIMIT,
                 )
 
     def load(self, context: TenantContext) -> dict[str, Any]:
