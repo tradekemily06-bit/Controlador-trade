@@ -3034,6 +3034,7 @@ class TestRemoteOIDCSignerInjection(unittest.TestCase):
     def test_remote_application_rejects_environment_only_signing_secret(self):
         class Runtime:
             closed = False
+            remote_persistence_required = True
             tenant_membership_resolver = object()
             postgres_assertion_signer_factory = None
 
