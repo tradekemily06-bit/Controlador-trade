@@ -257,6 +257,22 @@ def application(environ, start_response):
             request_id,
             environ,
         )
+    # RiskManager currently carries process-wide limits. Until risk policy is
+    # loaded from the authenticated tenant/subject context, do not disclose or
+    # serve one runtime-wide risk profile to remote users.
+    if remote_access_required and path == "/api/risk" and method == "GET":
+        return _json_response(
+            start_response,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "error": "Política de risco indisponível remotamente até ser vinculada ao tenant e usuário autenticados.",
+                "code": "TENANT_ISOLATION_NOT_IMPLEMENTED",
+                "execution_allowed": False,
+                "request_id": request_id,
+            },
+            request_id,
+            environ,
+        )
     # Market analysis and asset discovery still reach the legacy process-wide
     # broker service. Do not expose those paths remotely until their provider
     # and request context are tenant/subject-bound.
