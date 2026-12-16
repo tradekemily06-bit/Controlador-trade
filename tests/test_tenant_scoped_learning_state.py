@@ -136,3 +136,17 @@ def test_readiness_does_not_claim_production_or_execution_authority(tmp_path):
     assert readiness["production_durable"] is False
     assert readiness["production_ready"] is False
     assert readiness["execution_authorized"] is False
+
+
+def test_new_identical_attempt_is_preserved_as_a_distinct_event(tmp_path):
+    store = TenantScopedLearningStateStore(
+        SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    )
+    owner = TenantContext("tenant-a", "subject-a")
+    snapshot = _snapshot()
+
+    store.save(owner, **snapshot)
+    snapshot["attempts"].append(snapshot["attempts"][0])
+    store.save(owner, **snapshot)
+
+    assert len(store.load(owner)["attempts"]) == 2
