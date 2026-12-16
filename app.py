@@ -238,6 +238,25 @@ def application(environ, start_response):
             request_id,
             environ,
         )
+    if remote_access_required and path in {
+        "/api/analyze",
+        "/api/replay",
+        "/api/memory",
+        "/api/statistics",
+        "/api/outcome",
+    }:
+        return _json_response(
+            start_response,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "error": "Histórico de decisões indisponível remotamente até concluir o isolamento por tenant.",
+                "code": "TENANT_ISOLATION_NOT_IMPLEMENTED",
+                "execution_allowed": False,
+                "request_id": request_id,
+            },
+            request_id,
+            environ,
+        )
     if remote_access_required and (
         path == "/api/learning" or path.startswith("/api/learning/")
     ):
