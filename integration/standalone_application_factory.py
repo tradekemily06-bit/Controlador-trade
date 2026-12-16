@@ -61,6 +61,7 @@ def build_standalone_application(
     operation_learning_store: Any | None = None,
     tenant_learning_state_store: Any | None = None,
     tenant_fiscal_store_factory: TenantFiscalStoreFactory | None = None,
+    remote_access_required: bool = False,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
 
@@ -89,6 +90,21 @@ def build_standalone_application(
     app.market_data_provider_status = "REGISTERED_NOT_TESTED" if market_analyzer is not None else "NOT_CONFIGURED"
     app.market_data_registry = market_data_registry
 
+    def missing_verified_remote_context(context: Mapping[str, Any]) -> bool:
+        if not remote_access_required:
+            return False
+        request_context = context.get("verified_tenant_context")
+        return not (
+            isinstance(request_context, TenantContext)
+            and request_context.tenant_id != "local-single-user"
+        )
+
+    def remote_context_required_response() -> dict[str, Any]:
+        return {
+            "status": "VERIFIED_REQUEST_TENANT_CONTEXT_REQUIRED",
+            "execution_authorized": False,
+        }
+
     def tenant_decision_records(context: TenantContext | None, *, limit: int = 2000):
         """Load only records belonging to the trusted tenant/subject context."""
         if context is None:
@@ -106,6 +122,8 @@ def build_standalone_application(
         return summarize_tenant_decisions(records)
 
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        if missing_verified_remote_context(context):
+            return remote_context_required_response()
         request_context = context.get("verified_tenant_context")
         cabin_context = (
             request_context if isinstance(request_context, TenantContext)
@@ -153,6 +171,8 @@ def build_standalone_application(
         })
 
     def analysis(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        if missing_verified_remote_context(context):
+            return remote_context_required_response()
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("verified_tenant_context")
         if isinstance(request_context, TenantContext):
@@ -292,6 +312,8 @@ def build_standalone_application(
         }
 
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        if missing_verified_remote_context(context):
+            return remote_context_required_response()
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("verified_tenant_context")
         # The WSGI boundary inserts this context only after OIDC identity and
@@ -724,6 +746,8 @@ def build_standalone_application(
         })
 
     def memory(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        if missing_verified_remote_context(context):
+            return remote_context_required_response()
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("verified_tenant_context")
         memory_context = (
@@ -805,6 +829,8 @@ def build_standalone_application(
         }
 
     def fiscal(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        if missing_verified_remote_context(context):
+            return remote_context_required_response()
         request_context = context.get("verified_tenant_context")
         # Remote tenant identity is supplied only by the authenticated WSGI
         # boundary. It must override the local single-user runtime context.
@@ -851,6 +877,8 @@ def build_standalone_application(
         })
 
     def ecosystem_assistant(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        if missing_verified_remote_context(context):
+            return remote_context_required_response()
         if assistant is None:
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
         if not trusted_identity or not fiscal_owner_id:
@@ -896,6 +924,8 @@ def build_standalone_application(
         return _plain({**result, "execution_authorized": False})
 
     def control_center(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
+        if missing_verified_remote_context(context):
+            return remote_context_required_response()
         request_context = context.get("verified_tenant_context")
         center_context = (
             request_context if isinstance(request_context, TenantContext)
