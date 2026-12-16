@@ -55,6 +55,10 @@ class TenantFiscalStoreFactory:
             callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")
         ):
             raise TypeError("tenant fiscal shared storage adapter is incomplete")
+        if require_shared_storage and getattr(storage, "shared_database", False) is not True:
+            raise RuntimeError(
+                "remote tenant fiscal runtime requires an attested shared PostgreSQL adapter"
+            )
         self.storage = storage
         if self.storage is not None:
             self.storage.initialize_schema()
