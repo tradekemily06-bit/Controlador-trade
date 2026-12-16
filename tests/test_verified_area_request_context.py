@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from core.unified_intelligence import ApplicationArea
+from integration.standalone_application_factory import build_standalone_application
+from security.tenant_context import TenantContext
+
+
+class _GlobalServiceMustNotBeRead:
+    senior_context = None
+
+    def system_status(self):
+        raise AssertionError("remote Cabine must not read process-global status")
+
+    def risk_status(self):
+        raise AssertionError("remote Cabine must not read process-global risk")
+
+    def operational_observability(self):
+        raise AssertionError("remote Cabine must not read process-global operations")
+
+    def notification_summary(self):
+        raise AssertionError("remote Cabine must not read process-global notifications")
+
+    def notification_items(self, *, include_info=False):
+        raise AssertionError("remote Cabine must not read process-global notification items")
+
+    def health_alerts(self):
+        raise AssertionError("remote Cabine must not read process-global health alerts")
+
+    def connections(self):
+        raise AssertionError("remote Central must not read process-global connections")
+
+    def saas_status(self):
+        raise AssertionError("remote Central must not read process-global SaaS status")
+
+    def get_preferences(self):
+        raise AssertionError("remote Central must not read process-global preferences")
+
+
+class _Assistant:
+    def __init__(self):
+        self.contexts = []
+
+    def ask_tenant(self, context, fiscal_factory, task, *, cid=None):
+        self.contexts.append(context)
+        return {"status": "TENANT_ASSISTANT_CALLED", "execution_authorized": False}
+
+
+class _FiscalFactory:
+    def get(self, context):
+        return object()
+
+
+def _application(assistant=None):
+    local = TenantContext("local-single-user", "local-user")
+    return build_standalone_application(
+        ecosystem_service=_GlobalServiceMustNotBeRead(),
+        trusted_identity="local-user",
+        trusted_tenant_context=local,
+        strategy_trial_context=local,
+        assistant=assistant,
+        fiscal_owner_id="local-owner",
+        tenant_fiscal_store_factory=_FiscalFactory(),
+    )
+
+
+def test_cabin_uses_verified_request_context_instead_of_local_runtime_context():
+    app = _application()
+    remote = TenantContext("tenant-remote", "subject-remote")
+
+    response = app.handle(
+        area=ApplicationArea.COMMAND_CABIN,
+        task="overview",
+        context={"verified_tenant_context": remote, "tenant_context": remote},
+    )
+
+    assert response["result"]["status"] == "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED"
+    assert response["execution_authorized"] is False
+
+
+def test_central_uses_verified_request_context_instead_of_local_runtime_context():
+    app = _application()
+    remote = TenantContext("tenant-remote", "subject-remote")
+
+    response = app.handle(
+        area=ApplicationArea.CONTROL_CENTER,
+        task="overview",
+        context={"verified_tenant_context": remote, "tenant_context": remote},
+    )
+
+    assert response["result"]["status"] == "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED"
+    assert response["execution_authorized"] is False
+
+
+def test_assistant_uses_verified_request_context_instead_of_local_runtime_context():
+    assistant = _Assistant()
+    app = _application(assistant=assistant)
+    remote = TenantContext("tenant-remote", "subject-remote")
+
+    response = app.handle(
+        area=ApplicationArea.ECOSYSTEM_ASSISTANT,
+        task="explain a concept",
+        context={"verified_tenant_context": remote, "tenant_context": remote},
+    )
+
+    assert assistant.contexts == [remote]
+    assert response["result"]["status"] == "TENANT_ASSISTANT_CALLED"
+    assert response["execution_authorized"] is False
