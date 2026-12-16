@@ -49,3 +49,15 @@ def test_legacy_global_learning_document_is_an_explicit_remote_blocker() -> None
     assert "legacy_global_learning_state" in REMOTE_LEGACY_STORE_BLOCKERS
     with pytest.raises(RuntimeError, match="legacy_global_learning_state"):
         validate_remote_legacy_store_boundary(required=True)
+
+
+def test_tenant_fiscal_routes_do_not_depend_on_legacy_global_fiscal_stores() -> None:
+    # The seven-area fiscal handler selects TenantFiscalStoreFactory using
+    # verified_tenant_context; the WSGI fiscal API additionally requires the
+    # shared-store durability and backup/restore attestation. The old
+    # single-user repositories remain local compatibility only.
+    assert "fiscal_reserve_and_pending_queues" not in REMOTE_LEGACY_STORE_BLOCKERS
+
+    # This is not remote readiness: the other global stores still fail closed.
+    with pytest.raises(RuntimeError, match="ecosystem_preferences_and_notification_state"):
+        validate_remote_legacy_store_boundary(required=True)
