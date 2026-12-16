@@ -42,7 +42,7 @@ from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 class EcosystemService:
     """Application orchestration; broker execution remains outside this layer."""
 
-    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, default_tenant_context: TenantContext | None = None, tenant_notification_dispatcher: Any | None = None) -> None:
+    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, default_tenant_context: TenantContext | None = None, tenant_notification_dispatcher: Any | None = None, legacy_learning_disabled: bool = False) -> None:
         self.engine = engine or SignalEngine()
         self.store = decision_store or DecisionStore()
         if tenant_decision_memory is not None and not isinstance(tenant_decision_memory, TenantScopedDecisionMemory):
@@ -65,8 +65,17 @@ class EcosystemService:
         self.operational_runtime = operational_runtime
         self.learning_source_gate = LearningSourceGate()
         self.learning_professor = LearningProfessor()
+        if not isinstance(legacy_learning_disabled, bool):
+            raise TypeError("legacy_learning_disabled must be a boolean")
+        if legacy_learning_disabled and learning_state_store is not None:
+            raise ValueError("legacy global learning storage cannot be injected when tenant-scoped learning is required")
+        self.legacy_learning_disabled = legacy_learning_disabled
         self.learning_state_store = learning_state_store
-        learning_state = learning_state_store.load() if learning_state_store is not None else {}
+        learning_state = (
+            {} if legacy_learning_disabled
+            else learning_state_store.load() if learning_state_store is not None
+            else {}
+        )
         self.learning_sources: dict[str, LearningSource] = learning_state.get('sources', {})
         self.learning_resources: dict[str, LearningResource] = learning_state.get('resources', {})
         self.learning_observations: list[LearningObservation] = learning_state.get('observations', [])
@@ -156,7 +165,12 @@ class EcosystemService:
             ),
         }
 
+    def _require_legacy_learning_enabled(self) -> None:
+        if self.legacy_learning_disabled:
+            raise RuntimeError("legacy global learning is disabled; use the verified tenant-scoped Study store")
+
     def _persist_learning_state(self) -> None:
+        self._require_legacy_learning_enabled()
         if self.learning_state_store is not None:
             self.learning_state_store.save(
                 sources=self.learning_sources,
@@ -330,6 +344,7 @@ class EcosystemService:
         return [item.to_dict() for item in self.memory[-limit:]][::-1]
 
     def screen_learning_source(self, payload: dict[str, Any]) -> LearningSource:
+        self._require_legacy_learning_enabled()
         source_type = LearningSourceType(str(payload.get("source_type", "LINK")).upper())
         source = self.learning_source_gate.intake(source_id=str(payload.get("source_id", "")), source_type=source_type, uri=str(payload.get("uri", "")))
         if source.source_id in self.learning_sources:
@@ -339,21 +354,25 @@ class EcosystemService:
         return source
 
     def validate_learning_source(self, source: LearningSource, *, content_verified: bool, security_checked: bool) -> LearningSource:
+        self._require_legacy_learning_enabled()
         updated = self.learning_source_gate.validate_content(source, content_verified=content_verified, security_checked=security_checked)
         self.learning_sources[updated.source_id] = updated
         self._persist_learning_state()
         return updated
 
     def admit_learning_knowledge(self, source: LearningSource, *, knowledge_validated: bool) -> LearningSource:
+        self._require_legacy_learning_enabled()
         updated = self.learning_source_gate.admit_knowledge(source, knowledge_validated=knowledge_validated)
         self.learning_sources[updated.source_id] = updated
         self._persist_learning_state()
         return updated
 
     def learning_sources_view(self) -> list[dict[str, Any]]:
+        self._require_legacy_learning_enabled()
         return [asdict(item) | {"source_type": item.source_type.value, "status": item.status.value} for item in self.learning_sources.values()]
 
     def add_learning_resource(self, payload: dict[str, Any]) -> LearningResource:
+        self._require_legacy_learning_enabled()
         resource = LearningResource(resource_id=str(payload.get("resource_id", "")), title=str(payload.get("title", "")), content_type=ContentType(str(payload.get("content_type", "OTHER")).upper()), source_url=payload.get("source_url"), source_name=payload.get("source_name"), status=LearningStatus(str(payload.get("status", "RECEIVED")).upper()), tags=normalize_tags(tuple(payload.get("tags", ()) or ())))
         if resource.resource_id in self.learning_resources:
             raise ValueError("resource_id já cadastrado")
@@ -365,9 +384,11 @@ class EcosystemService:
         return resource
 
     def learning_resources_view(self) -> list[dict[str, Any]]:
+        self._require_legacy_learning_enabled()
         return [asdict(item) | {"content_type": item.content_type.value, "status": item.status.value, "source_security": (self.learning_sources[item.resource_id].status.value if item.resource_id in self.learning_sources else None)} for item in self.learning_resources.values()]
 
     def add_learning_observation(self, payload: dict[str, Any]) -> LearningObservation:
+        self._require_legacy_learning_enabled()
         resource_id = str(payload.get("resource_id", ""))
         validated = bool(payload.get("validated", False))
         if resource_id not in self.learning_resources:
@@ -381,9 +402,11 @@ class EcosystemService:
         return observation
 
     def learning_observations_view(self) -> list[dict[str, Any]]:
+        self._require_legacy_learning_enabled()
         return [asdict(item) for item in self.learning_observations]
 
     def add_learning_activity(self, payload: dict[str, Any]) -> LearningActivity:
+        self._require_legacy_learning_enabled()
         activity = LearningActivity(activity_id=str(payload.get("activity_id", "")), prompt=str(payload.get("prompt", "")), expected_concepts=normalize_tags(tuple(payload.get("expected_concepts", ()) or ())), difficulty=str(payload.get("difficulty", "UNSPECIFIED")))
         if activity.activity_id in self.learning_activities:
             raise ValueError("activity_id já cadastrado")
@@ -392,6 +415,7 @@ class EcosystemService:
         return activity
 
     def generate_professor_activity(self, payload: dict[str, Any]) -> LearningActivity:
+        self._require_legacy_learning_enabled()
         activity = self.learning_professor.build_activity(ProfessorActivitySpec(activity_id=str(payload.get("activity_id", "")), knowledge_id=str(payload.get("knowledge_id", "")), statement=str(payload.get("statement", "")), concept=str(payload.get("concept", "")), difficulty=str(payload.get("difficulty", "INTERMEDIATE"))), knowledge_validated=bool(payload.get("knowledge_validated", False)))
         if activity.activity_id in self.learning_activities:
             raise ValueError("activity_id já cadastrado")
@@ -400,9 +424,11 @@ class EcosystemService:
         return activity
 
     def learning_activities_view(self) -> list[dict[str, Any]]:
+        self._require_legacy_learning_enabled()
         return [asdict(item) for item in self.learning_activities.values()]
 
     def add_learning_attempt(self, payload: dict[str, Any]) -> LearningAttempt:
+        self._require_legacy_learning_enabled()
         activity_id = str(payload.get("activity_id", ""))
         if activity_id not in self.learning_activities:
             raise ValueError("activity_id não encontrado")
@@ -412,6 +438,7 @@ class EcosystemService:
         return attempt
 
     def learning_summary(self) -> dict[str, Any]:
+        self._require_legacy_learning_enabled()
         return {"resources": self.learning_resources_view(), "observations": self.learning_observations_view(), "activities": self.learning_activities_view(), "attempts": [asdict(item) for item in self.learning_attempts], "learning_sources": self.learning_sources_view(), "execution_allowed": False, "learning_authorizes_trading": False, "external_learning_sources_require_validation": True, "professor_uses_validated_knowledge_only": True}
 
     def risk_status(self) -> dict[str, Any]:
@@ -641,10 +668,10 @@ class EcosystemService:
             if self.tenant_notification_dispatcher is not None
             else "SQLITE" if self.notification_state_store is not None else "IN_MEMORY"
         )
-        components = {"decision_engine": "ONLINE", "memory": "ONLINE", "replay": "ONLINE", "statistics": "ONLINE", "risk_gate": "ONLINE", "automation": "ONLINE", "learning": "ONLINE", "memory_persistence": memory_persistence, "learning_persistence": "SQLITE" if self.learning_state_store is not None else "IN_MEMORY", "notification_persistence": notification_persistence, "news": news_component, "mt5_demo": mt5_status, "real": "DESABILITADO", "saas": "FOUNDATION", "production_storage": str(production_storage["state"]), "production_operation_gate": str(production_gate["storage_state"]), "trusted_identity_provider": str(identity["trusted_identity_provider"]), "tenant_isolation": str(identity["tenant_isolation"])}
+        components = {"decision_engine": "ONLINE", "memory": "ONLINE", "replay": "ONLINE", "statistics": "ONLINE", "risk_gate": "ONLINE", "automation": "ONLINE", "learning": "ONLINE", "memory_persistence": memory_persistence, "learning_persistence": ("TENANT_SCOPED_ONLY" if self.legacy_learning_disabled else "SQLITE" if self.learning_state_store is not None else "IN_MEMORY"), "notification_persistence": notification_persistence, "news": news_component, "mt5_demo": mt5_status, "real": "DESABILITADO", "saas": "FOUNDATION", "production_storage": str(production_storage["state"]), "production_operation_gate": str(production_gate["storage_state"]), "trusted_identity_provider": str(identity["trusted_identity_provider"]), "tenant_isolation": str(identity["tenant_isolation"])}
         alerts = build_health_alerts(components)
         health = "CRITICAL" if any(alert.severity == "CRITICAL" for alert in alerts) else ("WARNING" if alerts else "OK")
-        return {"mode": "SIMULACAO", "execution_allowed": False, "execution": "bloqueada_por_padrao", "decision_engine": components["decision_engine"], "memory": components["memory"], "replay": components["replay"], "statistics": components["statistics"], "risk_gate": components["risk_gate"], "learning": components["learning"], "news": components["news"], "mt5_demo": components["mt5_demo"], "real": components["real"], "saas": components["saas"], "components": components, "health": health, "alerts": [alert.to_dict() for alert in alerts], "memory_persistence": memory_persistence, "learning_persistence": "SQLITE" if self.learning_state_store is not None else "IN_MEMORY", "notification_persistence": notification_persistence, "production_storage": production_storage, "production_operation_gate": production_gate, "operational_observability": observability, **identity}
+        return {"mode": "SIMULACAO", "execution_allowed": False, "execution": "bloqueada_por_padrao", "decision_engine": components["decision_engine"], "memory": components["memory"], "replay": components["replay"], "statistics": components["statistics"], "risk_gate": components["risk_gate"], "learning": components["learning"], "news": components["news"], "mt5_demo": components["mt5_demo"], "real": components["real"], "saas": components["saas"], "components": components, "health": health, "alerts": [alert.to_dict() for alert in alerts], "memory_persistence": memory_persistence, "learning_persistence": ("TENANT_SCOPED_ONLY" if self.legacy_learning_disabled else "SQLITE" if self.learning_state_store is not None else "IN_MEMORY"), "notification_persistence": notification_persistence, "production_storage": production_storage, "production_operation_gate": production_gate, "operational_observability": observability, **identity}
 
     def health_alerts(self) -> list[dict[str, Any]]:
         return [asdict(item) for item in build_health_alerts(self.operational_observability())]
