@@ -3067,3 +3067,77 @@ def test_news_evidence_signer_rejects_missing_or_mismatched_host_signer():
         _resolve_news_assertion_signer(
             lambda: wrong_signer, expected_issuer="https://identity.example"
         )
+
+
+
+def test_remote_study_write_uses_verified_request_owner_not_runtime_default():
+    from types import SimpleNamespace
+    from integration.ecosystem_service import EcosystemService
+    from integration.standalone_application_factory import build_standalone_application
+    from security.tenant_context import TenantContext
+
+    runtime_owner = TenantContext("local-single-user", "runtime-owner")
+
+    class TrialLedger:
+        storage = SimpleNamespace(shared_database=True, production_durable=True)
+
+        def __init__(self):
+            self.contexts = []
+
+        def record_selection_trial(self, context, **kwargs):
+            self.contexts.append(context)
+            return {
+                "status": "RECORDED",
+                "tenant_id": context.tenant_id,
+                "subject_id": context.subject_id,
+            }
+
+    ledger = TrialLedger()
+    runtime = FakeRuntime()
+    runtime.strategy_trial_ledger = ledger
+    runtime.application = build_standalone_application(
+        ecosystem_service=EcosystemService(),
+        trusted_identity="runtime-owner",
+        trusted_tenant_context=runtime_owner,
+        strategy_trial_context=runtime_owner,
+        strategy_trial_ledger=ledger,
+    )
+    app = StandaloneWSGIApplication(runtime)
+    settings = {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+        "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+    }
+    with patch.dict("os.environ", settings, clear=True):
+        status, body = call_wsgi(
+            app,
+            "/api/study/route",
+            method="POST",
+            body={
+                "operation": "record_selection_trial",
+                "verified_tenant_context": {"tenant_id": "tenant-evil", "subject_id": "mallory"},
+                "experiment_id": "experiment-a",
+                "trial_id": "trial-a",
+                "strategy_version": "v1",
+                "dataset_id": "dataset-a",
+                "dataset_fingerprint": "sha256:dataset-a",
+                "window_start": "2026-12-01T00:00:00Z",
+                "window_end": "2026-12-02T00:00:00Z",
+                "evaluated_at": "2026-12-03T00:00:00Z",
+                "metrics": {},
+            },
+            remote_addr="203.0.113.10",
+            authorization="Bearer shared-gateway-secret",
+            identity_verified=True,
+            remote_user="alice",
+            tenant_id="tenant-a",
+        )
+
+    assert status == "200 OK"
+    assert len(ledger.contexts) == 1
+    assert ledger.contexts[0].tenant_id == "tenant-a"
+    assert ledger.contexts[0].subject_id == "alice"
+    assert body["result"]["strategy_trial"]["tenant_id"] == "tenant-a"
+    assert body["result"]["strategy_trial"]["subject_id"] == "alice"
+    assert body["execution_authorized"] is False
+    assert body["promotion_allowed"] is False

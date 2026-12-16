@@ -2442,7 +2442,7 @@ class StandaloneWSGIApplication:
                 result = application.handle(
                     area=ApplicationArea.STUDY,
                     task=operation,
-                    context={**payload, "tenant_context": tenant_context},
+                    context={**payload, "tenant_context": tenant_context, "verified_tenant_context": tenant_context},
                 )
             except (ValueError, TypeError, json.JSONDecodeError) as exc:
                 return _json_response(

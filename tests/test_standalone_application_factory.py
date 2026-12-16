@@ -549,7 +549,7 @@ def test_study_handler_prefers_verified_request_tenant_over_local_context():
         context={
             "operation": "strategy_trials",
             "experiment_id": "exp-remote",
-            "tenant_context": request_owner,
+            "verified_tenant_context": request_owner,
         },
     )
     assert result["status"] == "CONNECTED"
