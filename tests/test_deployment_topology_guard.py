@@ -22,6 +22,20 @@ class DeploymentTopologyGuardTests(unittest.TestCase):
                 )
                 self.assertEqual(result["storage_backend"], "LOCAL_SQLITE")
 
+    def test_rejects_remote_access_when_runtime_still_uses_local_sqlite(self):
+        for backend in ("sqlite", "local_sqlite", " SQLITE "):
+            with self.subTest(backend=backend), self.assertRaisesRegex(
+                RuntimeError, "remote access is blocked while the runtime topology is local SQLite"
+            ):
+                validate_single_replica_sqlite_topology(
+                    {"CONTROLADOR_STORAGE_BACKEND": backend},
+                    remote_access_required=True,
+                )
+
+    def test_remote_access_requirement_must_be_boolean(self):
+        with self.assertRaisesRegex(TypeError, "remote_access_required must be a boolean"):
+            validate_single_replica_sqlite_topology({}, remote_access_required="true")
+
     def test_rejects_declared_shared_backend_until_it_is_really_wired(self):
         for backend in ("postgres", "postgresql", "mysql", "redis", ""):
             with self.subTest(backend=backend), self.assertRaisesRegex(
