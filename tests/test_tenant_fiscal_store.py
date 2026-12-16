@@ -273,6 +273,8 @@ def test_shared_storage_injection_routes_all_three_fiscal_repositories(tmp_path)
 
 
 def test_remote_tenant_fiscal_factory_rejects_unattested_storage(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+
     class LocalLikeStorage:
         def initialize_schema(self):
             raise AssertionError("unattested storage must be rejected before initialization")
@@ -282,11 +284,11 @@ def test_remote_tenant_fiscal_factory_rejects_unattested_storage(tmp_path):
 
     with pytest.raises(RuntimeError, match="attested shared PostgreSQL adapter"):
         TenantFiscalStoreFactory(
-            tmp_path,
+            runtime_dir,
             storage=LocalLikeStorage(),
             require_shared_storage=True,
         )
-    assert not tmp_path.exists()
+    assert not runtime_dir.exists()
 
 
 def test_remote_tenant_fiscal_factory_accepts_only_explicit_shared_database_adapter(tmp_path):
