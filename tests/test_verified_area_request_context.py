@@ -105,3 +105,45 @@ def test_assistant_uses_verified_request_context_instead_of_local_runtime_contex
     assert assistant.contexts == [remote]
     assert response["result"]["status"] == "TENANT_ASSISTANT_CALLED"
     assert response["execution_authorized"] is False
+
+
+class _TenantMemoryStore:
+    def __init__(self):
+        self.contexts = []
+
+    def load(self, context, *, limit=2000):
+        self.contexts.append(context)
+        return []
+
+
+class _MemoryService(_GlobalServiceMustNotBeRead):
+    def __init__(self):
+        self.tenant_decision_memory = _TenantMemoryStore()
+        self.memory_contexts = []
+
+    def tenant_memory_view(self, context, *, limit=100):
+        self.memory_contexts.append(context)
+        return []
+
+
+def test_memory_uses_verified_request_context_instead_of_local_runtime_context():
+    local = TenantContext("local-single-user", "local-user")
+    remote = TenantContext("tenant-remote", "subject-remote")
+    service = _MemoryService()
+    app = build_standalone_application(
+        ecosystem_service=service,
+        trusted_identity="local-user",
+        trusted_tenant_context=local,
+        strategy_trial_context=local,
+    )
+
+    response = app.handle(
+        area=ApplicationArea.MEMORY,
+        task="overview",
+        context={"operation": "overview", "verified_tenant_context": remote},
+    )
+
+    assert service.tenant_decision_memory.contexts == [remote]
+    assert service.memory_contexts == [remote]
+    assert response["result"]["status"] == "TENANT_MEMORY_AVAILABLE"
+    assert response["execution_authorized"] is False
