@@ -216,6 +216,28 @@ def application(environ, start_response):
     request_id = SECURITY.request_id()
     path = environ.get("PATH_INFO", "/")
     method = environ.get("REQUEST_METHOD", "GET").upper()
+    # Study still uses process-global LearningStateStore state. Until every
+    # request is bound to a verified tenant/subject repository, remote reads
+    # and writes must fail closed rather than expose or mutate shared state.
+    remote_access_required = os.environ.get(
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
+    ).strip().lower() in {"1", "true", "yes"}
+    if remote_access_required and (
+        path == "/api/learning" or path.startswith("/api/learning/")
+    ):
+        return _json_response(
+            start_response,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "error": "Área de Estudo indisponível remotamente até concluir o isolamento por tenant.",
+                "code": "TENANT_ISOLATION_NOT_IMPLEMENTED",
+                "execution_allowed": False,
+                "learning_authorizes_trading": False,
+                "request_id": request_id,
+            },
+            request_id,
+            environ,
+        )
     # Missão permanente somente leitura: bloquear antes de ler payload, validar
     # credenciais de mutação ou alcançar qualquer serviço/adaptador de execução.
     if READ_ONLY_MISSION and method == "POST" and path in READ_ONLY_BLOCKED_RUNTIME_POST_PATHS:
