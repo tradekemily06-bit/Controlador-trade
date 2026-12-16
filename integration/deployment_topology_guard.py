@@ -6,6 +6,8 @@ import os
 
 def validate_single_replica_sqlite_topology(
     environ: dict[str, str] | None = None,
+    *,
+    remote_access_required: bool = False,
 ) -> dict[str, object]:
     """Reject unsupported storage/topology declarations instead of silently ignoring them.
 
@@ -15,8 +17,16 @@ def validate_single_replica_sqlite_topology(
     Replica count is an operator declaration, not automatic replica discovery.
     """
     values = os.environ if environ is None else environ
+    if not isinstance(remote_access_required, bool):
+        raise TypeError("remote_access_required must be a boolean")
 
     backend = str(values.get("CONTROLADOR_STORAGE_BACKEND", "sqlite")).strip().lower()
+    if remote_access_required and backend in {"sqlite", "local_sqlite"}:
+        raise RuntimeError(
+            "remote access is blocked while the runtime topology is local SQLite; "
+            "remote startup requires every runtime store, lease, worker and outbox "
+            "to use verified shared durable adapters"
+        )
     if backend not in {"sqlite", "local_sqlite"}:
         raise RuntimeError(
             "unsupported CONTROLADOR_STORAGE_BACKEND: this runtime is still wired "
