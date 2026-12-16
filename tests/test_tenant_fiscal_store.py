@@ -200,6 +200,9 @@ def test_shared_storage_injection_routes_all_three_fiscal_repositories(tmp_path)
     owner_id = f"tenant:{TenantFiscalStoreFactory._owner_digest(context)}"
     database = tmp_path / "shared-fiscal.sqlite3"
     migrate_fiscal_schema(str(database), trusted_owner_id=owner_id)
+    # The domestic queue owns a separate schema initializer in the SQLite path.
+    from finance.fiscal_domestic_pending import FiscalDomesticPendingQueue
+    FiscalDomesticPendingQueue(str(database))
 
     class SharedStorage:
         fiscal_ready_for_production = True
