@@ -1048,6 +1048,54 @@ class StandaloneWSGITests(unittest.TestCase):
         )
 
 
+    def test_remote_preferences_are_isolated_by_verified_tenant_and_subject(self):
+        runtime = FakeRuntime()
+        runtime.tenant_state = FakeRuntime.TenantState()
+        app = StandaloneWSGIApplication(runtime)
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+        }
+        with patch.dict("os.environ", settings):
+            status, alice_write = call_wsgi(
+                app, "/api/user/preferences", method="PUT",
+                body={"preferences": {"theme": "dark"}},
+                remote_addr="203.0.113.10",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+            )
+            self.assertEqual(status, "200 OK")
+            status, bob_write = call_wsgi(
+                app, "/api/user/preferences", method="PUT",
+                body={"preferences": {"theme": "light"}},
+                remote_addr="203.0.113.10",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True, remote_user="bob", tenant_id="tenant-a",
+            )
+            self.assertEqual(status, "200 OK")
+            status, alice_read = call_wsgi(
+                app, "/api/user/preferences",
+                remote_addr="203.0.113.10",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+            )
+            self.assertEqual(status, "200 OK")
+            status, bob_read = call_wsgi(
+                app, "/api/user/preferences",
+                remote_addr="203.0.113.10",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True, remote_user="bob", tenant_id="tenant-a",
+            )
+
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(alice_write["scope"], "TENANT_SCOPED")
+        self.assertEqual(bob_write["scope"], "TENANT_SCOPED")
+        self.assertEqual(alice_read["preferences"], {"theme": "dark"})
+        self.assertEqual(bob_read["preferences"], {"theme": "light"})
+        self.assertFalse(alice_read["execution_authorized"])
+        self.assertFalse(bob_read["execution_authorized"])
+
     def test_remote_notifications_are_isolated_by_verified_tenant_and_subject(self):
         runtime = FakeRuntime()
         runtime.tenant_state.save_notifications(

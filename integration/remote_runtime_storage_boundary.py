@@ -1,18 +1,17 @@
 """Fail-closed boundary for legacy global stores in remote runtime mode.
 
-The standalone runtime retains legacy single-user SQLite fiscal repositories
-for local compatibility. Remote fiscal API routes and the seven-area Fiscal
-Reserve/Assistant handlers select TenantFiscalStoreFactory repositories from
-the verified request TenantContext; shared storage additionally requires the
-factory's durability and backup/restore attestation. The remaining global
-ecosystem, learning, decision and notification stores are still not fully
-tenant/subject scoped and therefore continue to block remote startup.
+The standalone runtime retains legacy single-user SQLite stores for local
+compatibility. Remote fiscal, preferences and notification request paths use
+verified TenantContext values and tenant-scoped repositories. Shared remote
+storage is independently gated by the required PostgreSQL adapters and signed
+backup/restore evidence. The global learning document, decision history and
+legacy notification outbox remain local-only and continue to block remote
+startup until they are safely replaced or explicitly isolated.
 """
 from __future__ import annotations
 
 
 REMOTE_LEGACY_STORE_BLOCKERS = (
-    "ecosystem_preferences_and_notification_state",
     "legacy_global_learning_state",
     "legacy_decision_history",
     "legacy_notification_outbox",
@@ -20,7 +19,7 @@ REMOTE_LEGACY_STORE_BLOCKERS = (
 
 
 def validate_remote_legacy_store_boundary(*, required: bool) -> None:
-    """Block remote startup until every remaining legacy global store is tenant-scoped."""
+    """Block remote startup until remaining global learning/decision/outbox stores are safe."""
     if type(required) is not bool:
         raise TypeError("required must be a boolean")
     if not required:
@@ -31,7 +30,7 @@ def validate_remote_legacy_store_boundary(*, required: bool) -> None:
         + ", ".join(REMOTE_LEGACY_STORE_BLOCKERS)
         + ". Local SIMULAÇÃO remains supported; remote access requires these "
         "existing services to be rebound to authorized tenant-scoped storage. "
-        "Fiscal requests already use verified tenant/subject repositories and "
-        "remain independently gated by shared PostgreSQL durability and "
-        "backup/restore attestation."
+        "Fiscal, preferences and notification inbox request paths already use "
+        "verified tenant/subject repositories; shared PostgreSQL durability and "
+        "backup/restore evidence remain mandatory."
     )
