@@ -227,6 +227,20 @@ class EcosystemService:
             results.append({"step": index, **record.to_dict()})
         return results
 
+    def replay_for_tenant(
+        self, cases: Iterable[dict[str, Any]], context: TenantContext
+    ) -> list[dict[str, Any]]:
+        """Replay cases under the authenticated request tenant, never the global store."""
+        if not isinstance(context, TenantContext) or context.tenant_id == "local-single-user":
+            raise PermissionError("verified remote tenant context is required")
+        results: list[dict[str, Any]] = []
+        for index, payload in enumerate(cases, start=1):
+            if not isinstance(payload, dict):
+                raise ValueError("cada cenário deve ser um objeto")
+            record = self.analyze_for_tenant(payload, context)
+            results.append({"step": index, **record.to_dict()})
+        return results
+
     def analyze_for_tenant(self, payload: dict[str, Any], context: TenantContext) -> DecisionRecord:
         """Analyze and persist one decision under the explicitly authorized subject.
 
