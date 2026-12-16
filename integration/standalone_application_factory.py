@@ -157,6 +157,10 @@ def build_standalone_application(
         request_context = context.get("verified_tenant_context")
         analysis_context = (
             request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context
+            if strategy_trial_context is not None and strategy_trial_context.tenant_id != "local-single-user"
+            else trusted_tenant_context
+            if trusted_tenant_context is not None and trusted_tenant_context.tenant_id != "local-single-user"
             else None if trusted_identity
             else strategy_trial_context or trusted_tenant_context
         )
@@ -661,13 +665,13 @@ def build_standalone_application(
             })
         if operation in {"sources", "learning_sources"}:
             payload = (
-                {"learning_sources": _plain(tenant_study_state["sources"])}
+                {"learning_sources": _plain(list(tenant_study_state["sources"].values()))}
                 if tenant_study_state is not None
                 else {"learning_sources": ecosystem_service.learning_sources_view()}
             )
         elif operation in {"resources", "learning_resources"}:
             payload = (
-                {"resources": _plain(tenant_study_state["resources"])}
+                {"resources": _plain(list(tenant_study_state["resources"].values()))}
                 if tenant_study_state is not None
                 else {"resources": ecosystem_service.learning_resources_view()}
             )
@@ -680,7 +684,7 @@ def build_standalone_application(
         elif operation in {"activities", "learning_activities"}:
             payload = {
                 "activities": (
-                    _plain(tenant_study_state["activities"])
+                    _plain(list(tenant_study_state["activities"].values()))
                     if tenant_study_state is not None
                     else ecosystem_service.learning_activities_view()
                 ),
