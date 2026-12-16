@@ -338,15 +338,48 @@ def build_standalone_application(
             "attempts", "learning_attempts",
         }
         if remote_tenant_request:
-            if tenant_learning_state_store is None and operation in tenant_study_read_operations:
+            if tenant_learning_state_store is None and (
+                operation in tenant_study_read_operations or operation == "save_learning_snapshot"
+            ):
                 return {
                     "status": "TENANT_STUDY_STORE_NOT_CONNECTED",
                     "records": [],
                     "execution_authorized": False,
                     "learning_authorizes_trading": False,
                 }
-            if tenant_learning_state_store is not None:
+            if tenant_learning_state_store is not None and operation in tenant_study_read_operations:
                 tenant_study_state = tenant_learning_state_store.load(request_context)
+
+        if operation == "save_learning_snapshot":
+            if not remote_tenant_request:
+                return {
+                    "status": "REMOTE_VERIFIED_TENANT_CONTEXT_REQUIRED",
+                    "execution_authorized": False,
+                    "learning_authorizes_trading": False,
+                }
+            snapshot = {
+                "sources": context.get("sources"),
+                "resources": context.get("resources"),
+                "observations": context.get("observations"),
+                "activities": context.get("activities"),
+                "attempts": context.get("attempts"),
+            }
+            tenant_learning_state_store.save(request_context, **snapshot)
+            saved_state = tenant_learning_state_store.load(request_context)
+            return _plain({
+                "status": "TENANT_STUDY_SNAPSHOT_SAVED",
+                "scope": "TENANT_AND_SUBJECT",
+                "counts": {
+                    "sources": len(saved_state["sources"]),
+                    "resources": len(saved_state["resources"]),
+                    "observations": len(saved_state["observations"]),
+                    "activities": len(saved_state["activities"]),
+                    "attempts": len(saved_state["attempts"]),
+                },
+                "execution_authorized": False,
+                "learning_authorizes_trading": False,
+            })
+
         if operation in {"overview", "attempts"}:
             if tenant_trial_context is not None:
                 list_learning = getattr(operation_learning_store, "list_for_owner", None)
