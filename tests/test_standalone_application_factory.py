@@ -10,6 +10,8 @@ from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from core.p122_broker_market_data import BrokerMarketDataSnapshot
 from data.models import Candle
 from security.tenant_context import TenantContext
+from security.sqlite_tenant_storage import SQLiteTenantStorage
+from security.tenant_scoped_learning_state import TenantScopedLearningStateStore
 from core.unified_intelligence import ApplicationArea
 from integration.standalone_application_factory import build_standalone_application
 from integration.ecosystem_service import EcosystemService
@@ -801,3 +803,123 @@ def test_fiscal_handler_does_not_trust_plain_request_tenant_context():
     assert result["result"]["scope"] == "LOCAL_SINGLE_USER"
     assert result["result"]["reserve"]["owner"] == "legacy-local-owner"
     assert result["execution_authorized"] is False
+
+
+def test_remote_study_snapshot_write_uses_verified_tenant_storage_end_to_end():
+    with tempfile.TemporaryDirectory() as directory:
+        store = TenantScopedLearningStateStore(
+            SQLiteTenantStorage(Path(directory) / "tenant-state.sqlite3")
+        )
+        owner = TenantContext("tenant-remote", "subject-remote")
+        other_subject = TenantContext("tenant-remote", "subject-other")
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            tenant_learning_state_store=store,
+            remote_access_required=True,
+        )
+        snapshot = {
+            "sources": {
+                "source-1": {
+                    "source_id": "source-1", "source_type": "LINK",
+                    "uri": "https://example.com/study", "status": "VALIDATED",
+                    "content_verified": True, "security_checked": True,
+                    "knowledge_validated": True,
+                }
+            },
+            "resources": {
+                "resource-1": {
+                    "resource_id": "resource-1", "title": "Market structure",
+                    "content_type": "ARTICLE", "status": "ANALYZED",
+                    "tags": ["market-structure"],
+                }
+            },
+            "observations": [{
+                "resource_id": "resource-1", "statement": "Higher highs and higher lows",
+                "concepts": ["trend"], "evidence": "Study note", "confidence": 0.8,
+                "validated": False, "event_id": "observation-event-1",
+            }],
+            "activities": {
+                "activity-1": {
+                    "activity_id": "activity-1", "prompt": "Identify the trend",
+                    "expected_concepts": ["trend"], "difficulty": "BASIC",
+                }
+            },
+            "attempts": [{
+                "activity_id": "activity-1", "answer": "Uptrend",
+                "correct": None, "feedback": "Pending review",
+                "event_id": "attempt-event-1",
+            }],
+        }
+        result = app.handle(
+            area=ApplicationArea.STUDY,
+            task="salvar snapshot de estudo",
+            context={
+                "operation": "save_learning_snapshot",
+                **snapshot,
+                "verified_tenant_context": owner,
+            },
+        )
+        assert result["status"] == "CONNECTED"
+        assert result["result"]["status"] == "TENANT_STUDY_SNAPSHOT_SAVED"
+        assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
+        assert result["result"]["counts"] == {
+            "sources": 1, "resources": 1, "observations": 1,
+            "activities": 1, "attempts": 1,
+        }
+        assert result["execution_authorized"] is False
+        assert result["result"]["learning_authorizes_trading"] is False
+
+        loaded = store.load(owner)
+        assert list(loaded["sources"]) == ["source-1"]
+        assert list(loaded["resources"]) == ["resource-1"]
+        assert loaded["observations"][0].event_id == "observation-event-1"
+        assert list(loaded["activities"]) == ["activity-1"]
+        assert loaded["attempts"][0].event_id == "attempt-event-1"
+        assert store.load(other_subject) == {
+            "sources": {}, "resources": {}, "observations": [],
+            "activities": {}, "attempts": [],
+        }
+
+
+def test_remote_study_snapshot_write_fails_closed_without_tenant_store():
+    owner = TenantContext("tenant-remote", "subject-remote")
+    app = build_standalone_application(
+        ecosystem_service=FakeService(),
+        remote_access_required=True,
+    )
+    result = app.handle(
+        area=ApplicationArea.STUDY,
+        task="salvar sem armazenamento",
+        context={
+            "operation": "save_learning_snapshot",
+            "sources": {}, "resources": {}, "observations": [],
+            "activities": {}, "attempts": [],
+            "verified_tenant_context": owner,
+        },
+    )
+    assert result["status"] == "CONNECTED"
+    assert result["result"]["status"] == "TENANT_STUDY_STORE_NOT_CONNECTED"
+    assert result["execution_authorized"] is False
+
+
+def test_local_study_cannot_call_remote_tenant_snapshot_write():
+    local_owner = TenantContext("local-single-user", "configured-user")
+    app = build_standalone_application(
+        ecosystem_service=FakeService(),
+        trusted_tenant_context=local_owner,
+        trusted_identity="configured-user",
+    )
+    result = app.handle(
+        area=ApplicationArea.STUDY,
+        task="salvar snapshot local pela API remota",
+        context={
+            "operation": "save_learning_snapshot",
+            "sources": {}, "resources": {}, "observations": [],
+            "activities": {}, "attempts": [],
+            "verified_tenant_context": local_owner,
+        },
+    )
+    assert result["status"] == "CONNECTED"
+    assert result["result"]["status"] == "REMOTE_VERIFIED_TENANT_CONTEXT_REQUIRED"
+    assert result["execution_authorized"] is False
+
