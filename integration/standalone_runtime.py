@@ -1251,6 +1251,7 @@ class StandaloneRuntime:
                 operation_learning_store=self.operation_learning_store,
                 tenant_learning_state_store=self.tenant_learning_state_store,
                 tenant_fiscal_store_factory=self.tenant_fiscal_store_factory,
+                remote_access_required=os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"},
             )
             if self.economic_calendar_worker is not None:
                 self.economic_calendar_worker.start()
