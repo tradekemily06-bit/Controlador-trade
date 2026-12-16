@@ -2988,6 +2988,7 @@ class TestRemoteOIDCSignerInjection(unittest.TestCase):
 
         class Runtime:
             closed = False
+            remote_persistence_required = True
             tenant_membership_resolver = object()
             postgres_assertion_signer_factory = Mock()
 
@@ -3016,6 +3017,19 @@ class TestRemoteOIDCSignerInjection(unittest.TestCase):
             boundary_type.call_args.kwargs["assertion_signer"],
             signer,
         )
+
+    def test_remote_application_rejects_runtime_built_without_remote_gate(self):
+        class LocalRuntime:
+            closed = False
+            remote_persistence_required = False
+
+        with patch.dict("os.environ", {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        }, clear=False):
+            with self.assertRaisesRegex(
+                RuntimeError, "runtime constructed with all remote persistence gates enabled"
+            ):
+                create_application(LocalRuntime())
 
     def test_remote_application_rejects_environment_only_signing_secret(self):
         class Runtime:
