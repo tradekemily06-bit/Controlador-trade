@@ -175,6 +175,7 @@ class SQLiteTenantStorage(TenantStorageBoundary):
         if not isinstance(unique_value, str) or not unique_value.strip():
             raise ValueError(f"{unique_field} must be a non-empty string")
         encoded_item = json.dumps(item, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        normalized_item = json.loads(encoded_item)
         with self._lock, self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -186,7 +187,7 @@ class SQLiteTenantStorage(TenantStorageBoundary):
                 raise ValueError("stored tenant list has an invalid shape")
             existing = next((entry for entry in current if entry.get(unique_field) == unique_value), None)
             if existing is not None:
-                if existing != item:
+                if existing != normalized_item:
                     connection.rollback()
                     raise ValueError("event_id already exists with different content")
                 connection.rollback()
@@ -194,7 +195,7 @@ class SQLiteTenantStorage(TenantStorageBoundary):
             if len(current) >= limit:
                 connection.rollback()
                 raise ValueError("tenant event list limit reached")
-            current.append(json.loads(encoded_item))
+            current.append(normalized_item)
             encoded_list = json.dumps(current, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
             connection.execute(
                 """INSERT INTO tenant_state(tenant_id, subject_id, key, value_json)
