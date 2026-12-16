@@ -682,12 +682,24 @@ def build_standalone_application(
             cases = context.get("cases")
             if not isinstance(cases, list) or not cases or len(cases) > 100:
                 raise ValueError("cases deve ser uma lista com 1 a 100 cenários")
-            replay = getattr(ecosystem_service, "replay", None)
-            if not callable(replay):
-                return {"status": "NOT_CONFIGURED", "execution_authorized": False}
+            if remote_tenant_request:
+                replay_for_tenant = getattr(ecosystem_service, "replay_for_tenant", None)
+                if not callable(replay_for_tenant):
+                    return {
+                        "status": "TENANT_SCOPED_REPLAY_NOT_CONNECTED",
+                        "execution_authorized": False,
+                        "promotion_allowed": False,
+                    }
+                replay_result = replay_for_tenant(cases, request_context)
+            else:
+                replay = getattr(ecosystem_service, "replay", None)
+                if not callable(replay):
+                    return {"status": "NOT_CONFIGURED", "execution_authorized": False}
+                replay_result = replay(cases)
             return _plain({
-                "replay": replay(cases),
+                "replay": replay_result,
                 "execution_authorized": False,
+                "promotion_allowed": False,
             })
         if operation in {"sources", "learning_sources"}:
             payload = (
