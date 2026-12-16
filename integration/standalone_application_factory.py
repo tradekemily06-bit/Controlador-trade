@@ -280,7 +280,7 @@ def build_standalone_application(
         # tenant-owned Study operation; runtime defaults are local fallbacks.
         tenant_trial_context = (
             request_context if isinstance(request_context, TenantContext)
-            else tenant_trial_context or trusted_tenant_context
+            else strategy_trial_context or trusted_tenant_context
         )
         if operation in {"overview", "attempts"}:
             if tenant_trial_context is not None:
