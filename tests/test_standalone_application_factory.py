@@ -689,6 +689,8 @@ def test_fiscal_handler_does_not_trust_plain_request_tenant_context():
         trusted_identity="configured-user",
         trusted_tenant_context=local_owner,
         strategy_trial_context=local_owner,
+        fiscal_reserve=SimpleNamespace(summary=lambda owner_id: {"owner": owner_id}),
+        fiscal_owner_id="legacy-local-owner",
         tenant_fiscal_store_factory=FiscalFactory(),
     )
     result = app.handle(
@@ -698,6 +700,6 @@ def test_fiscal_handler_does_not_trust_plain_request_tenant_context():
     )
 
     assert result["status"] == "CONNECTED"
-    assert result["result"]["status"] == "NOT_CONFIGURED"
     assert result["result"]["scope"] == "LOCAL_SINGLE_USER"
+    assert result["result"]["reserve"]["owner"] == "legacy-local-owner"
     assert result["execution_authorized"] is False
