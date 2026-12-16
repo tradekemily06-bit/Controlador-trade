@@ -1,8 +1,10 @@
 """Fail-closed boundary for legacy global stores in remote runtime mode.
 
 The standalone runtime still wires several single-runtime SQLite services that
-are not tenant/subject scoped. PostgreSQL adapters for the tenant repositories
-do not make those legacy services safe for remote multi-tenant requests.
+are not tenant/subject scoped. The legacy ecosystem_state database also holds
+the global learning_state document; a tenant Study adapter does not migrate or
+replace that document. PostgreSQL adapters for tenant repositories do not make
+those legacy services safe for remote multi-tenant requests.
 """
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ from __future__ import annotations
 REMOTE_LEGACY_STORE_BLOCKERS = (
     "fiscal_reserve_and_pending_queues",
     "ecosystem_preferences_and_notification_state",
+    "legacy_global_learning_state",
     "legacy_decision_history",
     "legacy_notification_outbox",
 )

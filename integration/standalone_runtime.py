@@ -16,6 +16,7 @@ from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
 from analysis.tenant_timeframe_cycle_store import TenantTimeframeCycleStore
 from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from analysis.tenant_operation_learning_store import TenantOperationLearningStore
+from security.tenant_scoped_learning_state import TenantScopedLearningStateStore
 from assistant.chat_service import EcosystemAssistant
 from assistant.conversation_store import AssistantConversationStore
 from security.sqlite_tenant_storage import SQLiteTenantStorage
@@ -628,12 +629,21 @@ class StandaloneRuntime:
             tenant_storage = SQLiteTenantStorage(
                 self.runtime_dir / "tenant-state.sqlite3"
             )
-            # This injection covers ecosystem preferences/notifications only.
+            # This storage backs tenant preferences/notifications and the
+            # request-scoped Study read adapter. The legacy LearningStateStore
+            # still reads/writes the global learning_state document in
+            # ecosystem_state; remote startup remains blocked until legacy data
+            # has an audited ownership migration and Study writes are integrated.
             # Provider connections and every other repository remain on SQLite.
             selected_tenant_state_storage = _select_tenant_state_storage(
                 tenant_storage, tenant_state_storage
             )
             self.tenant_state = TenantScopedEcosystemState(selected_tenant_state_storage)
+            # Study reads use the same tenant/subject storage boundary as other
+            # repositories; request handlers must still supply verified context.
+            self.tenant_learning_state_store = TenantScopedLearningStateStore(
+                selected_tenant_state_storage
+            )
             cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
             selected_provider_connection_storage = _select_provider_connection_storage(
@@ -1239,6 +1249,7 @@ class StandaloneRuntime:
                 strategy_trial_context=self.local_tenant_context,
                 market_snapshot_store=self.market_snapshot_store,
                 operation_learning_store=self.operation_learning_store,
+                tenant_learning_state_store=self.tenant_learning_state_store,
                 tenant_fiscal_store_factory=self.tenant_fiscal_store_factory,
             )
             if self.economic_calendar_worker is not None:

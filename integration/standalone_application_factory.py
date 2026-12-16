@@ -59,6 +59,7 @@ def build_standalone_application(
     strategy_trial_context: Any | None = None,
     market_snapshot_store: Any | None = None,
     operation_learning_store: Any | None = None,
+    tenant_learning_state_store: Any | None = None,
     tenant_fiscal_store_factory: TenantFiscalStoreFactory | None = None,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
@@ -105,10 +106,11 @@ def build_standalone_application(
         return summarize_tenant_decisions(records)
 
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        request_context = context.get("tenant_context")
-        cabin_context = strategy_trial_context or trusted_tenant_context
-        if cabin_context is None and isinstance(request_context, TenantContext):
-            cabin_context = request_context
+        request_context = context.get("verified_tenant_context")
+        cabin_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context or trusted_tenant_context
+        )
         if cabin_context is not None and cabin_context.tenant_id != "local-single-user":
             # The current operational telemetry and notification inbox are
             # single-runtime views. Never expose them to another tenant until
@@ -152,9 +154,20 @@ def build_standalone_application(
 
     def analysis(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
+        request_context = context.get("verified_tenant_context")
+        if isinstance(request_context, TenantContext):
+            analysis_context = request_context
+        elif strategy_trial_context is not None and strategy_trial_context.tenant_id != "local-single-user":
+            analysis_context = strategy_trial_context
+        elif trusted_tenant_context is not None and trusted_tenant_context.tenant_id != "local-single-user":
+            analysis_context = trusted_tenant_context
+        elif trusted_identity:
+            analysis_context = None
+        else:
+            analysis_context = strategy_trial_context or trusted_tenant_context
         if operation in {"statistics", "performance"}:
-            if strategy_trial_context is not None:
-                statistics = tenant_decision_statistics(strategy_trial_context)
+            if analysis_context is not None:
+                statistics = tenant_decision_statistics(analysis_context)
                 status = (
                     "TENANT_SCOPED_STATISTICS_AVAILABLE"
                     if statistics.get("scope") == "TENANT_AND_SUBJECT"
@@ -175,8 +188,8 @@ def build_standalone_application(
             limit = context.get("limit", 1000)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
                 raise ValueError("limit must be an integer from 1 to 1000")
-            if strategy_trial_context is not None:
-                records = tenant_decision_records(strategy_trial_context, limit=2000)
+            if analysis_context is not None:
+                records = tenant_decision_records(analysis_context, limit=2000)
                 if records is None:
                     return {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED", "execution_authorized": False}
                 report = build_tenant_decision_report(records, limit=limit)
@@ -196,6 +209,12 @@ def build_standalone_application(
                 "execution_authorized": False,
             })
         if operation in {"news", "market_news"}:
+            if isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+                return {
+                    "status": "TENANT_SCOPED_NEWS_NOT_CONNECTED",
+                    "news": [],
+                    "execution_authorized": False,
+                }
             limit = context.get("limit", 10)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
                 raise ValueError("limit must be an integer from 1 to 50")
@@ -282,6 +301,27 @@ def build_standalone_application(
             request_context if isinstance(request_context, TenantContext)
             else strategy_trial_context or trusted_tenant_context
         )
+        tenant_study_state = None
+        remote_tenant_request = (
+            isinstance(request_context, TenantContext)
+            and request_context.tenant_id != "local-single-user"
+        )
+        tenant_study_read_operations = {
+            "overview", "attempts", "sources", "learning_sources",
+            "resources", "learning_resources", "observations",
+            "learning_observations", "activities", "learning_activities",
+            "attempts", "learning_attempts",
+        }
+        if remote_tenant_request:
+            if tenant_learning_state_store is None and operation in tenant_study_read_operations:
+                return {
+                    "status": "TENANT_STUDY_STORE_NOT_CONNECTED",
+                    "records": [],
+                    "execution_authorized": False,
+                    "learning_authorizes_trading": False,
+                }
+            if tenant_learning_state_store is not None:
+                tenant_study_state = tenant_learning_state_store.load(request_context)
         if operation in {"overview", "attempts"}:
             if tenant_trial_context is not None:
                 list_learning = getattr(operation_learning_store, "list_for_owner", None)
@@ -307,6 +347,19 @@ def build_standalone_application(
                 }
             else:
                 learning = ecosystem_service.learning_summary()
+            if tenant_study_state is not None:
+                learning = {
+                    "status": "TENANT_SCOPED_STUDY_AVAILABLE",
+                    "study_state": _plain(tenant_study_state),
+                    "operation_learning": learning,
+                    "execution_authorized": False,
+                }
+            elif isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+                learning = {
+                    "status": "TENANT_STUDY_STORE_NOT_CONNECTED",
+                    "study_state": {},
+                    "execution_authorized": False,
+                }
         else:
             learning = {}
         if operation in {"decision_history", "decision_memory_history"}:
@@ -612,19 +665,39 @@ def build_standalone_application(
                 "execution_authorized": False,
             })
         if operation in {"sources", "learning_sources"}:
-            payload = {"learning_sources": ecosystem_service.learning_sources_view()}
+            payload = (
+                {"learning_sources": _plain(list(tenant_study_state["sources"].values()))}
+                if tenant_study_state is not None
+                else {"learning_sources": ecosystem_service.learning_sources_view()}
+            )
         elif operation in {"resources", "learning_resources"}:
-            payload = {"resources": ecosystem_service.learning_resources_view()}
+            payload = (
+                {"resources": _plain(list(tenant_study_state["resources"].values()))}
+                if tenant_study_state is not None
+                else {"resources": ecosystem_service.learning_resources_view()}
+            )
         elif operation in {"observations", "learning_observations"}:
-            payload = {"observations": ecosystem_service.learning_observations_view()}
+            payload = (
+                {"observations": _plain(tenant_study_state["observations"])}
+                if tenant_study_state is not None
+                else {"observations": ecosystem_service.learning_observations_view()}
+            )
         elif operation in {"activities", "learning_activities"}:
             payload = {
-                "activities": ecosystem_service.learning_activities_view(),
+                "activities": (
+                    _plain(list(tenant_study_state["activities"].values()))
+                    if tenant_study_state is not None
+                    else ecosystem_service.learning_activities_view()
+                ),
                 "professor_uses_validated_knowledge_only": True,
             }
         elif operation in {"attempts", "learning_attempts"}:
             payload = {
-                "attempts": learning.get("attempts", []),
+                "attempts": (
+                    _plain(tenant_study_state["attempts"])
+                    if tenant_study_state is not None
+                    else learning.get("attempts", [])
+                ),
                 "professor_uses_validated_knowledge_only": True,
             }
         else:
@@ -652,10 +725,11 @@ def build_standalone_application(
 
     def memory(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
-        request_context = context.get("tenant_context")
-        memory_context = strategy_trial_context or trusted_tenant_context
-        if memory_context is None and isinstance(request_context, TenantContext):
-            memory_context = request_context
+        request_context = context.get("verified_tenant_context")
+        memory_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context or trusted_tenant_context
+        )
         limit = context.get("limit", 100)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
             raise ValueError("limit must be an integer from 1 to 2000")
@@ -781,14 +855,13 @@ def build_standalone_application(
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
         if not trusted_identity or not fiscal_owner_id:
             return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
-        request_context = context.get("tenant_context")
-        # Server-composed identity takes precedence over request payload data.
-        # A caller-supplied TenantContext must never replace the context bound
-        # to this runtime; middleware context is used only when no trusted
-        # runtime context was injected.
-        assistant_context = trusted_tenant_context or strategy_trial_context
-        if assistant_context is None and isinstance(request_context, TenantContext):
-            assistant_context = request_context
+        request_context = context.get("verified_tenant_context")
+        # The authenticated request owner must override the local runtime
+        # identity. Unverified request payloads are never accepted as owners.
+        assistant_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else trusted_tenant_context or strategy_trial_context
+        )
         if assistant_context is None and trusted_identity:
             assistant_context = TenantContext("local-single-user", trusted_identity)
         if assistant_context is None:
@@ -823,10 +896,11 @@ def build_standalone_application(
         return _plain({**result, "execution_authorized": False})
 
     def control_center(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        request_context = context.get("tenant_context")
-        center_context = strategy_trial_context or trusted_tenant_context
-        if center_context is None and isinstance(request_context, TenantContext):
-            center_context = request_context
+        request_context = context.get("verified_tenant_context")
+        center_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context or trusted_tenant_context
+        )
         if center_context is not None and center_context.tenant_id != "local-single-user":
             # Provider connection and preference readers are not yet wired to
             # an owner-bound request context; global runtime state is not a
