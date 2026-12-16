@@ -257,6 +257,25 @@ def application(environ, start_response):
             request_id,
             environ,
         )
+    # Market analysis and asset discovery still reach the legacy process-wide
+    # broker service. Do not expose those paths remotely until their provider
+    # and request context are tenant/subject-bound.
+    if remote_access_required and (
+        (path == "/api/runtime/analysis" and method == "POST")
+        or (path == "/api/market/assets" and method == "GET")
+    ):
+        return _json_response(
+            start_response,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            {
+                "error": "Análise de mercado e consulta de ativos indisponíveis remotamente até concluir o isolamento do provedor por tenant.",
+                "code": "TENANT_ISOLATION_NOT_IMPLEMENTED",
+                "execution_allowed": False,
+                "request_id": request_id,
+            },
+            request_id,
+            environ,
+        )
     if remote_access_required and (
         path == "/api/learning" or path.startswith("/api/learning/")
     ):
