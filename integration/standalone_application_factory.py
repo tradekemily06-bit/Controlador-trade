@@ -275,9 +275,13 @@ def build_standalone_application(
     def study(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
         request_context = context.get("tenant_context")
-        tenant_trial_context = strategy_trial_context or trusted_tenant_context
-        if tenant_trial_context is None and isinstance(request_context, TenantContext):
-            tenant_trial_context = request_context
+        # The WSGI boundary inserts this context only after OIDC identity and
+        # active tenant membership have been verified. Prefer it for every
+        # tenant-owned Study operation; runtime defaults are local fallbacks.
+        tenant_trial_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else tenant_trial_context or trusted_tenant_context
+        )
         if operation in {"overview", "attempts"}:
             if tenant_trial_context is not None:
                 list_learning = getattr(operation_learning_store, "list_for_owner", None)
@@ -306,33 +310,33 @@ def build_standalone_application(
         else:
             learning = {}
         if operation in {"decision_history", "decision_memory_history"}:
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "records": [], "execution_authorized": False}
             limit = context.get("limit", 100)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
                 raise ValueError("limit must be an integer from 1 to 2000")
-            records = tenant_decision_records(strategy_trial_context, limit=limit)
+            records = tenant_decision_records(tenant_trial_context, limit=limit)
             statistics = (
                 summarize_tenant_decisions(records)
                 if records is not None
                 else {"status": "TENANT_SCOPED_DECISION_STORE_NOT_CONNECTED"}
             )
             return _plain({
-                "records": ecosystem_service.tenant_memory_view(strategy_trial_context, limit=limit),
+                "records": ecosystem_service.tenant_memory_view(tenant_trial_context, limit=limit),
                 "statistics": statistics,
                 "execution_authorized": False,
             })
         if operation == "record_decision_outcome":
-            if strategy_trial_context is None:
+            if tenant_trial_context is None:
                 return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
             decision_id = context.get("decision_id")
             outcome = context.get("outcome")
             if not isinstance(decision_id, str) or not decision_id.strip():
                 raise ValueError("decision_id is required")
             updated = ecosystem_service.record_tenant_outcome(
-                strategy_trial_context, decision_id, outcome
+                tenant_trial_context, decision_id, outcome
             )
-            records = tenant_decision_records(strategy_trial_context, limit=2000)
+            records = tenant_decision_records(tenant_trial_context, limit=2000)
             statistics = (
                 summarize_tenant_decisions(records)
                 if records is not None
