@@ -3115,6 +3115,7 @@ def test_remote_study_write_uses_verified_request_owner_not_runtime_default():
             method="POST",
             body={
                 "operation": "record_selection_trial",
+                "verified_tenant_context": {"tenant_id": "tenant-evil", "subject_id": "mallory"},
                 "experiment_id": "experiment-a",
                 "trial_id": "trial-a",
                 "strategy_version": "v1",
