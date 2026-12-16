@@ -293,3 +293,44 @@ def test_remote_tenant_mode_never_loads_or_uses_legacy_global_learning():
             "source_type": "LINK",
             "uri": "https://example.com",
         })
+
+
+def test_remote_decision_history_mode_never_loads_or_writes_global_decision_store():
+    class ForbiddenDecisionStore:
+        database_path = "forbidden.sqlite3"
+
+        def load(self):
+            raise AssertionError("remote mode must not load global decision history")
+
+        def save(self, record):
+            raise AssertionError("remote mode must not write global decision history")
+
+    with pytest.raises(ValueError, match="legacy global decision storage cannot be injected"):
+        EcosystemService(
+            decision_store=ForbiddenDecisionStore(),
+            legacy_decision_history_disabled=True,
+        )
+
+    service = EcosystemService(legacy_decision_history_disabled=True)
+    assert service.store is None
+    assert service.memory == []
+
+    with pytest.raises(RuntimeError, match="legacy global decision history is disabled"):
+        service.analyze({"score": 70, "confirmed": True, "symbol": "EURUSD", "timeframe": "5m"})
+    with pytest.raises(RuntimeError, match="legacy global decision history is disabled"):
+        service.record_outcome("decision-1", "WIN")
+    with pytest.raises(RuntimeError, match="legacy global decision history is disabled"):
+        service.statistics()
+    with pytest.raises(RuntimeError, match="legacy global decision history is disabled"):
+        service.memory_view()
+
+
+def test_remote_notification_mode_requires_tenant_dispatcher_and_rejects_global_stores():
+    with pytest.raises(ValueError, match="tenant notification dispatcher is required"):
+        EcosystemService(legacy_notifications_disabled=True)
+
+    with pytest.raises(ValueError, match="legacy global notification stores cannot be injected"):
+        EcosystemService(
+            notification_outbox=object(),
+            legacy_notifications_disabled=True,
+        )
