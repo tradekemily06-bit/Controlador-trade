@@ -59,6 +59,7 @@ def build_standalone_application(
     strategy_trial_context: Any | None = None,
     market_snapshot_store: Any | None = None,
     operation_learning_store: Any | None = None,
+    tenant_learning_state_store: Any | None = None,
     tenant_fiscal_store_factory: TenantFiscalStoreFactory | None = None,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
@@ -282,6 +283,10 @@ def build_standalone_application(
             request_context if isinstance(request_context, TenantContext)
             else strategy_trial_context or trusted_tenant_context
         )
+        tenant_study_state = None
+        if isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+            if tenant_learning_state_store is not None:
+                tenant_study_state = tenant_learning_state_store.load(request_context)
         if operation in {"overview", "attempts"}:
             if tenant_trial_context is not None:
                 list_learning = getattr(operation_learning_store, "list_for_owner", None)
@@ -307,6 +312,19 @@ def build_standalone_application(
                 }
             else:
                 learning = ecosystem_service.learning_summary()
+            if tenant_study_state is not None:
+                learning = {
+                    "status": "TENANT_SCOPED_STUDY_AVAILABLE",
+                    "study_state": _plain(tenant_study_state),
+                    "operation_learning": learning,
+                    "execution_authorized": False,
+                }
+            elif isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+                learning = {
+                    "status": "TENANT_STUDY_STORE_NOT_CONNECTED",
+                    "study_state": {},
+                    "execution_authorized": False,
+                }
         else:
             learning = {}
         if operation in {"decision_history", "decision_memory_history"}:
@@ -612,19 +630,39 @@ def build_standalone_application(
                 "execution_authorized": False,
             })
         if operation in {"sources", "learning_sources"}:
-            payload = {"learning_sources": ecosystem_service.learning_sources_view()}
+            payload = (
+                {"learning_sources": _plain(tenant_study_state["sources"])}
+                if tenant_study_state is not None
+                else {"learning_sources": ecosystem_service.learning_sources_view()}
+            )
         elif operation in {"resources", "learning_resources"}:
-            payload = {"resources": ecosystem_service.learning_resources_view()}
+            payload = (
+                {"resources": _plain(tenant_study_state["resources"])}
+                if tenant_study_state is not None
+                else {"resources": ecosystem_service.learning_resources_view()}
+            )
         elif operation in {"observations", "learning_observations"}:
-            payload = {"observations": ecosystem_service.learning_observations_view()}
+            payload = (
+                {"observations": _plain(tenant_study_state["observations"])}
+                if tenant_study_state is not None
+                else {"observations": ecosystem_service.learning_observations_view()}
+            )
         elif operation in {"activities", "learning_activities"}:
             payload = {
-                "activities": ecosystem_service.learning_activities_view(),
+                "activities": (
+                    _plain(tenant_study_state["activities"])
+                    if tenant_study_state is not None
+                    else ecosystem_service.learning_activities_view()
+                ),
                 "professor_uses_validated_knowledge_only": True,
             }
         elif operation in {"attempts", "learning_attempts"}:
             payload = {
-                "attempts": learning.get("attempts", []),
+                "attempts": (
+                    _plain(tenant_study_state["attempts"])
+                    if tenant_study_state is not None
+                    else learning.get("attempts", [])
+                ),
                 "professor_uses_validated_knowledge_only": True,
             }
         else:
