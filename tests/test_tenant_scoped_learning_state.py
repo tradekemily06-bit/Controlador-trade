@@ -303,8 +303,8 @@ def test_learning_save_rejects_nan_before_any_write(tmp_path):
     store = TenantScopedLearningStateStore(storage)
     owner = TenantContext("tenant-a", "subject-a")
     snapshot = _snapshot()
-    invalid = LearningObservation(resource_id="resource-1", statement="NaN",
-                                  confidence=float("nan"), event_id="nan-event")
+    invalid = {"resource_id": "resource-1", "statement": "NaN",
+               "confidence": float("nan"), "event_id": "nan-event"}
     try:
         store.save(owner, sources=snapshot["sources"], resources=snapshot["resources"],
                    observations=[invalid], activities=snapshot["activities"], attempts=snapshot["attempts"])
