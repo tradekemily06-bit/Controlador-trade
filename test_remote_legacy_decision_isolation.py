@@ -90,3 +90,31 @@ def test_remote_risk_policy_route_fails_closed_before_global_risk_service(monkey
     assert status == "503 Service Unavailable"
     assert response["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
     assert response["execution_allowed"] is False
+
+
+
+def test_remote_global_news_connections_and_saas_routes_fail_closed(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "true")
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "news_status",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("global news provider must not be queried")),
+    )
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "connections",
+        lambda: (_ for _ in ()).throw(AssertionError("global connection state must not be served")),
+    )
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "saas_status",
+        lambda: (_ for _ in ()).throw(AssertionError("global SaaS state must not be served")),
+    )
+
+    for path in ("/api/news", "/api/connections", "/api/saas/status"):
+        status, response = request(path, "GET")
+        assert status == "503 Service Unavailable"
+        assert response["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
+        assert response["execution_allowed"] is False
