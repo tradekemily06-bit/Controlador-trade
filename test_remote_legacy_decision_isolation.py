@@ -74,3 +74,19 @@ def test_remote_market_routes_fail_closed_before_legacy_broker_service(monkeypat
         assert status == "503 Service Unavailable"
         assert response["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
         assert response["execution_allowed"] is False
+
+
+
+def test_remote_risk_policy_route_fails_closed_before_global_risk_service(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "true")
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "risk_status",
+        lambda: (_ for _ in ()).throw(AssertionError("global risk policy must not be served")),
+    )
+    status, response = request("/api/risk", "GET")
+    assert status == "503 Service Unavailable"
+    assert response["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
+    assert response["execution_allowed"] is False
