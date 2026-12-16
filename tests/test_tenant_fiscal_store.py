@@ -48,6 +48,18 @@ def test_tenant_fiscal_factory_separates_subject_databases_and_records(tmp_path)
     assert bob.foreign_pending.list_pending(bob.owner_id)["items"] == []
 
 
+def test_remote_tenant_fiscal_factory_forbids_local_sqlite_fallback(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+    with pytest.raises(RuntimeError, match="shared PostgreSQL storage; local SQLite fallback is forbidden"):
+        TenantFiscalStoreFactory(runtime_dir, require_shared_storage=True)
+    assert not runtime_dir.exists()
+
+
+def test_tenant_fiscal_factory_validates_remote_storage_requirement_type(tmp_path):
+    with pytest.raises(TypeError, match="require_shared_storage must be a boolean"):
+        TenantFiscalStoreFactory(tmp_path, require_shared_storage="true")  # type: ignore[arg-type]
+
+
 def test_tenant_fiscal_factory_requires_tenant_context_not_raw_ids(tmp_path):
     factory = TenantFiscalStoreFactory(tmp_path)
     with pytest.raises(TypeError, match="TenantContext confiável"):
