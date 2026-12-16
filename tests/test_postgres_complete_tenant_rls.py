@@ -248,6 +248,13 @@ def test_postgres_learning_event_append_is_concurrency_safe_and_idempotent():
         stored = storage.get(context, key)
     assert stored == [first, second] or stored == [second, first]
 
+    other_context = TenantContext("tenant-a", "user-b")
+    other_assertion = _signer().issue(
+        tenant_id=other_context.tenant_id, subject_id=other_context.subject_id
+    )
+    with postgres_tenant_assertion_scope(other_assertion):
+        assert storage.get(other_context, key) is None
+
 
 def test_all_35_tables_have_an_explicit_security_classification():
     _prepare_schema()
