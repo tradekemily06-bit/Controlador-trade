@@ -251,3 +251,76 @@ def test_conflicting_duplicate_event_ids_are_rejected_before_any_writes(tmp_path
         raise AssertionError("conflicting duplicate event IDs must fail before writes")
 
     assert store.load(owner)["resources"] == {}
+
+
+def test_learning_save_rolls_back_all_collections_on_existing_event_conflict(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    store = TenantScopedLearningStateStore(storage)
+    owner = TenantContext("tenant-a", "subject-a")
+    original = _snapshot()
+    store.save(owner, **original)
+    new_resource = LearningResource(
+        resource_id="resource-new", title="Must roll back",
+        content_type=ContentType.ARTICLE, status=LearningStatus.ANALYZED,
+    )
+    conflict = LearningAttempt(
+        activity_id="activity-1", answer="Different answer", correct=True,
+        feedback="Conflict", event_id="attempt-event-1",
+    )
+    try:
+        store.save(owner, sources=original["sources"],
+                   resources={**original["resources"], "resource-new": new_resource},
+                   observations=original["observations"], activities=original["activities"],
+                   attempts=[conflict])
+    except ValueError as error:
+        assert "event_id already exists with different content" in str(error)
+    else:
+        raise AssertionError("event conflict must abort the complete batch")
+    loaded = store.load(owner)
+    assert set(loaded["resources"]) == {"resource-1"}
+    assert loaded["attempts"][0].answer == original["attempts"][0].answer
+
+
+def test_learning_save_rejects_unknown_resource_reference_before_any_write(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    store = TenantScopedLearningStateStore(storage)
+    owner = TenantContext("tenant-a", "subject-a")
+    snapshot = _snapshot()
+    orphan = LearningObservation(resource_id="missing", statement="Orphan", event_id="orphan-event")
+    try:
+        store.save(owner, sources=snapshot["sources"], resources=snapshot["resources"],
+                   observations=[orphan], activities=snapshot["activities"], attempts=snapshot["attempts"])
+    except ValueError as error:
+        assert "unknown resource" in str(error)
+    else:
+        raise AssertionError("unknown references must fail before storage writes")
+    assert store.load(owner)["resources"] == {}
+    assert store.load(owner)["attempts"] == []
+
+
+def test_learning_save_rejects_nan_before_any_write(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    store = TenantScopedLearningStateStore(storage)
+    owner = TenantContext("tenant-a", "subject-a")
+    snapshot = _snapshot()
+    invalid = LearningObservation(resource_id="resource-1", statement="NaN",
+                                  confidence=float("nan"), event_id="nan-event")
+    try:
+        store.save(owner, sources=snapshot["sources"], resources=snapshot["resources"],
+                   observations=[invalid], activities=snapshot["activities"], attempts=snapshot["attempts"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("NaN must be rejected before writes")
+    assert store.load(owner)["resources"] == {}
+    assert store.load(owner)["attempts"] == []
+
+
+def test_atomic_learning_batch_preserves_subject_isolation(tmp_path):
+    storage = SQLiteTenantStorage(tmp_path / "tenant.sqlite3")
+    store = TenantScopedLearningStateStore(storage)
+    owner_a = TenantContext("tenant-a", "subject-a")
+    owner_b = TenantContext("tenant-a", "subject-b")
+    store.save(owner_a, **_snapshot())
+    assert store.load(owner_b)["resources"] == {}
+    assert store.load(owner_b)["attempts"] == []
