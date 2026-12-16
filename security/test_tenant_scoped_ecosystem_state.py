@@ -45,14 +45,22 @@ class TenantScopedEcosystemStateTests(unittest.TestCase):
 
             first.save_preferences(alice, {"language": "pt-BR"})
             first.save_preferences(bob, {"language": "en"})
-            first.save_notifications(alice, [{"title": "Sinal mudou"}])
-            first.save_notifications(bob, [{"title": "Other event"}])
+            first.save_notifications(alice, [
+                {"notification_id": "alice-event", "title": "Sinal mudou"}
+            ])
+            first.save_notifications(bob, [
+                {"notification_id": "bob-event", "title": "Other event"}
+            ])
 
             reopened = TenantScopedEcosystemState(SQLiteTenantStorage(path))
             self.assertEqual(reopened.load_preferences(alice), {"language": "pt-BR"})
             self.assertEqual(reopened.load_preferences(bob), {"language": "en"})
-            self.assertEqual(reopened.load_notifications(alice), [{"title": "Sinal mudou"}])
-            self.assertEqual(reopened.load_notifications(bob), [{"title": "Other event"}])
+            self.assertEqual(reopened.load_notifications(alice), [
+                {"notification_id": "alice-event", "title": "Sinal mudou"}
+            ])
+            self.assertEqual(reopened.load_notifications(bob), [
+                {"notification_id": "bob-event", "title": "Other event"}
+            ])
 
     def test_missing_or_untrusted_context_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -108,6 +116,40 @@ class TenantScopedEcosystemStateTests(unittest.TestCase):
             self.assertFalse(state.append_notification(alice, item))
             self.assertEqual(state.load_notifications(alice), [item])
             self.assertEqual(state.load_notifications(bob), [])
+
+    def test_save_notifications_appends_without_overwriting_existing_or_concurrent_items(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tenant-state.sqlite3"
+            state = TenantScopedEcosystemState(SQLiteTenantStorage(path))
+            tenant = TenantContext("tenant-a", "alice")
+            already_committed = {
+                "notification_id": "worker-event",
+                "title": "Committed by another worker",
+            }
+            incoming = {
+                "notification_id": "request-event",
+                "title": "Request notification",
+            }
+            state.append_notification(tenant, already_committed)
+            state.save_notifications(tenant, [incoming, already_committed])
+
+            self.assertEqual(
+                {item["notification_id"] for item in state.load_notifications(tenant)},
+                {"worker-event", "request-event"},
+            )
+
+    def test_save_notifications_rejects_missing_ids_before_writing_any_item(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = TenantScopedEcosystemState(
+                SQLiteTenantStorage(Path(directory) / "tenant-state.sqlite3")
+            )
+            tenant = TenantContext("tenant-a", "alice")
+            with self.assertRaises(ValueError):
+                state.save_notifications(tenant, [
+                    {"notification_id": "valid-event", "title": "Valid"},
+                    {"title": "Invalid without identity"},
+                ])
+            self.assertEqual(state.load_notifications(tenant), [])
 
     def test_append_notification_rejects_missing_id_and_invalid_limit(self):
         with tempfile.TemporaryDirectory() as directory:
