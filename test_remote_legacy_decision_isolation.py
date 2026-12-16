@@ -118,3 +118,45 @@ def test_remote_global_news_connections_and_saas_routes_fail_closed(monkeypatch)
         assert status == "503 Service Unavailable"
         assert response["code"] == "TENANT_ISOLATION_NOT_IMPLEMENTED"
         assert response["execution_allowed"] is False
+
+
+
+def test_remote_detailed_runtime_status_routes_fail_closed(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "true")
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "system_status",
+        lambda: (_ for _ in ()).throw(AssertionError("global runtime telemetry must not be exposed")),
+    )
+    monkeypatch.setattr(
+        app_module.REAL_RUNTIME,
+        "status",
+        lambda: (_ for _ in ()).throw(AssertionError("global REAL runtime telemetry must not be exposed")),
+    )
+
+    for path in ("/api/health", "/api/status", "/api/runtime/real/status"):
+        status, response = request(path, "GET")
+        assert status == "503 Service Unavailable"
+        assert response["code"] == "REMOTE_OPERATOR_STATUS_NOT_CONFIGURED"
+        assert response["execution_allowed"] is False
+
+
+def test_remote_liveness_remains_independent_of_runtime_services(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "true")
+    monkeypatch.setattr(
+        app_module.SERVICE,
+        "system_status",
+        lambda: (_ for _ in ()).throw(AssertionError("liveness must not query runtime status")),
+    )
+    monkeypatch.setattr(
+        app_module.REAL_RUNTIME,
+        "status",
+        lambda: (_ for _ in ()).throw(AssertionError("liveness must not query REAL runtime")),
+    )
+    status, response = request("/api/health/live", "GET")
+    assert status == "200 OK"
+    assert response["live"] is True
