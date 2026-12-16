@@ -100,18 +100,16 @@ class TenantScopedLearningStateStore:
                 operations.append({"key": self._KEYS[name], "mode": "append_idempotent",
                                    "item": item, "unique_field": "event_id", "limit": self._EVENT_LIMIT})
 
-        # Validate references before any writes, including references to previously saved tenant records.
-        current = self.load(trusted)
-        resources_available = set(current["resources"]) | set(prepared["resources"])
-        activities_available = set(current["activities"]) | set(prepared["activities"])
-        for value in collections["observations"]:
-            item = self._mapping(value)
-            if item.get("resource_id") not in resources_available:
-                raise ValueError("tenant learning observation references an unknown resource")
-        for value in collections["attempts"]:
-            item = self._mapping(value)
-            if item.get("activity_id") not in activities_available:
-                raise ValueError("tenant learning attempt references an unknown activity")
+        # Reference checks run inside the same transaction as all writes, avoiding
+        # cross-key read races when concurrent snapshots are saved.
+        resource_ids = sorted({str(self._mapping(value).get("resource_id", "")) for value in collections["observations"]})
+        activity_ids = sorted({str(self._mapping(value).get("activity_id", "")) for value in collections["attempts"]})
+        if resource_ids:
+            operations.append({"key": self._KEYS["resources"], "mode": "require_ids",
+                               "field": "resource_id", "ids": resource_ids})
+        if activity_ids:
+            operations.append({"key": self._KEYS["activities"], "mode": "require_ids",
+                               "field": "activity_id", "ids": activity_ids})
 
         if operations:
             apply_batch = getattr(self.storage, "apply_list_batch", None)
