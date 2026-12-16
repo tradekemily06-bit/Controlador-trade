@@ -643,11 +643,10 @@ class StandaloneRuntime:
                 self.runtime_dir / "tenant-state.sqlite3"
             )
             # This storage backs tenant preferences/notifications and the
-            # request-scoped Study read adapter. The legacy LearningStateStore
-            # still reads/writes the global learning_state document in
-            # ecosystem_state; remote startup remains blocked until legacy data
-            # has an audited ownership migration and Study writes are integrated.
-            # Provider connections and every other repository remain on SQLite.
+            # request-scoped Study adapter. Remote mode routes Study state,
+            # decision history and notifications through tenant-scoped stores;
+            # legacy global documents are not loaded or written.
+            # Other local repositories remain subject to the remote storage gate.
             selected_tenant_state_storage = _select_tenant_state_storage(
                 tenant_storage, tenant_state_storage
             )
