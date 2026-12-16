@@ -66,10 +66,20 @@ class TenantScopedEcosystemState:
             not isinstance(item, dict) for item in notifications
         ):
             raise ValueError("notifications must be a list of objects")
+
+        # Validate the entire batch before the first write. A duplicate ID with
+        # different payload must not leave a partially committed notification
+        # batch when the storage adapter rejects the later append.
+        batch_by_id: dict[str, dict[str, Any]] = {}
         for item in notifications:
             notification_id = item.get("notification_id")
             if not isinstance(notification_id, str) or not notification_id.strip():
                 raise ValueError("every notification requires a non-empty notification_id")
+            previous = batch_by_id.get(notification_id)
+            if previous is not None and previous != item:
+                raise ValueError("notification_id reused with different content in one batch")
+            batch_by_id[notification_id] = item
+
         for item in notifications:
             self.storage.append_idempotent_list_item(
                 trusted,
