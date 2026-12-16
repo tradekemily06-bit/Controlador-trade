@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, is_dataclass
 from typing import Any, Mapping
 
@@ -72,6 +73,23 @@ class TenantScopedLearningStateStore:
         }
         if any(not isinstance(collection, (Mapping, list)) for collection in collections.values()):
             raise ValueError("learning collections have an invalid shape")
+
+        # Validate the complete event batch before writing any other collection.
+        for collection_name in ("observations", "attempts"):
+            event_ids: dict[str, str] = {}
+            for value in collections[collection_name]:
+                item = self._mapping(value)
+                event_id = item.get("event_id")
+                if not isinstance(event_id, str) or not event_id.strip():
+                    raise ValueError(f"{collection_name} require a stable source event_id")
+                normalized = json.dumps(
+                    item, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                )
+                previous = event_ids.get(event_id)
+                if previous is not None and previous != normalized:
+                    raise ValueError("event_id reused with different content in one batch")
+                event_ids[event_id] = normalized
 
         for collection_name in ("sources", "resources", "activities"):
             collection = collections[collection_name]
