@@ -19,7 +19,7 @@ def test_local_simulation_keeps_existing_single_runtime_stores_available() -> No
 
 
 def test_remote_runtime_fails_closed_before_legacy_global_stores_are_rebound() -> None:
-    with pytest.raises(RuntimeError, match="remote runtime blocked") as error:
+    with pytest.raises(RuntimeError, match="process-global stores") as error:
         validate_remote_legacy_store_boundary(required=True)
 
     for blocker in REMOTE_LEGACY_STORE_BLOCKERS:
@@ -39,7 +39,7 @@ def test_remote_runtime_blocks_before_creating_runtime_directory(tmp_path: Path)
         {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1"},
         clear=True,
     ):
-        with pytest.raises(RuntimeError, match="remote runtime blocked"):
+        with pytest.raises(RuntimeError, match="missing explicit tenant/owner storage adapters"):
             StandaloneRuntime(runtime_dir)
 
     assert not runtime_dir.exists()
@@ -62,3 +62,30 @@ def test_tenant_scoped_fiscal_preferences_and_notifications_are_not_global_block
     # notification delivery remain fail-closed.
     with pytest.raises(RuntimeError, match="legacy_global_learning_state"):
         validate_remote_legacy_store_boundary(required=True)
+
+
+def test_remote_boundary_passes_only_when_every_global_store_is_explicitly_disabled() -> None:
+    validate_remote_legacy_store_boundary(
+        required=True,
+        disabled_stores=REMOTE_LEGACY_STORE_BLOCKERS,
+    )
+
+
+def test_remote_boundary_keeps_missing_global_stores_as_blockers() -> None:
+    with pytest.raises(RuntimeError, match="legacy_decision_history"):
+        validate_remote_legacy_store_boundary(
+            required=True,
+            disabled_stores=("legacy_global_learning_state",),
+        )
+
+
+def test_remote_boundary_rejects_unknown_or_duplicate_disabled_store_names() -> None:
+    with pytest.raises(ValueError, match="unknown legacy store"):
+        validate_remote_legacy_store_boundary(
+            required=True, disabled_stores=("not-a-real-store",)
+        )
+    with pytest.raises(ValueError, match="cannot contain duplicates"):
+        validate_remote_legacy_store_boundary(
+            required=True,
+            disabled_stores=("legacy_global_learning_state", "legacy_global_learning_state"),
+        )
