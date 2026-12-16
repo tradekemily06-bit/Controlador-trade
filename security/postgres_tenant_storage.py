@@ -1232,6 +1232,32 @@ class PostgresTenantStorage(TenantStorageBoundary):
             return True
         return self._atomic(op)
 
+    def append_idempotent_list_item(self, context: TenantContext, key: str,
+                                    item: dict[str, Any], *, unique_field: str,
+                                    limit: int) -> bool:
+        """Append an event once; reject reuse of its ID with different content."""
+        tenant_id, subject_id, normalized = self._scope(context, key)
+        if not isinstance(item, dict) or not isinstance(unique_field, str) or not unique_field.strip():
+            raise ValueError("item and unique_field are required")
+        self._validate_limit(limit)
+        unique_value = item.get(unique_field)
+        if not isinstance(unique_value, str) or not unique_value.strip():
+            raise ValueError(f"{unique_field} must be a non-empty string")
+        encoded = self._encode(item)
+        def op(connection: Any, cursor: Any) -> bool:
+            current = self._locked_list(connection, cursor, tenant_id, subject_id, normalized)
+            existing = next((entry for entry in current if entry.get(unique_field) == unique_value), None)
+            if existing is not None:
+                if existing != item:
+                    raise ValueError("event_id already exists with different content")
+                return False
+            if len(current) >= limit:
+                raise ValueError("tenant event list limit reached")
+            current.append(json.loads(encoded))
+            self._save_list(cursor, tenant_id, subject_id, normalized, current)
+            return True
+        return self._atomic(op)
+
     def put_if_absent_with_index(self, context: TenantContext, record_key: str,
                                  record_value: Any, index_key: str,
                                  index_item: dict[str, Any], *, unique_field: str,
