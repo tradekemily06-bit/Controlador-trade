@@ -1005,7 +1005,12 @@ class StandaloneRuntime:
                 )
             self.ecosystem_service = EcosystemService(
                 decision_store=DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3")),
-                learning_state_store=LearningStateStore(ecosystem_state_store),
+                # Remote tenant mode must not even load the legacy global Study document.
+                learning_state_store=(
+                    None if remote_notification_runtime
+                    else LearningStateStore(ecosystem_state_store)
+                ),
+                legacy_learning_disabled=remote_notification_runtime,
                 notification_state_store=ecosystem_state_store,
                 notification_outbox=self.notification_outbox,
                 news_provider=RSSNewsProvider.from_environment(),
@@ -1251,7 +1256,7 @@ class StandaloneRuntime:
                 operation_learning_store=self.operation_learning_store,
                 tenant_learning_state_store=self.tenant_learning_state_store,
                 tenant_fiscal_store_factory=self.tenant_fiscal_store_factory,
-                remote_access_required=os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"},
+                remote_access_required=remote_notification_runtime,
             )
             if self.economic_calendar_worker is not None:
                 self.economic_calendar_worker.start()
