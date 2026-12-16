@@ -34,6 +34,17 @@ class InMemoryTenantStorage(TenantStorageBoundary):
         self.put(context, key, current[-limit:])
         return True
 
+    def append_idempotent_list_item(self, context, key, item, *, unique_field, limit):
+        current = list(self.get(context, key) or [])
+        for entry in current:
+            if entry.get(unique_field) == item.get(unique_field):
+                if entry != item:
+                    raise ValueError("event_id already exists with different content")
+                return False
+        current.append(dict(item))
+        self.put(context, key, current[-limit:])
+        return True
+
 
 class TenantScopedEcosystemStateTests(unittest.TestCase):
     def test_preferences_and_notifications_are_isolated_and_persistent(self):

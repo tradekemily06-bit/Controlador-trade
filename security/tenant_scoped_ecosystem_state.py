@@ -21,8 +21,8 @@ class TenantScopedEcosystemState:
     def __init__(self, storage: TenantStorageBoundary) -> None:
         if not isinstance(storage, TenantStorageBoundary):
             raise TypeError("TenantStorageBoundary implementation is required")
-        if not callable(getattr(storage, "append_unique_list_item", None)):
-            raise TypeError("tenant storage must implement atomic list append")
+        if not callable(getattr(storage, "append_idempotent_list_item", None)):
+            raise TypeError("tenant storage must implement conflict-detecting idempotent append")
         self.storage = storage
 
     @staticmethod
@@ -66,12 +66,22 @@ class TenantScopedEcosystemState:
             not isinstance(item, dict) for item in notifications
         ):
             raise ValueError("notifications must be a list of objects")
+
+        # Validate the entire batch before the first write. A duplicate ID with
+        # different payload must not leave a partially committed notification
+        # batch when the storage adapter rejects the later append.
+        batch_by_id: dict[str, dict[str, Any]] = {}
         for item in notifications:
             notification_id = item.get("notification_id")
             if not isinstance(notification_id, str) or not notification_id.strip():
                 raise ValueError("every notification requires a non-empty notification_id")
+            previous = batch_by_id.get(notification_id)
+            if previous is not None and previous != item:
+                raise ValueError("notification_id reused with different content in one batch")
+            batch_by_id[notification_id] = item
+
         for item in notifications:
-            self.storage.append_unique_list_item(
+            self.storage.append_idempotent_list_item(
                 trusted,
                 self._NOTIFICATIONS_KEY,
                 item,
@@ -91,7 +101,7 @@ class TenantScopedEcosystemState:
             raise ValueError("notification_id is required")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
             raise ValueError("limit must be an integer between 1 and 2000")
-        return self.storage.append_unique_list_item(
+        return self.storage.append_idempotent_list_item(
             trusted,
             self._NOTIFICATIONS_KEY,
             notification,
