@@ -153,7 +153,17 @@ class TenantScopedDecisionMemory:
             raise ValueError("decision_id não encontrado")
         current = self._record(raw)
         updated = current.with_outcome(outcome, source="MANUAL_STUDY")
+        existing_ledger = self.storage.get(trusted, self._OUTCOMES_KEY)
+        existing_item = next(
+            (
+                item for item in existing_ledger or []
+                if isinstance(item, dict) and item.get("decision_id") == updated.decision_id
+            ),
+            None,
+        )
         if current.outcome is not None:
+            if existing_item is not None and existing_item.get("outcome") != current.outcome:
+                raise ValueError("legacy decision outcome conflicts with append-only outcome ledger")
             if current.outcome != outcome:
                 raise ValueError("manual outcome already recorded; correction requires an audited correction flow")
             return current
