@@ -359,7 +359,7 @@ class EcosystemService:
         source = self.learning_sources.get(resource_id)
         if validated and source is not None and (source.status is not LearningSourceStatus.VALIDATED or not source.knowledge_validated):
             raise ValueError("external learning knowledge must pass source and knowledge validation first")
-        observation = LearningObservation(resource_id=resource_id, statement=str(payload.get("statement", "")), concepts=normalize_tags(tuple(payload.get("concepts", ()) or ())), evidence=payload.get("evidence"), confidence=payload.get("confidence"), validated=validated)
+        observation = LearningObservation(resource_id=resource_id, statement=str(payload.get("statement", "")), concepts=normalize_tags(tuple(payload.get("concepts", ()) or ())), evidence=payload.get("evidence"), confidence=payload.get("confidence"), validated=validated, event_id=(str(payload["event_id"]) if payload.get("event_id") is not None else None))
         self.learning_observations.append(observation)
         self._persist_learning_state()
         return observation
@@ -390,7 +390,7 @@ class EcosystemService:
         activity_id = str(payload.get("activity_id", ""))
         if activity_id not in self.learning_activities:
             raise ValueError("activity_id não encontrado")
-        attempt = LearningAttempt(activity_id=activity_id, answer=str(payload.get("answer", "")), correct=payload.get("correct"), feedback=str(payload.get("feedback", "")))
+        attempt = LearningAttempt(activity_id=activity_id, answer=str(payload.get("answer", "")), correct=payload.get("correct"), feedback=str(payload.get("feedback", "")), event_id=(str(payload["event_id"]) if payload.get("event_id") is not None else None))
         self.learning_attempts.append(attempt)
         self._persist_learning_state()
         return attempt
