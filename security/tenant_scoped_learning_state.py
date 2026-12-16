@@ -53,13 +53,16 @@ class TenantScopedLearningStateStore:
         raise ValueError("learning records must be dataclasses or mappings")
 
     @staticmethod
-    def _stable_event_id(item: dict[str, Any], ordinal: int) -> str:
+    def _fingerprint(item: dict[str, Any]) -> str:
         canonical = json.dumps(
             item, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
             allow_nan=False,
         )
-        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        return f"{digest}:{ordinal}"
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _stable_event_id(cls, item: dict[str, Any], ordinal: int) -> str:
+        return f"{cls._fingerprint(item)}:{ordinal}"
 
     def save(
         self,
@@ -108,15 +111,22 @@ class TenantScopedLearningStateStore:
             if not isinstance(collection, list):
                 raise ValueError(f"{collection_name} must be a list")
             key = self._KEYS[collection_name]
-            occurrences: dict[str, int] = {}
+            existing = self.storage.get(trusted, key) or []
+            if not isinstance(existing, list) or any(not isinstance(item, dict) for item in existing):
+                raise ValueError(f"stored tenant learning {collection_name} have an invalid shape")
+            existing_counts: dict[str, int] = {}
+            for stored_item in existing:
+                canonical_item = {field: value for field, value in stored_item.items() if field != "_record_id"}
+                fingerprint = self._fingerprint(canonical_item)
+                existing_counts[fingerprint] = existing_counts.get(fingerprint, 0) + 1
+            incoming_counts: dict[str, int] = {}
             for value in collection:
                 item = self._mapping(value)
-                fingerprint = hashlib.sha256(json.dumps(
-                    item, ensure_ascii=False, sort_keys=True,
-                    separators=(",", ":"), allow_nan=False,
-                ).encode("utf-8")).hexdigest()
-                ordinal = occurrences.get(fingerprint, 0)
-                occurrences[fingerprint] = ordinal + 1
+                fingerprint = self._fingerprint(item)
+                ordinal = incoming_counts.get(fingerprint, 0)
+                incoming_counts[fingerprint] = ordinal + 1
+                if ordinal < existing_counts.get(fingerprint, 0):
+                    continue
                 item["_record_id"] = self._stable_event_id(item, ordinal)
                 self.storage.append_unique_list_item(
                     trusted, key, item, unique_field="_record_id",
