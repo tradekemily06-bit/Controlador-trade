@@ -714,10 +714,11 @@ def build_standalone_application(
 
     def memory(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
         operation = str(context.get("operation", "overview")).strip().lower()
-        request_context = context.get("tenant_context")
-        memory_context = strategy_trial_context or trusted_tenant_context
-        if memory_context is None and isinstance(request_context, TenantContext):
-            memory_context = request_context
+        request_context = context.get("verified_tenant_context")
+        memory_context = (
+            request_context if isinstance(request_context, TenantContext)
+            else strategy_trial_context or trusted_tenant_context
+        )
         limit = context.get("limit", 100)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
             raise ValueError("limit must be an integer from 1 to 2000")
