@@ -193,7 +193,9 @@ class TenantScopedDecisionMemory:
         if existing is None or existing.get("outcome_source") != "MANUAL_STUDY":
             raise ValueError("decision outcome append could not be verified")
         if existing.get("outcome") != outcome:
-            raise ValueError("conflicting manual outcome was recorded concurrently")
+            raise ValueError(
+                "manual outcome already recorded; correction requires an audited correction flow"
+            )
         return updated
 
     def readiness(self) -> dict[str, object]:
