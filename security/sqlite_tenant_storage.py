@@ -131,6 +131,13 @@ class SQLiteTenantStorage(TenantStorageBoundary):
                     raise ValueError("upsert identity fields must be non-empty strings")
                 if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
                     raise ValueError("upsert limit must be between 1 and 200")
+            elif mode == "require_ids":
+                field, ids = operation.get("field"), operation.get("ids")
+                if not isinstance(field, str) or not field.strip() or not isinstance(ids, list):
+                    raise ValueError("reference assertion requires a field and ID list")
+                if any(not isinstance(value, str) or not value.strip() for value in ids):
+                    raise ValueError("reference assertion IDs must be non-empty strings")
+                fields, limit = field, ids
             elif mode == "append_idempotent":
                 fields, limit = operation.get("unique_field"), operation.get("limit")
                 if not isinstance(fields, str) or not isinstance(item.get(fields), str) or not item[fields].strip():
@@ -154,7 +161,11 @@ class SQLiteTenantStorage(TenantStorageBoundary):
                 current_by_key[key] = current
             for key, mode, item, identity, limit in prepared:
                 current = current_by_key[key]
-                if mode == "upsert":
+                if mode == "require_ids":
+                    existing_ids = {entry.get(identity) for entry in current}
+                    if any(required_id not in existing_ids for required_id in limit):
+                        raise ValueError("tenant learning reference points to an unknown record")
+                elif mode == "upsert":
                     match = next((entry for entry in current if all(entry.get(field) == item.get(field) for field in identity)), None)
                     if match is None:
                         if len(current) >= limit:
