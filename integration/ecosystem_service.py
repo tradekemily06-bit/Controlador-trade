@@ -42,9 +42,25 @@ from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 class EcosystemService:
     """Application orchestration; broker execution remains outside this layer."""
 
-    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, default_tenant_context: TenantContext | None = None, tenant_notification_dispatcher: Any | None = None, legacy_learning_disabled: bool = False) -> None:
+    def __init__(self, engine: SignalEngine | None = None, decision_store: DecisionStore | None = None, production_storage: ProductionStoragePolicy | None = None, operational_runtime: OperationalRuntime | None = None, learning_state_store: LearningStateStore | None = None, notification_state_store: EcosystemStateStore | None = None, notification_center: EcosystemNotificationCenter | None = None, notification_outbox: PersistentNotificationOutbox | None = None, news_provider: NewsProvider | None = None, news_evidence_correlator: NewsEvidenceCorroborator | None = None, tenant_decision_memory: TenantScopedDecisionMemory | None = None, default_tenant_context: TenantContext | None = None, tenant_notification_dispatcher: Any | None = None, legacy_learning_disabled: bool = False, legacy_decision_history_disabled: bool = False, legacy_notifications_disabled: bool = False) -> None:
         self.engine = engine or SignalEngine()
-        self.store = decision_store or DecisionStore()
+        for flag_name, flag_value in (
+            ("legacy_decision_history_disabled", legacy_decision_history_disabled),
+            ("legacy_notifications_disabled", legacy_notifications_disabled),
+        ):
+            if not isinstance(flag_value, bool):
+                raise TypeError(f"{flag_name} must be a boolean")
+        if legacy_decision_history_disabled and decision_store is not None:
+            raise ValueError("legacy global decision storage cannot be injected when tenant-scoped history is required")
+        if legacy_notifications_disabled and (
+            notification_state_store is not None or notification_outbox is not None
+        ):
+            raise ValueError("legacy global notification stores cannot be injected when tenant-scoped notifications are required")
+        if legacy_notifications_disabled and tenant_notification_dispatcher is None:
+            raise ValueError("tenant notification dispatcher is required when legacy notifications are disabled")
+        self.legacy_decision_history_disabled = legacy_decision_history_disabled
+        self.legacy_notifications_disabled = legacy_notifications_disabled
+        self.store = None if legacy_decision_history_disabled else decision_store or DecisionStore()
         if tenant_decision_memory is not None and not isinstance(tenant_decision_memory, TenantScopedDecisionMemory):
             raise TypeError("TenantScopedDecisionMemory is required")
         if default_tenant_context is not None and not isinstance(default_tenant_context, TenantContext):
@@ -53,7 +69,7 @@ class EcosystemService:
             raise ValueError("default tenant context requires tenant decision memory")
         self.tenant_decision_memory = tenant_decision_memory
         self.default_tenant_context = default_tenant_context
-        self.memory: list[DecisionRecord] = self.store.load()
+        self.memory: list[DecisionRecord] = self.store.load() if self.store is not None else []
         self.risk = RiskManager()
         self.news = news_provider if news_provider is not None else RSSNewsProvider.from_environment()
         self.news_evidence_correlator = news_evidence_correlator
@@ -105,6 +121,8 @@ class EcosystemService:
     def _persist_notifications(self) -> None:
         if self.tenant_notification_dispatcher is not None:
             return
+        if self.legacy_notifications_disabled:
+            raise RuntimeError("legacy global notifications are disabled; use the tenant notification dispatcher")
         if self.notification_state_store is not None:
             self.notification_state_store.save_notifications([
                 asdict(item) | {"kind": item.kind.value, "severity": item.severity.value}
@@ -124,6 +142,8 @@ class EcosystemService:
         return notification
 
     def publish_notification(self, notification: EcosystemNotification) -> EcosystemNotification:
+        if self.legacy_notifications_disabled and self.tenant_notification_dispatcher is None:
+            raise RuntimeError("tenant notification dispatcher is required")
         if self.tenant_notification_dispatcher is not None:
             if self.default_tenant_context is None:
                 raise PermissionError("trusted default tenant context is required")
@@ -165,6 +185,10 @@ class EcosystemService:
             ),
         }
 
+    def _require_legacy_decision_history_enabled(self) -> None:
+        if self.legacy_decision_history_disabled:
+            raise RuntimeError("legacy global decision history is disabled; use verified tenant-scoped memory")
+
     def _require_legacy_learning_enabled(self) -> None:
         if self.legacy_learning_disabled:
             raise RuntimeError("legacy global learning is disabled; use the verified tenant-scoped Study store")
@@ -194,6 +218,7 @@ class EcosystemService:
     def analyze(self, payload: dict[str, Any]) -> DecisionRecord:
         if self.default_tenant_context is not None:
             return self.analyze_for_tenant(payload, self.default_tenant_context)
+        self._require_legacy_decision_history_enabled()
         result = self.engine.evaluate(score=payload.get("score", 50), confirmed=payload.get("confirmed", False), filters_ok=payload.get("filters_ok", True), symbol=payload.get("symbol"), timeframe=payload.get("timeframe"))
         record = DecisionRecord.from_analysis(result)
         self.memory.append(record)
@@ -309,6 +334,7 @@ class EcosystemService:
     def record_outcome(self, decision_id: str, outcome: str) -> DecisionRecord:
         if self.default_tenant_context is not None:
             return self.record_tenant_outcome(self.default_tenant_context, decision_id, outcome)
+        self._require_legacy_decision_history_enabled()
         for index, record in enumerate(self.memory):
             if record.decision_id == decision_id:
                 updated = record.with_outcome(outcome, source="MANUAL_STUDY")
@@ -322,6 +348,7 @@ class EcosystemService:
             if self.tenant_decision_memory is None:
                 raise RuntimeError("tenant decision memory is not configured")
             return self.tenant_decision_memory.load(self.default_tenant_context, limit=limit)
+        self._require_legacy_decision_history_enabled()
         return self.memory[-limit:]
 
     def statistics(self) -> dict[str, Any]:
@@ -341,6 +368,7 @@ class EcosystemService:
             raise ValueError("limit deve ser um inteiro maior que zero")
         if self.default_tenant_context is not None:
             return self.tenant_memory_view(self.default_tenant_context, limit=limit)
+        self._require_legacy_decision_history_enabled()
         return [item.to_dict() for item in self.memory[-limit:]][::-1]
 
     def screen_learning_source(self, payload: dict[str, Any]) -> LearningSource:
@@ -661,7 +689,8 @@ class EcosystemService:
         memory_persistence = (
             f"TENANT_SCOPED_{tenant_memory_status.get('storage_provider', 'UNKNOWN')}"
             if tenant_memory_status is not None
-            else "SQLITE" if self.store.database_path else "IN_MEMORY"
+            else "TENANT_SCOPED_ONLY" if self.legacy_decision_history_disabled
+            else "SQLITE" if self.store is not None and self.store.database_path else "IN_MEMORY"
         )
         notification_persistence = (
             "TENANT_SCOPED"
