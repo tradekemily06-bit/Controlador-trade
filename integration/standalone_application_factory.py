@@ -105,7 +105,8 @@ def build_standalone_application(
         return summarize_tenant_decisions(records)
 
     def command_cabin(task: str, context: Mapping[str, Any], shared: UnifiedIntelligence):
-        request_context = context.get("tenant_context")
+        # Only the WSGI route may supply this reserved key after OIDC and active-membership verification.
+        request_context = context.get("verified_tenant_context")
         cabin_context = strategy_trial_context or trusted_tenant_context
         if cabin_context is None and isinstance(request_context, TenantContext):
             cabin_context = request_context
