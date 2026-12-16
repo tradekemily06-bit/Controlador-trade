@@ -44,12 +44,14 @@ def _snapshot():
         evidence="Study note",
         confidence=0.8,
         validated=False,
+        event_id="observation-event-1",
     )
     attempt = LearningAttempt(
         activity_id="activity-1",
         answer="Higher highs and higher lows",
         correct=None,
         feedback="Pending review",
+        event_id="attempt-event-1",
     )
     return {
         "sources": {source.source_id: source},
@@ -146,7 +148,74 @@ def test_new_identical_attempt_is_preserved_as_a_distinct_event(tmp_path):
     snapshot = _snapshot()
 
     store.save(owner, **snapshot)
-    snapshot["attempts"].append(snapshot["attempts"][0])
+    snapshot["attempts"].append(LearningAttempt(
+        activity_id="activity-1", answer="Higher highs and higher lows",
+        correct=None, feedback="Pending review", event_id="attempt-event-2",
+    ))
     store.save(owner, **snapshot)
 
     assert len(store.load(owner)["attempts"]) == 2
+
+
+def test_concurrent_identical_events_with_distinct_source_ids_are_both_preserved(tmp_path):
+    store = TenantScopedLearningStateStore(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    owner = TenantContext("tenant-a", "subject-a")
+    snapshot = _snapshot()
+    first = snapshot["observations"][0]
+    second = LearningObservation(
+        resource_id=first.resource_id, statement=first.statement,
+        concepts=first.concepts, evidence=first.evidence,
+        confidence=first.confidence, validated=first.validated,
+        event_id="observation-event-2",
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda item: store.save(
+            owner, sources=snapshot["sources"], resources=snapshot["resources"],
+            observations=[item], activities=snapshot["activities"], attempts=[],
+        ), [first, second]))
+
+    loaded = store.load(owner)
+    assert len(loaded["observations"]) == 2
+    assert {item.event_id for item in loaded["observations"]} == {
+        "observation-event-1", "observation-event-2"
+    }
+
+
+def test_reusing_event_id_with_different_payload_is_rejected(tmp_path):
+    store = TenantScopedLearningStateStore(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    owner = TenantContext("tenant-a", "subject-a")
+    snapshot = _snapshot()
+    store.save(owner, **snapshot)
+    original = snapshot["attempts"][0]
+    conflicting = LearningAttempt(
+        activity_id=original.activity_id, answer="Different answer",
+        correct=True, feedback="Changed", event_id=original.event_id,
+    )
+
+    try:
+        store.save(
+            owner, sources=snapshot["sources"], resources=snapshot["resources"],
+            observations=snapshot["observations"], activities=snapshot["activities"],
+            attempts=[conflicting],
+        )
+    except ValueError as error:
+        assert "event_id already exists with different content" in str(error)
+    else:
+        raise AssertionError("reusing an event ID with different content must fail")
+
+
+def test_tenant_learning_store_rejects_events_without_source_ids(tmp_path):
+    store = TenantScopedLearningStateStore(SQLiteTenantStorage(tmp_path / "tenant.sqlite3"))
+    owner = TenantContext("tenant-a", "subject-a")
+    snapshot = _snapshot()
+    snapshot["observations"] = [LearningObservation(
+        resource_id="resource-1", statement="Same note", event_id=None,
+    )]
+
+    try:
+        store.save(owner, **snapshot)
+    except ValueError as error:
+        assert "stable source event_id" in str(error)
+    else:
+        raise AssertionError("tenant events without stable source IDs must fail closed")
