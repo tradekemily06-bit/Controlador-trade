@@ -265,3 +265,31 @@ def test_news_status_keeps_unconfigured_source_out_of_corroboration(tmp_path):
     assert result["evidence_processing"]["status"] == "PARTIAL"
     assert result["evidence_processing"]["errors"] == 1
     assert result["evidence_processing"]["records"] == []
+
+
+def test_remote_tenant_mode_never_loads_or_uses_legacy_global_learning():
+    class ForbiddenLegacyStore:
+        def load(self):
+            raise AssertionError("remote tenant mode must not read global Study data")
+
+        def save(self, **kwargs):
+            raise AssertionError("remote tenant mode must not write global Study data")
+
+    with pytest.raises(ValueError, match="legacy global learning storage cannot be injected"):
+        EcosystemService(
+            learning_state_store=ForbiddenLegacyStore(),
+            legacy_learning_disabled=True,
+        )
+
+    service = EcosystemService(legacy_learning_disabled=True)
+    assert service.system_status()["learning_persistence"] == "TENANT_SCOPED_ONLY"
+
+    with pytest.raises(RuntimeError, match="verified tenant-scoped Study store"):
+        service.learning_sources_view()
+
+    with pytest.raises(RuntimeError, match="verified tenant-scoped Study store"):
+        service.screen_learning_source({
+            "source_id": "legacy-source",
+            "source_type": "LINK",
+            "uri": "https://example.com",
+        })
