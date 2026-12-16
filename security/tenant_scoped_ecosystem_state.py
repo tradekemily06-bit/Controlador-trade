@@ -55,11 +55,29 @@ class TenantScopedEcosystemState:
     def save_notifications(
         self, context: TenantContext, notifications: list[dict[str, Any]]
     ) -> None:
+        """Idempotently append a batch; never replace a concurrently updated inbox.
+
+        The historical name is retained for compatibility, but this operation
+        is intentionally append-only. Replacing a read snapshot with put()
+        could erase notifications committed by another request or worker.
+        """
+        trusted = self._context(context)
         if not isinstance(notifications, list) or any(
             not isinstance(item, dict) for item in notifications
         ):
             raise ValueError("notifications must be a list of objects")
-        self.storage.put(self._context(context), self._NOTIFICATIONS_KEY, notifications)
+        for item in notifications:
+            notification_id = item.get("notification_id")
+            if not isinstance(notification_id, str) or not notification_id.strip():
+                raise ValueError("every notification requires a non-empty notification_id")
+        for item in notifications:
+            self.storage.append_unique_list_item(
+                trusted,
+                self._NOTIFICATIONS_KEY,
+                item,
+                unique_field="notification_id",
+                limit=2000,
+            )
 
     def append_notification(
         self, context: TenantContext, notification: dict[str, Any], *, limit: int = 500
