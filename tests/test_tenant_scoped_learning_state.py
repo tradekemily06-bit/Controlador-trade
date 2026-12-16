@@ -79,6 +79,11 @@ def test_learning_state_is_scoped_by_tenant_and_subject(tmp_path):
     assert list(loaded["activities"]) == ["activity-1"]
     assert loaded["attempts"][0].activity_id == "activity-1"
     assert loaded["attempts"][0].event_id == "attempt-event-1"
+
+    store.save(owner_a, **loaded)
+    round_tripped = store.load(owner_a)
+    assert round_tripped["observations"][0].event_id == "observation-event-1"
+    assert round_tripped["attempts"][0].event_id == "attempt-event-1"
     assert store.load(owner_b) == {
         "sources": {}, "resources": {}, "observations": [],
         "activities": {}, "attempts": [],
