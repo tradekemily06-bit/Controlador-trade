@@ -99,6 +99,24 @@ def test_incomplete_or_mismatched_evidence_is_rejected(tmp_path, overrides, mess
         )
 
 
+@pytest.mark.parametrize("verification_clock", [datetime(2026, 12, 17, 12, 0), "not-a-datetime"])
+def test_verifier_rejects_naive_or_invalid_verification_clock(tmp_path, verification_clock):
+    private_key = Ed25519PrivateKey.generate()
+    manifest = _signed_manifest(private_key)
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(PostgresDurabilityAttestationError, match="verification clock must be timezone-aware"):
+        verify_postgres_durability_attestation(
+            path,
+            _public_key(private_key),
+            expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+            now=verification_clock,
+        )
+
+
 def test_tampered_manifest_signature_is_rejected(tmp_path):
     private_key = Ed25519PrivateKey.generate()
     manifest = _signed_manifest(private_key)
