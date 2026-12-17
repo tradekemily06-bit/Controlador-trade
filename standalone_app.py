@@ -2459,7 +2459,7 @@ class StandaloneWSGIApplication:
                      "execution_authorized": False, "promotion_allowed": False},
                     request_id,
                 )
-            if result.get("status") != "CONNECTED":
+            if result.get("status") != "HANDLER_REGISTERED" or result.get("handler_registration_status") != "REGISTERED":
                 return _json_response(
                     start_response, HTTPStatus.SERVICE_UNAVAILABLE,
                     {**result, "execution_authorized": False, "promotion_allowed": False},
