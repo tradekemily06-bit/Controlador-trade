@@ -9,7 +9,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from security.backup_restore_attestation import canonical_attestation_bytes
 
 from integration.standalone_runtime import StandaloneRuntime
-from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
+from security.postgres_tenant_context import (
+    BoundPostgresTenantAssertionConnectionFactory,
+    PostgresTenantAssertionConnectionFactory,
+)
 from integration.multitenant_storage_gate import (
     REQUIRED_MULTI_TENANT_STORES,
     validate_multi_tenant_storage_gate,
