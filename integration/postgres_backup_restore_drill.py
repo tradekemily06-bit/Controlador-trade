@@ -263,8 +263,10 @@ class PostgresBackupRestoreDrill:
                 or restored_state.get("inventory_sha256") != source_state.get("inventory_sha256")
             ):
                 raise PostgresBackupRestoreDrillError("restored database table inventory or row count does not match source")
+            restore_completed_at = datetime.now(timezone.utc).isoformat()
             report = {
                 "status": "RESTORE_DRILL_PASSED",
+                "restore_completed_at": restore_completed_at,
                 "provider": "POSTGRESQL",
                 "source_host": urlsplit(self.source_dsn).hostname,
                 "source_database": unquote(urlsplit(self.source_dsn).path.lstrip("/")),
