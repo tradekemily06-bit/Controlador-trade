@@ -159,8 +159,9 @@ def test_multi_tenant_gate_accepts_bound_service_news_provider_restore_attestati
         def issue(self, *, tenant_id: str, subject_id: str) -> str:
             return f"{tenant_id}.{subject_id}"
 
+    request_scoped = PostgresTenantAssertionConnectionFactory(provider)
     bound = BoundPostgresTenantAssertionConnectionFactory(
-        provider,
+        request_scoped,
         ServiceSigner(),
         tenant_id="news-service-tenant",
         subject_id="news-service-subject",
