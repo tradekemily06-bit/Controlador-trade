@@ -27,6 +27,9 @@ class SignedBackupManifestArtifact:
     manifest_file_sha256: str
     s3_version_id: str
 
+    def cleanup(self) -> None:
+        self.manifest_path.unlink(missing_ok=True)
+
 
 class PostgresOffsiteBackupJobExecutor:
     """Compose isolated restore, exact-version S3 publication, and KMS signing.
@@ -208,6 +211,7 @@ class PostgresOffsiteBackupJobExecutor:
             if readback != manifest_bytes:
                 raise PostgresBackupJobExecutorError("S3 manifest exact-version read-back checksum mismatch")
             if cancellation_event.is_set():
+                manifest_path.unlink(missing_ok=True)
                 raise PostgresBackupJobExecutorError("backup lease was lost after immutable manifest publication")
             return SignedBackupManifestArtifact(
                 manifest_path=manifest_path,
