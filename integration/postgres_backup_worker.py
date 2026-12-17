@@ -229,8 +229,15 @@ class PostgresBackupWorker:
                 }
             manifest_path = getattr(manifest_result, "manifest_path", manifest_result)
             attestation_ref = getattr(manifest_result, "attestation_ref", None)
+            attestation_object_version = getattr(manifest_result, "s3_version_id", None)
             if not isinstance(manifest_path, (str, Path)):
                 raise PostgresBackupWorkerError("backup pipeline did not return a signed manifest path")
+            if attestation_ref is not None and (
+                not isinstance(attestation_object_version, str)
+                or not attestation_object_version
+                or attestation_object_version == "null"
+            ):
+                raise PostgresBackupWorkerError("backup pipeline did not return the exact immutable manifest version")
 
             completion = self._completion_service.verify_and_complete(
                 run_id=job["run_id"],
@@ -238,6 +245,7 @@ class PostgresBackupWorker:
                 fencing_token=job["fencing_token"],
                 manifest_path=manifest_path,
                 attestation_ref=attestation_ref,
+                attestation_object_version=attestation_object_version,
             )
             return {
                 "status": "COMPLETED",
