@@ -260,6 +260,7 @@ def test_environment_factory_rechecks_expiration_after_startup(tmp_path, monkeyp
     expired = _signed_manifest(
         private_key,
         issued_at=(issued - timedelta(days=2)).isoformat(),
+        restore_completed_at=(issued - timedelta(days=2, minutes=5)).isoformat(),
         expires_at=(issued - timedelta(days=1)).isoformat(),
     )
     path.write_text(json.dumps(expired), encoding="utf-8")
