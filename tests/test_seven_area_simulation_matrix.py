@@ -104,7 +104,7 @@ def test_memory_area_uses_only_the_trusted_tenant_scoped_store():
         context={"operation": "history", "limit": 25},
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["status"] == "TENANT_MEMORY_AVAILABLE"
     assert result["result"]["scope"] == "TENANT_SCOPED"
     assert result["result"]["records"] == [{"decision_id": "decision-a"}]
@@ -122,7 +122,7 @@ def test_memory_area_does_not_fall_back_to_local_store_when_identity_lacks_tenan
         context={"operation": "history"},
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["status"] == "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"
     assert result["result"]["records"] == []
     assert result["result"]["execution_authorized"] is False
