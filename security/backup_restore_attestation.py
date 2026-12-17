@@ -169,7 +169,7 @@ def create_backup_restore_attestation_from_durability_manifest(
         )
     except PostgresDurabilityAttestationError as exc:
         raise BackupRestoreAttestationError(
-            "signed durability manifest did not satisfy the runtime attestation contract"
+            f"signed durability manifest is invalid: {exc}"
         ) from exc
     manifest_file = Path(manifest_path)
     try:
