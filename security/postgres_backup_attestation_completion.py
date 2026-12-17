@@ -82,6 +82,7 @@ class PostgresBackupAttestationCompletionService:
         manifest_s3_version_id: str | None = None
         expected_file_digest: str | None = None
         manifest_s3_kms_key_id: str | None = None
+        manifest_retention_until: datetime | None = None
         if attestation_ref is not None:
             try:
                 reference = urlsplit(attestation_ref)
@@ -139,6 +140,7 @@ class PostgresBackupAttestationCompletionService:
                         "S3 manifest metadata, KMS encryption, or COMPLIANCE retention is invalid"
                     )
                 manifest_s3_kms_key_id = head.get("SSEKMSKeyId")
+                manifest_retention_until = retention_until.astimezone(timezone.utc)
                 downloaded = self._s3_client.get_object(
                     Bucket=bucket,
                     Key=object_key,
@@ -219,6 +221,34 @@ class PostgresBackupAttestationCompletionService:
             or versions[0] == "null"
         ):
             raise PostgresBackupCompletionError("signed evidence must identify one immutable S3 object version")
+        if attestation_ref is not None:
+            try:
+                backup_head = self._s3_client.head_object(
+                    Bucket=parsed.netloc,
+                    Key=parsed.path.lstrip("/"),
+                    VersionId=versions[0],
+                )
+            except Exception as exc:
+                raise PostgresBackupCompletionError(
+                    f"signed backup object version could not be independently checked ({type(exc).__name__})"
+                ) from exc
+            backup_retention = backup_head.get("ObjectLockRetainUntilDate")
+            if (
+                backup_head.get("VersionId") != versions[0]
+                or backup_head.get("ContentLength") != evidence.get("backup_size")
+                or backup_head.get("ServerSideEncryption") != "aws:kms"
+                or backup_head.get("SSEKMSKeyId") != evidence.get("kms_key_ref")
+                or backup_head.get("ObjectLockMode") != "COMPLIANCE"
+                or not isinstance(backup_retention, datetime)
+                or backup_retention.tzinfo is None
+                or backup_retention.astimezone(timezone.utc) <= datetime.now(timezone.utc)
+                or backup_head.get("Metadata", {}).get("sha256") != evidence.get("backup_sha256")
+                or manifest_retention_until is None
+                or manifest_retention_until < backup_retention.astimezone(timezone.utc)
+            ):
+                raise PostgresBackupCompletionError(
+                    "backup object version, checksum metadata, KMS encryption, or retention is invalid"
+                )
 
         manifest_digest = evidence.get("manifest_sha256")
         manifest_file_digest = evidence.get("manifest_file_sha256")
