@@ -10,7 +10,7 @@ from integration.postgres_backup_worker import PostgresBackupWorker
 
 class FakeCursor:
     def __init__(self, responses):
-        self.responses = list(responses)
+        self.responses = responses
         self.statement = None
         self.parameters = None
         self.closed = False
@@ -20,9 +20,12 @@ class FakeCursor:
         self.parameters = parameters
 
     def fetchone(self):
-        if self.statement and "renew_backup_run_lease" in self.statement:
-            return self.responses.pop(0) if self.responses else (True,)
-        return self.responses.pop(0) if self.responses else None
+        if self.statement is None:
+            return None
+        for marker, response in self.responses.items():
+            if marker in self.statement:
+                return response
+        return None
 
     def close(self):
         self.closed = True
@@ -62,12 +65,13 @@ class FakeConnectionFactory:
 
     def __call__(self):
         self.calls += 1
-        if self.calls == 1:
-            responses = [(0,), self.claim, (self.lease_seconds,)]
-        elif self.connections and self.connections[-1].cursor_instance.statement and "fail_backup_run" in self.connections[-1].cursor_instance.statement:
-            responses = [(self.failure_status,)]
-        else:
-            responses = [(self.renew_result,)]
+        responses = {
+            "materialize_due_occurrences": (0,),
+            "claim_backup_run": self.claim,
+            "GREATEST(0, EXTRACT": (self.lease_seconds,),
+            "renew_backup_run_lease": (self.renew_result,),
+            "fail_backup_run": (self.failure_status,),
+        }
         connection = FakeConnection(responses)
         self.connections.append(connection)
         return connection
