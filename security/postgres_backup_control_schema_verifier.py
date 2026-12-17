@@ -10,7 +10,7 @@ GROUP_ROLES = (
     "controlador_backup_schedule_admin",
     "controlador_backup_attestation_verifier",
 )
-TABLES = ("backup_runs", "backup_schedules", "schema_migrations")
+TABLES = ("backup_policy", "backup_runs", "backup_schedules", "schema_migrations")
 TABLE_COLUMNS = {
     "backup_schedules": {
         "schedule_id": ("uuid", "NO"),
@@ -23,6 +23,19 @@ TABLE_COLUMNS = {
         "created_at": ("timestamptz", "NO"),
         "updated_at": ("timestamptz", "NO"),
         "created_by": ("text", "NO"),
+    },
+    "backup_policy": {
+        "singleton": ("bool", "NO"),
+        "max_materialize_batch": ("int4", "NO"),
+        "max_catchup_occurrences": ("int4", "NO"),
+        "max_schedule_interval_seconds": ("int8", "NO"),
+        "lease_duration_seconds": ("int8", "NO"),
+        "max_attempts": ("int4", "NO"),
+        "retry_base_seconds": ("int8", "NO"),
+        "retry_max_seconds": ("int8", "NO"),
+        "retryable_error_codes": ("_text", "NO"),
+        "updated_at": ("timestamptz", "NO"),
+        "updated_by": ("text", "NO"),
     },
     "schema_migrations": {
         "version": ("int4", "NO"),
@@ -202,7 +215,7 @@ class PostgresBackupControlSchemaVerifier:
                     SCHEMA, SCHEMA,
                     *([f"{SCHEMA}.backup_schedules"] * 7),
                     *([f"{SCHEMA}.backup_runs"] * 7),
-                    *([f"{SCHEMA}.schema_migrations"] * 7),
+                    *([f"{SCHEMA}.schema_migrations"] * 7),\n                    *([f"{SCHEMA}.backup_policy"] * 7),
                     [OWNER_ROLE, *GROUP_ROLES],
                 ),
             )
@@ -246,6 +259,89 @@ class PostgresBackupControlSchemaVerifier:
 
             cursor.execute(
                 """
+                SELECT p.proname, pg_get_function_identity_arguments(p.oid),
+                       owner.rolname, p.prosecdef, p.proconfig
+                FROM pg_proc AS p
+                JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
+                JOIN pg_roles AS owner ON owner.oid = p.proowner
+                WHERE nsp.nspname = %s
+                  AND p.proname = ANY(%s)
+                ORDER BY p.proname
+                """,
+                (
+                    SCHEMA,
+                    [
+                        "configure_backup_policy",
+                        "create_backup_schedule",
+                        "set_backup_schedule_enabled",
+                        "materialize_due_occurrences",
+                        "claim_backup_run",
+                        "renew_backup_run_lease",
+                        "fail_backup_run",
+                    ],
+                ),
+            )
+            functions = cursor.fetchall()
+            if len(functions) != 7:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup-control SECURITY DEFINER function set is incomplete"
+                )
+            for name, _arguments, owner, security_definer, config in functions:
+                if owner != OWNER_ROLE or security_definer is not True or not config or not any(
+                    str(item).replace(" ", "") == "search_path=pg_catalog,backup_control"
+                    for item in config
+                ):
+                    raise PostgresBackupControlSchemaVerificationError(
+                        f"backup-control function ownership or safe search_path is invalid: {name}"
+                    )
+
+            expected_function_roles = {
+                "configure_backup_policy": "controlador_backup_schedule_admin",
+                "create_backup_schedule": "controlador_backup_schedule_admin",
+                "set_backup_schedule_enabled": "controlador_backup_schedule_admin",
+                "materialize_due_occurrences": "controlador_backup_worker",
+                "claim_backup_run": "controlador_backup_worker",
+                "renew_backup_run_lease": "controlador_backup_worker",
+                "fail_backup_run": "controlador_backup_worker",
+            }
+            for function_name, role_name in expected_function_roles.items():
+                cursor.execute(
+                    """
+                    SELECT
+                        has_function_privilege(%s, p.oid, 'EXECUTE'),
+                        has_function_privilege('PUBLIC', p.oid, 'EXECUTE')
+                    FROM pg_proc AS p
+                    JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
+                    WHERE nsp.nspname = %s AND p.proname = %s
+                    """,
+                    (role_name, SCHEMA, function_name),
+                )
+                privilege = cursor.fetchone()
+                if not privilege or privilege != (True, False):
+                    raise PostgresBackupControlSchemaVerificationError(
+                        f"backup-control function EXECUTE grants are invalid: {function_name}"
+                    )
+            cursor.execute(
+                """
+                SELECT p.proname
+                FROM pg_proc AS p
+                JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
+                WHERE nsp.nspname = %s
+                  AND p.proacl IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM aclexplode(p.proacl) acl
+                      WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+                  )
+                """,
+                (SCHEMA,),
+            )
+            if cursor.fetchall():
+                raise PostgresBackupControlSchemaVerificationError(
+                    "PUBLIC has EXECUTE privileges on backup-control functions"
+                )
+
+            cursor.execute(
+                """
                 SELECT contype, pg_get_constraintdef(oid)
                 FROM pg_constraint
                 WHERE connamespace = (SELECT oid FROM pg_namespace WHERE nspname = %s)
@@ -257,7 +353,7 @@ class PostgresBackupControlSchemaVerifier:
             required_fragments = (
                 "schedule_kind", "interval_seconds", "policy_version", "created_by",
                 "scheduled_for", "attempt_count", "lease_token_hash", "fencing_token",
-                "finished_at", "completed", "restore_evidence_sha256",
+                "finished_at", "completed", "restore_evidence_sha256",\n                "max_materialize_batch", "max_catchup_occurrences", "retryable_error_codes",
             )
             if not all(fragment in definitions for fragment in required_fragments):
                 raise PostgresBackupControlSchemaVerificationError(
@@ -271,7 +367,7 @@ class PostgresBackupControlSchemaVerifier:
             return {
                 "schema_verified": True,
                 "schema": SCHEMA,
-                "schema_version": 1,
+                "schema_version": 2,
                 "tables": list(TABLES),
                 "owner_role": OWNER_ROLE,
                 "runtime_roles_verified": list(GROUP_ROLES),
