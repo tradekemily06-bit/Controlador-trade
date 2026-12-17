@@ -1056,6 +1056,44 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
             )
             identity_verifier_flags = cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT
+                    p.proacl::text,
+                    COALESCE(
+                        json_agg(
+                            json_build_object(
+                                'grantee', CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                                ELSE pg_get_userbyid(acl.grantee) END,
+                                'privilege', acl.privilege_type,
+                                'grantable', acl.is_grantable
+                            )
+                            ORDER BY acl.grantee, acl.privilege_type
+                        ) FILTER (WHERE acl.grantee IS NOT NULL),
+                        '[]'::json
+                    )
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid=p.pronamespace
+                LEFT JOIN LATERAL aclexplode(
+                    COALESCE(p.proacl, acldefault('f', p.proowner))
+                ) AS acl ON TRUE
+                WHERE n.nspname=current_schema()
+                  AND p.proname='is_active_membership'
+                  AND pg_get_function_identity_arguments(p.oid) =
+                      'requested_issuer text, requested_tenant text, requested_subject text'
+                GROUP BY p.proacl
+                """
+            )
+            identity_function_acl = cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT
+                    pg_has_role(current_user, 'controlador_identity_reader', 'MEMBER'),
+                    pg_has_role(current_user, 'controlador_identity_verifier', 'MEMBER'),
+                    pg_has_role(current_user, 'controlador_app', 'MEMBER')
+                """
+            )
+            identity_role_memberships = cursor.fetchone()
             if (
                 (directory_select, membership_select, membership_function_execute, verifier_role_usage)
                 != expected_identity_privileges
@@ -1066,6 +1104,8 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     f"observed={(directory_select, membership_select, membership_function_execute, verifier_role_usage)!r}, "
                     f"expected={expected_identity_privileges!r}, "
                     f"identity_verifier_flags={identity_verifier_flags!r}, "
+                    f"identity_function_acl={identity_function_acl!r}, "
+                    f"identity_role_memberships={identity_role_memberships!r}, "
                     f"expected_role={expected_role!r}"
                 )
             cursor.execute(
