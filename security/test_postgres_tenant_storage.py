@@ -97,7 +97,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertEqual(self.connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in self.connection.statements))
 
-    def test_composed_postgres_migration_history_is_contiguous_through_version_28(self):
+    def test_composed_postgres_migration_history_is_contiguous_through_version_29(self):
         self.storage.initialize_schema()
         applied_versions = [
             params[0]
@@ -106,7 +106,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
             and isinstance(params, tuple)
             and len(params) == 3
         ]
-        self.assertEqual(applied_versions, list(range(1, 29)))
+        self.assertEqual(applied_versions, list(range(1, 30)))
         migration_21 = [
             params
             for sql, params in self.connection.statements
