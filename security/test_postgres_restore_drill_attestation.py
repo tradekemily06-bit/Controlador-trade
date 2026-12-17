@@ -43,6 +43,7 @@ def report():
         "source_inventory_sha256": "b" * 64, "restored_inventory_sha256": "b" * 64,
         "restore_target_database": "restore_db", "restore_target_host": "restore.example.test",
         "restore_target_isolated": True,
+        "restore_completed_at": "2026-12-17T00:00:00+00:00",
     }
 
 
