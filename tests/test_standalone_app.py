@@ -578,7 +578,14 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(status, "200 OK")
         self.assertEqual(body["architecture"], "ONE_SHARED_INTELLIGENCE")
         self.assertEqual(body["areas"], 7)
+        self.assertEqual(body["mode"], "SIMULAÇÃO")
+        self.assertFalse(body["execution_allowed"])
         self.assertFalse(body["execution_authorized"])
+        self.assertEqual(body["real"], "DESABILITADO")
+        self.assertFalse(body["real_execution_allowed"])
+        self.assertFalse(body["explicitly_enabled"])
+        self.assertFalse(body["real_mission_enabled"])
+        self.assertTrue(body["read_only_mission"])
 
     def test_health_live_is_public_and_exposes_only_minimal_liveness(self):
         app = StandaloneWSGIApplication(FakeRuntime())
