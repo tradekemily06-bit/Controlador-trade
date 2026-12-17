@@ -190,12 +190,13 @@ def sign_postgres_durability_manifest_with_kms(
     issued = current.isoformat()
     expires = (current + timedelta(days=validity_days)).isoformat()
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "provider": "POSTGRESQL",
         "database_host": parsed.hostname,
         "database_name": database,
         "restore_target_database": restore_report["restore_target_database"],
         "restore_target_host": restore_host,
+        "restore_completed_at": restore_report["restore_completed_at"],
         "backup_sha256": digest,
         "backup_size": size,
         "offsite_object_ref": f"s3://{bucket}/{object_key}?versionId={version_id}",
