@@ -217,9 +217,9 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 )
             cursor.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
             cursor.execute(
-                "SELECT to_regprocedure('public.gen_random_bytes(integer)'), to_regprocedure('public.digest(bytea,text)')"
+                "SELECT to_regprocedure('public.gen_random_bytes(integer)') IS NOT NULL, to_regprocedure('public.digest(bytea,text)') IS NOT NULL"
             )
-            if cursor.fetchone() != ("public.gen_random_bytes(integer)", "public.digest(bytea,text)"):
+            if cursor.fetchone() != (True, True):
                 cls.admin.close()
                 raise unittest.SkipTest("disposable PostgreSQL CI database lacks pgcrypto functions in public")
             cursor.execute("GRANT controlador_backup_scheduler_owner TO controlador_test")
