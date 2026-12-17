@@ -203,6 +203,7 @@ def test_verified_signed_manifest_completes_run_without_returning_lease_token(tm
     assert parameters[5] == "immutable-v1"
     assert parameters[6] == result["restore_evidence_sha256"]
     assert parameters[7] == result["attestation_ref"]
+    assert parameters[8] is None
 
 
 def test_content_addressed_s3_manifest_reference_is_bound_to_run_and_file_hash(tmp_path):
@@ -230,7 +231,31 @@ def test_content_addressed_s3_manifest_reference_is_bound_to_run_and_file_hash(t
     assert result["attestation_ref"] == reference
     assert result["manifest_s3_version_id"] == "manifest-version-verified"
     assert factory.connection.cursor_instance.parameters[7] == reference
+    assert factory.connection.cursor_instance.parameters[8] == "manifest-version-verified"
 
+
+
+def test_content_addressed_s3_manifest_requires_exact_version_before_readback(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(signed_manifest(private_key)), encoding="utf-8")
+    run_id = uuid4()
+    file_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    reference = f"s3://private-backups/attestations/{run_id}/{file_digest}.json"
+    factory = FakeFactory()
+    s3_reader = FakeS3Reader(path.read_bytes())
+
+    with pytest.raises(PostgresBackupCompletionError, match="exact S3 manifest version identifier is required"):
+        service(factory, private_key, s3_reader).verify_and_complete(
+            run_id=run_id,
+            lease_token=b"t" * 32,
+            fencing_token=4,
+            manifest_path=path,
+            attestation_ref=reference,
+        )
+
+    assert s3_reader.head_version_requested is None
+    assert factory.calls == 0
 
 
 def test_content_addressed_manifest_rejects_unexpected_exact_s3_version(tmp_path):
@@ -274,6 +299,7 @@ def test_content_addressed_s3_manifest_readback_rejects_tampered_bytes(tmp_path)
             fencing_token=4,
             manifest_path=path,
             attestation_ref=reference,
+            attestation_object_version="manifest-version-verified",
         )
 
     assert factory.calls == 0
@@ -295,6 +321,7 @@ def test_content_addressed_s3_manifest_requires_compliance_retention(tmp_path):
             fencing_token=4,
             manifest_path=path,
             attestation_ref=reference,
+            attestation_object_version="manifest-version-verified",
         )
 
     assert factory.calls == 0
