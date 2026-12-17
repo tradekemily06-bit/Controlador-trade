@@ -4,6 +4,7 @@ import pytest
 
 from integration.standalone_runtime import (
     _build_legacy_notification_outbox,
+    _select_assistant_conversation_store,
     _select_tenant_state_storage,
 )
 from security.sqlite_tenant_storage import SQLiteTenantStorage
@@ -28,6 +29,74 @@ class InMemoryTenantStorage(TenantStorageBoundary):
 def test_runtime_storage_selection_defaults_to_existing_sqlite(tmp_path):
     sqlite = SQLiteTenantStorage(tmp_path / "tenant-state.sqlite3")
     assert _select_tenant_state_storage(sqlite) is sqlite
+
+
+class InMemoryAssistantConversationStore:
+    def __init__(self):
+        self.initialized = False
+
+    def initialize_schema(self):
+        self.initialized = True
+
+    def list(self, context):
+        return []
+
+    def history(self, context, conversation_id, limit=30):
+        return []
+
+    def append(self, context, conversation_id, role, content):
+        return "conversation-id"
+
+    def delete(self, context, conversation_id):
+        return True
+
+
+def test_shared_storage_mode_rejects_missing_assistant_conversation_store(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+
+    with pytest.raises(RuntimeError, match="SQLite fallback is forbidden"):
+        _select_assistant_conversation_store(
+            runtime_dir,
+            None,
+            shared_storage_required=True,
+        )
+
+    assert not runtime_dir.exists()
+
+
+def test_local_simulation_keeps_sqlite_assistant_conversation_store(tmp_path):
+    runtime_dir = tmp_path / "local-runtime"
+
+    store = _select_assistant_conversation_store(
+        runtime_dir,
+        None,
+        shared_storage_required=False,
+    )
+
+    assert store.__class__.__name__ == "AssistantConversationStore"
+    assert (runtime_dir / "assistant-conversations.sqlite3").is_file()
+
+
+def test_shared_storage_mode_initializes_injected_assistant_store(tmp_path):
+    injected = InMemoryAssistantConversationStore()
+
+    selected = _select_assistant_conversation_store(
+        tmp_path / "remote-runtime",
+        injected,
+        shared_storage_required=True,
+    )
+
+    assert selected is injected
+    assert injected.initialized is True
+
+
+def test_assistant_conversation_storage_gate_rejects_non_boolean(tmp_path):
+    with pytest.raises(TypeError, match="shared_storage_required must be a boolean"):
+        _select_assistant_conversation_store(
+            tmp_path / "invalid-runtime",
+            None,
+            shared_storage_required=1,
+        )
 
 
 def test_shared_storage_mode_does_not_create_legacy_sqlite_notification_outbox(tmp_path):
