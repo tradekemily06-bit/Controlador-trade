@@ -220,8 +220,10 @@ class PostgresOffsiteBackupJobExecutor:
                 s3_version_id=version_id,
             )
         except PostgresBackupJobExecutorError:
+            manifest_path.unlink(missing_ok=True)
             raise
         except Exception as exc:
+            manifest_path.unlink(missing_ok=True)
             raise PostgresBackupJobExecutorError(
                 f"immutable manifest publication or verification failed ({type(exc).__name__})"
             ) from exc
