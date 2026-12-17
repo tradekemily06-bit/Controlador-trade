@@ -146,6 +146,9 @@ class _SharedDurableProvider:
         }
         self._consumed_attestations = set()
 
+    def __call__(self):
+        raise AssertionError("restore-attestation test provider must not open a database connection")
+
     def consume_backup_restore_attestation(self, verified):
         identity = (verified.attestation_id, verified.payload_sha256)
         if any(item[0] == verified.attestation_id for item in self._consumed_attestations):
