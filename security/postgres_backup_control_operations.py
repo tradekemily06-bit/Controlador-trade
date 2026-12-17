@@ -46,6 +46,27 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                 )
                 """,
                 """
+                CREATE TABLE backup_control.backup_schedule_audit (
+                    audit_id UUID PRIMARY KEY,
+                    schedule_id UUID NOT NULL
+                        REFERENCES backup_control.backup_schedules(schedule_id)
+                        ON DELETE RESTRICT,
+                    action TEXT NOT NULL
+                        CHECK (action IN ('CREATED', 'ENABLED', 'DISABLED')),
+                    enabled BOOLEAN NOT NULL,
+                    interval_seconds BIGINT NOT NULL CHECK (interval_seconds > 0),
+                    policy_version TEXT NOT NULL
+                        CHECK (length(policy_version) BETWEEN 1 AND 80),
+                    changed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                    changed_by TEXT NOT NULL
+                        CHECK (length(changed_by) BETWEEN 1 AND 200)
+                )
+                """,
+                """
+                CREATE INDEX backup_schedule_audit_schedule_idx
+                ON backup_control.backup_schedule_audit (schedule_id, changed_at DESC)
+                """,
+                """
                 CREATE FUNCTION backup_control.configure_backup_policy(
                     p_max_materialize_batch INTEGER,
                     p_max_catchup_occurrences INTEGER,
@@ -146,6 +167,13 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                         clock_timestamp() + make_interval(secs => p_interval_seconds::DOUBLE PRECISION),
                         p_policy_version, session_user
                     );
+                    INSERT INTO backup_control.backup_schedule_audit (
+                        audit_id, schedule_id, action, enabled,
+                        interval_seconds, policy_version, changed_by
+                    ) VALUES (
+                        gen_random_uuid(), v_schedule_id, 'CREATED', TRUE,
+                        p_interval_seconds, p_policy_version, session_user
+                    );
                     RETURN v_schedule_id;
                 END
                 $function$
@@ -161,7 +189,7 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                 SET search_path = pg_catalog, backup_control
                 AS $function$
                 DECLARE
-                    v_rows INTEGER;
+                    v_schedule backup_control.backup_schedules%ROWTYPE;
                 BEGIN
                     IF NOT pg_has_role(session_user, 'controlador_backup_schedule_admin', 'MEMBER') THEN
                         RAISE EXCEPTION 'schedule administrator identity required';
@@ -171,9 +199,21 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     END IF;
                     UPDATE backup_control.backup_schedules
                     SET enabled = p_enabled, updated_at = clock_timestamp()
-                    WHERE schedule_id = p_schedule_id;
-                    GET DIAGNOSTICS v_rows = ROW_COUNT;
-                    RETURN v_rows = 1;
+                    WHERE schedule_id = p_schedule_id
+                    RETURNING * INTO v_schedule;
+                    IF NOT FOUND THEN
+                        RETURN FALSE;
+                    END IF;
+                    INSERT INTO backup_control.backup_schedule_audit (
+                        audit_id, schedule_id, action, enabled,
+                        interval_seconds, policy_version, changed_by
+                    ) VALUES (
+                        gen_random_uuid(), v_schedule.schedule_id,
+                        CASE WHEN p_enabled THEN 'ENABLED' ELSE 'DISABLED' END,
+                        v_schedule.enabled, v_schedule.interval_seconds,
+                        v_schedule.policy_version, session_user
+                    );
+                    RETURN TRUE;
                 END
                 $function$
                 """,
@@ -446,6 +486,9 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                 """,
                 """
                 REVOKE ALL ON TABLE backup_control.backup_policy FROM PUBLIC
+                """,
+                """
+                REVOKE ALL ON TABLE backup_control.backup_schedule_audit FROM PUBLIC
                 """,
                 """
                 REVOKE ALL ON FUNCTION backup_control.configure_backup_policy(
