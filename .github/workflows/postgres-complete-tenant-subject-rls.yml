@@ -78,7 +78,12 @@ jobs:
           -- it is not granted superuser or BYPASSRLS privileges.
           CREATE ROLE controlador_rls_verifier NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
           CREATE ROLE controlador_identity_verifier NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-          GRANT controlador_rls_verifier, controlador_identity_verifier TO controlador_migration_login;
+          -- Migration 21 revokes the verifier membership from the identity
+          -- reader. The restricted migrator therefore needs ADMIN OPTION on
+          -- that one role for the explicit membership cleanup; it remains
+          -- non-superuser and receives no BYPASSRLS capability.
+          GRANT controlador_rls_verifier TO controlador_migration_login;
+          GRANT controlador_identity_verifier TO controlador_migration_login WITH ADMIN OPTION;
           GRANT CONNECT, CREATE ON DATABASE controlador_rls_test TO controlador_migration_login;
           GRANT USAGE, CREATE ON SCHEMA public TO controlador_migration_login;
           -- The immutable migration 20 transfers several public-schema
