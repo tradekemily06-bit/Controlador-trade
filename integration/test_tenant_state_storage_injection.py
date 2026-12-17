@@ -49,6 +49,11 @@ def test_runtime_storage_selection_defaults_to_existing_sqlite(tmp_path):
     assert _select_tenant_state_storage(sqlite) is sqlite
 
 
+def test_shared_storage_mode_rejects_missing_tenant_state_storage():
+    with pytest.raises(TypeError, match="SQLite fallback is forbidden"):
+        _select_tenant_state_storage(None)
+
+
 def test_runtime_can_inject_only_the_ecosystem_state_storage():
     sqlite_for_other_repositories = object()
     injected = InMemoryTenantStorage()
