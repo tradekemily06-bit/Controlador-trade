@@ -2360,7 +2360,19 @@ class StandaloneWSGIApplication:
             architecture = self.runtime.application.architecture()
             return _json_response(
                 start_response, HTTPStatus.OK,
-                {"areas": architecture["application_areas"], "execution_authorized": False},
+                {
+                    "areas": architecture["application_areas"],
+                    "area_handler_registration_status": architecture.get(
+                        "area_handler_registration_status", {}
+                    ),
+                    "all_area_handlers_registered": architecture.get(
+                        "all_area_handlers_registered", False
+                    ),
+                    "area_functional_readiness": architecture.get(
+                        "area_functional_readiness", {}
+                    ),
+                    "execution_authorized": False,
+                },
                 request_id,
             )
 
