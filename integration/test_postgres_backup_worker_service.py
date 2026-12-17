@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from integration.postgres_backup_worker import PostgresBackupWorker
-from integration.postgres_backup_worker_host import _validated_dependencies, _write_health
+from integration.postgres_backup_worker_host import _validated_dependencies, _write_health, main
 from integration.postgres_backup_worker_service import run_postgres_backup_worker_service
 
 
@@ -172,3 +172,15 @@ def test_foreground_service_throttles_repeated_same_status_health_snapshots():
     assert worker.calls == 2
     assert len(running_reports) == 1
     assert result["state"] == "STOPPED"
+
+def test_host_main_fails_closed_without_deployment_factory(tmp_path, monkeypatch):
+    health_path = tmp_path / "backup-worker-health.json"
+    monkeypatch.setenv("CONTROLADOR_POSTGRES_BACKUP_WORKER_HEALTH_FILE", str(health_path))
+    monkeypatch.delenv("CONTROLADOR_POSTGRES_BACKUP_WORKER_HOST_FACTORY", raising=False)
+
+    assert main() == 1
+    payload = json.loads(health_path.read_text(encoding="utf-8"))
+    assert payload["state"] == "FAILED"
+    assert payload["process_healthy"] is False
+    assert payload["backup_readiness"] is False
+    assert payload["last_error_type"] == "RuntimeError"
