@@ -887,10 +887,7 @@ class StandaloneRuntime:
             self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(
                 self.runtime_dir,
                 storage=tenant_fiscal_storage,
-                require_shared_storage=(
-                    os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "")
-                    .strip().lower() in {"1", "true", "yes"}
-                ),
+                require_shared_storage=remote_persistence_required,
             )
             if tenant_membership_resolver is not None:
                 if not callable(getattr(tenant_membership_resolver, "is_active", None)):
