@@ -741,6 +741,48 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertIn("decision_memory", body["internal_capabilities"])
         self.assertTrue(all(area["execution_authorized"] is False for area in body["application_areas"]))
 
+    def test_areas_endpoint_exposes_registration_separately_from_functional_readiness(self):
+        runtime = FakeRuntime()
+        runtime.application = types.SimpleNamespace(
+            architecture=lambda: {
+                "application_areas": [{"name": f"area-{index}"} for index in range(7)],
+                "area_handler_registration_status": {
+                    "cabine": "REGISTERED",
+                    "analysis": "REGISTERED",
+                    "study": "REGISTERED",
+                    "memory": "REGISTERED",
+                    "fiscal_reserve": "REGISTERED",
+                    "assistant": "REGISTERED",
+                    "central": "REGISTERED",
+                },
+                "all_area_handlers_registered": True,
+                "area_functional_readiness": {
+                    "cabine": "NOT_ATTESTED",
+                    "analysis": "NOT_ATTESTED",
+                    "study": "NOT_ATTESTED",
+                    "memory": "NOT_ATTESTED",
+                    "fiscal_reserve": "NOT_ATTESTED",
+                    "assistant": "NOT_ATTESTED",
+                    "central": "NOT_ATTESTED",
+                },
+            }
+        )
+        app = StandaloneWSGIApplication(runtime)
+        status, body = call_wsgi(app, "/api/areas")
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(len(body["areas"]), 7)
+        self.assertTrue(body["all_area_handlers_registered"])
+        self.assertTrue(all(
+            value == "REGISTERED"
+            for value in body["area_handler_registration_status"].values()
+        ))
+        self.assertTrue(all(
+            value == "NOT_ATTESTED"
+            for value in body["area_functional_readiness"].values()
+        ))
+        self.assertFalse(body["execution_authorized"])
+
+
     def test_unknown_order_endpoint_does_not_exist(self):
         app = StandaloneWSGIApplication(FakeRuntime())
         status, body = call_wsgi(app, "/api/orders", method="POST", body={"symbol": "EURUSD"})
