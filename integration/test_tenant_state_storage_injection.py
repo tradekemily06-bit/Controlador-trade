@@ -32,6 +32,8 @@ def test_runtime_storage_selection_defaults_to_existing_sqlite(tmp_path):
 
 
 class InMemoryAssistantConversationStore:
+    ready_for_production = True
+
     def __init__(self):
         self.initialized = False
 
@@ -88,6 +90,18 @@ def test_shared_storage_mode_initializes_injected_assistant_store(tmp_path):
 
     assert selected is injected
     assert injected.initialized is True
+
+
+def test_shared_assistant_store_rejects_missing_durability_attestation(tmp_path):
+    class UnattestedStore(InMemoryAssistantConversationStore):
+        ready_for_production = False
+
+    with pytest.raises(RuntimeError, match="attest production durability"):
+        _select_assistant_conversation_store(
+            tmp_path / "remote-runtime",
+            UnattestedStore(),
+            shared_storage_required=True,
+        )
 
 
 def test_assistant_conversation_storage_gate_rejects_non_boolean(tmp_path):
