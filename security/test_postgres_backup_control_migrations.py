@@ -393,6 +393,40 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             )
             self.assertEqual(cursor.fetchone(), ("FAILED", 2, 2))
 
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
+            cursor.execute(
+                "SELECT backup_control.create_backup_schedule(1, 'ci-crash-recovery-v1')"
+            )
+            crash_schedule_id = cursor.fetchone()[0]
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '2 seconds' WHERE schedule_id = %s",
+                (crash_schedule_id,),
+            )
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SELECT backup_control.materialize_due_occurrences()")
+            self.assertEqual(cursor.fetchone()[0], 1)
+            for expected_attempt in (1, 2, 3):
+                cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
+                expired_claim = cursor.fetchone()
+                self.assertIsNotNone(expired_claim)
+                crash_run_id, _sid, _scheduled, attempt, _fence, _token, _lease = expired_claim
+                self.assertEqual(attempt, expected_attempt)
+                cursor.execute("RESET SESSION AUTHORIZATION")
+                cursor.execute(
+                    "UPDATE backup_control.backup_runs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE run_id = %s",
+                    (crash_run_id,),
+                )
+                cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
+            self.assertIsNone(cursor.fetchone())
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                "SELECT status, attempt_count, error_code FROM backup_control.backup_runs WHERE run_id = %s",
+                (crash_run_id,),
+            )
+            self.assertEqual(cursor.fetchone(), ("FAILED", 3, "LEASE_EXHAUSTED"))
+
 
 if __name__ == "__main__":
     unittest.main()
