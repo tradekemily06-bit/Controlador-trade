@@ -68,7 +68,18 @@ jobs:
           GRANT USAGE ON SCHEMA public TO controlador_worker_data_login;
           SQL
 
-      - name: Apply all tenant storage migrations as isolated schema owner
+      - name: Create restricted schema-migration login
+        run: |
+          psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE controlador_migration_login LOGIN PASSWORD 'migration-test-password'
+            CREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS;
+          GRANT CONNECT, CREATE ON DATABASE controlador_rls_test TO controlador_migration_login;
+          GRANT USAGE, CREATE ON SCHEMA public TO controlador_migration_login;
+          SQL
+
+      - name: Apply tenant storage migrations as restricted migration identity
+        env:
+          CONTROLADOR_TEST_MIGRATION_DSN: postgresql://controlador_migration_login:migration-test-password@localhost:5432/controlador_rls_test
         run: |
           python - <<'PY'
           import os
@@ -81,7 +92,7 @@ jobs:
               schema_migrations_allowed = True
 
               def __call__(self):
-                  return psycopg.connect(os.environ["CONTROLADOR_TEST_POSTGRES_DSN"])
+                  return psycopg.connect(os.environ["CONTROLADOR_TEST_MIGRATION_DSN"])
 
           # The durability flag is a CI test fixture only. It is not a production
           # attestation and must never be copied into deployment configuration.
