@@ -1,0 +1,100 @@
+# PostgreSQL-native backup scheduler and worker design
+
+Status: design only; no migration, runtime wiring, worker process, or production operation is implemented by this document.
+
+## Current safety boundary
+
+The shared-storage runtime is intentionally blocked until a PostgreSQL-native backup scheduler is integrated. The local SQLite scheduler is not an acceptable substitute for remote operation. The operator-only PostgreSQL dump/restore/off-site pipeline is not an automatic scheduler and currently reports `production_durable_claim_trusted=false` and `manifest_signed=false`.
+
+Do not remove the startup gate, create a local thread as a substitute, reuse notification outbox tables, or treat configuration flags as proof that a worker is running.
+
+## Migration numbering and compatibility
+
+The composed schema history is continuous through version 26. Version 21 is `narrow_identity_membership_lookup` in `postgres_tenant_rls_migrations()`; version 26 is the single-use backup-restore attestation registry. The next additive schema change is migration 27. Do not renumber or rewrite historical migrations.
+
+Before migration 27 is authored, its SQL must be reviewed against the supported PostgreSQL versions, current role bootstrap, schema search_path rules, and the existing schema verifier. The migration runner applies each migration and history row in one transaction and checks immutable checksums.
+
+## Control-plane data model
+
+Backup scheduling is control-plane infrastructure, not tenant-owned application data. The initial design uses two dedicated tables in the application schema, explicitly classified as `infrastructure` by the schema verifier:
+
+- `controlador_backup_schedules`: one durable recurring schedule per configured backup policy. Fields include schedule ID, enabled state, schedule kind/interval, next due timestamp, last materialized timestamp, creation/update timestamps, and an explicit policy version. No credentials, DSNs, private keys, or cloud client configuration are stored here.
+- `controlador_backup_runs`: durable execution ledger. Fields include run ID, schedule ID, unique scheduled occurrence, status, attempt count, available-at timestamp, lease owner, lease expiry, monotonically increasing fencing token, created/started/finished timestamps, bounded error code, artifact checksum/reference, restore verification result, and attestation reference. Enforce a unique key on (schedule ID, scheduled occurrence) so scheduler retries cannot create duplicate logical backups.
+
+The run ledger is authoritative for recovery and audit. A schedule row alone is insufficient: it cannot distinguish an unattempted occurrence from a run whose worker crashed after uploading an artifact.
+
+## Roles and privilege boundary
+
+Migration 27 must provision and verify dedicated least-privilege roles, separate from `controlador_app`, notification workers, timeframe workers, calendar ingesters, and the RLS verifier:
+
+- `controlador_backup_scheduler_owner`: NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOBYPASSRLS. Owns the control-plane tables and narrowly scoped SECURITY DEFINER functions.
+- `controlador_backup_worker`: NOLOGIN group role. May EXECUTE only the approved scheduler/lease/terminal-transition functions. No direct SELECT/INSERT/UPDATE/DELETE on either table.
+- A deployment-specific login identity is provisioned outside the migration and receives membership in the worker group using the deployment's approved role-grant process. The application login must not be a member.
+
+All SECURITY DEFINER functions must set a fixed safe search_path, schema-qualify referenced objects, revoke EXECUTE from PUBLIC, and grant EXECUTE only to the dedicated worker group. Function ownership and role attributes must be verified, not assumed. The worker must not be able to execute arbitrary SQL through a function parameter.
+
+## Transactional worker protocol
+
+The database API should expose only narrow operations:
+
+1. `materialize_due_occurrences(now, limit)`: atomically locks due schedule rows with `FOR UPDATE SKIP LOCKED`, inserts one run per due occurrence with `ON CONFLICT DO NOTHING`, and advances `next_run_at` only in the same transaction. Bounded catch-up prevents an outage from creating an unbounded burst.
+2. `claim_backup_run(worker_id, now, lease_seconds)`: atomically selects an available pending/retry run or an expired lease with `FOR UPDATE SKIP LOCKED`, increments its fencing token, sets a fresh unpredictable lease token/owner/expiry, and returns only the claimed run metadata.
+3. `renew_backup_run_lease(run_id, lease_token, fencing_token, now, lease_seconds)`: succeeds only for the current unexpired lease and exact fencing token.
+4. `complete_backup_run(run_id, lease_token, fencing_token, evidence)`: succeeds only for the current lease; stores bounded evidence references/checksums and marks the run complete. The worker must provide a verified result from the backup/restore/off-site pipeline, not arbitrary success booleans.
+5. `fail_backup_run(run_id, lease_token, fencing_token, error_code, retry_at)`: succeeds only for the current lease, applies bounded retry/backoff, and moves exhausted work to a terminal failed state.
+
+Every transition must be compare-and-set against both lease token and fencing token. A stale worker must not be able to complete or fail a run after its lease expires and another worker claims it. Lease tokens must never be logged. Error strings must be bounded/sanitized; never persist DSNs, credentials, signed URLs, or secrets.
+
+## Worker process and backup pipeline
+
+The worker is a separately supervised process/service, independent of the HTTP runtime. It owns its own restricted PostgreSQL login and approved cloud identity. It performs:
+
+1. materialize and claim due work;
+2. run the existing PostgreSQL dump -> immutable off-site upload/read-back -> isolated restore -> externally signed manifest pipeline;
+3. verify the returned signed manifest with a configured trusted public key and expected source identity;
+4. complete the run with exact backup checksum, object version reference, restore result, and signed attestation ID;
+5. renew leases while work is active and stop safely if lease renewal fails.
+
+A worker crash must leave a reclaimable expired lease. Re-execution must be idempotent by logical scheduled occurrence and backup ID. If an upload succeeded but completion did not, the next attempt must reconcile the exact object/version and checksum before deciding whether to reuse or safely create a new artifact. It must not overwrite or silently bless a different backup.
+
+The worker must have bounded concurrency, bounded retry/backoff, execution deadlines, heartbeat/status reporting, graceful shutdown, and an independent supervisor. It must not initialize MT5 or touch trading/order paths.
+
+## Runtime readiness contract
+
+The HTTP runtime must not create or supervise the backup worker as an in-process thread. Remote startup remains blocked unless a separately deployed backup-worker readiness adapter verifies all of the following from trusted deployment evidence:
+
+- the PostgreSQL schema version and exact role/function/grant contract are present;
+- the scheduler control-plane can materialize and claim work using the dedicated identity;
+- an independent worker heartbeat is recent and belongs to the expected deployment identity;
+- the most recent required backup run has a valid signed manifest and verified isolated restore/off-site evidence;
+- configured RPO/RTO policy is present and within the operator-approved limits;
+- the worker and storage health checks are current, not merely static environment booleans.
+
+Missing, stale, contradictory, or unverifiable evidence fails closed. A boolean such as `shared_storage_verified=True` is not sufficient attestation. The existing SQLite scheduler remains local-only.
+
+## Required tests before integration
+
+- Migration 27 applies atomically after 1–26 and is checksum-stable.
+- Schema discovery classifies both control-plane tables as infrastructure and fails readiness if an unexpected table appears.
+- Role attributes, ownership, grants, PUBLIC revocations, function search_path, and EXECUTE privileges are asserted in PostgreSQL integration tests.
+- App, notification, timeframe, calendar, and ordinary DB identities cannot read or mutate scheduler tables or invoke claim/transition functions.
+- Two concurrent workers cannot claim the same occurrence.
+- Expired leases are reclaimed with a higher fencing token; stale workers cannot renew, complete, or fail.
+- Scheduler retries do not duplicate occurrences; missed intervals obey bounded catch-up policy.
+- Crash injection after dump, upload, restore, signing, and before completion proves deterministic recovery and no false success.
+- Invalid signatures, wrong source identity, wrong object version, checksum mismatch, unverified restore, stale heartbeat, and missing RPO/RTO all fail closed.
+- Runtime startup tests prove remote startup is blocked without a real readiness adapter and that no SQLite scheduler or in-process backup thread is created in shared mode.
+
+## Operational acceptance
+
+Unit tests and fake S3/KMS adapters are not production proof. Before any production-durable claim, an operator-approved environment must run the complete pipeline with real PostgreSQL, cross-region versioned Object Lock storage, real KMS encryption/signing identities, and an isolated restore target. Capture signed evidence, verify it independently, test restore timing, and observe scheduled runs across a period that includes worker restart/recovery. No infrastructure or cloud resources are provisioned by this design.
+
+## Implementation sequence
+
+1. Review this contract and approve the operational schedule/RPO/RTO policy.
+2. Implement migration 27 and schema-verifier classification with real PostgreSQL role/grant tests.
+3. Implement database functions and concurrency/fencing tests.
+4. Implement the independent worker service and failure-injection tests.
+5. Integrate the existing signed backup/restore pipeline.
+6. Add remote runtime readiness verification while preserving fail-closed startup.
+7. Only after separate operator authorization, perform a controlled infrastructure proof. Until then, do not claim remote 24/7 or production durability.
