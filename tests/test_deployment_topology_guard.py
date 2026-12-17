@@ -57,3 +57,30 @@ class DeploymentTopologyGuardTests(unittest.TestCase):
                 validate_single_replica_sqlite_topology(
                     {"CONTROLADOR_EXPECTED_REPLICAS": value}
                 )
+
+
+
+    def test_remote_runtime_fails_before_creating_runtime_directory(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from integration.standalone_runtime import StandaloneRuntime
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            runtime_dir = Path(temporary_directory) / "remote-runtime"
+            with patch.dict(
+                "os.environ",
+                {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1"},
+                clear=True,
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "multi-tenant startup blocked: missing explicit tenant/owner",
+                ):
+                    StandaloneRuntime(runtime_dir=runtime_dir)
+
+            self.assertFalse(
+                runtime_dir.exists(),
+                "a rejected remote startup must not create runtime files or directories",
+            )
