@@ -689,6 +689,23 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     ),
                 ),
                 PostgresMigration(
+                    version=27,
+                    name="revoke_public_identity_membership_function_execute",
+                    statements=(
+                        """
+                        DO $
+                        DECLARE target_schema TEXT := current_schema();
+                        BEGIN
+                            EXECUTE format(
+                                'REVOKE EXECUTE ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) FROM PUBLIC',
+                                target_schema
+                            );
+                        END
+                        $
+                        """,
+                    ),
+                ),
+                PostgresMigration(
                     version=26,
                     name="single_use_backup_restore_attestation_registry",
                     statements=(
