@@ -119,15 +119,25 @@ class FakeS3Reader:
         self.object_lock_mode = object_lock_mode
         self.metadata_sha256 = metadata_sha256 or hashlib.sha256(payload).hexdigest()
 
-    def head_object(self, *, Bucket, Key):
+    def head_object(self, *, Bucket, Key, VersionId=None):
+        if Key.startswith("attestations/"):
+            return {
+                "VersionId": self.version_id,
+                "ContentLength": len(self.payload),
+                "ServerSideEncryption": "aws:kms",
+                "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/data-key",
+                "ObjectLockMode": self.object_lock_mode,
+                "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=7),
+                "Metadata": {"manifest-sha256": self.metadata_sha256},
+            }
         return {
-            "VersionId": self.version_id,
-            "ContentLength": len(self.payload),
+            "VersionId": "immutable-v1",
+            "ContentLength": 1234,
             "ServerSideEncryption": "aws:kms",
             "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/data-key",
             "ObjectLockMode": self.object_lock_mode,
             "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=7),
-            "Metadata": {"manifest-sha256": self.metadata_sha256},
+            "Metadata": {"sha256": "a" * 64},
         }
 
     def get_object(self, *, Bucket, Key, VersionId):
