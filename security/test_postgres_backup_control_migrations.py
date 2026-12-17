@@ -192,7 +192,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
         "controlador_backup_schedule_admin",
         "controlador_backup_attestation_verifier",
     )
-    LOGIN_ROLES = ("bc_backup_worker_login", "bc_backup_admin_login")
+    LOGIN_ROLES = ("bc_backup_worker_login", "bc_backup_admin_login", "bc_backup_verifier_login")
 
     @classmethod
     def setUpClass(cls):
@@ -236,8 +236,10 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             cursor.execute("GRANT controlador_backup_scheduler_owner TO controlador_test")
             cursor.execute("CREATE ROLE bc_backup_worker_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS")
             cursor.execute("CREATE ROLE bc_backup_admin_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS")
+            cursor.execute("CREATE ROLE bc_backup_verifier_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS")
             cursor.execute("GRANT controlador_backup_worker TO bc_backup_worker_login")
             cursor.execute("GRANT controlador_backup_schedule_admin TO bc_backup_admin_login")
+            cursor.execute("GRANT controlador_backup_attestation_verifier TO bc_backup_verifier_login")
             cursor.execute("CREATE SCHEMA backup_control AUTHORIZATION controlador_backup_scheduler_owner")
             cursor.execute("REVOKE ALL ON SCHEMA backup_control FROM PUBLIC")
         cls.tenant_schemas = ("bc_test_" + uuid4().hex, "bc_test_" + uuid4().hex)
@@ -254,6 +256,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             cursor.execute("DROP SCHEMA IF EXISTS backup_control CASCADE")
             cursor.execute("REVOKE controlador_backup_worker FROM bc_backup_worker_login")
             cursor.execute("REVOKE controlador_backup_schedule_admin FROM bc_backup_admin_login")
+            cursor.execute("REVOKE controlador_backup_attestation_verifier FROM bc_backup_verifier_login")
             for role_name in reversed(cls.LOGIN_ROLES):
                 cursor.execute(pgsql.SQL("DROP ROLE IF EXISTS {}").format(pgsql.Identifier(role_name)))
             cursor.execute("REVOKE controlador_backup_scheduler_owner FROM controlador_test")
@@ -263,7 +266,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
     def test_two_tenant_search_paths_share_global_schema_without_direct_table_grants(self):
         migrations = backup_control_migrations()
-        self.assertEqual(len(migrations), 2)
+        self.assertEqual(len(migrations), 3)
         for tenant_schema in self.tenant_schemas:
             class TenantContextFactory:
                 shared_database = True
@@ -275,12 +278,12 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                         options=f"-c search_path={tenant_schema}",
                     )
 
-            self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 2)
+            self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 3)
 
         with self.admin.cursor() as cursor:
             cursor.execute("SELECT version, name, checksum FROM backup_control.schema_migrations")
             history = cursor.fetchall()
-            self.assertEqual([row[0] for row in history], [1, 2])
+            self.assertEqual([row[0] for row in history], [1, 2, 3])
             cursor.execute(
                 """
                 SELECT tablename, tableowner
@@ -319,7 +322,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
         verification = PostgresBackupControlSchemaVerifier(ReadOnlyVerifierFactory()).verify()
         self.assertTrue(verification["schema_verified"])
-        self.assertEqual(verification["schema_version"], 2)
+        self.assertEqual(verification["schema_version"], 3)
         self.assertFalse(verification["direct_table_grants"])
         self.assertFalse(verification["public_grants"])
 
@@ -466,6 +469,82 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (crash_run_id,),
             )
             self.assertEqual(cursor.fetchone(), ("FAILED", 3, "LEASE_EXHAUSTED"))
+
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
+            cursor.execute(
+                "SELECT backup_control.create_backup_schedule(1, 'ci-attestation-v1')"
+            )
+            attestation_schedule_id = cursor.fetchone()[0]
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '2 seconds' WHERE schedule_id = %s",
+                (attestation_schedule_id,),
+            )
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SELECT backup_control.materialize_due_occurrences()")
+            self.assertEqual(cursor.fetchone()[0], 1)
+            cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
+            attestation_claim = cursor.fetchone()
+            self.assertIsNotNone(attestation_claim)
+            attestation_run_id, _sid, _scheduled, _attempt, attestation_fence, attestation_token, _expiry = attestation_claim
+            with self.assertRaises(psycopg.Error):
+                cursor.execute(
+                    """
+                    SELECT backup_control.complete_backup_run(
+                        %s, %s, %s, %s, %s, %s, %s, %s
+                    )
+                    """,
+                    (
+                        attestation_run_id,
+                        attestation_token,
+                        attestation_fence,
+                        "a" * 64,
+                        "s3://backup-bucket/tenant-db/backup.dump",
+                        "version-id-1",
+                        "b" * 64,
+                        "attestation:ci-run-1",
+                    ),
+                )
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_verifier_login")
+            cursor.execute(
+                """
+                SELECT backup_control.complete_backup_run(
+                    %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    attestation_run_id,
+                    attestation_token,
+                    attestation_fence,
+                    "a" * 64,
+                    "s3://backup-bucket/tenant-db/backup.dump",
+                    "version-id-1",
+                    "b" * 64,
+                    "attestation:ci-run-1",
+                ),
+            )
+            self.assertTrue(cursor.fetchone()[0])
+            cursor.execute("RESET SESSION AUTHORIZATION")
+            cursor.execute(
+                """
+                SELECT status, artifact_sha256, object_version,
+                       restore_evidence_sha256, attestation_ref
+                FROM backup_control.backup_runs
+                WHERE run_id = %s
+                """,
+                (attestation_run_id,),
+            )
+            self.assertEqual(
+                cursor.fetchone(),
+                (
+                    "COMPLETED",
+                    "a" * 64,
+                    "version-id-1",
+                    "b" * 64,
+                    "attestation:ci-run-1",
+                ),
+            )
 
 
 if __name__ == "__main__":
