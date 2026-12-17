@@ -78,6 +78,7 @@ class PostgresBackupAttestationCompletionService:
                 self._public_key,
                 expected_host=self._expected_host,
                 expected_database=self._expected_database,
+                expected_signing_key_ref=self._expected_signing_key_ref,
             )
         except PostgresDurabilityAttestationError as exc:
             raise PostgresBackupCompletionError(
