@@ -16,10 +16,12 @@ Before migration 27 is authored, its SQL must be reviewed against the supported 
 
 ## Control-plane data model
 
-Backup scheduling is control-plane infrastructure, not tenant-owned application data. The initial design uses two dedicated tables in the application schema, explicitly classified as `infrastructure` by the schema verifier:
+Backup scheduling is control-plane infrastructure, not tenant-owned application data. The initial design uses two dedicated tables in a separately protected `security` control-plane schema, not in the tenant application schema:
 
-- `controlador_backup_schedules`: one durable recurring schedule per configured backup policy. Fields include schedule ID, enabled state, schedule kind/interval, next due timestamp, last materialized timestamp, creation/update timestamps, and an explicit policy version. No credentials, DSNs, private keys, or cloud client configuration are stored here.
-- `controlador_backup_runs`: durable execution ledger. Fields include run ID, schedule ID, unique scheduled occurrence, status, attempt count, available-at timestamp, lease owner, lease expiry, monotonically increasing fencing token, created/started/finished timestamps, bounded error code, artifact checksum/reference, restore verification result, and attestation reference. Enforce a unique key on (schedule ID, scheduled occurrence) so scheduler retries cannot create duplicate logical backups.
+- `security.backup_schedules`: one durable recurring schedule per configured backup policy. Fields include schedule ID, enabled state, schedule kind/interval, next due timestamp, last materialized timestamp, creation/update timestamps, and an explicit policy version. No credentials, DSNs, private keys, or cloud client configuration are stored here.
+- `security.backup_runs`: durable execution ledger. Fields include run ID, schedule ID, unique scheduled occurrence, status, attempt count, available-at timestamp, lease owner, lease expiry, monotonically increasing fencing token, created/started/finished timestamps, bounded error code, artifact checksum/reference, restore verification result, and attestation reference. Enforce a unique key on (schedule ID, scheduled occurrence) so scheduler retries cannot create duplicate logical backups.
+
+This separation is deliberate. The existing tenant schema verifier discovers every table in `current_schema()`, expects tenant/owner RLS on application tables, and rejects unclassified tables. Putting global scheduler state there would either weaken that verifier or incorrectly force tenant RLS onto a control-plane queue. The scheduler tables instead live in the locked `security` schema and are verified by a dedicated read-only backup-scheduler verifier that checks their exact columns, constraints, owners, role attributes, function definitions, and grants. The tenant schema verifier must remain unchanged and must not silently exempt the scheduler tables.
 
 The run ledger is authoritative for recovery and audit. A schedule row alone is insufficient: it cannot distinguish an unattempted occurrence from a run whose worker crashed after uploading an artifact.
 
@@ -27,8 +29,8 @@ The run ledger is authoritative for recovery and audit. A schedule row alone is 
 
 Migration 27 must provision and verify dedicated least-privilege roles, separate from `controlador_app`, notification workers, timeframe workers, calendar ingesters, and the RLS verifier:
 
-- `controlador_backup_scheduler_owner`: NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOBYPASSRLS. Owns the control-plane tables and narrowly scoped SECURITY DEFINER functions.
-- `controlador_backup_worker`: NOLOGIN group role. May EXECUTE only the approved scheduler/lease/terminal-transition functions. No direct SELECT/INSERT/UPDATE/DELETE on either table.
+- `controlador_backup_scheduler_owner`: NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOBYPASSRLS. Owns the two tables in the locked `security` schema and narrowly scoped SECURITY DEFINER functions. It receives only the schema privileges needed to own/manage those objects.
+- `controlador_backup_worker`: NOLOGIN group role. May EXECUTE only the approved scheduler/lease/terminal-transition functions. No USAGE on the `security` schema and no direct SELECT/INSERT/UPDATE/DELETE on either table.
 - A deployment-specific login identity is provisioned outside the migration and receives membership in the worker group using the deployment's approved role-grant process. The application login must not be a member.
 
 All SECURITY DEFINER functions must set a fixed safe search_path, schema-qualify referenced objects, revoke EXECUTE from PUBLIC, and grant EXECUTE only to the dedicated worker group. Function ownership and role attributes must be verified, not assumed. The worker must not be able to execute arbitrary SQL through a function parameter.
@@ -63,7 +65,7 @@ The worker must have bounded concurrency, bounded retry/backoff, execution deadl
 
 The HTTP runtime must not create or supervise the backup worker as an in-process thread. Remote startup remains blocked unless a separately deployed backup-worker readiness adapter verifies all of the following from trusted deployment evidence:
 
-- the PostgreSQL schema version and exact role/function/grant contract are present;
+- the PostgreSQL schema version and exact control-plane table/constraint/role/function/grant contract are present, independently of the tenant RLS schema verifier;
 - the scheduler control-plane can materialize and claim work using the dedicated identity;
 - an independent worker heartbeat is recent and belongs to the expected deployment identity;
 - the most recent required backup run has a valid signed manifest and verified isolated restore/off-site evidence;
@@ -75,7 +77,7 @@ Missing, stale, contradictory, or unverifiable evidence fails closed. A boolean 
 ## Required tests before integration
 
 - Migration 27 applies atomically after 1–26 and is checksum-stable.
-- Schema discovery classifies both control-plane tables as infrastructure and fails readiness if an unexpected table appears.
+- The tenant schema verifier continues to reject unknown application-schema tables; a separate control-plane verifier discovers only the two expected `security` tables and fails readiness on unexpected tables, columns, owners, role attributes, function definitions, or grants.
 - Role attributes, ownership, grants, PUBLIC revocations, function search_path, and EXECUTE privileges are asserted in PostgreSQL integration tests.
 - App, notification, timeframe, calendar, and ordinary DB identities cannot read or mutate scheduler tables or invoke claim/transition functions.
 - Two concurrent workers cannot claim the same occurrence.
