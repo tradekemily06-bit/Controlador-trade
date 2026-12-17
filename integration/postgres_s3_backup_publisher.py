@@ -40,7 +40,7 @@ class S3PostgresBackupPublisher:
             raise ValueError("a full AWS KMS key ARN is required")
         if isinstance(retention_days, bool) or not isinstance(retention_days, int) or not 1 <= retention_days <= 3650:
             raise ValueError("retention_days must be between 1 and 3650")
-        if not isinstance(source_region, str) or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\\d", source_region.strip()):
+        if not isinstance(source_region, str) or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d+", source_region.strip()):
             raise ValueError("a valid PostgreSQL source AWS region is required")
         if s3_client is None:
             try:
