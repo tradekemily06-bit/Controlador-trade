@@ -69,7 +69,7 @@ class FakeCursor:
         self.parameters = None
         self.closed = False
 
-    def execute(self, statement, parameters):
+    def execute(self, statement, parameters=None):
         self.statement = statement
         self.parameters = parameters
 
