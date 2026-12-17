@@ -120,6 +120,14 @@ def verify_postgres_durability_attestation(
     if not isinstance(manifest.get("backup_sha256"), str) or not _SHA256.fullmatch(manifest["backup_sha256"]):
         raise PostgresDurabilityAttestationError("backup checksum is invalid")
 
+    if now is not None and (
+        not isinstance(now, datetime)
+        or now.tzinfo is None
+        or now.utcoffset() is None
+    ):
+        raise PostgresDurabilityAttestationError(
+            "verification clock must be timezone-aware"
+        )
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     issued = _timestamp(manifest.get("issued_at"), "issued_at")
     expires = _timestamp(manifest.get("expires_at"), "expires_at")
