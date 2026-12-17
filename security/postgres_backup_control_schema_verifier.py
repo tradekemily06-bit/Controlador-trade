@@ -10,7 +10,7 @@ GROUP_ROLES = (
     "controlador_backup_schedule_admin",
     "controlador_backup_attestation_verifier",
 )
-TABLES = ("backup_runs", "backup_schedules")
+TABLES = ("backup_runs", "backup_schedules", "schema_migrations")
 TABLE_COLUMNS = {
     "backup_schedules": {
         "schedule_id": ("uuid", "NO"),
@@ -23,6 +23,12 @@ TABLE_COLUMNS = {
         "created_at": ("timestamptz", "NO"),
         "updated_at": ("timestamptz", "NO"),
         "created_by": ("text", "NO"),
+    },
+    "schema_migrations": {
+        "version": ("int4", "NO"),
+        "name": ("text", "NO"),
+        "checksum": ("text", "NO"),
+        "applied_at": ("timestamptz", "NO"),
     },
     "backup_runs": {
         "run_id": ("uuid", "NO"),
@@ -180,6 +186,13 @@ class PostgresBackupControlSchemaVerifier:
                        has_table_privilege(rolname, %s, 'DELETE'),
                        has_table_privilege(rolname, %s, 'TRUNCATE'),
                        has_table_privilege(rolname, %s, 'REFERENCES'),
+                       has_table_privilege(rolname, %s, 'TRIGGER'),
+                       has_table_privilege(rolname, %s, 'SELECT'),
+                       has_table_privilege(rolname, %s, 'INSERT'),
+                       has_table_privilege(rolname, %s, 'UPDATE'),
+                       has_table_privilege(rolname, %s, 'DELETE'),
+                       has_table_privilege(rolname, %s, 'TRUNCATE'),
+                       has_table_privilege(rolname, %s, 'REFERENCES'),
                        has_table_privilege(rolname, %s, 'TRIGGER')
                 FROM pg_roles
                 WHERE rolname = ANY(%s)
@@ -189,6 +202,7 @@ class PostgresBackupControlSchemaVerifier:
                     SCHEMA, SCHEMA,
                     *([f"{SCHEMA}.backup_schedules"] * 7),
                     *([f"{SCHEMA}.backup_runs"] * 7),
+                    *([f"{SCHEMA}.schema_migrations"] * 7),
                     [OWNER_ROLE, *GROUP_ROLES],
                 ),
             )
