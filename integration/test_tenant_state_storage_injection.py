@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from integration.standalone_runtime import _select_tenant_state_storage
+from integration.standalone_runtime import (
+    _build_legacy_notification_outbox,
+    _select_tenant_state_storage,
+)
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_context import TenantContext
 from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
@@ -25,6 +28,38 @@ class InMemoryTenantStorage(TenantStorageBoundary):
 def test_runtime_storage_selection_defaults_to_existing_sqlite(tmp_path):
     sqlite = SQLiteTenantStorage(tmp_path / "tenant-state.sqlite3")
     assert _select_tenant_state_storage(sqlite) is sqlite
+
+
+def test_shared_storage_mode_does_not_create_legacy_sqlite_notification_outbox(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+
+    outbox = _build_legacy_notification_outbox(
+        runtime_dir,
+        shared_storage_required=True,
+    )
+
+    assert outbox is None
+    assert not runtime_dir.exists()
+
+
+def test_local_simulation_keeps_legacy_sqlite_notification_outbox(tmp_path):
+    runtime_dir = tmp_path / "local-runtime"
+
+    outbox = _build_legacy_notification_outbox(
+        runtime_dir,
+        shared_storage_required=False,
+    )
+
+    assert outbox is not None
+    assert (runtime_dir / "notification-outbox.sqlite3").is_file()
+
+
+def test_legacy_notification_outbox_storage_gate_requires_boolean(tmp_path):
+    with pytest.raises(TypeError, match="shared_storage_required must be a boolean"):
+        _build_legacy_notification_outbox(
+            tmp_path / "invalid-runtime",
+            shared_storage_required=1,
+        )
 
 
 def test_shared_storage_mode_rejects_missing_tenant_state_storage():
