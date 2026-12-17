@@ -21,7 +21,7 @@ The tenant/application schema history is continuous through version 29. Version 
 - Implemented: `security/postgres_backup_control_schema_verifier.py` checks the read-only schema contract, table columns, indexes, constraints, role attributes, PUBLIC privileges, and per-function SECURITY DEFINER ownership/search_path/EXECUTE grants.
 - Tests: `security/test_postgres_backup_control_migrations.py` now includes live PostgreSQL tests for two tenant search paths sharing one global migration history, role separation, no-policy fail-closed behavior, materialization, claim, renewal, retry, stale-fencing rejection, and exhausted crashed leases.
 - Validation: earlier commits passed PostgreSQL/RLS and Windows checks. The newest full CI and live PostgreSQL validation for migrations v1–v2 are pending; earlier CI failures were traced to Python source syntax/duplicate-fragment defects and have been corrected in later commits. Do not treat those failed runs as validation.
-- Not implemented: independent worker process/supervisor, verifier-only signed-attestation completion function/service, backup pipeline integration, runtime readiness integration, operational monitoring, and production operation.
+- Not implemented: independent worker process/supervisor, independent signed-manifest and isolated-restore attestation service, backup pipeline integration, runtime readiness integration, operational monitoring, and production operation. The database completion transition is present, but it does not verify signatures or restore evidence itself; those validations must be performed by the separately authenticated verifier service before it calls the function.
 
 ## Migration topology correction
 
