@@ -90,7 +90,7 @@ def test_central_uses_verified_request_context_instead_of_local_runtime_context(
         context={"verified_tenant_context": remote, "tenant_context": remote},
     )
 
-    assert response["result"]["status"] == "TENANT_SCOPED_CENTRAL_PARTIAL"
+    assert response["result"]["status"] == "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED"
     assert response["execution_authorized"] is False
 
 
