@@ -929,3 +929,70 @@ def test_local_study_cannot_call_remote_tenant_snapshot_write():
     assert result["result"]["status"] == "REMOTE_VERIFIED_TENANT_CONTEXT_REQUIRED"
     assert result["execution_authorized"] is False
 
+
+
+def test_remote_cabin_and_central_read_only_use_verified_tenant_state():
+    from security.tenant_scoped_ecosystem_state import TenantScopedEcosystemState
+
+    with tempfile.TemporaryDirectory() as directory:
+        storage = SQLiteTenantStorage(str(Path(directory) / "tenant-state.sqlite3"))
+        state = TenantScopedEcosystemState(storage)
+        owner_a = TenantContext("tenant-a", "subject-a")
+        owner_b = TenantContext("tenant-b", "subject-b")
+        local_owner = TenantContext("local-single-user", "configured-user")
+        state.save_preferences(owner_a, {"theme": "dark", "locale": "pt-BR"})
+        state.save_preferences(owner_b, {"theme": "light", "locale": "en"})
+        state.save_notifications(owner_a, [{
+            "notification_id": "notice-a",
+            "title": "Privado A",
+            "message": "Somente tenant A",
+        }])
+        state.save_notifications(owner_b, [{
+            "notification_id": "notice-b",
+            "title": "Privado B",
+            "message": "Somente tenant B",
+        }])
+
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            strategy_trial_context=local_owner,
+            tenant_ecosystem_state_store=state,
+            remote_access_required=True,
+        )
+
+        for owner, expected_theme, expected_notice, forbidden_notice in (
+            (owner_a, "dark", "notice-a", "notice-b"),
+            (owner_b, "light", "notice-b", "notice-a"),
+        ):
+            central = app.handle(
+                area=ApplicationArea.CONTROL_CENTER,
+                task="consultar preferências",
+                context={"verified_tenant_context": owner},
+            )
+            assert central["status"] == "HANDLER_REGISTERED"
+            assert central["result"]["preferences"]["status"] == "TENANT_SCOPED_AVAILABLE"
+            assert central["result"]["preferences"]["scope"] == "TENANT_AND_SUBJECT"
+            assert central["result"]["preferences"]["items"]["theme"] == expected_theme
+            assert central["execution_authorized"] is False
+
+            cabin = app.handle(
+                area=ApplicationArea.COMMAND_CABIN,
+                task="consultar notificações",
+                context={"verified_tenant_context": owner},
+            )
+            assert cabin["status"] == "HANDLER_REGISTERED"
+            assert cabin["result"]["notifications"]["scope"] == "TENANT_AND_SUBJECT"
+            notification_ids = {
+                item["notification_id"] for item in cabin["result"]["notification_items"]
+            }
+            assert expected_notice in notification_ids
+            assert forbidden_notice not in notification_ids
+            assert cabin["execution_authorized"] is False
+
+        denied = app.handle(
+            area=ApplicationArea.CONTROL_CENTER,
+            task="consultar preferências sem identidade",
+            context={},
+        )
+        assert denied["result"]["status"] == "VERIFIED_REQUEST_TENANT_CONTEXT_REQUIRED"
+        assert denied["execution_authorized"] is False
