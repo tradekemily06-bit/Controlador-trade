@@ -232,7 +232,7 @@ class PostgresBackupWorker:
             if not isinstance(manifest_path, (str, Path)):
                 raise PostgresBackupWorkerError("backup pipeline did not return a signed manifest path")
 
-            self._completion_service.verify_and_complete(
+            completion = self._completion_service.verify_and_complete(
                 run_id=job["run_id"],
                 lease_token=job["lease_token"],
                 fencing_token=job["fencing_token"],
@@ -243,6 +243,8 @@ class PostgresBackupWorker:
                 "status": "COMPLETED",
                 "run_id": job["run_id"],
                 "attempt_count": job["attempt_count"],
+                "attestation_ref": completion.get("attestation_ref", attestation_ref),
+                "manifest_s3_version_id": getattr(manifest_result, "s3_version_id", None),
                 "materialized_occurrences": materialized,
             }
         except Exception as exc:
