@@ -101,6 +101,7 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                             FROM unnest(p_retryable_error_codes) AS codes(code)
                             WHERE code !~ '^[A-Z0-9_]{1,80}$'
                        ) THEN
+                        RAISE EXCEPTION 'backup policy parameters violate bounded policy';
                     END IF;
                     INSERT INTO backup_control.backup_policy (
                         singleton, max_materialize_batch, max_catchup_occurrences,
