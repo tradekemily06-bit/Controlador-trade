@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+from typing import Any, Callable
+
+
+SCHEMA = "backup_control"
+OWNER_ROLE = "controlador_backup_scheduler_owner"
+GROUP_ROLES = (
+    "controlador_backup_worker",
+    "controlador_backup_schedule_admin",
+    "controlador_backup_attestation_verifier",
+)
+TABLES = ("backup_runs", "backup_schedules")
+TABLE_COLUMNS = {
+    "backup_schedules": {
+        "schedule_id": ("uuid", "NO"),
+        "enabled": ("bool", "NO"),
+        "schedule_kind": ("text", "NO"),
+        "interval_seconds": ("int8", "NO"),
+        "next_run_at": ("timestamptz", "NO"),
+        "last_materialized_at": ("timestamptz", "YES"),
+        "policy_version": ("text", "NO"),
+        "created_at": ("timestamptz", "NO"),
+        "updated_at": ("timestamptz", "NO"),
+        "created_by": ("text", "NO"),
+    },
+    "backup_runs": {
+        "run_id": ("uuid", "NO"),
+        "schedule_id": ("uuid", "NO"),
+        "scheduled_for": ("timestamptz", "NO"),
+        "status": ("text", "NO"),
+        "attempt_count": ("int4", "NO"),
+        "available_at": ("timestamptz", "NO"),
+        "lease_owner": ("text", "YES"),
+        "lease_token_hash": ("bytea", "YES"),
+        "lease_expires_at": ("timestamptz", "YES"),
+        "fencing_token": ("int8", "NO"),
+        "created_at": ("timestamptz", "NO"),
+        "started_at": ("timestamptz", "YES"),
+        "finished_at": ("timestamptz", "YES"),
+        "error_code": ("text", "YES"),
+        "artifact_sha256": ("text", "YES"),
+        "object_ref": ("text", "YES"),
+        "object_version": ("text", "YES"),
+        "restore_verified_at": ("timestamptz", "YES"),
+        "restore_evidence_sha256": ("text", "YES"),
+        "attestation_ref": ("text", "YES"),
+    },
+}
+REQUIRED_INDEXES = {
+    "backup_schedules_due_idx",
+    "backup_runs_available_idx",
+    "backup_runs_expired_lease_idx",
+}
+
+
+class PostgresBackupControlSchemaVerificationError(RuntimeError):
+    """Raised when the global backup-control schema differs from its contract."""
+
+
+class PostgresBackupControlSchemaVerifier:
+    """Read-only verifier for the version-1 global backup-control schema."""
+
+    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+        if not callable(connection_factory):
+            raise TypeError("connection_factory must be callable")
+        self._connection_factory = connection_factory
+
+    def verify(self) -> dict[str, Any]:
+        factory = self._connection_factory
+        if getattr(factory, "shared_database", False) is not True:
+            raise PostgresBackupControlSchemaVerificationError(
+                "shared PostgreSQL provider attestation is required"
+            )
+        if getattr(factory, "backup_control_schema_verification_allowed", False) is not True:
+            raise PostgresBackupControlSchemaVerificationError(
+                "backup-control schema verification authority is required"
+            )
+
+        connection = factory()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute("SET TRANSACTION READ ONLY")
+            cursor.execute(
+                """
+                SELECT owner.rolname,
+                       EXISTS (
+                           SELECT 1
+                           FROM aclexplode(COALESCE(nsp.nspacl, acldefault('n', nsp.nspowner))) acl
+                           WHERE acl.grantee = 0
+                             AND acl.privilege_type IN ('USAGE', 'CREATE')
+                       )
+                FROM pg_namespace AS nsp
+                JOIN pg_roles AS owner ON owner.oid = nsp.nspowner
+                WHERE nsp.nspname = %s
+                """,
+                (SCHEMA,),
+            )
+            schema_row = cursor.fetchone()
+            if not schema_row or schema_row[0] != OWNER_ROLE or schema_row[1]:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup_control schema owner or PUBLIC privileges violate the contract"
+                )
+
+            cursor.execute(
+                """
+                SELECT c.relname, owner.rolname
+                FROM pg_class AS c
+                JOIN pg_namespace AS nsp ON nsp.oid = c.relnamespace
+                JOIN pg_roles AS owner ON owner.oid = c.relowner
+                WHERE nsp.nspname = %s AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+                ORDER BY c.relname
+                """,
+                (SCHEMA,),
+            )
+            table_rows = cursor.fetchall()
+            if table_rows != [(name, OWNER_ROLE) for name in TABLES]:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup_control object set or table ownership differs from the version-1 contract"
+                )
+
+            cursor.execute(
+                """
+                SELECT table_name, column_name, udt_name, is_nullable
+                FROM information_schema.columns
+                WHERE table_schema = %s
+                ORDER BY table_name, column_name
+                """,
+                (SCHEMA,),
+            )
+            actual_columns: dict[str, dict[str, tuple[str, str]]] = {}
+            for table_name, column_name, udt_name, is_nullable in cursor.fetchall():
+                actual_columns.setdefault(str(table_name), {})[str(column_name)] = (
+                    str(udt_name),
+                    str(is_nullable),
+                )
+            if actual_columns != TABLE_COLUMNS:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup_control table columns or nullability differ from the version-1 contract"
+                )
+
+            cursor.execute(
+                """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE schemaname = %s
+                """,
+                (SCHEMA,),
+            )
+            actual_indexes = {str(row[0]) for row in cursor.fetchall()}
+            if not REQUIRED_INDEXES.issubset(actual_indexes):
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup_control required scheduling indexes are missing"
+                )
+
+            cursor.execute(
+                """
+                SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                       rolinherit, rolbypassrls,
+                       has_schema_privilege(rolname, %s, 'USAGE'),
+                       has_schema_privilege(rolname, %s, 'CREATE'),
+                       has_table_privilege(rolname, %s, 'SELECT'),
+                       has_table_privilege(rolname, %s, 'INSERT'),
+                       has_table_privilege(rolname, %s, 'UPDATE'),
+                       has_table_privilege(rolname, %s, 'DELETE'),
+                       has_table_privilege(rolname, %s, 'TRUNCATE')
+                FROM pg_roles
+                WHERE rolname = ANY(%s)
+                ORDER BY rolname
+                """,
+                (
+                    SCHEMA, SCHEMA,
+                    f"{SCHEMA}.backup_schedules", f"{SCHEMA}.backup_schedules",
+                    f"{SCHEMA}.backup_schedules", f"{SCHEMA}.backup_schedules",
+                    f"{SCHEMA}.backup_schedules",
+                    [OWNER_ROLE, *GROUP_ROLES],
+                ),
+            )
+            roles = {str(row[0]): row[1:] for row in cursor.fetchall()}
+            if set(roles) != {OWNER_ROLE, *GROUP_ROLES}:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "one or more required backup-control roles are missing"
+                )
+            for role_name, row in roles.items():
+                can_login, superuser, createdb, createrole, inherit, bypassrls = row[:6]
+                if any((can_login, superuser, createdb, createrole, inherit, bypassrls)):
+                    raise PostgresBackupControlSchemaVerificationError(
+                        f"backup-control role attributes are unsafe: {role_name}"
+                    )
+                if role_name == OWNER_ROLE:
+                    continue
+                usage, create, *table_privileges = row[6:]
+                if usage is not True or create is not False or any(table_privileges):
+                    raise PostgresBackupControlSchemaVerificationError(
+                        f"backup-control runtime role has excessive schema/table privileges: {role_name}"
+                    )
+
+            cursor.execute(
+                """
+                SELECT
+                    EXISTS (
+                        SELECT 1 FROM aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) acl
+                        WHERE c.relnamespace = nsp.oid
+                          AND acl.grantee = 0
+                    )
+                FROM pg_namespace AS nsp
+                JOIN pg_class AS c ON c.relnamespace = nsp.oid
+                WHERE nsp.nspname = %s AND c.relkind IN ('r', 'p')
+                """,
+                (SCHEMA,),
+            )
+            if any(row[0] for row in cursor.fetchall()):
+                raise PostgresBackupControlSchemaVerificationError(
+                    "PUBLIC has direct privileges on backup-control tables"
+                )
+
+            cursor.execute(
+                """
+                SELECT contype, pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE connamespace = %s::regnamespace
+                """,
+                (SCHEMA,),
+            )
+            constraints = [(str(kind), str(definition).lower()) for kind, definition in cursor.fetchall()]
+            definitions = " ".join(definition for _, definition in constraints)
+            required_fragments = (
+                "schedule_kind", "interval_seconds", "policy_version", "created_by",
+                "scheduled_for", "attempt_count", "lease_token_hash", "fencing_token",
+                "finished_at", "completed", "restore_evidence_sha256",
+            )
+            if not all(fragment in definitions for fragment in required_fragments):
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup_control required constraints are missing or altered"
+                )
+            if not {"p", "f", "u", "c"}.issubset({kind for kind, _ in constraints}):
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup_control primary, foreign, unique, or check constraints are missing"
+                )
+
+            return {
+                "schema_verified": True,
+                "schema": SCHEMA,
+                "schema_version": 1,
+                "tables": list(TABLES),
+                "owner_role": OWNER_ROLE,
+                "runtime_roles_verified": list(GROUP_ROLES),
+                "direct_table_grants": False,
+                "public_grants": False,
+                "read_only_verification": True,
+            }
+        except PostgresBackupControlSchemaVerificationError:
+            connection.rollback()
+            raise
+        except Exception as exc:
+            connection.rollback()
+            raise PostgresBackupControlSchemaVerificationError(
+                "backup_control schema verification failed"
+            ) from exc
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
