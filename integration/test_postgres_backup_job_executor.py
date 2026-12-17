@@ -207,7 +207,6 @@ def test_executor_refuses_existing_manifest_destination(tmp_path, monkeypatch):
         lambda job: drill,
         lambda job: publisher,
         source_dsn=SOURCE_DSN,
-        kms_key_id="durability-signing",
         expected_signing_key_arn=SIGNING_ARN,
         manifest_path_factory=lambda backup_id: destination,
         s3_client=FakeS3(),
