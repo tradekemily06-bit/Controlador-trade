@@ -128,6 +128,7 @@ class PostgresBackupAttestationCompletionService:
         try:
             connection = self._connection_factory()
             cursor = connection.cursor()
+            cursor.execute("SET ROLE controlador_backup_attestation_verifier")
             cursor.execute(
                 """
                 SELECT backup_control.complete_backup_run(
