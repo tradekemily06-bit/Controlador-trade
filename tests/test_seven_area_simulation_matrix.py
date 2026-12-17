@@ -381,7 +381,7 @@ def test_cabin_and_control_center_do_not_expose_global_runtime_state_to_other_te
 
     assert cabin["result"]["status"] == "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED"
     assert cabin["result"]["notification_items"] == []
-    assert center["result"]["status"] == "TENANT_SCOPED_CENTRAL_PARTIAL"
+    assert center["result"]["status"] == "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED"
     assert center["result"]["connections"]["items"] == []
     assert center["result"]["preferences"]["status"] == "TENANT_SCOPED_NOT_CONNECTED"
     assert cabin["execution_authorized"] is False
@@ -436,7 +436,7 @@ def test_cabin_and_control_center_fail_closed_for_non_local_tenant_context():
     assert cabin["result"]["status"] == "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED"
     assert cabin["result"]["notification_items"] == []
     assert cabin["result"]["execution_authorized"] is False
-    assert center["result"]["status"] == "TENANT_SCOPED_CENTRAL_PARTIAL"
+    assert center["result"]["status"] == "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED"
     assert center["result"]["connections"]["items"] == []
     assert center["result"]["preferences"]["status"] == "TENANT_SCOPED_NOT_CONNECTED"
     assert center["result"]["execution_authorized"] is False
