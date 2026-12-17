@@ -56,7 +56,7 @@ def test_study_area_runs_and_persists_historical_trial_for_trusted_tenant(tmp_pa
 
     response = app.handle(area="study", task="evaluate historical strategy", context=trial_context())
 
-    assert response["status"] == "CONNECTED"
+    assert response["status"] == "HANDLER_REGISTERED"
     assert response["result"]["strategy_trial"]["status"] == "RECORDED"
     assert response["result"]["execution_authorized"] is False
     assert response["result"]["orders_submitted"] is False
@@ -76,6 +76,6 @@ def test_study_area_fails_closed_without_host_injected_tenant_context(tmp_path):
 
     response = app.handle(area="study", task="evaluate historical strategy", context=trial_context())
 
-    assert response["status"] == "CONNECTED"
+    assert response["status"] == "HANDLER_REGISTERED"
     assert response["result"]["status"] == "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"
     assert ledger.list_experiment(OWNER, "experiment-1") == []
