@@ -157,6 +157,47 @@ def test_verified_signed_manifest_completes_run_without_returning_lease_token(tm
     assert parameters[7] == result["attestation_ref"]
 
 
+def test_content_addressed_s3_manifest_reference_is_bound_to_run_and_file_hash(tmp_path):
+    import hashlib
+
+    private_key = Ed25519PrivateKey.generate()
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(signed_manifest(private_key)), encoding="utf-8")
+    run_id = uuid4()
+    file_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    reference = f"s3://private-backups/attestations/{run_id}/{file_digest}.json"
+    factory = FakeFactory()
+
+    result = service(factory, private_key).verify_and_complete(
+        run_id=run_id,
+        lease_token=b"t" * 32,
+        fencing_token=4,
+        manifest_path=path,
+        attestation_ref=reference,
+    )
+
+    assert result["attestation_ref"] == reference
+    assert factory.connection.cursor_instance.parameters[7] == reference
+
+
+def test_content_addressed_s3_manifest_reference_rejects_wrong_run_or_digest(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(signed_manifest(private_key)), encoding="utf-8")
+    factory = FakeFactory()
+
+    with pytest.raises(PostgresBackupCompletionError, match="content-addressed"):
+        service(factory, private_key).verify_and_complete(
+            run_id=uuid4(),
+            lease_token=b"t" * 32,
+            fencing_token=4,
+            manifest_path=path,
+            attestation_ref="s3://private-backups/attestations/wrong-run/" + "0" * 64 + ".json",
+        )
+
+    assert factory.calls == 0
+
+
 def test_invalid_manifest_is_rejected_before_database_connection(tmp_path):
     private_key = Ed25519PrivateKey.generate()
     manifest = signed_manifest(private_key)
