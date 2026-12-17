@@ -184,9 +184,28 @@ def sign_postgres_durability_manifest_with_kms(
         raise PostgresDurabilitySigningError(f"AWS KMS key verification failed ({type(exc).__name__})") from exc
 
     current = now or datetime.now(timezone.utc)
-    if current.tzinfo is None:
+    if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     current = current.astimezone(timezone.utc)
+    try:
+        restore_completed = datetime.fromisoformat(
+            restore_report["restore_completed_at"].replace("Z", "+00:00")
+        )
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise PostgresDurabilitySigningError(
+            "restore completion timestamp is invalid"
+        ) from exc
+    if restore_completed.tzinfo is None or restore_completed.utcoffset() is None:
+        raise PostgresDurabilitySigningError(
+            "restore completion timestamp must include a timezone"
+        )
+    restore_completed = restore_completed.astimezone(timezone.utc)
+    if restore_completed > current + timedelta(minutes=5):
+        raise PostgresDurabilitySigningError(
+            "restore completion timestamp is after manifest issuance"
+        )
+    if current - restore_completed > timedelta(days=31):
+        raise PostgresDurabilitySigningError("restore completion evidence is stale")
     issued = current.isoformat()
     expires = (current + timedelta(days=validity_days)).isoformat()
     payload = {
