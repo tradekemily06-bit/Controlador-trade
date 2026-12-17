@@ -545,8 +545,12 @@ class StandaloneRuntime:
         # The current runtime uses local SQLite and process-local adapters.
         # Fail closed when the deployment declares multiple replicas; readiness
         # must not rely on operators remembering an undocumented topology limit.
+        # Shared-persistence mode is also incompatible with this SQLite
+        # runtime, even when remote HTTP access has not been enabled yet.
+        # Do not let the multi-tenant gate pass and then create global SQLite
+        # repositories (fiscal reserve, legacy state, leases or worker stores).
         self.deployment_topology = validate_single_replica_sqlite_topology(
-            remote_access_required=remote_access_required
+            remote_access_required=remote_persistence_required
         )
 
         self.runtime_dir = Path(
