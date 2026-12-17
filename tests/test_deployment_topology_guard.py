@@ -36,6 +36,47 @@ class DeploymentTopologyGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "remote_access_required must be a boolean"):
             validate_single_replica_sqlite_topology({}, remote_access_required="true")
 
+    def test_shared_storage_proof_must_be_boolean(self):
+        with self.assertRaisesRegex(TypeError, "shared_storage_verified must be a boolean"):
+            validate_single_replica_sqlite_topology(
+                {"CONTROLADOR_STORAGE_BACKEND": "postgresql"},
+                remote_access_required=True,
+                shared_storage_verified="true",
+            )
+
+    def test_remote_postgres_requires_verified_shared_storage(self):
+        with self.assertRaisesRegex(RuntimeError, "requires successful tenant storage"):
+            validate_single_replica_sqlite_topology(
+                {"CONTROLADOR_STORAGE_BACKEND": "postgresql"},
+                remote_access_required=True,
+            )
+
+    def test_remote_postgres_accepts_one_replica_only_after_storage_gate(self):
+        result = validate_single_replica_sqlite_topology(
+            {
+                "CONTROLADOR_STORAGE_BACKEND": "postgresql",
+                "CONTROLADOR_EXPECTED_REPLICAS": "1",
+            },
+            remote_access_required=True,
+            shared_storage_verified=True,
+        )
+        self.assertEqual(result["deployment_topology"], "SINGLE_REPLICA_SHARED_POSTGRES")
+        self.assertEqual(result["storage_backend"], "POSTGRESQL")
+        self.assertEqual(result["expected_replicas"], 1)
+        self.assertFalse(result["multi_replica_ready"])
+        self.assertFalse(result["execution_authorized"])
+
+    def test_remote_postgres_still_rejects_multiple_replicas(self):
+        with self.assertRaisesRegex(RuntimeError, "exactly one runtime replica"):
+            validate_single_replica_sqlite_topology(
+                {
+                    "CONTROLADOR_STORAGE_BACKEND": "postgresql",
+                    "CONTROLADOR_EXPECTED_REPLICAS": "2",
+                },
+                remote_access_required=True,
+                shared_storage_verified=True,
+            )
+
     def test_rejects_declared_shared_backend_until_it_is_really_wired(self):
         for backend in ("postgres", "postgresql", "mysql", "redis", ""):
             with self.subTest(backend=backend), self.assertRaisesRegex(
