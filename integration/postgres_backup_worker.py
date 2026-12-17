@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import re
 import threading
 from pathlib import Path
 from typing import Any, Callable
+
+from security.postgres_backup_attestation_completion import PostgresBackupLeaseNoLongerCurrent
 
 
 class PostgresBackupWorkerError(RuntimeError):
@@ -172,15 +175,8 @@ class PostgresBackupWorker:
         stop_event.set()
         thread.join(timeout=10.0)
 
-    def _record_failure(self, job: dict[str, Any], exc: BaseException) -> str:
-        error_code = self._failure_code_classifier(exc)
-        if (
-            not isinstance(error_code, str)
-            or not error_code
-            or len(error_code) > 80
-            or not error_code.replace("_", "").isalnum()
-            or error_code.upper() != error_code
-        ):
+    def _record_failure(self, job: dict[str, Any], error_code: str) -> str:
+        if not isinstance(error_code, str) or re.fullmatch(r"[A-Z0-9_]{1,80}", error_code) is None:
             raise PostgresBackupWorkerError("failure classifier returned an invalid database error code")
         connection = None
         cursor = None
@@ -213,7 +209,12 @@ class PostgresBackupWorker:
 
         stop_event, lease_lost, heartbeat_thread = self._start_heartbeat(job, lease_seconds)
         try:
-            manifest_path = self._execute_backup(job, lease_lost)
+            pipeline_context = {
+                key: value
+                for key, value in job.items()
+                if key not in {"lease_token", "lease_expires_at"}
+            }
+            manifest_path = self._execute_backup(pipeline_context, lease_lost)
             if lease_lost.is_set():
                 return {
                     "status": "LEASE_LOST",
@@ -236,19 +237,19 @@ class PostgresBackupWorker:
                 "materialized_occurrences": materialized,
             }
         except Exception as exc:
-            if lease_lost.is_set() or exc.__class__.__name__ == "PostgresBackupLeaseNoLongerCurrent":
+            self._stop_heartbeat(stop_event, heartbeat_thread)
+            if lease_lost.is_set() or isinstance(exc, PostgresBackupLeaseNoLongerCurrent):
                 return {
                     "status": "LEASE_LOST",
                     "run_id": job["run_id"],
                     "materialized_occurrences": materialized,
                 }
-            self._stop_heartbeat(stop_event, heartbeat_thread)
-            stop_event = threading.Event()
-            status = self._record_failure(job, exc)
+            error_code = self._failure_code_classifier(exc)
+            status = self._record_failure(job, error_code)
             return {
                 "status": status,
                 "run_id": job["run_id"],
-                "error_code": self._failure_code_classifier(exc),
+                "error_code": error_code,
                 "materialized_occurrences": materialized,
             }
         finally:
