@@ -103,7 +103,7 @@ class PostgresOffsiteBackupJobExecutor:
             ) from exc
 
         if (
-            signed.get("manifest_signed") is not True
+            signed.get("status") != "DURABILITY_MANIFEST_SIGNED"
             or signed.get("production_durable_claim_trusted") is not True
             or not manifest_path.is_file()
             or manifest_path.is_symlink()
