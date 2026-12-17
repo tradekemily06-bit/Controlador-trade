@@ -1,6 +1,6 @@
 # PostgreSQL-native backup scheduler and worker design
 
-Status: the isolated backup-control migration runner and its unit/live PostgreSQL tests are now implemented in code; CI validation is pending. No backup-control schema migration, scheduler tables/functions, worker process, runtime wiring, or production operation is implemented.
+Status: the isolated backup-control migration runner, global schema migrations v1–v2, read-only schema verifier, and database-side schedule/worker transition functions are implemented in the authorized branch. The newest implementation is awaiting full CI and live PostgreSQL validation. No independent worker process, signed-attestation completion path, runtime wiring, or production operation is implemented.
 
 ## Current safety boundary
 
@@ -16,11 +16,12 @@ The tenant/application schema history is continuous through version 29. Version 
 ### Current implementation status
 
 - Implemented: `security/postgres_backup_control_migrations.py` provides a separate checksum-verified runner with explicit migration authority, pre-provisioned schema-owner verification, transaction-local role assumption, fixed `search_path`, and a dedicated advisory lock.
-- Implemented: `security/postgres_backup_control_schema.py` defines global migration version 1, creating `backup_schedules` and `backup_runs`, uniqueness/lease/evidence constraints, scheduling indexes, role preflight, schema USAGE grants, and no direct table grants to runtime roles. The runner's own `schema_migrations` history is separate from tenant migrations.
-- Implemented: `security/postgres_backup_control_schema_verifier.py` performs read-only verification of the schema owner, exact object/column set, indexes, constraints, role attributes, PUBLIC privileges, and runtime-role table/schema grants.
-- Tests: `security/test_postgres_backup_control_migrations.py` covers runner authority/history/rollback, schema verifier authority, and an opt-in live PostgreSQL test that applies the real global migration from two tenant search paths and checks ownership, no tenant-local tables, and no direct table privileges.
-- Evidence: on commit `71c5bb13`, full pytest, live PostgreSQL integration, dependency audit, Python compile, production container build/smoke, and Windows validation all passed; standalone container smoke was still running at the last check. PostgreSQL/RLS passed. The read-only verifier was added after that run, so its own validation is still pending.
-- Not implemented: materialization/claim/renew/fail/complete database functions, independent worker, signed-attestation completion service, runtime readiness integration, and production operation.
+- Implemented: global migration version 1 creates `backup_schedules` and `backup_runs`, uniqueness/lease/evidence constraints, and scheduling indexes. Global migration version 2 creates the explicit `backup_policy` row contract and SECURITY DEFINER functions for policy configuration, schedule create/disable, due-occurrence materialization, run claim, lease renewal, and failure/retry. It seeds no operational policy; those functions fail closed until an authorized schedule administrator configures one.
+- Security boundaries: runtime roles receive no direct table privileges. The worker may execute only materialize/claim/renew/fail functions; the schedule administrator may configure policy and create/disable schedules. Worker and administrator identity are derived from `session_user`; the worker cannot complete a backup. Lease tokens are generated with pre-provisioned `pgcrypto`, stored only as SHA-256 digests, and returned only to the claiming worker. Expired leases increment fencing on reclaim and become terminally failed after the configured attempt limit.
+- Implemented: `security/postgres_backup_control_schema_verifier.py` checks the read-only schema contract, table columns, indexes, constraints, role attributes, PUBLIC privileges, and per-function SECURITY DEFINER ownership/search_path/EXECUTE grants.
+- Tests: `security/test_postgres_backup_control_migrations.py` now includes live PostgreSQL tests for two tenant search paths sharing one global migration history, role separation, no-policy fail-closed behavior, materialization, claim, renewal, retry, stale-fencing rejection, and exhausted crashed leases.
+- Validation: earlier commits passed PostgreSQL/RLS and Windows checks. The newest full CI and live PostgreSQL validation for migrations v1–v2 are pending; earlier CI failures were traced to Python source syntax/duplicate-fragment defects and have been corrected in later commits. Do not treat those failed runs as validation.
+- Not implemented: independent worker process/supervisor, verifier-only signed-attestation completion function/service, backup pipeline integration, runtime readiness integration, operational monitoring, and production operation.
 
 ## Migration topology correction
 
