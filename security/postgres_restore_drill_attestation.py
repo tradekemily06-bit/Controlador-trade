@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from datetime import datetime
 from typing import Any
 
 from cryptography.hazmat.primitives import serialization
@@ -17,6 +18,7 @@ _RECEIPT_FIELDS = (
     "status", "provider", "source_host", "source_database", "backup_id", "backup_sha256", "backup_size",
     "source_table_count", "source_row_count", "restored_table_count", "restored_row_count",
     "source_inventory_sha256", "restored_inventory_sha256", "restore_target_database", "restore_target_host", "restore_target_isolated",
+    "restore_completed_at",
 )
 
 
@@ -32,6 +34,15 @@ def canonical_restore_receipt(report: dict[str, Any]) -> bytes:
         raise PostgresRestoreAttestationError("restore archive size is invalid")
     if payload["restore_target_isolated"] is not True:
         raise PostgresRestoreAttestationError("restore target is not attested as isolated")
+    completed_at = payload["restore_completed_at"]
+    if not isinstance(completed_at, str) or not completed_at.strip():
+        raise PostgresRestoreAttestationError("restore completion timestamp is missing")
+    try:
+        parsed_completed_at = datetime.fromisoformat(completed_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise PostgresRestoreAttestationError("restore completion timestamp is invalid") from exc
+    if parsed_completed_at.tzinfo is None or parsed_completed_at.utcoffset() is None:
+        raise PostgresRestoreAttestationError("restore completion timestamp must include a timezone")
     for field in ("source_table_count", "source_row_count", "restored_table_count", "restored_row_count"):
         if isinstance(payload[field], bool) or not isinstance(payload[field], int) or payload[field] < 0:
             raise PostgresRestoreAttestationError("restore inventory evidence is invalid")
