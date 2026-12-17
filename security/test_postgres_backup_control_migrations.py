@@ -350,6 +350,14 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
             cursor.execute("SET ROLE controlador_backup_schedule_admin")
+            with self.assertRaises(psycopg.Error):
+                cursor.execute(
+                    """
+                    SELECT backup_control.configure_backup_policy(
+                        -1, 5, 3600, 60, 3, 1, 30, ARRAY['TEMPORARY']
+                    )
+                    """
+                )
             cursor.execute(
                 """
                 SELECT backup_control.configure_backup_policy(
