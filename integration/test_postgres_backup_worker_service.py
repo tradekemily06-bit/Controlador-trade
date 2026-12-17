@@ -128,3 +128,47 @@ def test_health_file_is_atomic_shape_and_explicitly_not_backup_readiness(tmp_pat
     assert payload["backup_readiness"] is False
     assert payload["last_cycle_status"] == "IDLE"
     assert not list(Path(tmp_path).glob("*.tmp"))
+
+def test_foreground_service_rejects_unknown_worker_cycle_status():
+    worker = StubWorker()
+    worker.run_once = lambda: {"status": "SUCCESS_BUT_UNDEFINED"}
+    probes = {"count": 0}
+
+    def stop_requested():
+        probes["count"] += 1
+        return probes["count"] > 1
+
+    result = run_postgres_backup_worker_service(
+        worker,
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        stop_requested=stop_requested,
+    )
+
+    assert result["state"] == "STOPPED"
+    assert result["consecutive_failures"] == 1
+    assert result["last_error_type"] == "RuntimeError"
+    assert result["last_cycle_status"] is None
+    assert result["backup_readiness"] is False
+
+
+def test_foreground_service_throttles_repeated_same_status_health_snapshots():
+    worker = StubWorker()
+    reports = []
+
+    def stop_requested():
+        return worker.calls >= 2
+
+    result = run_postgres_backup_worker_service(
+        worker,
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        health_reporter=reports.append,
+        health_poll_interval_seconds=300.0,
+        stop_requested=stop_requested,
+    )
+
+    running_reports = [item for item in reports if item["state"] == "RUNNING"]
+    assert worker.calls == 2
+    assert len(running_reports) == 1
+    assert result["state"] == "STOPPED"
