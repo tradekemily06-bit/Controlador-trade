@@ -456,26 +456,53 @@ def test_standalone_application_migrates_owner_schema_after_lock_and_before_repo
 
     runtime_path = Path(__file__).resolve().parents[1] / "integration" / "standalone_runtime.py"
     tree = ast.parse(runtime_path.read_text(encoding="utf-8"))
-    migration_lines = []
-    process_lock_acquire_lines = []
-    repository_lines = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if isinstance(node.func, ast.Name):
-            if node.func.id == "migrate_fiscal_schema":
-                migration_lines.append(node.lineno)
-            elif node.func.id in {"FiscalReserve", "FiscalPendingQueue", "FiscalDomesticPendingQueue"}:
-                repository_lines.append(node.lineno)
-        elif isinstance(node.func, ast.Attribute) and node.func.attr == "acquire":
-            if isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "process_lock":
-                process_lock_acquire_lines.append(node.lineno)
+    fiscal_selector = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_select_local_fiscal_repositories"
+    )
+    migration_lines = [
+        node.lineno for node in ast.walk(fiscal_selector)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "migrate_fiscal_schema"
+    ]
+    repository_lines = [
+        node.lineno for node in ast.walk(fiscal_selector)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in {"FiscalReserve", "FiscalPendingQueue", "FiscalDomesticPendingQueue"}
+    ]
+
+    runtime_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "StandaloneRuntime"
+    )
+    initializer = next(
+        node for node in runtime_class.body
+        if isinstance(node, ast.FunctionDef) and node.name == "__init__"
+    )
+    process_lock_acquire_lines = [
+        node.lineno for node in ast.walk(initializer)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "acquire"
+        and isinstance(node.func.value, ast.Attribute)
+        and node.func.value.attr == "process_lock"
+    ]
+    fiscal_selector_call_lines = [
+        node.lineno for node in ast.walk(initializer)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_select_local_fiscal_repositories"
+    ]
 
     assert process_lock_acquire_lines, "standalone runtime must acquire its process lock"
-    assert migration_lines, "standalone runtime must apply the owner-scoped fiscal migration"
-    assert repository_lines, "standalone runtime must initialize fiscal repositories"
-    assert min(process_lock_acquire_lines) < min(migration_lines), (
-        "process exclusivity must be acquired before fiscal migration"
+    assert fiscal_selector_call_lines, "standalone runtime must select fiscal repositories"
+    assert migration_lines, "local fiscal selector must apply the owner-scoped migration"
+    assert repository_lines, "local fiscal selector must initialize fiscal repositories"
+    assert min(process_lock_acquire_lines) < min(fiscal_selector_call_lines), (
+        "process exclusivity must be acquired before fiscal repository selection"
     )
     assert min(migration_lines) < min(repository_lines), (
         "owner-scoped migration must run before fiscal repository initialization"
