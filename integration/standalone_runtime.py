@@ -1286,6 +1286,7 @@ class StandaloneRuntime:
                 operation_learning_store=self.operation_learning_store,
                 tenant_learning_state_store=self.tenant_learning_state_store,
                 tenant_fiscal_store_factory=self.tenant_fiscal_store_factory,
+                tenant_ecosystem_state_store=self.tenant_state,
                 remote_access_required=remote_notification_runtime,
             )
             if self.economic_calendar_worker is not None:
