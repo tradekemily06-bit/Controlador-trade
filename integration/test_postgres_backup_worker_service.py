@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from integration.postgres_backup_worker import PostgresBackupWorker
+from integration.postgres_backup_worker_host import _validated_dependencies, _write_health
+from integration.postgres_backup_worker_service import run_postgres_backup_worker_service
+
+
+class StubWorker:
+    def __init__(self, *, error=None):
+        self.calls = 0
+        self.error = error
+
+    def run_once(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return {"status": "IDLE", "materialized_occurrences": 0}
+
+
+def test_foreground_service_stops_cooperatively_and_never_claims_backup_readiness():
+    worker = StubWorker()
+    reports = []
+
+    def stop_requested():
+        return worker.calls >= 1
+
+    result = run_postgres_backup_worker_service(
+        worker,
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        health_reporter=reports.append,
+        health_poll_interval_seconds=0.5,
+        stop_requested=stop_requested,
+    )
+
+    assert worker.calls == 1
+    assert result["state"] == "STOPPED"
+    assert result["process_healthy"] is False
+    assert result["backup_readiness"] is False
+    assert any(report["process_healthy"] is True for report in reports)
+    assert all(report["backup_readiness"] is False for report in reports)
+
+
+def test_foreground_service_reports_cycle_exception_without_leaking_message():
+    worker = StubWorker(error=RuntimeError("password=must-not-appear"))
+    reports = []
+    probes = {"count": 0}
+
+    def stop_requested():
+        probes["count"] += 1
+        return probes["count"] > 1
+
+    result = run_postgres_backup_worker_service(
+        worker,
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        health_reporter=reports.append,
+        stop_requested=stop_requested,
+    )
+
+    assert result["state"] == "STOPPED"
+    assert result["consecutive_failures"] == 1
+    assert result["last_error_type"] == "RuntimeError"
+    assert all("password" not in repr(report) for report in reports)
+
+
+class WorkerConnectionFactory:
+    shared_database = True
+    backup_control_worker_allowed = True
+
+    def __call__(self):
+        raise AssertionError("host validation must not open a database connection")
+
+
+class Completion:
+    def verify_and_complete(self, **kwargs):
+        raise AssertionError("host validation must not complete a backup")
+
+
+def configured_worker():
+    return PostgresBackupWorker(
+        WorkerConnectionFactory(),
+        lambda context, cancellation: "unused-manifest.json",
+        Completion(),
+    )
+
+
+def test_host_factory_validation_requires_worker_instance_and_bounded_options():
+    worker, options = _validated_dependencies({
+        "worker": configured_worker(),
+        "idle_interval_seconds": 2,
+        "failure_backoff_max_seconds": 20,
+    })
+    assert isinstance(worker, PostgresBackupWorker)
+    assert options == {
+        "idle_interval_seconds": 2.0,
+        "failure_backoff_max_seconds": 20.0,
+    }
+
+
+def test_host_factory_rejects_full_runtime_composition():
+    import pytest
+
+    with pytest.raises(RuntimeError, match="HTTP runtime"):
+        _validated_dependencies({
+            "worker": configured_worker(),
+            "runtime": object(),
+        })
+
+
+def test_health_file_is_atomic_shape_and_explicitly_not_backup_readiness(tmp_path):
+    path = tmp_path / "backup-worker-health.json"
+    _write_health(path, {
+        "state": "RUNNING",
+        "process_healthy": True,
+        "backup_readiness": True,
+        "last_cycle_status": "IDLE",
+        "last_cycle_age_seconds": 0.2,
+        "consecutive_failures": 0,
+    })
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["state"] == "RUNNING"
+    assert payload["process_healthy"] is True
+    assert payload["backup_readiness"] is False
+    assert payload["last_cycle_status"] == "IDLE"
+    assert not list(Path(tmp_path).glob("*.tmp"))
