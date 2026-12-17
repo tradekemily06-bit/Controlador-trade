@@ -146,15 +146,20 @@ def build_standalone_application(
                 "TENANT_SCOPED_AVAILABLE" if tenant_ecosystem_state_store is not None
                 else "TENANT_SCOPED_NOT_CONNECTED"
             )
+            inbox_connected = tenant_ecosystem_state_store is not None
             return {
-                "status": "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED",
+                "status": (
+                    "TENANT_SCOPED_CABIN_PARTIAL"
+                    if inbox_connected
+                    else "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED"
+                ),
                 "system": {"status": "NOT_CONNECTED"},
                 "risk": {"status": "NOT_CONNECTED"},
                 "operations": {"status": "NOT_CONNECTED"},
                 "notifications": {
                     "status": inbox_status,
                     "count": len(notification_items),
-                    "scope": "TENANT_AND_SUBJECT",
+                    "scope": "TENANT_AND_SUBJECT" if inbox_connected else "NOT_AVAILABLE",
                 },
                 "notification_items": notification_items,
                 "health_alerts": [],
