@@ -93,7 +93,7 @@ def evidence():
         "restored_inventory_sha256": "b" * 64,
         "restore_target_database": "restore_drill",
         "restore_target_host": "restore.db.example.test",
-        "restore_completed_at": datetime.now(timezone.utc).isoformat(),
+        "restore_completed_at": (datetime(2026, 12, 1, tzinfo=timezone.utc) - timedelta(minutes=2)).isoformat(),
         "status": "RESTORE_DRILL_PASSED",
         "restore_target_isolated": True,
     }
