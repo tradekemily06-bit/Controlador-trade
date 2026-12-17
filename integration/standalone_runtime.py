@@ -283,6 +283,15 @@ def _cleanup_failed_startup(process_lock: Any, workers: tuple[tuple[Any, str], .
     return still_running
 
 
+def _build_legacy_notification_outbox(runtime_dir: str | Path, *, shared_storage_required: bool):
+    """Keep the process-global SQLite outbox out of shared-storage runtimes."""
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if shared_storage_required:
+        return None
+    return PersistentNotificationOutbox(Path(runtime_dir) / "notification-outbox.sqlite3")
+
+
 def _build_tenant_notification_worker(
     *,
     outbox: Any,
@@ -917,8 +926,9 @@ class StandaloneRuntime:
                 self.tenant_state,
                 outbox=tenant_notification_outbox,
             )
-            self.notification_outbox = PersistentNotificationOutbox(
-                self.runtime_dir / "notification-outbox.sqlite3"
+            self.notification_outbox = _build_legacy_notification_outbox(
+                self.runtime_dir,
+                shared_storage_required=remote_persistence_required,
             )
             self.tenant_notification_worker_external = (
                 os.getenv("CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL", "")
