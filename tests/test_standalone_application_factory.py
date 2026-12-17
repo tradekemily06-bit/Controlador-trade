@@ -102,6 +102,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         self.assertEqual(fiscal["service_status"], "NOT_CONFIGURED")
         self.assertEqual(assistant["service_status"], "NOT_CONFIGURED")
         self.assertEqual(fiscal["functional_readiness"], "NOT_ATTESTED")
+        self.assertEqual(assistant["functional_readiness"], "NOT_ATTESTED")
         self.assertFalse(fiscal["execution_authorized"])
         self.assertFalse(assistant["execution_authorized"])
 
@@ -694,8 +695,6 @@ def test_seven_visible_areas_share_one_read_only_simulation_facade():
     assert set(architecture["area_handler_registration_status"]) == visible
     assert all(value == "REGISTERED" for value in architecture["area_handler_registration_status"].values())
     assert architecture["all_area_handlers_registered"] is True
-    assert set(architecture["area_functional_readiness"]) == visible
-    assert all(value == "NOT_ATTESTED" for value in architecture["area_functional_readiness"].values())
     assert set(architecture["area_functional_readiness"]) == visible
     assert all(value == "NOT_ATTESTED" for value in architecture["area_functional_readiness"].values())
     assert "decision_memory" in architecture["internal_capabilities"]
