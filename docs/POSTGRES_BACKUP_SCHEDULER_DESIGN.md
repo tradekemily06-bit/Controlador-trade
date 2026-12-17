@@ -1,6 +1,6 @@
 # PostgreSQL-native backup scheduler and worker design
 
-Status: design only; no migration, runtime wiring, worker process, or production operation is implemented by this document.
+Status: the isolated backup-control migration runner and its unit/live PostgreSQL tests are now implemented in code; CI validation is pending. No backup-control schema migration, scheduler tables/functions, worker process, runtime wiring, or production operation is implemented.
 
 ## Current safety boundary
 
@@ -10,10 +10,17 @@ Do not remove the startup gate, create a local thread as a substitute, reuse not
 
 ## Migration numbering and compatibility
 
-The composed schema history is continuous through version 29. Version 21 is `narrow_identity_membership_lookup` in `postgres_tenant_rls_migrations()`; version 26 is the single-use backup-restore attestation registry; versions 27–29 harden identity-membership and worker-claim function ACLs. The next additive schema change, if approved after design and privilege review, is migration 30. Do not renumber or rewrite historical migrations.
+The tenant/application schema history is continuous through version 29. Version 21 is `narrow_identity_membership_lookup` in `postgres_tenant_rls_migrations()`; version 26 is the single-use backup-restore attestation registry; versions 27–29 harden identity-membership and worker-claim function ACLs. Do not append global backup-control objects as tenant migration 30, and do not renumber or rewrite historical migrations. The dedicated global `backup_control` history starts independently at version 1.
 
 
-### Migration topology correction
+### Current implementation status
+
+- Implemented: `security/postgres_backup_control_migrations.py` provides a separate checksum-verified runner, requires an explicit `backup_control_migrations_allowed` provider capability, verifies the pre-provisioned schema owner, assumes the owner role transaction-locally, fixes `search_path`, and serializes migration work with a dedicated advisory lock.
+- Implemented tests: `security/test_postgres_backup_control_migrations.py` covers authority gates, schema-owner rejection, version/checksum history, rollback, and repeated migration behavior. An opt-in live PostgreSQL test is restricted to the disposable CI database and checks that two tenant search paths share one global history without creating tenant-local tables.
+- Pending evidence: GitHub CI and PostgreSQL/RLS workflows for the current commit have started but have not completed. The runner is not yet validated by CI.
+- Not implemented: the first global control-plane schema migration, backup schedules/runs tables, database worker functions, dedicated verifier, independent worker, runtime readiness integration, and production operation.
+
+## Migration topology correction
 
 The existing `PostgresTenantStorage.initialize_schema()` composes migrations 1–29 and applies them with a connection whose `search_path` is the current tenant/application schema. The live PostgreSQL integration fixture creates a fresh schema for each test and runs that same composition in it. Therefore, adding a database-global `backup_control` schema to this tenant migration list would couple one global control-plane object set to per-schema migration histories and can cause repeated cross-tenant DDL, ownership, and lifecycle conflicts.
 
@@ -108,7 +115,7 @@ Unit tests and fake S3/KMS adapters are not production proof. Before any product
 ## Implementation sequence
 
 1. Review this contract and approve the operational schedule/RPO/RTO policy.
-2. Implement migration 30 and schema-verifier classification with real PostgreSQL role/grant tests.
+2. Implement the first dedicated `backup_control` migration (global version 1, not tenant migration 30) and its separate schema verifier with real PostgreSQL role/grant tests.
 3. Implement database functions and concurrency/fencing tests.
 4. Implement the independent worker service and failure-injection tests.
 5. Integrate the existing signed backup/restore pipeline.
