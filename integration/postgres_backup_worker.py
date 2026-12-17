@@ -5,7 +5,10 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from security.postgres_backup_attestation_completion import PostgresBackupLeaseNoLongerCurrent
+from security.postgres_backup_attestation_completion import (
+    PostgresBackupCompletionError,
+    PostgresBackupLeaseNoLongerCurrent,
+)
 
 
 class PostgresBackupWorkerError(RuntimeError):
@@ -52,8 +55,10 @@ class PostgresBackupWorker:
 
     @staticmethod
     def _default_failure_code(exc: BaseException) -> str:
-        if exc.__class__.__name__.startswith("PostgresBackup"):
+        if isinstance(exc, PostgresBackupCompletionError):
             return "BACKUP_ATTESTATION_FAILED"
+        if exc.__class__.__name__.startswith("PostgresDurabilitySigning"):
+            return "BACKUP_SIGNING_FAILED"
         return "BACKUP_PIPELINE_FAILED"
 
     def _open_worker_session(self) -> tuple[Any, Any]:
