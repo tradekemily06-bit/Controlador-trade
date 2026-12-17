@@ -42,11 +42,18 @@ class FakePublisher:
         self.calls.append((archive_path, backup_id))
         return {
             "status": "OFFSITE_BACKUP_VERIFIED",
+            "bucket": "private-backups",
+            "object_key": "controlador/backup.dump",
+            "version_id": "immutable-v1",
+            "object_ref": "s3://private-backups/controlador/backup.dump?versionId=immutable-v1",
             "backup_sha256": DIGEST,
+            "backup_size": 1234,
             "offsite_verified": True,
             "kms_encryption_verified": True,
             "immutable_retention_verified": True,
             "kms_key_ref": "arn:aws:kms:sa-east-1:111122223333:key/data-encryption",
+            "object_lock_mode": "COMPLIANCE",
+            "retention_until": "2027-01-01T00:00:00+00:00",
         }
 
 
@@ -73,7 +80,6 @@ def make_executor(tmp_path, drill, publisher):
         lambda job: drill,
         lambda job: publisher,
         source_dsn=SOURCE_DSN,
-        kms_key_id="durability-signing",
         expected_signing_key_arn=SIGNING_ARN,
         manifest_path_factory=lambda backup_id: tmp_path / f"{backup_id}.json",
         s3_client=object(),
