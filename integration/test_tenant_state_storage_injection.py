@@ -5,6 +5,7 @@ import pytest
 from integration.standalone_runtime import (
     _build_legacy_notification_outbox,
     _select_assistant_conversation_store,
+    _select_local_fiscal_repositories,
     _select_tenant_state_storage,
 )
 from security.sqlite_tenant_storage import SQLiteTenantStorage
@@ -24,6 +25,28 @@ class InMemoryTenantStorage(TenantStorageBoundary):
 
     def delete(self, context, key):
         pass
+
+
+def test_remote_fiscal_runtime_does_not_create_global_sqlite_fallback(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+
+    selected = _select_local_fiscal_repositories(
+        runtime_dir,
+        remote_access_required=True,
+    )
+
+    assert selected == (None, None, None, None)
+    assert not runtime_dir.exists()
+
+
+def test_fiscal_runtime_selection_requires_explicit_boolean(tmp_path):
+    with pytest.raises(TypeError, match="must be a boolean"):
+        _select_local_fiscal_repositories(
+            tmp_path / "invalid-runtime",
+            remote_access_required=1,
+        )
+
+    assert not (tmp_path / "invalid-runtime").exists()
 
 
 def test_runtime_storage_selection_defaults_to_existing_sqlite(tmp_path):
