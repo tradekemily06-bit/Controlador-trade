@@ -4,7 +4,10 @@ from pathlib import Path
 from typing import Any, Callable
 from threading import Event
 
-from integration.postgres_offsite_backup_pipeline import run_postgres_offsite_backup_pipeline
+from integration.postgres_offsite_backup_pipeline import (
+    PostgresOffsiteBackupPipelineError,
+    run_postgres_offsite_backup_pipeline,
+)
 from security.postgres_durability_kms_signer import sign_postgres_durability_manifest_with_kms
 
 
@@ -66,12 +69,19 @@ class PostgresOffsiteBackupJobExecutor:
         backup_id = str(job["run_id"])
         drill = self._drill_factory(job)
         publisher = self._publisher_factory(job)
-        report = run_postgres_offsite_backup_pipeline(
-            drill,
-            publisher,
-            backup_id=backup_id,
-            cancellation_event=cancellation_event,
-        )
+        try:
+            report = run_postgres_offsite_backup_pipeline(
+                drill,
+                publisher,
+                backup_id=backup_id,
+                cancellation_event=cancellation_event,
+            )
+        except PostgresOffsiteBackupPipelineError as exc:
+            raise PostgresBackupJobExecutorError(str(exc)) from exc
+        except Exception as exc:
+            raise PostgresBackupJobExecutorError(
+                f"off-site backup pipeline failed ({type(exc).__name__})"
+            ) from exc
         if cancellation_event.is_set():
             raise PostgresBackupJobExecutorError("backup lease was lost before durability signing")
 
