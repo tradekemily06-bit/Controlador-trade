@@ -1004,15 +1004,20 @@ def build_standalone_application(
                 if tenant_ecosystem_state_store is not None
                 else None
             )
+            tenant_preferences_connected = tenant_ecosystem_state_store is not None
             return {
-                "status": "TENANT_SCOPED_CENTRAL_PARTIAL",
+                "status": (
+                    "TENANT_SCOPED_CENTRAL_PARTIAL"
+                    if tenant_preferences_connected
+                    else "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED"
+                ),
                 "connections": {"status": "TENANT_SCOPED_NOT_CONNECTED", "items": []},
                 "preferences": {
                     "status": "TENANT_SCOPED_AVAILABLE" if preferences is not None else (
-                        "TENANT_SCOPED_EMPTY" if tenant_ecosystem_state_store is not None else "TENANT_SCOPED_NOT_CONNECTED"
+                        "TENANT_SCOPED_EMPTY" if tenant_preferences_connected else "TENANT_SCOPED_NOT_CONNECTED"
                     ),
                     "items": preferences or {},
-                    "scope": "TENANT_AND_SUBJECT",
+                    "scope": "TENANT_AND_SUBJECT" if tenant_preferences_connected else "NOT_AVAILABLE",
                 },
                 "market_data_providers": {"status": "TENANT_SCOPED_NOT_CONNECTED", "count": 0},
                 "saas": {"status": "PLATFORM_FOUNDATION"},
