@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from security.backup_restore_attestation import canonical_attestation_bytes
 
 from integration.standalone_runtime import StandaloneRuntime
+from security.postgres_tenant_context import BoundPostgresTenantAssertionConnectionFactory
 from integration.multitenant_storage_gate import (
     REQUIRED_MULTI_TENANT_STORES,
     validate_multi_tenant_storage_gate,
@@ -148,6 +149,29 @@ class _SharedDurableProvider:
             return False
         self._consumed_attestations.add(identity)
         return True
+
+
+def test_multi_tenant_gate_accepts_bound_service_news_provider_restore_attestation() -> None:
+    adapters = _fully_attested_adapters()
+    provider = _SharedDurableProvider()
+
+    class ServiceSigner:
+        def issue(self, *, tenant_id: str, subject_id: str) -> str:
+            return f"{tenant_id}.{subject_id}"
+
+    bound = BoundPostgresTenantAssertionConnectionFactory(
+        provider,
+        ServiceSigner(),
+        tenant_id="news-service-tenant",
+        subject_id="news-service-subject",
+    )
+
+    class NewsEvidenceAdapter:
+        connection_factory = bound
+
+    adapters["news_evidence_storage"] = NewsEvidenceAdapter()
+    validate_multi_tenant_storage_gate(required=True, configured_adapters=adapters)
+    assert len(provider._consumed_attestations) == 1
 
 
 class _AttestedAdapter:
