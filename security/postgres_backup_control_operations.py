@@ -277,6 +277,17 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     IF NOT FOUND THEN
                         RAISE EXCEPTION 'backup policy is not configured';
                     END IF;
+                    UPDATE backup_control.backup_runs
+                    SET status = 'FAILED',
+                        finished_at = clock_timestamp(),
+                        error_code = 'LEASE_EXHAUSTED',
+                        lease_owner = NULL,
+                        lease_token_hash = NULL,
+                        lease_expires_at = NULL
+                    WHERE status = 'RUNNING'
+                      AND lease_expires_at <= clock_timestamp()
+                      AND attempt_count >= v_policy.max_attempts;
+
                     SELECT * INTO v_run
                     FROM backup_control.backup_runs AS r
                     WHERE (
@@ -285,6 +296,7 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     ) OR (
                         r.status = 'RUNNING'
                         AND r.lease_expires_at <= clock_timestamp()
+                        AND r.attempt_count < v_policy.max_attempts
                     )
                     ORDER BY r.available_at, r.created_at, r.run_id
                     FOR UPDATE SKIP LOCKED
