@@ -309,7 +309,11 @@ class PostgresBackupControlSchemaVerifier:
                     """
                     SELECT
                         has_function_privilege(%s, p.oid, 'EXECUTE'),
-                        has_function_privilege('PUBLIC', p.oid, 'EXECUTE')
+                        EXISTS (
+                            SELECT 1
+                            FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+                            WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+                        )
                     FROM pg_proc AS p
                     JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
                     WHERE nsp.nspname = %s AND p.proname = %s
