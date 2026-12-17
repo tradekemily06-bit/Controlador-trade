@@ -640,7 +640,10 @@ class StandaloneRuntime:
         # Do not let the multi-tenant gate pass and then create global SQLite
         # repositories (fiscal reserve, legacy state, leases or worker stores).
         self.deployment_topology = validate_single_replica_sqlite_topology(
-            remote_access_required=remote_persistence_required
+            remote_access_required=remote_persistence_required,
+            # The complete multi-tenant adapter and signed backup/restore gate
+            # above must succeed before PostgreSQL topology can be accepted.
+            shared_storage_verified=remote_persistence_required,
         )
 
         self.runtime_dir = Path(
