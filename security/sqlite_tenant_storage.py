@@ -109,6 +109,91 @@ class SQLiteTenantStorage(TenantStorageBoundary):
                 (tenant_id, subject_id, normalized_key, encoded),
             )
 
+    def apply_list_batch(self, context: TenantContext, operations: list[dict[str, Any]]) -> None:
+        """Apply multiple tenant-list mutations in one SQLite transaction."""
+        tenant_id, subject_id, _ = self._scope(context, "tenant-batch")
+        if not isinstance(operations, list) or not operations:
+            raise ValueError("operations must be a non-empty list")
+        prepared = []
+        for operation in operations:
+            if not isinstance(operation, dict):
+                raise ValueError("batch operations must be objects")
+            key = self._scope(context, operation.get("key"))[2]
+            mode, item = operation.get("mode"), operation.get("item", {})
+            if not isinstance(item, dict):
+                raise ValueError("batch item must be an object")
+            item = json.loads(json.dumps(item, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
+            if mode == "upsert":
+                fields, limit = operation.get("unique_fields"), operation.get("limit")
+                if not isinstance(fields, tuple) or not fields:
+                    raise ValueError("upsert unique_fields are required")
+                if any(not isinstance(item.get(field), str) or not item[field].strip() for field in fields):
+                    raise ValueError("upsert identity fields must be non-empty strings")
+                if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+                    raise ValueError("upsert limit must be between 1 and 200")
+            elif mode == "require_ids":
+                field, ids = operation.get("field"), operation.get("ids")
+                if not isinstance(field, str) or not field.strip() or not isinstance(ids, list):
+                    raise ValueError("reference assertion requires a field and ID list")
+                if any(not isinstance(value, str) or not value.strip() for value in ids):
+                    raise ValueError("reference assertion IDs must be non-empty strings")
+                fields, limit = field, ids
+            elif mode == "append_idempotent":
+                fields, limit = operation.get("unique_field"), operation.get("limit")
+                if not isinstance(fields, str) or not isinstance(item.get(fields), str) or not item[fields].strip():
+                    raise ValueError("idempotent event identity is required")
+                if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+                    raise ValueError("event limit must be between 1 and 2000")
+            else:
+                raise ValueError("unsupported tenant list batch operation")
+            prepared.append((key, mode, item, fields, limit))
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current_by_key = {}
+            for key in sorted({entry[0] for entry in prepared}):
+                row = connection.execute(
+                    "SELECT value_json FROM tenant_state WHERE tenant_id=? AND subject_id=? AND key=?",
+                    (tenant_id, subject_id, key),
+                ).fetchone()
+                current = [] if row is None else json.loads(row[0])
+                if not isinstance(current, list) or any(not isinstance(item, dict) for item in current):
+                    raise ValueError("stored tenant list has an invalid shape")
+                current_by_key[key] = current
+            for key, mode, item, identity, limit in prepared:
+                current = current_by_key[key]
+                if mode == "require_ids":
+                    existing_ids = {entry.get(identity) for entry in current}
+                    if any(required_id not in existing_ids for required_id in limit):
+                        raise ValueError("tenant learning reference points to an unknown record")
+                elif mode == "upsert":
+                    match = next((entry for entry in current if all(entry.get(field) == item.get(field) for field in identity)), None)
+                    if match is None:
+                        if len(current) >= limit:
+                            raise ValueError("tenant list limit reached")
+                        current.append(item)
+                    else:
+                        stable_id = match.get("connection_id")
+                        match.update(item)
+                        if stable_id is not None:
+                            match["connection_id"] = stable_id
+                else:
+                    existing = next((entry for entry in current if entry.get(identity) == item.get(identity)), None)
+                    if existing is not None and existing != item:
+                        raise ValueError("event_id already exists with different content")
+                    if existing is None:
+                        if len(current) >= limit:
+                            raise ValueError("tenant event list limit reached")
+                        current.append(item)
+            for key, current in current_by_key.items():
+                encoded = json.dumps(current, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                connection.execute(
+                    """INSERT INTO tenant_state(tenant_id, subject_id, key, value_json)
+                    VALUES (?, ?, ?, ?) ON CONFLICT(tenant_id, subject_id, key)
+                    DO UPDATE SET value_json=excluded.value_json, updated_at=CURRENT_TIMESTAMP""",
+                    (tenant_id, subject_id, key, encoded),
+                )
+            connection.commit()
+
     def append_unique_list_item(
         self,
         context: TenantContext,

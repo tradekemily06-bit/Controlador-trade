@@ -154,19 +154,47 @@ def create_backup_restore_attestation_from_durability_manifest(
     unless the existing signed manifest passes its verifier.
     """
     from security.postgres_durability_attestation import (
+        PostgresDurabilityAttestationError,
         verify_postgres_durability_attestation,
     )
 
-    verified_manifest = verify_postgres_durability_attestation(
-        manifest_path,
-        durability_public_key_b64,
-        expected_host=expected_host,
-        expected_database=expected_database,
-        expected_signing_key_ref=expected_signing_key_ref,
-        now=now,
-    )
     try:
-        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        verified_manifest = verify_postgres_durability_attestation(
+            manifest_path,
+            durability_public_key_b64,
+            expected_host=expected_host,
+            expected_database=expected_database,
+            expected_signing_key_ref=expected_signing_key_ref,
+            now=now,
+        )
+    except PostgresDurabilityAttestationError as exc:
+        raise BackupRestoreAttestationError(
+            f"signed durability manifest is invalid: {exc}"
+        ) from exc
+    manifest_file = Path(manifest_path)
+    try:
+        import os
+        import stat
+
+        if manifest_file.is_symlink():
+            raise BackupRestoreAttestationError("verified durability manifest is unsafe")
+        descriptor = os.open(
+            manifest_file,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        try:
+            file_stat = os.fstat(descriptor)
+            if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size <= 0 or file_stat.st_size > 64 * 1024:
+                raise BackupRestoreAttestationError("verified durability manifest size or type is invalid")
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                manifest_bytes = stream.read(64 * 1024 + 1)
+            if len(manifest_bytes) > 64 * 1024:
+                raise BackupRestoreAttestationError("verified durability manifest size is invalid")
+        finally:
+            os.close(descriptor)
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except BackupRestoreAttestationError:
+        raise
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise BackupRestoreAttestationError("verified durability manifest could not be read") from exc
     if not isinstance(manifest, dict):

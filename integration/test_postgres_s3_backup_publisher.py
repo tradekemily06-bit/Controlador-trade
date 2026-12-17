@@ -15,12 +15,16 @@ from integration.postgres_s3_backup_publisher import (
 
 
 class FakeS3:
-    def __init__(self, archive: bytes, *, versioning="Enabled", object_lock="Enabled", overrides=None):
+    def __init__(self, archive: bytes, *, versioning="Enabled", object_lock="Enabled", bucket_region="us-west-2", overrides=None):
         self.archive = archive
         self.versioning = versioning
+        self.bucket_region = bucket_region
         self.object_lock = object_lock
         self.overrides = overrides or {}
         self.upload = None
+
+    def get_bucket_location(self, **kwargs):
+        return {"LocationConstraint": self.bucket_region}
 
     def get_bucket_versioning(self, **kwargs):
         return {"Status": self.versioning}
@@ -61,8 +65,9 @@ def test_publisher_verifies_kms_checksum_version_and_compliance_retention(tmp_pa
     s3 = FakeS3(payload)
     publisher = S3PostgresBackupPublisher(
         bucket="controlador-backups",
-        kms_key_arn="arn:aws:kms:us-east-1:123456789012:key/abcd",
+        kms_key_arn="arn:aws:kms:us-west-2:123456789012:key/abcd",
         retention_days=90,
+        source_region="us-east-1",
         s3_client=s3,
         now=now,
     )
@@ -78,13 +83,16 @@ def test_publisher_verifies_kms_checksum_version_and_compliance_retention(tmp_pa
     assert s3.upload[3]["ServerSideEncryption"] == "aws:kms"
     assert s3.upload[3]["ObjectLockMode"] == "COMPLIANCE"
     assert s3.upload[3]["ObjectLockRetainUntilDate"] == now + timedelta(days=90)
+    assert report["source_region"] == "us-east-1"
+    assert report["bucket_region"] == "us-west-2"
+    assert hashlib.sha256(payload).hexdigest() in report["object_key"]
 
 
 @pytest.mark.parametrize(
     "overrides, message",
     [
         ({"ServerSideEncryption": "AES256"}, "not encrypted"),
-        ({"SSEKMSKeyId": "arn:aws:kms:us-east-1:123456789012:key/wrong"}, "unexpected KMS"),
+        ({"SSEKMSKeyId": "arn:aws:kms:us-west-2:123456789012:key/wrong"}, "unexpected KMS"),
         ({"ObjectLockMode": "GOVERNANCE"}, "COMPLIANCE"),
         ({"readback": b"tamper"}, "read-back SHA-256"),
         ({"VersionId": "null"}, "immutable object version"),
@@ -96,8 +104,9 @@ def test_publisher_fails_closed_when_s3_evidence_does_not_match(tmp_path, overri
     archive.write_bytes(payload)
     publisher = S3PostgresBackupPublisher(
         bucket="controlador-backups",
-        kms_key_arn="arn:aws:kms:us-east-1:123456789012:key/abcd",
+        kms_key_arn="arn:aws:kms:us-west-2:123456789012:key/abcd",
         retention_days=30,
+        source_region="us-east-1",
         s3_client=FakeS3(payload, overrides=overrides),
     )
     with pytest.raises(PostgresOffsiteBackupError, match=message):
@@ -110,8 +119,9 @@ def test_publisher_requires_versioning_and_object_lock(tmp_path):
     for s3 in (FakeS3(b"backup", versioning="Suspended"), FakeS3(b"backup", object_lock="Disabled")):
         publisher = S3PostgresBackupPublisher(
             bucket="controlador-backups",
-            kms_key_arn="arn:aws:kms:us-east-1:123456789012:key/abcd",
+            kms_key_arn="arn:aws:kms:us-west-2:123456789012:key/abcd",
             retention_days=30,
+            source_region="us-east-1",
             s3_client=s3,
         )
         with pytest.raises(PostgresOffsiteBackupError):
@@ -123,9 +133,41 @@ def test_publisher_rejects_symlink_and_empty_archive(tmp_path):
     archive.write_bytes(b"")
     publisher = S3PostgresBackupPublisher(
         bucket="controlador-backups",
-        kms_key_arn="arn:aws:kms:us-east-1:123456789012:key/abcd",
+        kms_key_arn="arn:aws:kms:us-west-2:123456789012:key/abcd",
         retention_days=30,
+        source_region="us-east-1",
         s3_client=FakeS3(b""),
     )
     with pytest.raises(PostgresOffsiteBackupError):
+        publisher.publish(archive, backup_id="drill-001")
+
+
+
+def test_publisher_rejects_bucket_in_source_region_before_upload(tmp_path):
+    archive = tmp_path / "backup.dump"
+    archive.write_bytes(b"backup")
+    s3 = FakeS3(b"backup", bucket_region="us-east-1")
+    publisher = S3PostgresBackupPublisher(
+        bucket="controlador-backups",
+        kms_key_arn="arn:aws:kms:us-west-2:123456789012:key/abcd",
+        retention_days=30,
+        source_region="us-east-1",
+        s3_client=s3,
+    )
+    with pytest.raises(PostgresOffsiteBackupError, match="different region"):
+        publisher.publish(archive, backup_id="drill-001")
+    assert s3.upload is None
+
+
+def test_publisher_rejects_kms_key_outside_bucket_region(tmp_path):
+    archive = tmp_path / "backup.dump"
+    archive.write_bytes(b"backup")
+    publisher = S3PostgresBackupPublisher(
+        bucket="controlador-backups",
+        kms_key_arn="arn:aws:kms:us-east-1:123456789012:key/abcd",
+        retention_days=30,
+        source_region="us-east-1",
+        s3_client=FakeS3(b"backup", bucket_region="us-west-2"),
+    )
+    with pytest.raises(PostgresOffsiteBackupError, match="same region"):
         publisher.publish(archive, backup_id="drill-001")

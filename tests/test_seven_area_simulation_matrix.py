@@ -62,7 +62,7 @@ def test_all_seven_visible_areas_route_in_local_simulation_without_execution_aut
     architecture = application.architecture()
     assert architecture["architecture"] == "ONE_SHARED_INTELLIGENCE"
     assert architecture["visible_area_count"] == 7
-    assert architecture["all_area_handlers_connected"] is True
+    assert architecture["all_area_handlers_registered"] is True
     assert "decision_memory" in architecture["internal_capabilities"]
     assert [item["id"] for item in architecture["application_areas"]] == [
         area.value for area in expected
@@ -73,7 +73,7 @@ def test_all_seven_visible_areas_route_in_local_simulation_without_execution_aut
         for area in expected
     ]
     assert [result["area"] for result in results] == [area.value for area in expected]
-    assert all(result["status"] == "CONNECTED" for result in results)
+    assert all(result["status"] == "HANDLER_REGISTERED" for result in results)
     assert all(result["execution_authorized"] is False for result in results)
     assert all(result["result"]["execution_authorized"] is False for result in results)
     assert all(result.get("order_submitted") is not True for result in results)
@@ -104,7 +104,7 @@ def test_memory_area_uses_only_the_trusted_tenant_scoped_store():
         context={"operation": "history", "limit": 25},
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["status"] == "TENANT_MEMORY_AVAILABLE"
     assert result["result"]["scope"] == "TENANT_SCOPED"
     assert result["result"]["records"] == [{"decision_id": "decision-a"}]
@@ -122,7 +122,7 @@ def test_memory_area_does_not_fall_back_to_local_store_when_identity_lacks_tenan
         context={"operation": "history"},
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["status"] == "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED"
     assert result["result"]["records"] == []
     assert result["result"]["execution_authorized"] is False

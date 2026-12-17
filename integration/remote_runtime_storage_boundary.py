@@ -18,19 +18,28 @@ REMOTE_LEGACY_STORE_BLOCKERS = (
 )
 
 
-def validate_remote_legacy_store_boundary(*, required: bool) -> None:
-    """Block remote startup until remaining global learning/decision/outbox stores are safe."""
+def validate_remote_legacy_store_boundary(
+    *, required: bool, disabled_stores: tuple[str, ...] = ()
+) -> None:
+    """Require explicit proof that every process-global legacy store is disabled."""
     if type(required) is not bool:
         raise TypeError("required must be a boolean")
     if not required:
         return
-    raise RuntimeError(
-        "multi-tenant startup blocked: remote runtime blocked because legacy "
-        "single-runtime stores are still wired and are not tenant/subject scoped: "
-        + ", ".join(REMOTE_LEGACY_STORE_BLOCKERS)
-        + ". Local SIMULAÇÃO remains supported; remote access requires these "
-        "existing services to be rebound to authorized tenant-scoped storage. "
-        "Fiscal, preferences and notification inbox request paths already use "
-        "verified tenant/subject repositories; shared PostgreSQL durability and "
-        "backup/restore evidence remain mandatory."
+    if not isinstance(disabled_stores, tuple) or any(
+        not isinstance(name, str) for name in disabled_stores
+    ):
+        raise TypeError("disabled_stores must be a tuple of store names")
+    if len(set(disabled_stores)) != len(disabled_stores):
+        raise ValueError("disabled_stores cannot contain duplicates")
+    unknown = set(disabled_stores) - set(REMOTE_LEGACY_STORE_BLOCKERS)
+    if unknown:
+        raise ValueError("unknown legacy store identifiers: " + ", ".join(sorted(unknown)))
+    remaining = tuple(
+        name for name in REMOTE_LEGACY_STORE_BLOCKERS if name not in disabled_stores
     )
+    if remaining:
+        raise RuntimeError(
+            "multi-tenant startup blocked: remote runtime still has process-global "
+            "stores that are not tenant/subject scoped: " + ", ".join(remaining)
+        )

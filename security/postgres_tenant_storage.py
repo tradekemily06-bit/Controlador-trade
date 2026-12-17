@@ -714,6 +714,104 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         "GRANT INSERT ON controlador_backup_restore_attestation_uses TO controlador_calendar_ingester",
                     ),
                 ),
+                PostgresMigration(
+                    version=27,
+                    name="revoke_public_identity_membership_function_execute",
+                    statements=(
+                        """
+                        DO $migration$
+                        DECLARE target_schema TEXT := current_schema();
+                        BEGIN
+                            EXECUTE format(
+                                'REVOKE EXECUTE ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) FROM PUBLIC',
+                                target_schema
+                            );
+                        END
+                        $migration$
+                        """,
+                    ),
+                ),
+                PostgresMigration(
+                    version=28,
+                    name="apply_identity_membership_function_acl_as_owner",
+                    statements=(
+                        "SET LOCAL ROLE controlador_identity_verifier",
+                        """
+                        DO $migration$
+                        DECLARE target_schema TEXT := current_schema();
+                        BEGIN
+                            EXECUTE format(
+                                'REVOKE ALL ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) FROM PUBLIC',
+                                target_schema
+                            );
+                            EXECUTE format(
+                                'GRANT EXECUTE ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) TO controlador_identity_reader',
+                                target_schema
+                            );
+                        END
+                        $migration$
+                        """,
+                        "RESET ROLE",
+                    ),
+                ),
+                PostgresMigration(
+                    version=29,
+                    name="restrict_worker_claim_function_execute_to_worker_role",
+                    statements=(
+                        "SET LOCAL ROLE controlador_rls_verifier",
+                        """
+                        DO $migration$
+                        DECLARE
+                            target_schema TEXT := current_schema();
+                            function_name TEXT;
+                            function_oid REGPROCEDURE;
+                        BEGIN
+                            FOREACH function_name IN ARRAY ARRAY[
+                                'controlador_claim_tenant_connection_timeframe_work',
+                                'controlador_claim_market_timeframe_work',
+                                'controlador_claim_tenant_notification_owners'
+                            ] LOOP
+                                function_oid := to_regprocedure(
+                                    format('%I.%I(integer)', target_schema, function_name)
+                                );
+                                IF function_oid IS NULL THEN
+                                    RAISE EXCEPTION 'required worker claim function is missing: %', function_name;
+                                END IF;
+                                EXECUTE format(
+                                    'REVOKE ALL ON FUNCTION %I.%I(INTEGER) FROM PUBLIC',
+                                    target_schema, function_name
+                                );
+                                EXECUTE format(
+                                    'GRANT EXECUTE ON FUNCTION %I.%I(INTEGER) TO controlador_background_worker',
+                                    target_schema, function_name
+                                );
+                                IF EXISTS (
+                                    SELECT 1
+                                    FROM pg_proc AS procedure,
+                                         LATERAL aclexplode(
+                                             COALESCE(procedure.proacl, acldefault('f', procedure.proowner))
+                                         ) AS privilege
+                                    WHERE procedure.oid = function_oid
+                                      AND privilege.grantee = 0
+                                      AND privilege.privilege_type = 'EXECUTE'
+                                ) THEN
+                                    RAISE EXCEPTION 'PUBLIC retains EXECUTE on worker claim function: %', function_name;
+                                END IF;
+                                IF has_function_privilege('controlador_app', function_oid, 'EXECUTE') THEN
+                                    RAISE EXCEPTION 'application role retains EXECUTE on worker claim function: %', function_name;
+                                END IF;
+                                IF NOT has_function_privilege(
+                                    'controlador_background_worker', function_oid, 'EXECUTE'
+                                ) THEN
+                                    RAISE EXCEPTION 'worker role lacks EXECUTE on claim function: %', function_name;
+                                END IF;
+                            END LOOP;
+                        END
+                        $migration$
+                        """,
+                        "RESET ROLE",
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
@@ -1056,13 +1154,61 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
             )
             identity_verifier_flags = cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT
+                    p.proacl::text,
+                    (
+                        SELECT COALESCE(
+                            json_agg(
+                                json_build_object(
+                                    'grantee', CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                                    ELSE pg_get_userbyid(acl.grantee) END,
+                                    'privilege', acl.privilege_type,
+                                    'grantable', acl.is_grantable
+                                )
+                                ORDER BY acl.grantee, acl.privilege_type
+                            ),
+                            '[]'::json
+                        )
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                    )
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid=p.pronamespace
+                WHERE n.nspname=current_schema()
+                  AND p.proname='is_active_membership'
+                  AND p.proargtypes = ARRAY[
+                      'text'::regtype::oid,
+                      'text'::regtype::oid,
+                      'text'::regtype::oid
+                  ]::oidvector
+                """
+            )
+            identity_function_acl = cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT
+                    pg_has_role(current_user, 'controlador_identity_reader', 'MEMBER'),
+                    pg_has_role(current_user, 'controlador_identity_verifier', 'MEMBER'),
+                    pg_has_role(current_user, 'controlador_app', 'MEMBER')
+                """
+            )
+            identity_role_memberships = cursor.fetchone()
             if (
                 (directory_select, membership_select, membership_function_execute, verifier_role_usage)
                 != expected_identity_privileges
                 or identity_verifier_flags != (False, False, False)
             ):
                 raise RuntimeError(
-                    "PostgreSQL identity lookup role has unexpected table/function privileges"
+                    "PostgreSQL identity lookup role has unexpected table/function privileges: "
+                    f"observed={(directory_select, membership_select, membership_function_execute, verifier_role_usage)!r}, "
+                    f"expected={expected_identity_privileges!r}, "
+                    f"identity_verifier_flags={identity_verifier_flags!r}, "
+                    f"identity_function_acl={identity_function_acl!r}, "
+                    f"identity_role_memberships={identity_role_memberships!r}, "
+                    f"expected_role={expected_role!r}"
                 )
             cursor.execute(
                 """
@@ -1211,6 +1357,77 @@ class PostgresTenantStorage(TenantStorageBoundary):
             if cursor is not None:
                 cursor.close()
             connection.close()
+
+    def apply_list_batch(self, context: TenantContext, operations: list[dict[str, Any]]) -> None:
+        """Apply multiple tenant-list mutations in one PostgreSQL transaction."""
+        tenant_id, subject_id, _ = self._scope(context, "tenant-batch")
+        if not isinstance(operations, list) or not operations:
+            raise ValueError("operations must be a non-empty list")
+        prepared = []
+        for operation in operations:
+            if not isinstance(operation, dict):
+                raise ValueError("batch operations must be objects")
+            key = self._scope(context, operation.get("key"))[2]
+            mode, item = operation.get("mode"), operation.get("item", {})
+            if not isinstance(item, dict):
+                raise ValueError("batch item must be an object")
+            item = json.loads(self._encode(item))
+            if mode == "upsert":
+                fields, limit = operation.get("unique_fields"), operation.get("limit")
+                if not isinstance(fields, tuple) or not fields:
+                    raise ValueError("upsert unique_fields are required")
+                if any(not isinstance(item.get(field), str) or not item[field].strip() for field in fields):
+                    raise ValueError("upsert identity fields must be non-empty strings")
+                self._validate_limit(limit, 200)
+            elif mode == "require_ids":
+                field, ids = operation.get("field"), operation.get("ids")
+                if not isinstance(field, str) or not field.strip() or not isinstance(ids, list):
+                    raise ValueError("reference assertion requires a field and ID list")
+                if any(not isinstance(value, str) or not value.strip() for value in ids):
+                    raise ValueError("reference assertion IDs must be non-empty strings")
+                fields, limit = field, ids
+            elif mode == "append_idempotent":
+                fields, limit = operation.get("unique_field"), operation.get("limit")
+                if not isinstance(fields, str) or not isinstance(item.get(fields), str) or not item[fields].strip():
+                    raise ValueError("idempotent event identity is required")
+                self._validate_limit(limit)
+            else:
+                raise ValueError("unsupported tenant list batch operation")
+            prepared.append((key, mode, item, fields, limit))
+
+        def apply(connection: Any, cursor: Any) -> None:
+            current_by_key = {}
+            for key in sorted({entry[0] for entry in prepared}):
+                current_by_key[key] = self._locked_list(connection, cursor, tenant_id, subject_id, key)
+            for key, mode, item, identity, limit in prepared:
+                current = current_by_key[key]
+                if mode == "require_ids":
+                    existing_ids = {entry.get(identity) for entry in current}
+                    if any(required_id not in existing_ids for required_id in limit):
+                        raise ValueError("tenant learning reference points to an unknown record")
+                elif mode == "upsert":
+                    match = next((entry for entry in current if all(entry.get(field) == item.get(field) for field in identity)), None)
+                    if match is None:
+                        if len(current) >= limit:
+                            raise ValueError("tenant list limit reached")
+                        current.append(item)
+                    else:
+                        stable_id = match.get("connection_id")
+                        match.update(item)
+                        if stable_id is not None:
+                            match["connection_id"] = stable_id
+                else:
+                    existing = next((entry for entry in current if entry.get(identity) == item.get(identity)), None)
+                    if existing is not None and existing != item:
+                        raise ValueError("event_id already exists with different content")
+                    if existing is None:
+                        if len(current) >= limit:
+                            raise ValueError("tenant event list limit reached")
+                        current.append(item)
+            for key, current in current_by_key.items():
+                self._save_list(cursor, tenant_id, subject_id, key, current)
+
+        self._atomic(apply)
 
     def append_unique_list_item(self, context: TenantContext, key: str,
                                 item: dict[str, Any], *, unique_field: str,

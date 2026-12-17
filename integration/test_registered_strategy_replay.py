@@ -56,7 +56,7 @@ def test_study_runs_registered_strategy_and_records_generated_decisions(tmp_path
         },
     )
 
-    assert response["status"] == "CONNECTED"
+    assert response["status"] == "HANDLER_REGISTERED"
     result = response["result"]
     assert result["data_provenance"]["decision_stream"] == "GENERATED_BY_REGISTERED_IN_REPOSITORY_STRATEGY"
     assert result["data_provenance"]["strategy_id"] == "technical-pipeline-v1"

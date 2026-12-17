@@ -61,6 +61,7 @@ def build_standalone_application(
     operation_learning_store: Any | None = None,
     tenant_learning_state_store: Any | None = None,
     tenant_fiscal_store_factory: TenantFiscalStoreFactory | None = None,
+    tenant_ecosystem_state_store: Any | None = None,
     remote_access_required: bool = False,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
@@ -70,6 +71,11 @@ def build_standalone_application(
     """
     if ecosystem_service is None:
         raise ValueError("ecosystem_service is required")
+    if tenant_ecosystem_state_store is not None and not all(
+        callable(getattr(tenant_ecosystem_state_store, name, None))
+        for name in ("load_preferences", "load_notifications")
+    ):
+        raise TypeError("tenant ecosystem state store must expose scoped preference and notification readers")
     if fiscal_reserve is not None and (
         not isinstance(fiscal_owner_id, str) or not fiscal_owner_id.strip()
     ):
@@ -130,16 +136,32 @@ def build_standalone_application(
             else strategy_trial_context or trusted_tenant_context
         )
         if cabin_context is not None and cabin_context.tenant_id != "local-single-user":
-            # The current operational telemetry and notification inbox are
-            # single-runtime views. Never expose them to another tenant until
-            # owner-scoped health, risk and notification readers are injected.
+            # Operational telemetry remains unavailable remotely, but the
+            # private inbox can be read through the verified tenant/subject store.
+            notification_items = (
+                tenant_ecosystem_state_store.load_notifications(cabin_context)
+                if tenant_ecosystem_state_store is not None else []
+            )
+            inbox_status = (
+                "TENANT_SCOPED_AVAILABLE" if tenant_ecosystem_state_store is not None
+                else "TENANT_SCOPED_NOT_CONNECTED"
+            )
+            inbox_connected = tenant_ecosystem_state_store is not None
             return {
-                "status": "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED",
+                "status": (
+                    "TENANT_SCOPED_CABIN_PARTIAL"
+                    if inbox_connected
+                    else "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED"
+                ),
                 "system": {"status": "NOT_CONNECTED"},
                 "risk": {"status": "NOT_CONNECTED"},
                 "operations": {"status": "NOT_CONNECTED"},
-                "notifications": {"status": "NOT_CONNECTED"},
-                "notification_items": [],
+                "notifications": {
+                    "status": inbox_status,
+                    "count": len(notification_items),
+                    "scope": "TENANT_AND_SUBJECT" if inbox_connected else "NOT_AVAILABLE",
+                },
+                "notification_items": notification_items,
                 "health_alerts": [],
                 "execution_authorized": False,
             }
@@ -338,15 +360,48 @@ def build_standalone_application(
             "attempts", "learning_attempts",
         }
         if remote_tenant_request:
-            if tenant_learning_state_store is None and operation in tenant_study_read_operations:
+            if tenant_learning_state_store is None and (
+                operation in tenant_study_read_operations or operation == "save_learning_snapshot"
+            ):
                 return {
                     "status": "TENANT_STUDY_STORE_NOT_CONNECTED",
                     "records": [],
                     "execution_authorized": False,
                     "learning_authorizes_trading": False,
                 }
-            if tenant_learning_state_store is not None:
+            if tenant_learning_state_store is not None and operation in tenant_study_read_operations:
                 tenant_study_state = tenant_learning_state_store.load(request_context)
+
+        if operation == "save_learning_snapshot":
+            if not remote_tenant_request:
+                return {
+                    "status": "REMOTE_VERIFIED_TENANT_CONTEXT_REQUIRED",
+                    "execution_authorized": False,
+                    "learning_authorizes_trading": False,
+                }
+            snapshot = {
+                "sources": context.get("sources"),
+                "resources": context.get("resources"),
+                "observations": context.get("observations"),
+                "activities": context.get("activities"),
+                "attempts": context.get("attempts"),
+            }
+            tenant_learning_state_store.save(request_context, **snapshot)
+            saved_state = tenant_learning_state_store.load(request_context)
+            return _plain({
+                "status": "TENANT_STUDY_SNAPSHOT_SAVED",
+                "scope": "TENANT_AND_SUBJECT",
+                "counts": {
+                    "sources": len(saved_state["sources"]),
+                    "resources": len(saved_state["resources"]),
+                    "observations": len(saved_state["observations"]),
+                    "activities": len(saved_state["activities"]),
+                    "attempts": len(saved_state["attempts"]),
+                },
+                "execution_authorized": False,
+                "learning_authorizes_trading": False,
+            })
+
         if operation in {"overview", "attempts"}:
             if tenant_trial_context is not None:
                 list_learning = getattr(operation_learning_store, "list_for_owner", None)
@@ -682,12 +737,24 @@ def build_standalone_application(
             cases = context.get("cases")
             if not isinstance(cases, list) or not cases or len(cases) > 100:
                 raise ValueError("cases deve ser uma lista com 1 a 100 cenários")
-            replay = getattr(ecosystem_service, "replay", None)
-            if not callable(replay):
-                return {"status": "NOT_CONFIGURED", "execution_authorized": False}
+            if remote_tenant_request:
+                replay_for_tenant = getattr(ecosystem_service, "replay_for_tenant", None)
+                if not callable(replay_for_tenant):
+                    return {
+                        "status": "TENANT_SCOPED_REPLAY_NOT_CONNECTED",
+                        "execution_authorized": False,
+                        "promotion_allowed": False,
+                    }
+                replay_result = replay_for_tenant(cases, request_context)
+            else:
+                replay = getattr(ecosystem_service, "replay", None)
+                if not callable(replay):
+                    return {"status": "NOT_CONFIGURED", "execution_authorized": False}
+                replay_result = replay(cases)
             return _plain({
-                "replay": replay(cases),
+                "replay": replay_result,
                 "execution_authorized": False,
+                "promotion_allowed": False,
             })
         if operation in {"sources", "learning_sources"}:
             payload = (
@@ -884,17 +951,18 @@ def build_standalone_application(
             return remote_context_required_response()
         if assistant is None:
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
-        if not trusted_identity or not fiscal_owner_id:
-            return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
         request_context = context.get("verified_tenant_context")
-        # The authenticated request owner must override the local runtime
-        # identity. Unverified request payloads are never accepted as owners.
-        assistant_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else trusted_tenant_context or strategy_trial_context
-        )
-        if assistant_context is None and trusted_identity:
-            assistant_context = TenantContext("local-single-user", trusted_identity)
+        # A verified remote request is self-scoped: it must not depend on the
+        # unrelated local single-user identity or local fiscal owner. Those
+        # legacy settings are required only for the local simulation path.
+        if isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+            assistant_context = request_context
+        else:
+            if not trusted_identity or not fiscal_owner_id:
+                return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
+            assistant_context = trusted_tenant_context or strategy_trial_context
+            if assistant_context is None:
+                assistant_context = TenantContext("local-single-user", trusted_identity)
         if assistant_context is None:
             return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
         if assistant_context.tenant_id != "local-single-user":
@@ -935,13 +1003,28 @@ def build_standalone_application(
             else strategy_trial_context or trusted_tenant_context
         )
         if center_context is not None and center_context.tenant_id != "local-single-user":
-            # Provider connection and preference readers are not yet wired to
-            # an owner-bound request context; global runtime state is not a
-            # safe substitute.
+            # Only preferences belonging to the verified request subject may
+            # be returned. Provider credentials/connections remain disconnected.
+            preferences = (
+                tenant_ecosystem_state_store.load_preferences(center_context)
+                if tenant_ecosystem_state_store is not None
+                else None
+            )
+            tenant_preferences_connected = tenant_ecosystem_state_store is not None
             return {
-                "status": "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED",
+                "status": (
+                    "TENANT_SCOPED_CENTRAL_PARTIAL"
+                    if tenant_preferences_connected
+                    else "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED"
+                ),
                 "connections": {"status": "TENANT_SCOPED_NOT_CONNECTED", "items": []},
-                "preferences": {"status": "TENANT_SCOPED_NOT_CONNECTED"},
+                "preferences": {
+                    "status": "TENANT_SCOPED_AVAILABLE" if preferences is not None else (
+                        "TENANT_SCOPED_EMPTY" if tenant_preferences_connected else "TENANT_SCOPED_NOT_CONNECTED"
+                    ),
+                    "items": preferences or {},
+                    "scope": "TENANT_AND_SUBJECT" if tenant_preferences_connected else "NOT_AVAILABLE",
+                },
                 "market_data_providers": {"status": "TENANT_SCOPED_NOT_CONNECTED", "count": 0},
                 "saas": {"status": "PLATFORM_FOUNDATION"},
                 "execution_authorized": False,

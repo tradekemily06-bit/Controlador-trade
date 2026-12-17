@@ -68,7 +68,37 @@ jobs:
           GRANT USAGE ON SCHEMA public TO controlador_worker_data_login;
           SQL
 
-      - name: Apply all tenant storage migrations as isolated schema owner
+      - name: Create restricted schema-migration login
+        run: |
+          psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE controlador_migration_login LOGIN PASSWORD 'migration-test-password'
+            CREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS;
+          -- Pre-provision owner roles as the bootstrap administrator. The
+          -- migration login receives only membership needed for SET ROLE;
+          -- it is not granted superuser or BYPASSRLS privileges.
+          CREATE ROLE controlador_rls_verifier NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE controlador_identity_verifier NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          -- Migration 21 revokes the verifier membership from the identity
+          -- reader. The restricted migrator therefore needs ADMIN OPTION on
+          -- that one role for the explicit membership cleanup; it remains
+          -- non-superuser and receives no BYPASSRLS capability.
+          GRANT controlador_rls_verifier TO controlador_migration_login;
+          GRANT controlador_identity_verifier TO controlador_migration_login WITH ADMIN OPTION;
+          GRANT CONNECT, CREATE ON DATABASE controlador_rls_test TO controlador_migration_login;
+          GRANT USAGE, CREATE ON SCHEMA public TO controlador_migration_login;
+          -- The immutable migration 20 transfers several public-schema
+          -- SECURITY DEFINER functions to verifier roles. PostgreSQL requires
+          -- the new owner to have CREATE on that schema at transfer time.
+          GRANT CREATE ON SCHEMA public TO controlador_rls_verifier, controlador_identity_verifier;
+          -- Migration 20 also transfers functions in the dedicated security
+          -- schema; pre-provision it and grant CREATE only for this test window.
+          CREATE SCHEMA security AUTHORIZATION controlador_migration_login;
+          GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier, controlador_identity_verifier;
+          SQL
+
+      - name: Apply tenant storage migrations as restricted migration identity
+        env:
+          CONTROLADOR_TEST_MIGRATION_DSN: postgresql://controlador_migration_login:migration-test-password@localhost:5432/controlador_rls_test
         run: |
           python - <<'PY'
           import os
@@ -81,11 +111,20 @@ jobs:
               schema_migrations_allowed = True
 
               def __call__(self):
-                  return psycopg.connect(os.environ["CONTROLADOR_TEST_POSTGRES_DSN"])
+                  return psycopg.connect(os.environ["CONTROLADOR_TEST_MIGRATION_DSN"])
 
           # The durability flag is a CI test fixture only. It is not a production
           # attestation and must never be copied into deployment configuration.
           PostgresTenantStorage(CIOnlySchemaFactory()).initialize_schema()
+          # Remove temporary schema-creation authority after function ownership
+          # has been transferred; verifier roles retain USAGE only.
+          with psycopg.connect(os.environ["CONTROLADOR_TEST_MIGRATION_DSN"]) as connection:
+              connection.execute(
+                  "REVOKE CREATE ON SCHEMA security FROM controlador_rls_verifier, controlador_identity_verifier"
+              )
+              connection.execute(
+                  "REVOKE CREATE ON SCHEMA public FROM controlador_rls_verifier, controlador_identity_verifier"
+              )
           PY
 
       - name: Create dedicated restricted economic calendar logins

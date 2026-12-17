@@ -37,11 +37,19 @@ class UnifiedEcosystemApplication:
 
     def architecture(self) -> dict[str, Any]:
         status = self.intelligence.architecture_status()
-        status["area_handler_status"] = {
-            contract.area.value: ("CONNECTED" if contract.area in self._handlers else "NOT_CONNECTED")
+        status["area_handler_registration_status"] = {
+            contract.area.value: ("REGISTERED" if contract.area in self._handlers else "NOT_REGISTERED")
             for contract in self.intelligence.areas
         }
-        status["all_area_handlers_connected"] = all(contract.area in self._handlers for contract in self.intelligence.areas)
+        status["all_area_handlers_registered"] = all(
+            contract.area in self._handlers for contract in self.intelligence.areas
+        )
+        # Registration proves only that a callable exists. It does not prove
+        # that its downstream adapters, identity, storage, or providers work.
+        status["area_functional_readiness"] = {
+            contract.area.value: "NOT_ATTESTED"
+            for contract in self.intelligence.areas
+        }
         status["market_data_provider_status"] = getattr(self, "market_data_provider_status", "NOT_CONFIGURED")
         registry = getattr(self, "market_data_registry", None)
         status["market_data_providers"] = registry.status() if registry is not None else {"status": "NOT_CONFIGURED", "count": 0}
@@ -75,7 +83,10 @@ class UnifiedEcosystemApplication:
             "request_id": route.request_id,
             "area": route.area.value,
             "area_name": route.area_contract.name,
-            "status": "CONNECTED",
+            "status": "HANDLER_REGISTERED",
+            "handler_registration_status": "REGISTERED",
+            "service_status": result.get("status", "STATUS_NOT_REPORTED"),
+            "functional_readiness": "NOT_ATTESTED",
             "result": dict(result),
             "execution_authorized": False,
         }

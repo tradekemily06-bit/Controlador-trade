@@ -34,13 +34,31 @@ class TenantFiscalRepositories:
 class TenantFiscalStoreFactory:
     """Resolve one separate local fiscal database from a trusted TenantContext."""
 
-    def __init__(self, runtime_dir: str | Path, *, storage: object | None = None) -> None:
+    def __init__(
+        self,
+        runtime_dir: str | Path,
+        *,
+        storage: object | None = None,
+        require_shared_storage: bool = False,
+    ) -> None:
+        if not isinstance(require_shared_storage, bool):
+            raise TypeError("require_shared_storage must be a boolean")
+        if require_shared_storage and storage is None:
+            raise RuntimeError(
+                "remote tenant fiscal runtime requires shared PostgreSQL storage; "
+                "local SQLite fallback is forbidden"
+            )
+        self.require_shared_storage = require_shared_storage
         self.runtime_dir = Path(runtime_dir).expanduser().resolve()
         self.tenant_root = self.runtime_dir / "tenant-fiscal"
         if storage is not None and not all(
             callable(getattr(storage, name, None)) for name in ("initialize_schema", "connect")
         ):
             raise TypeError("tenant fiscal shared storage adapter is incomplete")
+        if require_shared_storage and getattr(storage, "shared_database", False) is not True:
+            raise RuntimeError(
+                "remote tenant fiscal runtime requires an attested shared PostgreSQL adapter"
+            )
         self.storage = storage
         if self.storage is not None:
             self.storage.initialize_schema()

@@ -48,6 +48,18 @@ def test_tenant_fiscal_factory_separates_subject_databases_and_records(tmp_path)
     assert bob.foreign_pending.list_pending(bob.owner_id)["items"] == []
 
 
+def test_remote_tenant_fiscal_factory_forbids_local_sqlite_fallback(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+    with pytest.raises(RuntimeError, match="shared PostgreSQL storage; local SQLite fallback is forbidden"):
+        TenantFiscalStoreFactory(runtime_dir, require_shared_storage=True)
+    assert not runtime_dir.exists()
+
+
+def test_tenant_fiscal_factory_validates_remote_storage_requirement_type(tmp_path):
+    with pytest.raises(TypeError, match="require_shared_storage must be a boolean"):
+        TenantFiscalStoreFactory(tmp_path, require_shared_storage="true")  # type: ignore[arg-type]
+
+
 def test_tenant_fiscal_factory_requires_tenant_context_not_raw_ids(tmp_path):
     factory = TenantFiscalStoreFactory(tmp_path)
     with pytest.raises(TypeError, match="TenantContext confiável"):
@@ -258,3 +270,43 @@ def test_shared_storage_injection_routes_all_three_fiscal_repositories(tmp_path)
         item["reference"]
         for item in repositories.domestic_pending.list_pending(repositories.owner_id)["items"]
     ] == ["SHARED-DOMESTIC"]
+
+
+def test_remote_tenant_fiscal_factory_rejects_unattested_storage(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+
+    class LocalLikeStorage:
+        def initialize_schema(self):
+            raise AssertionError("unattested storage must be rejected before initialization")
+
+        def connect(self):
+            raise AssertionError("unattested storage must never be opened")
+
+    with pytest.raises(RuntimeError, match="attested shared PostgreSQL adapter"):
+        TenantFiscalStoreFactory(
+            runtime_dir,
+            storage=LocalLikeStorage(),
+            require_shared_storage=True,
+        )
+    assert not runtime_dir.exists()
+
+
+def test_remote_tenant_fiscal_factory_accepts_only_explicit_shared_database_adapter(tmp_path):
+    class AttestedSharedStorage:
+        shared_database = True
+
+        def initialize_schema(self):
+            self.initialized = True
+
+        def connect(self):
+            raise AssertionError("readiness gate must run before opening tenant data")
+
+    storage = AttestedSharedStorage()
+    factory = TenantFiscalStoreFactory(
+        tmp_path,
+        storage=storage,
+        require_shared_storage=True,
+    )
+    assert storage.initialized is True
+    assert factory.readiness()["storage_provider"] == "POSTGRESQL"
+    assert factory.remote_storage_ready() is False

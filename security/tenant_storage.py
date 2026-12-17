@@ -64,6 +64,10 @@ class TenantAtomicListStorage(Protocol):
     A production adapter must implement every operation transactionally.
     """
 
+    def apply_list_batch(self, context: TenantContext, operations: list[dict[str, Any]]) -> None:
+        """Apply multiple tenant-list mutations in one transaction."""
+        ...
+
     def append_unique_list_item(
         self, context: TenantContext, key: str, item: dict[str, Any],
         *, unique_field: str, limit: int,

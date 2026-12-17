@@ -578,7 +578,14 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(status, "200 OK")
         self.assertEqual(body["architecture"], "ONE_SHARED_INTELLIGENCE")
         self.assertEqual(body["areas"], 7)
+        self.assertEqual(body["mode"], "SIMULAÇÃO")
+        self.assertFalse(body["execution_allowed"])
         self.assertFalse(body["execution_authorized"])
+        self.assertEqual(body["real"], "DESABILITADO")
+        self.assertFalse(body["real_execution_allowed"])
+        self.assertFalse(body["explicitly_enabled"])
+        self.assertFalse(body["real_mission_enabled"])
+        self.assertTrue(body["read_only_mission"])
 
     def test_health_live_is_public_and_exposes_only_minimal_liveness(self):
         app = StandaloneWSGIApplication(FakeRuntime())
@@ -599,6 +606,13 @@ class StandaloneWSGITests(unittest.TestCase):
         status, body = call_wsgi(app, "/api/readiness")
         self.assertEqual(status, "200 OK")
         self.assertEqual(body["areas"], 7)
+        self.assertEqual(body["mode"], "SIMULAÇÃO")
+        self.assertFalse(body["execution_allowed"])
+        self.assertEqual(body["real"], "DESABILITADO")
+        self.assertFalse(body["real_execution_allowed"])
+        self.assertFalse(body["explicitly_enabled"])
+        self.assertFalse(body["real_mission_enabled"])
+        self.assertTrue(body["read_only_mission"])
         self.assertEqual(body["market_data"]["status"], "NOT_CONFIGURED")
         self.assertEqual(body["news"]["status"], "NOT_CONFIGURED")
         self.assertEqual(body["decision_memory"]["state"], "STATUS_NOT_EXPOSED")
@@ -740,6 +754,48 @@ class StandaloneWSGITests(unittest.TestCase):
         )
         self.assertIn("decision_memory", body["internal_capabilities"])
         self.assertTrue(all(area["execution_authorized"] is False for area in body["application_areas"]))
+
+    def test_areas_endpoint_exposes_registration_separately_from_functional_readiness(self):
+        runtime = FakeRuntime()
+        runtime.application = types.SimpleNamespace(
+            architecture=lambda: {
+                "application_areas": [{"name": f"area-{index}"} for index in range(7)],
+                "area_handler_registration_status": {
+                    "cabine": "REGISTERED",
+                    "analysis": "REGISTERED",
+                    "study": "REGISTERED",
+                    "memory": "REGISTERED",
+                    "fiscal_reserve": "REGISTERED",
+                    "assistant": "REGISTERED",
+                    "central": "REGISTERED",
+                },
+                "all_area_handlers_registered": True,
+                "area_functional_readiness": {
+                    "cabine": "NOT_ATTESTED",
+                    "analysis": "NOT_ATTESTED",
+                    "study": "NOT_ATTESTED",
+                    "memory": "NOT_ATTESTED",
+                    "fiscal_reserve": "NOT_ATTESTED",
+                    "assistant": "NOT_ATTESTED",
+                    "central": "NOT_ATTESTED",
+                },
+            }
+        )
+        app = StandaloneWSGIApplication(runtime)
+        status, body = call_wsgi(app, "/api/areas")
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(len(body["areas"]), 7)
+        self.assertTrue(body["all_area_handlers_registered"])
+        self.assertTrue(all(
+            value == "REGISTERED"
+            for value in body["area_handler_registration_status"].values()
+        ))
+        self.assertTrue(all(
+            value == "NOT_ATTESTED"
+            for value in body["area_functional_readiness"].values()
+        ))
+        self.assertFalse(body["execution_authorized"])
+
 
     def test_unknown_order_endpoint_does_not_exist(self):
         app = StandaloneWSGIApplication(FakeRuntime())
@@ -1230,6 +1286,13 @@ class StandaloneWSGITests(unittest.TestCase):
             )
         self.assertEqual(status, "200 OK")
         self.assertEqual(body["scope"], "INFRASTRUCTURE_ONLY")
+        self.assertEqual(body["mode"], "SIMULAÇÃO")
+        self.assertFalse(body["execution_allowed"])
+        self.assertEqual(body["real"], "DESABILITADO")
+        self.assertFalse(body["real_execution_allowed"])
+        self.assertFalse(body["explicitly_enabled"])
+        self.assertFalse(body["real_mission_enabled"])
+        self.assertTrue(body["read_only_mission"])
         self.assertEqual(body["tenant_readiness"], "AVAILABLE_ONLY_THROUGH_SCOPED_ENDPOINTS")
         self.assertEqual(body["notifications"], "USE_TENANT_SCOPED_STATUS_ENDPOINT")
         self.assertEqual(
@@ -2733,7 +2796,10 @@ def test_remote_study_route_passes_verified_context_to_existing_shared_handler()
             self.call = (area, task, context)
             owner = context["tenant_context"]
             return {
-                "status": "CONNECTED",
+                "status": "HANDLER_REGISTERED",
+                "handler_registration_status": "REGISTERED",
+                "service_status": "STRATEGY_TRIALS_AVAILABLE",
+                "functional_readiness": "NOT_ATTESTED",
                 "area": "study",
                 "result": {"tenant": owner.tenant_id, "subject": owner.subject_id},
                 "execution_authorized": False,

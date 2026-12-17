@@ -822,7 +822,14 @@ class StandaloneWSGIApplication:
                     "service": "controlador-standalone-analyst",
                     "architecture": architecture["architecture"],
                     "areas": len(architecture["application_areas"]),
+                    "mode": "SIMULAÇÃO",
+                    "execution_allowed": False,
                     "execution_authorized": False,
+                    "real": "DESABILITADO",
+                    "real_execution_allowed": False,
+                    "explicitly_enabled": False,
+                    "real_mission_enabled": False,
+                    "read_only_mission": True,
                 },
                 request_id,
             )
@@ -872,6 +879,13 @@ class StandaloneWSGIApplication:
                         ),
                         "architecture": architecture.get("architecture", "UNKNOWN"),
                         "areas": len(architecture.get("application_areas", [])),
+                        "mode": "SIMULAÇÃO",
+                        "execution_allowed": False,
+                        "real": "DESABILITADO",
+                        "real_execution_allowed": False,
+                        "explicitly_enabled": False,
+                        "real_mission_enabled": False,
+                        "read_only_mission": True,
                         "tenant_readiness": "AVAILABLE_ONLY_THROUGH_SCOPED_ENDPOINTS",
                         "notifications": "USE_TENANT_SCOPED_STATUS_ENDPOINT",
                         "market_monitor": "USE_TENANT_SCOPED_STATUS_ENDPOINT",
@@ -918,6 +932,13 @@ class StandaloneWSGIApplication:
                 ),
                 "architecture": architecture.get("architecture", "UNKNOWN"),
                 "areas": len(architecture.get("application_areas", [])),
+                "mode": "SIMULAÇÃO",
+                "execution_allowed": False,
+                "real": "DESABILITADO",
+                "real_execution_allowed": False,
+                "explicitly_enabled": False,
+                "real_mission_enabled": False,
+                "read_only_mission": True,
                 "market_data": registry.status(probe_account_mode=False) if registry is not None else {"status": "NOT_CONFIGURED"},
                 "market_monitor": monitor.status() if monitor is not None else {"status": "NOT_CONFIGURED", "worker_running": False},
                 "news": news_status(limit=1) if callable(news_status) else {"status": "NOT_CONFIGURED", "live": False},
@@ -2360,7 +2381,19 @@ class StandaloneWSGIApplication:
             architecture = self.runtime.application.architecture()
             return _json_response(
                 start_response, HTTPStatus.OK,
-                {"areas": architecture["application_areas"], "execution_authorized": False},
+                {
+                    "areas": architecture["application_areas"],
+                    "area_handler_registration_status": architecture.get(
+                        "area_handler_registration_status", {}
+                    ),
+                    "all_area_handlers_registered": architecture.get(
+                        "all_area_handlers_registered", False
+                    ),
+                    "area_functional_readiness": architecture.get(
+                        "area_functional_readiness", {}
+                    ),
+                    "execution_authorized": False,
+                },
                 request_id,
             )
 
@@ -2459,7 +2492,7 @@ class StandaloneWSGIApplication:
                      "execution_authorized": False, "promotion_allowed": False},
                     request_id,
                 )
-            if result.get("status") != "CONNECTED":
+            if result.get("status") != "HANDLER_REGISTERED" or result.get("handler_registration_status") != "REGISTERED":
                 return _json_response(
                     start_response, HTTPStatus.SERVICE_UNAVAILABLE,
                     {**result, "execution_authorized": False, "promotion_allowed": False},

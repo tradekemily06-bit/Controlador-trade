@@ -70,7 +70,18 @@ def verify_postgres_durability_attestation(
     except Exception as exc:
         raise PostgresDurabilityAttestationError("durability evidence public key is invalid") from exc
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        # Bound the actual read as well as the pre-read stat check. The file can
+        # change between stat() and open(); read only one byte beyond the limit
+        # so a replacement/growing file cannot trigger an unbounded allocation.
+        with path.open("rb") as stream:
+            manifest_bytes = stream.read(_MAX_MANIFEST_BYTES + 1)
+        if len(manifest_bytes) > _MAX_MANIFEST_BYTES:
+            raise PostgresDurabilityAttestationError(
+                "durability evidence file size is invalid"
+            )
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except PostgresDurabilityAttestationError:
+        raise
     except Exception as exc:
         raise PostgresDurabilityAttestationError("durability evidence manifest is invalid") from exc
     if not isinstance(manifest, dict):
@@ -90,7 +101,7 @@ def verify_postgres_durability_attestation(
     except (InvalidSignature, ValueError, TypeError) as exc:
         raise PostgresDurabilityAttestationError("durability evidence signature is invalid") from exc
 
-    if manifest.get("schema_version") != 2 or manifest.get("provider") != "POSTGRESQL":
+    if manifest.get("schema_version") != 3 or manifest.get("provider") != "POSTGRESQL":
         raise PostgresDurabilityAttestationError("durability evidence format is unsupported")
     if not isinstance(expected_signing_key_ref, str) or not expected_signing_key_ref.startswith("arn:") or manifest.get("signing_key_ref") != expected_signing_key_ref:
         raise PostgresDurabilityAttestationError("durability evidence signing key is not the configured trusted key")
@@ -120,11 +131,24 @@ def verify_postgres_durability_attestation(
     if not isinstance(manifest.get("backup_sha256"), str) or not _SHA256.fullmatch(manifest["backup_sha256"]):
         raise PostgresDurabilityAttestationError("backup checksum is invalid")
 
+    if now is not None and (
+        not isinstance(now, datetime)
+        or now.tzinfo is None
+        or now.utcoffset() is None
+    ):
+        raise PostgresDurabilityAttestationError(
+            "verification clock must be timezone-aware"
+        )
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     issued = _timestamp(manifest.get("issued_at"), "issued_at")
     expires = _timestamp(manifest.get("expires_at"), "expires_at")
+    restore_completed = _timestamp(manifest.get("restore_completed_at"), "restore_completed_at")
     if issued > current + timedelta(minutes=5):
         raise PostgresDurabilityAttestationError("durability evidence is not yet valid")
+    if restore_completed > issued + timedelta(minutes=5):
+        raise PostgresDurabilityAttestationError("restore completion is after durability manifest issuance")
+    if restore_completed < issued - timedelta(days=31):
+        raise PostgresDurabilityAttestationError("restore completion evidence is stale")
     if expires <= current or expires <= issued or expires - issued > timedelta(days=31):
         raise PostgresDurabilityAttestationError("durability evidence is expired or has excessive validity")
     if current - issued > timedelta(days=31):
@@ -140,6 +164,8 @@ def verify_postgres_durability_attestation(
         "kms_key_ref": manifest["kms_key_ref"],
         "issued_at": issued.isoformat(),
         "expires_at": expires.isoformat(),
+        "restore_completed_at": restore_completed.isoformat(),
         "manifest_sha256": hashlib.sha256(canonical).hexdigest(),
+        "manifest_file_sha256": hashlib.sha256(raw).hexdigest(),
         "production_durable_claim_trusted": True,
     }

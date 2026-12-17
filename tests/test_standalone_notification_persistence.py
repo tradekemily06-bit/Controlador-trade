@@ -43,7 +43,7 @@ class StandaloneNotificationPersistenceTests(unittest.TestCase):
             from integration.standalone_application_factory import build_standalone_application
             app = build_standalone_application(ecosystem_service=restarted)
             cabin = app.handle(area=ApplicationArea.COMMAND_CABIN, task="verificar alertas")
-            self.assertEqual(cabin["status"], "CONNECTED")
+            self.assertEqual(cabin["status"], "HANDLER_REGISTERED")
             self.assertEqual(cabin["result"]["notifications"]["persistence"], "SQLITE")
             self.assertTrue(any(
                 item["notification_id"] == "market-feed-down"

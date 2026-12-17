@@ -1,0 +1,128 @@
+# PostgreSQL-native backup scheduler and worker design
+
+Status: the isolated backup-control migration runner, global schema migrations v1–v2, read-only schema verifier, and database-side schedule/worker transition functions are implemented in the authorized branch. The newest implementation is awaiting full CI and live PostgreSQL validation. No independent worker process, signed-attestation completion path, runtime wiring, or production operation is implemented.
+
+## Current safety boundary
+
+The shared-storage runtime is intentionally blocked until a PostgreSQL-native backup scheduler is integrated. The local SQLite scheduler is not an acceptable substitute for remote operation. The operator-only PostgreSQL dump/restore/off-site pipeline is not an automatic scheduler and currently reports `production_durable_claim_trusted=false` and `manifest_signed=false`.
+
+Do not remove the startup gate, create a local thread as a substitute, reuse notification outbox tables, or treat configuration flags as proof that a worker is running.
+
+## Migration numbering and compatibility
+
+The tenant/application schema history is continuous through version 29. Version 21 is `narrow_identity_membership_lookup` in `postgres_tenant_rls_migrations()`; version 26 is the single-use backup-restore attestation registry; versions 27–29 harden identity-membership and worker-claim function ACLs. Do not append global backup-control objects as tenant migration 30, and do not renumber or rewrite historical migrations. The dedicated global `backup_control` history starts independently at version 1.
+
+
+### Current implementation status
+
+- Implemented: `security/postgres_backup_control_migrations.py` provides a separate checksum-verified runner with explicit migration authority, pre-provisioned schema-owner verification, transaction-local role assumption, fixed `search_path`, and a dedicated advisory lock.
+- Implemented: global migration version 1 creates `backup_schedules` and `backup_runs`, uniqueness/lease/evidence constraints, and scheduling indexes. Global migration version 2 creates the explicit `backup_policy` row contract, a schedule-change audit ledger, and SECURITY DEFINER functions for policy configuration, schedule create/disable, due-occurrence materialization, run claim, lease renewal, and failure/retry. It seeds no operational policy; those functions fail closed until an authorized schedule administrator configures one. Schedule create/enable/disable events record the authenticated `session_user`.
+- Security boundaries: runtime roles receive no direct table privileges. The worker may execute only materialize/claim/renew/fail functions; the schedule administrator may configure policy and create/disable schedules. Worker and administrator identity are derived from `session_user`; the worker cannot complete a backup. Lease tokens are generated with pre-provisioned `pgcrypto`, stored only as SHA-256 digests, and returned only to the claiming worker. Expired leases increment fencing on reclaim and become terminally failed after the configured attempt limit.
+- Implemented: `security/postgres_backup_control_schema_verifier.py` checks the read-only schema contract, table columns, indexes, constraints, role attributes, PUBLIC privileges, and per-function SECURITY DEFINER ownership/search_path/EXECUTE grants.
+- Tests: `security/test_postgres_backup_control_migrations.py` now includes live PostgreSQL tests for two tenant search paths sharing one global migration history, role separation, no-policy fail-closed behavior, materialization, claim, renewal, retry, stale-fencing rejection, and exhausted crashed leases.
+- Validation: earlier commits passed PostgreSQL/RLS and Windows checks. The newest full CI and live PostgreSQL validation for migrations v1–v2 are pending; earlier CI failures were traced to Python source syntax/duplicate-fragment defects and have been corrected in later commits. Do not treat those failed runs as validation.
+- Implemented in code: `security/postgres_backup_attestation_completion.py` verifies the version-3 signed durability manifest, exact S3 object version, source database identity, freshness and restore evidence, then calls the verifier-only database transition using the active lease token and fencing value. It does not perform backup, upload, restore, or KMS signing.
+- Implemented in code: `integration/postgres_backup_worker.py` provides a one-claim-at-a-time worker, database-time lease calculation, separate heartbeat connections, fencing-aware renewal, a sanitized pipeline context that does not expose the lease token, and failure recording through the narrow database API. It delegates execution to `integration/postgres_backup_job_executor.py`, which composes the isolated restore drill, exact-version S3 publication, and KMS durability-manifest signing, with cancellation checks at stage boundaries. Completion is delegated to the verifier component using a distinct database identity.
+- Not implemented: process entrypoint/packaging, hosted supervisor, deployment-specific drill/publisher factories and AWS credentials, verifier/worker login provisioning in a real provider, runtime readiness integration, operational monitoring, and production operation. The verifier service trusts only the pinned KMS public key and database role; it does not independently repeat S3 download or restore operations. Those are asserted by the separate KMS-signed pipeline evidence.
+
+## Migration topology correction
+
+The existing `PostgresTenantStorage.initialize_schema()` composes migrations 1–29 and applies them with a connection whose `search_path` is the current tenant/application schema. The live PostgreSQL integration fixture creates a fresh schema for each test and runs that same composition in it. Therefore, adding a database-global `backup_control` schema to this tenant migration list would couple one global control-plane object set to per-schema migration histories and can cause repeated cross-tenant DDL, ownership, and lifecycle conflicts.
+
+A tenant migration 30 must **not** create the global backup control plane through `PostgresTenantStorage.initialize_schema()`. The backup control plane needs its own explicitly invoked, operator-controlled migration stream and its own version/checksum history in the dedicated `backup_control` schema (or another separately fixed control-plane namespace). That runner must require the pre-provisioned owner role, set a fixed safe search path, acquire a control-plane-specific advisory lock, validate immutable checksums, and fail closed if the role/schema contract is absent. Tenant migrations 1–29 remain unchanged and tenant-scoped. Any version-30 numbering in earlier drafts is superseded by this topology requirement; do not add version 30 to the tenant migration tuple.
+
+The control-plane migration runner must be tested by applying it twice, from two independent tenant-schema contexts, and proving it creates/verifies only one global control-plane history without touching tenant tables. The test must also prove that ordinary runtime/application identities cannot invoke the migration runner or assume the schema-owner role.
+
+Before the dedicated global migration version 1 was authored, its SQL was reviewed against the supported PostgreSQL versions, role bootstrap, schema search_path rules, and the independent schema verifier. The migration runner applies each migration and history row in one transaction and checks immutable checksums.
+
+A separate legacy prerequisite must also be respected before a fresh database applies the immutable tenant RLS migration 20: that migration transfers SECURITY DEFINER function ownership to `controlador_rls_verifier` and `controlador_identity_verifier`, which PostgreSQL permits only when the target owner has CREATE on the containing schema at transfer time. The operator-controlled migration bootstrap must therefore ensure the `security` schema is owned/administrable by the migration principal and grant CREATE to those two verifier roles only for the migration window. After the complete tenant migration set succeeds, revoke those temporary CREATE grants, leaving only the intended USAGE and object privileges. Do not rewrite migration 20 to hide this prerequisite, because historical checksums are immutable. The CI fixture must exercise this exact grant/revoke lifecycle; it is not a production durability attestation.
+
+## Control-plane data model
+
+Backup scheduling is control-plane infrastructure, not tenant-owned application data. The initial design uses two dedicated tables in a separately protected `backup_control` schema, not in the tenant application schema:
+
+- `backup_control.backup_schedules`: one durable recurring schedule per configured backup policy. Fields include schedule ID, enabled state, schedule kind/interval, next due timestamp, last materialized timestamp, creation/update timestamps, and an explicit policy version. No credentials, DSNs, private keys, or cloud client configuration are stored here.
+- `backup_control.backup_runs`: durable execution ledger. Fields include run ID, schedule ID, unique scheduled occurrence, status, attempt count, available-at timestamp, lease owner, lease expiry, monotonically increasing fencing token, created/started/finished timestamps, bounded error code, artifact checksum/reference, restore verification result, and attestation reference. Enforce a unique key on (schedule ID, scheduled occurrence) so scheduler retries cannot create duplicate logical backups.
+
+This separation is deliberate. The existing tenant schema verifier discovers every table in `current_schema()`, expects tenant/owner RLS on application tables, and rejects unclassified tables. Putting global scheduler state there would either weaken that verifier or incorrectly force tenant RLS onto a control-plane queue. The scheduler tables instead live in the dedicated `backup_control` schema and are verified by a dedicated read-only backup-scheduler verifier that checks their exact columns, constraints, owners, role attributes, function definitions, and grants. The tenant schema verifier must remain unchanged and must not silently exempt the scheduler tables.
+
+The run ledger is authoritative for recovery and audit. A schedule row alone is insufficient: it cannot distinguish an unattempted occurrence from a run whose worker crashed after uploading an artifact.
+
+## Roles and privilege boundary
+
+Before global backup-control migration version 1 runs, an operator-controlled bootstrap step outside the migration must provision the `backup_control` schema, its owner, the dedicated least-privilege group roles, and the deployment-specific migration login membership. The roles are separate from `controlador_app`, notification workers, timeframe workers, calendar ingesters, and the RLS verifier. Global migration version 1 must not create these roles or grant its own membership, because it must already be able to assume the schema-owner role before executing DDL:
+
+- `controlador_backup_scheduler_owner`: NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOBYPASSRLS. Owns all control-plane tables and functions in the dedicated `backup_control` schema and narrowly scoped SECURITY DEFINER functions. It receives only the schema privileges needed to own/manage those objects.
+- `controlador_backup_worker`: NOLOGIN group role. Receives USAGE on the dedicated `backup_control` schema so PostgreSQL can resolve approved worker function names, and may EXECUTE only materialize/claim/renew/fail operations. It receives no direct SELECT/INSERT/UPDATE/DELETE privileges on either table. It must not be able to mark a run successful.
+- `controlador_backup_schedule_admin`: NOLOGIN group role for a separately controlled operator identity. It may EXECUTE only narrowly scoped schedule create/update/disable functions; it receives no direct table privileges and cannot claim or complete runs. Schedule changes must be audited with the authenticated `session_user`.
+- `controlador_backup_attestation_verifier`: NOLOGIN group role for a separate attestation-verifier service identity. It may EXECUTE only the completion transition after that service independently validates the signed manifest, expected source identity, exact object version/checksum, and isolated restore evidence. The ordinary backup worker must not be a member.
+- Deployment-specific login identities for worker, schedule administration, and attestation verification are provisioned outside the migration through separate role-grant processes. The application login must not be a member of any of these roles.
+
+The bootstrap step must create the owner, worker, schedule-admin, and attestation-verifier group roles with the exact attributes above, provision distinct login identities, and grant the migration login membership in the owner role with `SET TRUE` and `INHERIT FALSE`. Grant each service login membership in exactly one corresponding group role with `INHERIT TRUE` and `SET TRUE`; the worker, schedule-admin, and verifier logins must be distinct. The schema verifier rejects missing identities, overlapping memberships, or memberships without both options. Global migration version 1 first verifies that all required roles exist and their attributes are exact; the runner separately verifies the pre-provisioned schema owner and assumes that owner role before executing DDL. The schema is created and PUBLIC privileges are revoked by the operator bootstrap before migration, not by the migration runner. The migration creates its tables as the owner role and records history in the same transaction. Do not let the migration login create roles, grant memberships, or self-elevate as part of the migration transaction. Do not grant schema USAGE to the application or unrelated runtime identities. Grant schema USAGE only to the three dedicated group roles that call functions. The worker must have no CREATE privilege on the schema. All SECURITY DEFINER functions must set a fixed safe search_path, schema-qualify referenced objects, revoke EXECUTE from PUBLIC, and grant EXECUTE to exactly one intended group role per operation. Function ownership and role attributes must be verified, not assumed. No function may accept arbitrary SQL, caller-supplied clock values, worker identities, unbounded retry times, or unbounded lease durations.
+
+## Transactional worker protocol
+
+The database API should expose only narrow operations:
+
+1. `materialize_due_occurrences()`: uses database time and a database-side bounded catch-up policy, atomically locks due schedule rows with `FOR UPDATE SKIP LOCKED`, inserts one run per due occurrence with `ON CONFLICT DO NOTHING`, and advances `next_run_at` only in the same transaction. The caller cannot supply an arbitrary clock or unbounded materialization limit.
+2. `claim_backup_run()`: derives the worker identity from the authenticated database session (`session_user`), uses database time, and applies lease duration from a bounded database-side policy; it atomically selects an available pending/retry run or an expired lease with `FOR UPDATE SKIP LOCKED`, increments its fencing token, sets a fresh unpredictable lease token/owner/expiry, and returns only the claimed run metadata. The caller must not supply an arbitrary worker identity or clock.
+3. `renew_backup_run_lease(run_id, lease_token, fencing_token)`: uses database time and the bounded lease policy; succeeds only for the current unexpired lease, authenticated session identity, and exact fencing token.
+4. `complete_backup_run(run_id, lease_token, fencing_token, evidence)`: callable only by `controlador_backup_attestation_verifier`, never by the worker. The verifier service must independently validate the signed manifest, expected source identity, exact off-site object version/checksum, isolated restore evidence, and attestation freshness before invoking this transition. The function stores bounded evidence references/checksums and marks the run complete only for the current unexpired lease and exact fencing token. A worker-supplied boolean is not verification.
+5. `fail_backup_run(run_id, lease_token, fencing_token, error_code)`: callable by the worker only for its current lease and authenticated session identity; the database validates a bounded error-code allowlist and calculates retry/backoff itself, moving exhausted work to a terminal failed state. The caller cannot choose an arbitrary retry timestamp.
+6. `create_or_update_backup_schedule(...)` and `disable_backup_schedule(schedule_id)`: callable only by `controlador_backup_schedule_admin`; validate bounded interval/catch-up/attempt parameters, use database time for audit fields, and record the authenticated operator identity. No application or worker role may mutate schedule definitions.
+
+Every worker transition must be compare-and-set against the authenticated `session_user`, lease token, and fencing token. Completion additionally requires the distinct attestation-verifier identity; schedule mutations require the separate schedule-admin identity. Database timestamps (`clock_timestamp()`/`statement_timestamp()` as appropriate) are authoritative; callers cannot backdate leases or extend them with unbounded parameters. A stale worker must not be able to complete or fail a run after its lease expires and another worker claims it. Lease tokens must never be logged. Error strings must be bounded/sanitized; never persist DSNs, credentials, signed URLs, or secrets.
+
+## Worker process and backup pipeline
+
+The worker is a separately supervised process/service, independent of the HTTP runtime. It owns its own restricted PostgreSQL login and approved cloud identity. It performs:
+
+1. materialize and claim due work using database time and the authenticated deployment identity;
+2. run the existing PostgreSQL dump -> immutable off-site upload/read-back -> isolated restore -> externally signed manifest pipeline;
+3. verify the returned signed manifest with a configured trusted public key and expected source identity;
+4. complete the run with exact backup checksum, object version reference, restore result, and signed attestation ID;
+5. renew leases while work is active and stop safely if lease renewal fails.
+
+A worker crash must leave a reclaimable expired lease. Re-execution must be idempotent by logical scheduled occurrence and backup ID. If an upload succeeded but completion did not, the next attempt must reconcile the exact object/version and checksum before deciding whether to reuse or safely create a new artifact. It must not overwrite or silently bless a different backup.
+
+The worker must have bounded concurrency, bounded retry/backoff, execution deadlines, heartbeat/status reporting, graceful shutdown, and an independent supervisor. It must not initialize MT5 or touch trading/order paths.
+
+## Runtime readiness contract
+
+The HTTP runtime must not create or supervise the backup worker as an in-process thread. Remote startup remains blocked unless a separately deployed backup-worker readiness adapter verifies all of the following from trusted deployment evidence:
+
+- the PostgreSQL schema version and exact control-plane schema/table/constraint/role/function/grant contract are present, independently of the tenant RLS schema verifier;
+- the scheduler control-plane can materialize and claim work using the dedicated worker identity without caller-supplied clock, lease duration, worker identity, or retry timestamp; schedule administration and attestation completion are exercised through their own distinct identities;
+- an independent worker heartbeat is recent and belongs to the expected deployment identity;
+- the most recent required backup run has a valid signed manifest and verified isolated restore/off-site evidence;
+- configured RPO/RTO policy is present and within the operator-approved limits;
+- the worker and storage health checks are current, not merely static environment booleans.
+
+Missing, stale, contradictory, or unverifiable evidence fails closed. A boolean such as `shared_storage_verified=True` is not sufficient attestation. The existing SQLite scheduler remains local-only.
+
+## Required tests before integration
+
+- Dedicated global backup-control migration version 1 applies atomically and is checksum-stable, independently of tenant migrations 1–29.
+- The tenant schema verifier continues to reject unknown application-schema tables; a separate control-plane verifier discovers only the two expected `backup_control` tables and fails readiness on unexpected tables, columns, owners, role attributes, function definitions, or grants.
+- Role attributes, ownership, grants, PUBLIC revocations, function search_path, and exact EXECUTE privileges are asserted in PostgreSQL integration tests; worker, schedule-admin, and attestation-verifier identities are proven mutually non-interchangeable.
+- App, notification, timeframe, calendar, and ordinary DB identities cannot read or mutate scheduler tables or invoke claim/transition functions.
+- Two concurrent workers cannot claim the same occurrence.
+- Expired leases are reclaimed with a higher fencing token; stale workers cannot renew, complete, or fail.
+- Scheduler retries do not duplicate occurrences; missed intervals obey bounded catch-up policy.
+- Crash injection after dump, upload, restore, signing, and before completion proves deterministic recovery and no false success.
+- Invalid signatures, wrong source identity, wrong object version, checksum mismatch, unverified restore, stale heartbeat, and missing RPO/RTO all fail closed.
+- Runtime startup tests prove remote startup is blocked without a real readiness adapter and that no SQLite scheduler or in-process backup thread is created in shared mode.
+
+## Operational acceptance
+
+Unit tests and fake S3/KMS adapters are not production proof. Before any production-durable claim, an operator-approved environment must run the complete pipeline with real PostgreSQL, cross-region versioned Object Lock storage, real KMS encryption/signing identities, and an isolated restore target. Capture signed evidence, verify it independently, test restore timing, and observe scheduled runs across a period that includes worker restart/recovery. No infrastructure or cloud resources are provisioned by this design.
+
+## Implementation sequence
+
+1. Review this contract and approve the operational schedule/RPO/RTO policy.
+2. Implement the first dedicated `backup_control` migration (global version 1, not tenant migration 30) and its separate schema verifier with real PostgreSQL role/grant tests.
+3. Implement database functions and concurrency/fencing tests.
+4. Implement the independent worker service and failure-injection tests.
+5. Integrate the existing signed backup/restore pipeline.
+6. Add remote runtime readiness verification while preserving fail-closed startup.
+7. Only after separate operator authorization, perform a controlled infrastructure proof. Until then, do not claim remote 24/7 or production durability.
