@@ -275,9 +275,9 @@ class PostgresBackupControlSchemaVerifier:
                 FROM pg_roles AS member
                 WHERE member.rolcanlogin
                   AND (
-                    (pg_has_role(member.oid, 'controlador_backup_worker', 'MEMBER')::INTEGER
-                     + pg_has_role(member.oid, 'controlador_backup_schedule_admin', 'MEMBER')::INTEGER
-                     + pg_has_role(member.oid, 'controlador_backup_attestation_verifier', 'MEMBER')::INTEGER) > 1
+                    (CASE WHEN pg_has_role(member.oid, 'controlador_backup_worker', 'MEMBER') THEN 1 ELSE 0 END
+                     + CASE WHEN pg_has_role(member.oid, 'controlador_backup_schedule_admin', 'MEMBER') THEN 1 ELSE 0 END
+                     + CASE WHEN pg_has_role(member.oid, 'controlador_backup_attestation_verifier', 'MEMBER') THEN 1 ELSE 0 END) > 1
                   )
                 ORDER BY member.rolname
                 """
