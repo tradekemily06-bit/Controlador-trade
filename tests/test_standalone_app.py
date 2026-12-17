@@ -2733,7 +2733,10 @@ def test_remote_study_route_passes_verified_context_to_existing_shared_handler()
             self.call = (area, task, context)
             owner = context["tenant_context"]
             return {
-                "status": "CONNECTED",
+                "status": "HANDLER_REGISTERED",
+                "handler_registration_status": "REGISTERED",
+                "service_status": "STRATEGY_TRIALS_AVAILABLE",
+                "functional_readiness": "NOT_ATTESTED",
                 "area": "study",
                 "result": {"tenant": owner.tenant_id, "subject": owner.subject_id},
                 "execution_authorized": False,
