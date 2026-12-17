@@ -70,7 +70,18 @@ def verify_postgres_durability_attestation(
     except Exception as exc:
         raise PostgresDurabilityAttestationError("durability evidence public key is invalid") from exc
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        # Bound the actual read as well as the pre-read stat check. The file can
+        # change between stat() and open(); read only one byte beyond the limit
+        # so a replacement/growing file cannot trigger an unbounded allocation.
+        with path.open("rb") as stream:
+            manifest_bytes = stream.read(_MAX_MANIFEST_BYTES + 1)
+        if len(manifest_bytes) > _MAX_MANIFEST_BYTES:
+            raise PostgresDurabilityAttestationError(
+                "durability evidence file size is invalid"
+            )
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except PostgresDurabilityAttestationError:
+        raise
     except Exception as exc:
         raise PostgresDurabilityAttestationError("durability evidence manifest is invalid") from exc
     if not isinstance(manifest, dict):
