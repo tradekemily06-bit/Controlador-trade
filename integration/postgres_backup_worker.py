@@ -219,13 +219,15 @@ class PostgresBackupWorker:
                 for key, value in job.items()
                 if key not in {"lease_token", "lease_expires_at"}
             }
-            manifest_path = self._execute_backup(pipeline_context, lease_lost)
+            manifest_result = self._execute_backup(pipeline_context, lease_lost)
             if lease_lost.is_set():
                 return {
                     "status": "LEASE_LOST",
                     "run_id": job["run_id"],
                     "materialized_occurrences": materialized,
                 }
+            manifest_path = getattr(manifest_result, "manifest_path", manifest_result)
+            attestation_ref = getattr(manifest_result, "attestation_ref", None)
             if not isinstance(manifest_path, (str, Path)):
                 raise PostgresBackupWorkerError("backup pipeline did not return a signed manifest path")
 
@@ -234,6 +236,7 @@ class PostgresBackupWorker:
                 lease_token=job["lease_token"],
                 fencing_token=job["fencing_token"],
                 manifest_path=manifest_path,
+                attestation_ref=attestation_ref,
             )
             return {
                 "status": "COMPLETED",
