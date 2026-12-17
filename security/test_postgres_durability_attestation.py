@@ -266,8 +266,8 @@ def test_environment_factory_rechecks_expiration_after_startup(tmp_path, monkeyp
     assert factory.durability_attestation is None
 
 def test_verifier_bounds_read_if_manifest_grows_after_stat(tmp_path, monkeypatch):
+    import os
     from pathlib import Path
-    from types import SimpleNamespace
 
     path = tmp_path / "growing-durability.json"
     path.write_bytes(b" " * (64 * 1024 + 1))
@@ -284,7 +284,9 @@ def test_verifier_bounds_read_if_manifest_grows_after_stat(tmp_path, monkeypatch
             # pre-read size check observe a small file, simulating growth
             # between the metadata check and the bounded read.
             if stat_calls >= 2:
-                return SimpleNamespace(st_size=1)
+                fields = list(result)
+                fields[6] = 1
+                return os.stat_result(fields)
         return result
 
     monkeypatch.setattr(Path, "stat", report_small_size_after_file_check)
