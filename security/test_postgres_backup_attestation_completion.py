@@ -116,12 +116,14 @@ class FakeS3Reader:
     def __init__(self, payload, *, object_lock_mode="COMPLIANCE", metadata_sha256=None):
         self.payload = payload
         self.version_id = "manifest-version-verified"
+        self.head_version_requested = None
         self.object_lock_mode = object_lock_mode
         self.metadata_sha256 = metadata_sha256 or hashlib.sha256(payload).hexdigest()
         self.retention_until = datetime.now(timezone.utc) + timedelta(days=7)
 
     def head_object(self, *, Bucket, Key, VersionId=None):
         if Key.startswith("attestations/"):
+            self.head_version_requested = VersionId
             return {
                 "VersionId": self.version_id,
                 "ContentLength": len(self.payload),
@@ -221,8 +223,10 @@ def test_content_addressed_s3_manifest_reference_is_bound_to_run_and_file_hash(t
         fencing_token=4,
         manifest_path=path,
         attestation_ref=reference,
+        attestation_object_version="manifest-version-verified",
     )
 
+    assert s3_reader.head_version_requested == "manifest-version-verified"
     assert result["attestation_ref"] == reference
     assert result["manifest_s3_version_id"] == "manifest-version-verified"
     assert factory.connection.cursor_instance.parameters[7] == reference
