@@ -79,7 +79,8 @@ TABLE_COLUMNS = {
 REQUIRED_INDEXES = {
     "backup_schedules_due_idx",
     "backup_runs_available_idx",
-    "backup_runs_expired_lease_idx",\n    "backup_schedule_audit_schedule_idx",
+    "backup_runs_expired_lease_idx",
+    "backup_schedule_audit_schedule_idx",
 }
 
 
@@ -233,7 +234,8 @@ class PostgresBackupControlSchemaVerifier:
                     *([f"{SCHEMA}.backup_schedules"] * 7),
                     *([f"{SCHEMA}.backup_runs"] * 7),
                     *([f"{SCHEMA}.schema_migrations"] * 7),
-                    *([f"{SCHEMA}.backup_policy"] * 7),\n                    *([f"{SCHEMA}.backup_schedule_audit"] * 7),
+                    *([f"{SCHEMA}.backup_policy"] * 7),
+                    *([f"{SCHEMA}.backup_schedule_audit"] * 7),
                     [OWNER_ROLE, *GROUP_ROLES],
                 ),
             )
