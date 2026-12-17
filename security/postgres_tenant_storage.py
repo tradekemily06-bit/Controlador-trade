@@ -1062,7 +1062,11 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 or identity_verifier_flags != (False, False, False)
             ):
                 raise RuntimeError(
-                    "PostgreSQL identity lookup role has unexpected table/function privileges"
+                    "PostgreSQL identity lookup role has unexpected table/function privileges: "
+                    f"observed={(directory_select, membership_select, membership_function_execute, verifier_role_usage)!r}, "
+                    f"expected={expected_identity_privileges!r}, "
+                    f"identity_verifier_flags={identity_verifier_flags!r}, "
+                    f"expected_role={expected_role!r}"
                 )
             cursor.execute(
                 """
