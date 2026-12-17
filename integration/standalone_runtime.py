@@ -563,16 +563,6 @@ class StandaloneRuntime:
             in {"1", "true", "yes"}
             or remote_access_required
         )
-        # Reject unsupported shared-storage backup mode before creating the
-        # runtime directory/lock or starting any auxiliary worker. The only
-        # accepted remote scheduler is a PostgreSQL-native service, which is
-        # not integrated yet; never fall back to the process-local SQLite one.
-        backup_enabled = os.getenv(
-            "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
-        ).strip().lower() in {"1", "true", "yes"}
-        _validate_backup_scheduler_mode(
-            backup_enabled, shared_storage_required=remote_persistence_required
-        )
         # The tenant adapters below do not yet replace the runtime's legacy
         # global fiscal/state/decision/notification stores. Reject remote
         # startup before creating directories, locks, SQLite files or workers.
@@ -617,6 +607,17 @@ class StandaloneRuntime:
                 "tenant_signal_evidence_storage": tenant_signal_evidence_storage,
                 "tenant_membership_resolver": tenant_membership_resolver,
             },
+        )
+
+        # Preserve the specific remote storage boundary errors above, then
+        # reject unsupported shared-storage backup mode before any runtime
+        # directory, lock, SQLite file or worker is created. Never fall back
+        # to the process-local SQLite scheduler for remote deployments.
+        backup_enabled = os.getenv(
+            "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        _validate_backup_scheduler_mode(
+            backup_enabled, shared_storage_required=remote_persistence_required
         )
 
         _validate_push_delivery_gate(
