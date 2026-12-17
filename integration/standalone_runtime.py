@@ -141,8 +141,11 @@ def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: st
 
 
 def _select_tenant_state_storage(default_storage: Any, injected_storage: Any = None) -> Any:
-    """Select only the ecosystem-state store; other tenant repositories remain unchanged."""
-    return default_storage if injected_storage is None else injected_storage
+    """Select ecosystem-state storage without silently falling back when none exists."""
+    selected = default_storage if injected_storage is None else injected_storage
+    if selected is None:
+        raise TypeError("tenant ecosystem state storage is required; SQLite fallback is forbidden")
+    return selected
 
 
 def _select_provider_connection_storage(default_storage: Any, injected_storage: Any = None) -> Any:
@@ -641,8 +644,10 @@ class StandaloneRuntime:
             ecosystem_state_store = EcosystemStateStore(
                 self.runtime_dir / "ecosystem-state.sqlite3"
             )
-            tenant_storage = SQLiteTenantStorage(
-                self.runtime_dir / "tenant-state.sqlite3"
+            tenant_storage = (
+                None
+                if remote_persistence_required
+                else SQLiteTenantStorage(self.runtime_dir / "tenant-state.sqlite3")
             )
             # This storage backs tenant preferences/notifications and the
             # request-scoped Study adapter. Remote mode routes Study state,
@@ -658,7 +663,15 @@ class StandaloneRuntime:
             self.tenant_learning_state_store = TenantScopedLearningStateStore(
                 selected_tenant_state_storage
             )
-            cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
+            cycle_storage = (
+                tenant_timeframe_cycle_storage
+                if remote_persistence_required
+                else (tenant_timeframe_cycle_storage or tenant_storage)
+            )
+            if cycle_storage is None:
+                raise TypeError(
+                    "tenant timeframe-cycle storage is required; SQLite fallback is forbidden"
+                )
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
             selected_provider_connection_storage = _select_provider_connection_storage(
                 tenant_storage, tenant_provider_connection_storage
