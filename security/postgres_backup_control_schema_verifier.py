@@ -289,11 +289,27 @@ class PostgresBackupControlSchemaVerifier:
                 ),
             )
             functions = cursor.fetchall()
-            if len(functions) != 7:
+            expected_signatures = {
+                "configure_backup_policy": "integer, integer, bigint, bigint, integer, bigint, bigint, text[]",
+                "create_backup_schedule": "bigint, text",
+                "set_backup_schedule_enabled": "uuid, boolean",
+                "materialize_due_occurrences": "",
+                "claim_backup_run": "",
+                "renew_backup_run_lease": "uuid, bytea, bigint",
+                "fail_backup_run": "uuid, bytea, bigint, text",
+            }
+            if len(functions) != len(expected_signatures):
                 raise PostgresBackupControlSchemaVerificationError(
                     "backup-control SECURITY DEFINER function set is incomplete"
                 )
-            for name, _arguments, owner, security_definer, config in functions:
+            for name, arguments, owner, security_definer, config in functions:
+                if (
+                    expected_signatures.get(name) != str(arguments).replace(" ", "").replace(",", ", ")
+                    and expected_signatures.get(name) != str(arguments)
+                ):
+                    raise PostgresBackupControlSchemaVerificationError(
+                        f"backup-control function signature is invalid: {name}"
+                    )
                 if owner != OWNER_ROLE or security_definer is not True or not config or not any(
                     str(item).replace(" ", "") == "search_path=pg_catalog,backup_control"
                     for item in config
@@ -312,9 +328,12 @@ class PostgresBackupControlSchemaVerifier:
                 "fail_backup_run": "controlador_backup_worker",
             }
             for function_name, role_name in expected_function_roles.items():
+                other_roles = [candidate for candidate in GROUP_ROLES if candidate != role_name]
                 cursor.execute(
                     """
                     SELECT
+                        has_function_privilege(%s, p.oid, 'EXECUTE'),
+                        has_function_privilege(%s, p.oid, 'EXECUTE'),
                         has_function_privilege(%s, p.oid, 'EXECUTE'),
                         EXISTS (
                             SELECT 1
@@ -325,10 +344,16 @@ class PostgresBackupControlSchemaVerifier:
                     JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
                     WHERE nsp.nspname = %s AND p.proname = %s
                     """,
-                    (role_name, SCHEMA, function_name),
+                    (
+                        role_name,
+                        other_roles[0],
+                        other_roles[1],
+                        SCHEMA,
+                        function_name,
+                    ),
                 )
                 privilege = cursor.fetchone()
-                if not privilege or privilege != (True, False):
+                if not privilege or privilege != (True, False, False, False):
                     raise PostgresBackupControlSchemaVerificationError(
                         f"backup-control function EXECUTE grants are invalid: {function_name}"
                     )
