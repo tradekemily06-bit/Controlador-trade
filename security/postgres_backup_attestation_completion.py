@@ -295,7 +295,7 @@ class PostgresBackupAttestationCompletionService:
             cursor.execute(
                 """
                 SELECT backup_control.complete_backup_run(
-                    %s, %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 """,
                 (
@@ -307,6 +307,7 @@ class PostgresBackupAttestationCompletionService:
                     versions[0],
                     manifest_digest,
                     attestation_reference,
+                    manifest_s3_version_id,
                 ),
             )
             completed = cursor.fetchone()
