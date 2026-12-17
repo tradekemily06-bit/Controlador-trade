@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from integration.standalone_runtime import StandaloneRuntime
+from integration.standalone_runtime import (
+    StandaloneRuntime,
+    _validate_backup_scheduler_mode,
+)
 
 
 def test_runtime_starts_opt_in_backup_scheduler_and_stops_it(tmp_path, monkeypatch):
@@ -30,3 +33,20 @@ def test_runtime_refuses_automatic_backup_without_external_directory(tmp_path, m
     monkeypatch.delenv("CONTROLADOR_BACKUP_DIR", raising=False)
     with __import__("pytest").raises(RuntimeError, match="CONTROLADOR_BACKUP_DIR"):
         StandaloneRuntime(tmp_path / "runtime")
+
+def test_shared_storage_rejects_legacy_sqlite_backup_scheduler():
+    import pytest
+
+    with pytest.raises(RuntimeError, match="PostgreSQL-native backup scheduler"):
+        _validate_backup_scheduler_mode(True, shared_storage_required=True)
+
+
+def test_shared_storage_allows_backup_scheduler_to_remain_disabled():
+    _validate_backup_scheduler_mode(False, shared_storage_required=True)
+
+
+def test_backup_scheduler_mode_requires_boolean_flags():
+    import pytest
+
+    with pytest.raises(TypeError, match="must be booleans"):
+        _validate_backup_scheduler_mode(1, shared_storage_required=True)
