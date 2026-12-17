@@ -124,7 +124,7 @@ class FakeS3Reader:
             "VersionId": self.version_id,
             "ContentLength": len(self.payload),
             "ServerSideEncryption": "aws:kms",
-            "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/manifest-key",
+            "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/data-key",
             "ObjectLockMode": self.object_lock_mode,
             "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=7),
             "Metadata": {"manifest-sha256": self.metadata_sha256},
