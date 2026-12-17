@@ -113,10 +113,11 @@ class FakeBody:
 
 
 class FakeS3Reader:
-    def __init__(self, payload, *, object_lock_mode="COMPLIANCE"):
+    def __init__(self, payload, *, object_lock_mode="COMPLIANCE", metadata_sha256=None):
         self.payload = payload
         self.version_id = "manifest-version-verified"
         self.object_lock_mode = object_lock_mode
+        self.metadata_sha256 = metadata_sha256 or hashlib.sha256(payload).hexdigest()
 
     def head_object(self, *, Bucket, Key):
         return {
@@ -126,7 +127,7 @@ class FakeS3Reader:
             "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/manifest-key",
             "ObjectLockMode": self.object_lock_mode,
             "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=7),
-            "Metadata": {"manifest-sha256": hashlib.sha256(self.payload).hexdigest()},
+            "Metadata": {"manifest-sha256": self.metadata_sha256},
         }
 
     def get_object(self, *, Bucket, Key, VersionId):
@@ -228,7 +229,7 @@ def test_content_addressed_s3_manifest_readback_rejects_tampered_bytes(tmp_path)
     factory = FakeFactory()
 
     with pytest.raises(PostgresBackupCompletionError, match="read-back checksum"):
-        service(factory, private_key, FakeS3Reader(tampered)).verify_and_complete(
+        service(factory, private_key, FakeS3Reader(tampered, metadata_sha256=file_digest)).verify_and_complete(
             run_id=run_id,
             lease_token=b"t" * 32,
             fencing_token=4,
