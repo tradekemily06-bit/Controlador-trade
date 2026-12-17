@@ -141,10 +141,16 @@ def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: st
 
 
 def _select_tenant_state_storage(default_storage: Any, injected_storage: Any = None) -> Any:
-    """Select ecosystem-state storage without silently falling back when none exists."""
+    """Select only a store with the atomic operations required by tenant consumers."""
     selected = default_storage if injected_storage is None else injected_storage
     if selected is None:
         raise TypeError("tenant ecosystem state storage is required; SQLite fallback is forbidden")
+    if not isinstance(selected, TenantStorageBoundary):
+        raise TypeError("tenant ecosystem state storage must implement TenantStorageBoundary")
+    if not isinstance(selected, TenantAtomicListStorage):
+        raise TypeError(
+            "tenant ecosystem state storage must implement all TenantAtomicListStorage operations"
+        )
     return selected
 
 
