@@ -274,7 +274,7 @@ def run_postgres_backup_restore_drill(
             )
 
         payload: dict[str, object] = {
-            "schema_version": 2,
+            "schema_version": 3,
             "provider": "POSTGRESQL",
             "signing_key_ref": signing_key_ref,
             "database_host": source.host,
