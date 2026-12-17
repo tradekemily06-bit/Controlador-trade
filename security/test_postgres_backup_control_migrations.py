@@ -470,6 +470,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                     (crash_run_id,),
                 )
                 cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+                cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             self.assertIsNone(cursor.fetchone())
