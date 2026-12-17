@@ -162,6 +162,7 @@ def test_executor_runs_restore_publish_then_kms_signs_manifest(tmp_path, monkeyp
     assert publisher.calls == [("/tmp/backup.dump", job["run_id"])]
     assert calls["source_dsn"] == SOURCE_DSN
     assert calls["restore_and_offsite_report"]["backup_sha256"] == DIGEST
+    assert calls["kms_key_id"] == SIGNING_ARN
     assert calls["expected_signing_key_arn"] == SIGNING_ARN
     assert calls["expected_restore_attestor_key_arn"] == RESTORE_ARN
 
