@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -100,6 +101,38 @@ class FakeConnection:
         self.closed = True
 
 
+class FakeBody:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self, limit):
+        return self.payload[:limit]
+
+    def close(self):
+        pass
+
+
+class FakeS3Reader:
+    def __init__(self, payload, *, object_lock_mode="COMPLIANCE"):
+        self.payload = payload
+        self.version_id = "manifest-version-verified"
+        self.object_lock_mode = object_lock_mode
+
+    def head_object(self, *, Bucket, Key):
+        return {
+            "VersionId": self.version_id,
+            "ContentLength": len(self.payload),
+            "ServerSideEncryption": "aws:kms",
+            "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/manifest-key",
+            "ObjectLockMode": self.object_lock_mode,
+            "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=7),
+            "Metadata": {"manifest-sha256": hashlib.sha256(self.payload).hexdigest()},
+        }
+
+    def get_object(self, *, Bucket, Key, VersionId):
+        return {"VersionId": VersionId, "Body": FakeBody(self.payload)}
+
+
 class FakeFactory:
     shared_database = True
     backup_control_attestation_completion_allowed = True
@@ -113,13 +146,14 @@ class FakeFactory:
         return self.connection
 
 
-def service(factory, private_key):
+def service(factory, private_key, s3_client=None):
     return PostgresBackupAttestationCompletionService(
         factory,
         durability_public_key_b64=public_key_b64(private_key),
         expected_host=HOST,
         expected_database=DATABASE,
         expected_signing_key_ref=SIGNING_ARN,
+        s3_client=s3_client,
     )
 
 
@@ -168,7 +202,8 @@ def test_content_addressed_s3_manifest_reference_is_bound_to_run_and_file_hash(t
     reference = f"s3://private-backups/attestations/{run_id}/{file_digest}.json"
     factory = FakeFactory()
 
-    result = service(factory, private_key).verify_and_complete(
+    s3_reader = FakeS3Reader(path.read_bytes())
+    result = service(factory, private_key, s3_reader).verify_and_complete(
         run_id=run_id,
         lease_token=b"t" * 32,
         fencing_token=4,
@@ -177,7 +212,52 @@ def test_content_addressed_s3_manifest_reference_is_bound_to_run_and_file_hash(t
     )
 
     assert result["attestation_ref"] == reference
+    assert result["manifest_s3_version_id"] == "manifest-version-verified"
     assert factory.connection.cursor_instance.parameters[7] == reference
+
+
+
+def test_content_addressed_s3_manifest_readback_rejects_tampered_bytes(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(signed_manifest(private_key)), encoding="utf-8")
+    run_id = uuid4()
+    file_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    reference = f"s3://private-backups/attestations/{run_id}/{file_digest}.json"
+    tampered = path.read_bytes() + b"tamper"
+    factory = FakeFactory()
+
+    with pytest.raises(PostgresBackupCompletionError, match="read-back checksum"):
+        service(factory, private_key, FakeS3Reader(tampered)).verify_and_complete(
+            run_id=run_id,
+            lease_token=b"t" * 32,
+            fencing_token=4,
+            manifest_path=path,
+            attestation_ref=reference,
+        )
+
+    assert factory.calls == 0
+
+
+def test_content_addressed_s3_manifest_requires_compliance_retention(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(signed_manifest(private_key)), encoding="utf-8")
+    run_id = uuid4()
+    file_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    reference = f"s3://private-backups/attestations/{run_id}/{file_digest}.json"
+    factory = FakeFactory()
+
+    with pytest.raises(PostgresBackupCompletionError, match="COMPLIANCE retention"):
+        service(factory, private_key, FakeS3Reader(path.read_bytes(), object_lock_mode="GOVERNANCE")).verify_and_complete(
+            run_id=run_id,
+            lease_token=b"t" * 32,
+            fencing_token=4,
+            manifest_path=path,
+            attestation_ref=reference,
+        )
+
+    assert factory.calls == 0
 
 
 def test_content_addressed_s3_manifest_reference_rejects_wrong_run_or_digest(tmp_path):
