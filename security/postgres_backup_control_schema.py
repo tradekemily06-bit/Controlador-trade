@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from security.postgres_backup_control_migrations import BackupControlMigration
-from security.postgres_backup_control_operations import backup_control_operation_migrations
+from security.postgres_backup_control_operations_v2 import backup_control_operation_migrations
 from security.postgres_backup_control_attestation import backup_control_attestation_migrations
 
 
