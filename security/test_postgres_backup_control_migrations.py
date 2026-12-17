@@ -192,6 +192,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
         "controlador_backup_schedule_admin",
         "controlador_backup_attestation_verifier",
     )
+    LOGIN_ROLES = ("bc_backup_worker_login", "bc_backup_admin_login")
 
     @classmethod
     def setUpClass(cls):
@@ -202,7 +203,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             if (database, user) != ("controlador_test", "controlador_test"):
                 cls.admin.close()
                 raise unittest.SkipTest("live backup-control test is restricted to disposable controlador_test CI database")
-            for role_name in cls.GROUP_ROLES:
+            for role_name in (*cls.GROUP_ROLES, *cls.LOGIN_ROLES):
                 cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role_name,))
                 if cursor.fetchone():
                     cls.admin.close()
@@ -216,8 +217,10 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 )
             cursor.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
             cursor.execute("GRANT controlador_backup_scheduler_owner TO controlador_test")
-            cursor.execute("GRANT controlador_backup_worker TO controlador_test")
-            cursor.execute("GRANT controlador_backup_schedule_admin TO controlador_test")
+            cursor.execute("CREATE ROLE bc_backup_worker_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
+            cursor.execute("CREATE ROLE bc_backup_admin_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
+            cursor.execute("GRANT controlador_backup_worker TO bc_backup_worker_login")
+            cursor.execute("GRANT controlador_backup_schedule_admin TO bc_backup_admin_login")
             cursor.execute("CREATE SCHEMA backup_control AUTHORIZATION controlador_backup_scheduler_owner")
             cursor.execute("REVOKE ALL ON SCHEMA backup_control FROM PUBLIC")
         cls.tenant_schemas = ("bc_test_" + uuid4().hex, "bc_test_" + uuid4().hex)
@@ -231,8 +234,10 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             for schema_name in getattr(cls, "tenant_schemas", ()):
                 cursor.execute(pgsql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(pgsql.Identifier(schema_name)))
             cursor.execute("DROP SCHEMA IF EXISTS backup_control CASCADE")
-            cursor.execute("REVOKE controlador_backup_schedule_admin FROM controlador_test")
-            cursor.execute("REVOKE controlador_backup_worker FROM controlador_test")
+            cursor.execute("REVOKE controlador_backup_worker FROM bc_backup_worker_login")
+            cursor.execute("REVOKE controlador_backup_schedule_admin FROM bc_backup_admin_login")
+            for role_name in reversed(cls.LOGIN_ROLES):
+                cursor.execute(pgsql.SQL("DROP ROLE IF EXISTS {}").format(pgsql.Identifier(role_name)))
             cursor.execute("REVOKE controlador_backup_scheduler_owner FROM controlador_test")
             for role_name in reversed(cls.GROUP_ROLES):
                 cursor.execute(pgsql.SQL("DROP ROLE IF EXISTS {}").format(pgsql.Identifier(role_name)))
@@ -257,8 +262,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
         with self.admin.cursor() as cursor:
             cursor.execute("SELECT version, name, checksum FROM backup_control.schema_migrations")
             history = cursor.fetchall()
-            self.assertEqual(len(history), 1)
-            self.assertEqual(history[0][0], 1)
+            self.assertEqual([row[0] for row in history], [1, 2])
             cursor.execute(
                 """
                 SELECT tablename, tableowner
