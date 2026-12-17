@@ -151,12 +151,11 @@ class BackupControlMigrationTests(unittest.TestCase):
         self.assertNotEqual(first.checksum, BackupControlMigration(1, "initial", ("CREATE TABLE b (id TEXT)",)).checksum)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 # Real PostgreSQL coverage is opt-in and restricted to the repository's disposable CI database.
 import os
 from uuid import uuid4
+
+from security.postgres_backup_control_schema import backup_control_migrations
 
 _DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN", "").strip()
 try:
@@ -169,25 +168,34 @@ except ImportError:  # pragma: no cover - optional live integration dependency
 
 @unittest.skipUnless(_DSN and psycopg is not None, "requires disposable PostgreSQL CI database and psycopg v3")
 class BackupControlMigrationLiveTests(unittest.TestCase):
+    GROUP_ROLES = (
+        "controlador_backup_scheduler_owner",
+        "controlador_backup_worker",
+        "controlador_backup_schedule_admin",
+        "controlador_backup_attestation_verifier",
+    )
+
     @classmethod
     def setUpClass(cls):
         cls.admin = psycopg.connect(_DSN, autocommit=True)
         with cls.admin.cursor() as cursor:
             cursor.execute("SELECT current_database(), current_user")
             database, user = cursor.fetchone()
-            # Never create/drop global roles or the fixed backup_control schema
-            # in a developer, staging, or production database.
             if (database, user) != ("controlador_test", "controlador_test"):
                 cls.admin.close()
                 raise unittest.SkipTest("live backup-control test is restricted to disposable controlador_test CI database")
-            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", ("controlador_backup_scheduler_owner",))
-            if cursor.fetchone():
-                cls.admin.close()
-                raise unittest.SkipTest("backup-control owner role already exists; refusing to mutate pre-existing database state")
-            cursor.execute(
-                "CREATE ROLE controlador_backup_scheduler_owner "
-                "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
-            )
+            for role_name in cls.GROUP_ROLES:
+                cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role_name,))
+                if cursor.fetchone():
+                    cls.admin.close()
+                    raise unittest.SkipTest(
+                        f"{role_name} already exists; refusing to mutate pre-existing database state"
+                    )
+            for role_name in cls.GROUP_ROLES:
+                cursor.execute(
+                    pgsql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
+                    .format(pgsql.Identifier(role_name))
+                )
             cursor.execute(
                 "GRANT controlador_backup_scheduler_owner TO controlador_test"
             )
@@ -207,15 +215,13 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 cursor.execute(pgsql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(pgsql.Identifier(schema_name)))
             cursor.execute("DROP SCHEMA IF EXISTS backup_control CASCADE")
             cursor.execute("REVOKE controlador_backup_scheduler_owner FROM controlador_test")
-            cursor.execute("DROP ROLE IF EXISTS controlador_backup_scheduler_owner")
+            for role_name in reversed(cls.GROUP_ROLES):
+                cursor.execute(pgsql.SQL("DROP ROLE IF EXISTS {}").format(pgsql.Identifier(role_name)))
         cls.admin.close()
 
-    def test_two_tenant_search_paths_share_one_global_migration_history(self):
-        migration = BackupControlMigration(
-            1,
-            "global_backup_runs",
-            ("CREATE TABLE backup_control.backup_runs (run_id UUID PRIMARY KEY)",),
-        )
+    def test_two_tenant_search_paths_share_global_schema_without_direct_table_grants(self):
+        migrations = backup_control_migrations()
+        self.assertEqual(len(migrations), 1)
         for tenant_schema in self.tenant_schemas:
             class TenantContextFactory:
                 shared_database = True
@@ -227,27 +233,42 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                         options=f"-c search_path={tenant_schema}",
                     )
 
-            self.assertEqual(
-                apply_backup_control_migrations(TenantContextFactory(), (migration,)),
-                1,
-            )
+            self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 1)
 
         with self.admin.cursor() as cursor:
-            cursor.execute("SELECT count(*) FROM backup_control.schema_migrations WHERE version = 1")
-            self.assertEqual(cursor.fetchone()[0], 1)
+            cursor.execute("SELECT version, name, checksum FROM backup_control.schema_migrations")
+            history = cursor.fetchall()
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0][0], 1)
             cursor.execute(
                 """
-                SELECT tableowner
+                SELECT tablename, tableowner
                 FROM pg_tables
-                WHERE schemaname = 'backup_control' AND tablename = 'backup_runs'
+                WHERE schemaname = 'backup_control'
+                  AND tablename IN ('backup_schedules', 'backup_runs')
+                ORDER BY tablename
                 """
             )
-            self.assertEqual(cursor.fetchone()[0], "controlador_backup_scheduler_owner")
-            for tenant_schema in self.tenant_schemas:
+            tables = cursor.fetchall()
+            self.assertEqual([row[0] for row in tables], ["backup_runs", "backup_schedules"])
+            self.assertTrue(all(row[1] == "controlador_backup_scheduler_owner" for row in tables))
+            for role_name in self.GROUP_ROLES[1:]:
+                cursor.execute("SELECT has_schema_privilege(%s, 'backup_control', 'USAGE')", (role_name,))
+                self.assertTrue(cursor.fetchone()[0])
                 cursor.execute(
-                    "SELECT count(*) FROM pg_tables WHERE schemaname = %s",
-                    (tenant_schema,),
+                    """
+                    SELECT
+                        has_table_privilege(%s, 'backup_control.backup_schedules', 'SELECT'),
+                        has_table_privilege(%s, 'backup_control.backup_runs', 'INSERT'),
+                        has_schema_privilege(%s, 'backup_control', 'CREATE')
+                    """,
+                    (role_name, role_name, role_name),
                 )
+                self.assertEqual(cursor.fetchone(), (False, False, False))
+            for tenant_schema in self.tenant_schemas:
+                cursor.execute("SELECT count(*) FROM pg_tables WHERE schemaname = %s", (tenant_schema,))
                 self.assertEqual(cursor.fetchone()[0], 0)
 
 
+if __name__ == "__main__":
+    unittest.main()
