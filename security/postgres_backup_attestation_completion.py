@@ -99,6 +99,10 @@ class PostgresBackupAttestationCompletionService:
             or parsed.scheme != "s3"
             or not parsed.netloc
             or not parsed.path.lstrip("/")
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+            or set(query) != {"versionId"}
             or len(versions) != 1
             or not versions[0]
             or versions[0] == "null"
