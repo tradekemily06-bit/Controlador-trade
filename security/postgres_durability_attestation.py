@@ -101,7 +101,7 @@ def verify_postgres_durability_attestation(
     except (InvalidSignature, ValueError, TypeError) as exc:
         raise PostgresDurabilityAttestationError("durability evidence signature is invalid") from exc
 
-    if manifest.get("schema_version") != 2 or manifest.get("provider") != "POSTGRESQL":
+    if manifest.get("schema_version") != 3 or manifest.get("provider") != "POSTGRESQL":
         raise PostgresDurabilityAttestationError("durability evidence format is unsupported")
     if not isinstance(expected_signing_key_ref, str) or not expected_signing_key_ref.startswith("arn:") or manifest.get("signing_key_ref") != expected_signing_key_ref:
         raise PostgresDurabilityAttestationError("durability evidence signing key is not the configured trusted key")
@@ -142,8 +142,13 @@ def verify_postgres_durability_attestation(
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     issued = _timestamp(manifest.get("issued_at"), "issued_at")
     expires = _timestamp(manifest.get("expires_at"), "expires_at")
+    restore_completed = _timestamp(manifest.get("restore_completed_at"), "restore_completed_at")
     if issued > current + timedelta(minutes=5):
         raise PostgresDurabilityAttestationError("durability evidence is not yet valid")
+    if restore_completed > issued + timedelta(minutes=5):
+        raise PostgresDurabilityAttestationError("restore completion is after durability manifest issuance")
+    if restore_completed < issued - timedelta(days=31):
+        raise PostgresDurabilityAttestationError("restore completion evidence is stale")
     if expires <= current or expires <= issued or expires - issued > timedelta(days=31):
         raise PostgresDurabilityAttestationError("durability evidence is expired or has excessive validity")
     if current - issued > timedelta(days=31):
@@ -159,6 +164,7 @@ def verify_postgres_durability_attestation(
         "kms_key_ref": manifest["kms_key_ref"],
         "issued_at": issued.isoformat(),
         "expires_at": expires.isoformat(),
+        "restore_completed_at": restore_completed.isoformat(),
         "manifest_sha256": hashlib.sha256(canonical).hexdigest(),
         "production_durable_claim_trusted": True,
     }
