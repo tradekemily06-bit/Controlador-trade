@@ -348,10 +348,12 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (run_id, token_one, fence_one),
             )
             self.assertEqual(cursor.fetchone()[0], "RETRY")
+            cursor.execute("RESET ROLE")
             cursor.execute(
                 "UPDATE backup_control.backup_runs SET available_at = clock_timestamp() - interval '1 second' WHERE run_id = %s",
                 (run_id,),
             )
+            cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             second_claim = cursor.fetchone()
             self.assertIsNotNone(second_claim)
