@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import os
+import stat
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from threading import Event
@@ -13,6 +18,14 @@ from security.postgres_durability_kms_signer import sign_postgres_durability_man
 
 class PostgresBackupJobExecutorError(RuntimeError):
     """Raised when the backup, restore, publication, or signing stages fail."""
+
+
+@dataclass(frozen=True)
+class SignedBackupManifestArtifact:
+    manifest_path: Path
+    attestation_ref: str
+    manifest_file_sha256: str
+    s3_version_id: str
 
 
 class PostgresOffsiteBackupJobExecutor:
@@ -115,5 +128,96 @@ class PostgresOffsiteBackupJobExecutor:
         ):
             raise PostgresBackupJobExecutorError("KMS signer did not produce trusted manifest evidence")
         if cancellation_event.is_set():
+            manifest_path.unlink(missing_ok=True)
             raise PostgresBackupJobExecutorError("backup lease was lost during durability signing")
-        return manifest_path
+
+        try:
+            descriptor = os.open(
+                manifest_path,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            )
+            try:
+                manifest_stat = os.fstat(descriptor)
+                if not stat.S_ISREG(manifest_stat.st_mode) or manifest_stat.st_size <= 0 or manifest_stat.st_size > 64 * 1024:
+                    raise PostgresBackupJobExecutorError("signed manifest size or file type is invalid")
+                with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                    manifest_bytes = stream.read(64 * 1024 + 1)
+                if len(manifest_bytes) > 64 * 1024:
+                    raise PostgresBackupJobExecutorError("signed manifest exceeds the size limit")
+            finally:
+                os.close(descriptor)
+
+            file_digest = hashlib.sha256(manifest_bytes).hexdigest()
+            offsite = report["offsite_publication"]
+            bucket = offsite["bucket"]
+            kms_key_ref = offsite["kms_key_ref"]
+            retention_until = datetime.fromisoformat(
+                offsite["retention_until"].replace("Z", "+00:00")
+            )
+            if retention_until.tzinfo is None or retention_until.utcoffset() is None:
+                raise PostgresBackupJobExecutorError("off-site retention timestamp must include a timezone")
+            object_key = f"attestations/{backup_id}/{file_digest}.json"
+            attestation_ref = f"s3://{bucket}/{object_key}"
+            if len(attestation_ref) > 200:
+                raise PostgresBackupJobExecutorError("content-addressed attestation reference exceeds database limit")
+
+            put_result = self._s3_client.put_object(
+                Bucket=bucket,
+                Key=object_key,
+                Body=manifest_bytes,
+                ContentType="application/json",
+                ServerSideEncryption="aws:kms",
+                SSEKMSKeyId=kms_key_ref,
+                ObjectLockMode="COMPLIANCE",
+                ObjectLockRetainUntilDate=retention_until,
+                IfNoneMatch="*",
+                Metadata={"manifest-sha256": file_digest},
+            )
+            version_id = put_result.get("VersionId")
+            if not isinstance(version_id, str) or not version_id or version_id == "null":
+                raise PostgresBackupJobExecutorError("S3 did not return an immutable manifest version")
+
+            head = self._s3_client.head_object(
+                Bucket=bucket,
+                Key=object_key,
+                VersionId=version_id,
+            )
+            actual_retention = head.get("ObjectLockRetainUntilDate")
+            if (
+                head.get("VersionId") != version_id
+                or head.get("ContentLength") != len(manifest_bytes)
+                or head.get("ServerSideEncryption") != "aws:kms"
+                or head.get("SSEKMSKeyId") != kms_key_ref
+                or head.get("ObjectLockMode") != "COMPLIANCE"
+                or not isinstance(actual_retention, datetime)
+                or actual_retention < retention_until
+                or head.get("Metadata", {}).get("manifest-sha256") != file_digest
+            ):
+                raise PostgresBackupJobExecutorError("S3 manifest object metadata or retention verification failed")
+
+            downloaded = self._s3_client.get_object(
+                Bucket=bucket,
+                Key=object_key,
+                VersionId=version_id,
+            )
+            body = downloaded["Body"]
+            try:
+                readback = body.read(64 * 1024 + 1)
+            finally:
+                body.close()
+            if readback != manifest_bytes:
+                raise PostgresBackupJobExecutorError("S3 manifest exact-version read-back checksum mismatch")
+            if cancellation_event.is_set():
+                raise PostgresBackupJobExecutorError("backup lease was lost after immutable manifest publication")
+            return SignedBackupManifestArtifact(
+                manifest_path=manifest_path,
+                attestation_ref=attestation_ref,
+                manifest_file_sha256=file_digest,
+                s3_version_id=version_id,
+            )
+        except PostgresBackupJobExecutorError:
+            raise
+        except Exception as exc:
+            raise PostgresBackupJobExecutorError(
+                f"immutable manifest publication or verification failed ({type(exc).__name__})"
+            ) from exc
