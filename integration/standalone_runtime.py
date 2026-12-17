@@ -121,6 +121,30 @@ def _market_data_provenance_for_provider(provider_id: str | None) -> str | None:
     )
 
 
+def _select_local_fiscal_repositories(
+    runtime_dir: str | Path,
+    *,
+    remote_access_required: bool,
+) -> tuple[str | None, FiscalReserve | None, FiscalPendingQueue | None, FiscalDomesticPendingQueue | None]:
+    """Create legacy fiscal SQLite repositories only for local single-user mode."""
+    if type(remote_access_required) is not bool:
+        raise TypeError("remote_access_required must be a boolean")
+    if remote_access_required:
+        # Remote fiscal requests resolve their repositories from the verified
+        # TenantContext through TenantFiscalStoreFactory. A process-global
+        # fiscal database must never be created as a hidden remote fallback.
+        return None, None, None, None
+
+    fiscal_database = Path(runtime_dir) / "fiscal-reserve.sqlite3"
+    owner_id = migrate_fiscal_schema(str(fiscal_database))
+    return (
+        owner_id,
+        FiscalReserve(str(fiscal_database)),
+        FiscalPendingQueue(str(fiscal_database)),
+        FiscalDomesticPendingQueue(str(fiscal_database)),
+    )
+
+
 def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: str) -> None:
     """Keep SQLite evidence stores inside the directory covered by local backups."""
     if store is None:
@@ -679,14 +703,18 @@ class StandaloneRuntime:
             _validate_runtime_store_location(
                 self.economic_calendar_store, self.runtime_dir, "economic-calendar.sqlite3"
             )
-            fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
-
-            # The process lock must be held before migrations or repositories
-            # touch the shared SQLite runtime.
-            self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
-            self.fiscal_reserve = FiscalReserve(str(fiscal_database))
-            self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
-            self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
+            # The process lock must be held before local migrations or
+            # repositories touch the SQLite runtime. Remote fiscal requests
+            # resolve only through the verified tenant-scoped shared adapter.
+            (
+                self.fiscal_owner_id,
+                self.fiscal_reserve,
+                self.foreign_pending,
+                self.domestic_pending,
+            ) = _select_local_fiscal_repositories(
+                self.runtime_dir,
+                remote_access_required=remote_access_required,
+            )
 
             ecosystem_state_store = EcosystemStateStore(
                 self.runtime_dir / "ecosystem-state.sqlite3"
