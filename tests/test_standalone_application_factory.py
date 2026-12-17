@@ -171,6 +171,49 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         self.assertIn("risk_assessment", assistant.received["shared_capabilities"])
         self.assertFalse(result["execution_authorized"])
 
+    def test_remote_assistant_uses_verified_tenant_without_local_fiscal_identity(self):
+        owner = TenantContext("tenant-remote", "subject-remote")
+
+        class FakeAssistant:
+            def __init__(self):
+                self.received = None
+
+            def ask_tenant(self, tenant_context, fiscal_store_factory, message, cid=None):
+                self.received = (tenant_context, fiscal_store_factory, message, cid)
+                return {
+                    "answer": "Consulta isolada",
+                    "scope": "TENANT_AND_SUBJECT",
+                    "execution_allowed": False,
+                }
+
+        class FakeFiscalFactory:
+            pass
+
+        assistant = FakeAssistant()
+        fiscal_factory = FakeFiscalFactory()
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            assistant=assistant,
+            tenant_fiscal_store_factory=fiscal_factory,
+            remote_access_required=True,
+        )
+
+        result = app.handle(
+            area=ApplicationArea.ECOSYSTEM_ASSISTANT,
+            task="Consultar somente meus dados",
+            context={
+                "verified_tenant_context": owner,
+                "conversation_id": "conversation-123",
+            },
+        )
+
+        assert assistant.received == (
+            owner, fiscal_factory, "Consultar somente meus dados", "conversation-123"
+        )
+        assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
+        assert result["execution_authorized"] is False
+
+
     def test_study_area_exposes_existing_learning_attempts(self):
         app = build_standalone_application(ecosystem_service=FakeService())
         result = app.handle(
