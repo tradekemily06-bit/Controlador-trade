@@ -117,6 +117,20 @@ def test_verifier_rejects_naive_or_invalid_verification_clock(tmp_path, verifica
         )
 
 
+def test_verifier_rejects_manifest_larger_than_size_limit(tmp_path):
+    path = tmp_path / "oversized-durability.json"
+    path.write_bytes(b" " * (64 * 1024 + 1))
+
+    with pytest.raises(PostgresDurabilityAttestationError, match="file size is invalid"):
+        verify_postgres_durability_attestation(
+            path,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+        )
+
+
 def test_tampered_manifest_signature_is_rejected(tmp_path):
     private_key = Ed25519PrivateKey.generate()
     manifest = _signed_manifest(private_key)
