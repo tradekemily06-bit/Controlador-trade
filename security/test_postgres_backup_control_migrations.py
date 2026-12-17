@@ -268,12 +268,12 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 SELECT tablename, tableowner
                 FROM pg_tables
                 WHERE schemaname = 'backup_control'
-                  AND tablename IN ('backup_policy', 'backup_schedules', 'backup_runs')
+                  AND tablename IN ('backup_policy', 'backup_schedule_audit', 'backup_schedules', 'backup_runs')
                 ORDER BY tablename
                 """
             )
             tables = cursor.fetchall()
-            self.assertEqual([row[0] for row in tables], ["backup_policy", "backup_runs", "backup_schedules"])
+            self.assertEqual([row[0] for row in tables], ["backup_policy", "backup_runs", "backup_schedule_audit", "backup_schedules"])
             self.assertTrue(all(row[1] == "controlador_backup_scheduler_owner" for row in tables))
             for role_name in self.GROUP_ROLES[1:]:
                 cursor.execute("SELECT has_schema_privilege(%s, 'backup_control', 'USAGE')", (role_name,))
@@ -335,6 +335,16 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 "SELECT backup_control.create_backup_schedule(1, 'ci-test-policy-v1')"
             )
             schedule_id = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT backup_control.set_backup_schedule_enabled(%s, FALSE)",
+                (schedule_id,),
+            )
+            self.assertTrue(cursor.fetchone()[0])
+            cursor.execute(
+                "SELECT backup_control.set_backup_schedule_enabled(%s, TRUE)",
+                (schedule_id,),
+            )
+            self.assertTrue(cursor.fetchone()[0])
             with self.assertRaises(psycopg.Error):
                 cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             cursor.execute("RESET SESSION AUTHORIZATION")
@@ -392,6 +402,18 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (run_id,),
             )
             self.assertEqual(cursor.fetchone(), ("FAILED", 2, 2))
+            cursor.execute(
+                """
+                SELECT action, changed_by
+                FROM backup_control.backup_schedule_audit
+                WHERE schedule_id = %s
+                ORDER BY changed_at, audit_id
+                """,
+                (schedule_id,),
+            )
+            audit_rows = cursor.fetchall()
+            self.assertEqual([row[0] for row in audit_rows], ["CREATED", "DISABLED", "ENABLED"])
+            self.assertTrue(all(row[1] == "bc_backup_admin_login" for row in audit_rows))
 
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
             cursor.execute(
