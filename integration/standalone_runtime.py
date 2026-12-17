@@ -307,6 +307,17 @@ def _cleanup_failed_startup(process_lock: Any, workers: tuple[tuple[Any, str], .
     return still_running
 
 
+def _select_ecosystem_state_store(
+    runtime_dir: str | Path, *, shared_storage_required: bool
+):
+    """Keep the legacy process-global SQLite state store local-only."""
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if shared_storage_required:
+        return None
+    return EcosystemStateStore(Path(runtime_dir) / "ecosystem-state.sqlite3")
+
+
 def _select_assistant_conversation_store(
     runtime_dir: str | Path,
     storage,
@@ -716,8 +727,9 @@ class StandaloneRuntime:
                 shared_storage_required=remote_persistence_required,
             )
 
-            ecosystem_state_store = EcosystemStateStore(
-                self.runtime_dir / "ecosystem-state.sqlite3"
+            ecosystem_state_store = _select_ecosystem_state_store(
+                self.runtime_dir,
+                shared_storage_required=remote_persistence_required,
             )
             tenant_storage = (
                 None
