@@ -53,3 +53,19 @@ def test_backup_scheduler_mode_requires_boolean_flags():
 
     with pytest.raises(TypeError, match="must be booleans"):
         _validate_backup_scheduler_mode(1, shared_storage_required=True)
+
+def test_shared_storage_backup_gate_runs_before_runtime_side_effects(tmp_path, monkeypatch):
+    runtime_dir = tmp_path / "remote-runtime"
+    monkeypatch.setenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "true")
+    monkeypatch.delenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", raising=False)
+    monkeypatch.delenv("CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", raising=False)
+
+    import pytest
+
+    with pytest.raises(
+        RuntimeError,
+        match="requires an integrated PostgreSQL-native backup scheduler",
+    ):
+        StandaloneRuntime(runtime_dir)
+
+    assert not runtime_dir.exists()
