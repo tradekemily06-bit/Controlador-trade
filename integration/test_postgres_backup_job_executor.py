@@ -34,6 +34,42 @@ class FakeDrill:
         return self.report
 
 
+class FakeBody:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self, limit):
+        return self.payload[:limit]
+
+    def close(self):
+        pass
+
+
+class FakeS3:
+    def __init__(self):
+        self.put_args = None
+        self.payload = None
+
+    def put_object(self, **kwargs):
+        self.put_args = kwargs
+        self.payload = kwargs["Body"]
+        return {"VersionId": "manifest-version-1"}
+
+    def head_object(self, **kwargs):
+        return {
+            "VersionId": kwargs["VersionId"],
+            "ContentLength": len(self.payload),
+            "ServerSideEncryption": "aws:kms",
+            "SSEKMSKeyId": self.put_args["SSEKMSKeyId"],
+            "ObjectLockMode": "COMPLIANCE",
+            "ObjectLockRetainUntilDate": self.put_args["ObjectLockRetainUntilDate"],
+            "Metadata": self.put_args["Metadata"],
+        }
+
+    def get_object(self, **kwargs):
+        return {"Body": FakeBody(self.payload)}
+
+
 class FakePublisher:
     def __init__(self):
         self.calls = []
@@ -82,7 +118,7 @@ def make_executor(tmp_path, drill, publisher):
         source_dsn=SOURCE_DSN,
         expected_signing_key_arn=SIGNING_ARN,
         manifest_path_factory=lambda backup_id: tmp_path / f"{backup_id}.json",
-        s3_client=object(),
+        s3_client=FakeS3(),
         expected_restore_attestor_key_arn=RESTORE_ARN,
         restore_attestor_kms_client=object(),
         kms_client=object(),
@@ -113,8 +149,15 @@ def test_executor_runs_restore_publish_then_kms_signs_manifest(tmp_path, monkeyp
 
     manifest_path = executor(job, Event())
 
-    assert manifest_path == tmp_path / f"{job['run_id']}.json"
-    assert manifest_path.read_text(encoding="utf-8") == "signed"
+    assert manifest_path.manifest_path == tmp_path / f"{job['run_id']}.json"
+    assert manifest_path.manifest_path.read_text(encoding="utf-8") == "signed"
+    assert manifest_path.attestation_ref.endswith(
+        f"/attestations/{job['run_id']}/{manifest_path.manifest_file_sha256}.json"
+    )
+    assert manifest_path.s3_version_id == "manifest-version-1"
+    assert executor._s3_client.put_args["IfNoneMatch"] == "*"
+    assert executor._s3_client.put_args["ObjectLockMode"] == "COMPLIANCE"
+    assert executor._s3_client.put_args["ServerSideEncryption"] == "aws:kms"
     assert drill.calls == [job["run_id"]]
     assert publisher.calls == [("/tmp/backup.dump", job["run_id"])]
     assert calls["source_dsn"] == SOURCE_DSN
@@ -167,7 +210,7 @@ def test_executor_refuses_existing_manifest_destination(tmp_path, monkeypatch):
         kms_key_id="durability-signing",
         expected_signing_key_arn=SIGNING_ARN,
         manifest_path_factory=lambda backup_id: destination,
-        s3_client=object(),
+        s3_client=FakeS3(),
         expected_restore_attestor_key_arn=RESTORE_ARN,
         restore_attestor_kms_client=object(),
         kms_client=object(),
