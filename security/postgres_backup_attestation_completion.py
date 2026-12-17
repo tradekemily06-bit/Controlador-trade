@@ -68,6 +68,7 @@ class PostgresBackupAttestationCompletionService:
         fencing_token: int,
         manifest_path: str | Path,
         attestation_ref: str | None = None,
+        attestation_object_version: str | None = None,
     ) -> dict[str, Any]:
         try:
             normalized_run_id = str(UUID(str(run_id)))
@@ -116,14 +117,26 @@ class PostgresBackupAttestationCompletionService:
                 raise PostgresBackupCompletionError("independent S3 read-back client is required for durable manifest verification")
             bucket = reference.netloc
             object_key = "/".join(reference_parts)
+            if attestation_object_version is not None and (
+                not isinstance(attestation_object_version, str)
+                or not attestation_object_version
+                or len(attestation_object_version) > 512
+                or any(char.isspace() for char in attestation_object_version)
+                or attestation_object_version == "null"
+            ):
+                raise PostgresBackupCompletionError("exact S3 manifest version identifier is invalid")
             try:
-                head = self._s3_client.head_object(Bucket=bucket, Key=object_key)
+                head_args = {"Bucket": bucket, "Key": object_key}
+                if attestation_object_version is not None:
+                    head_args["VersionId"] = attestation_object_version
+                head = self._s3_client.head_object(**head_args)
                 manifest_s3_version_id = head.get("VersionId")
                 retention_until = head.get("ObjectLockRetainUntilDate")
                 now = datetime.now(timezone.utc)
                 if (
                     not isinstance(manifest_s3_version_id, str)
                     or not manifest_s3_version_id
+                    or (attestation_object_version is not None and manifest_s3_version_id != attestation_object_version)
                     or manifest_s3_version_id == "null"
                     or not isinstance(head.get("ContentLength"), int)
                     or head["ContentLength"] <= 0
