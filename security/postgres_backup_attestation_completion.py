@@ -81,6 +81,7 @@ class PostgresBackupAttestationCompletionService:
         manifest_to_verify: str | Path = manifest_path
         manifest_s3_version_id: str | None = None
         expected_file_digest: str | None = None
+        manifest_s3_kms_key_id: str | None = None
         if attestation_ref is not None:
             try:
                 reference = urlsplit(attestation_ref)
@@ -137,6 +138,7 @@ class PostgresBackupAttestationCompletionService:
                     raise PostgresBackupCompletionError(
                         "S3 manifest metadata, KMS encryption, or COMPLIANCE retention is invalid"
                     )
+                manifest_s3_kms_key_id = head.get("SSEKMSKeyId")
                 downloaded = self._s3_client.get_object(
                     Bucket=bucket,
                     Key=object_key,
@@ -188,6 +190,13 @@ class PostgresBackupAttestationCompletionService:
 
         if evidence.get("verified") is not True or evidence.get("production_durable_claim_trusted") is not True:
             raise PostgresBackupCompletionError("signed backup evidence is not trusted")
+        if (
+            manifest_s3_kms_key_id is not None
+            and manifest_s3_kms_key_id != evidence.get("kms_key_ref")
+        ):
+            raise PostgresBackupCompletionError(
+                "immutable manifest S3 encryption key differs from the signed backup evidence"
+            )
 
         object_ref = evidence.get("offsite_object_ref")
         try:
