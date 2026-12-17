@@ -10,7 +10,7 @@ GROUP_ROLES = (
     "controlador_backup_schedule_admin",
     "controlador_backup_attestation_verifier",
 )
-TABLES = ("backup_policy", "backup_runs", "backup_schedules", "schema_migrations")
+TABLES = ("backup_policy", "backup_runs", "backup_schedule_audit", "backup_schedules", "schema_migrations")
 TABLE_COLUMNS = {
     "backup_schedules": {
         "schedule_id": ("uuid", "NO"),
@@ -23,6 +23,16 @@ TABLE_COLUMNS = {
         "created_at": ("timestamptz", "NO"),
         "updated_at": ("timestamptz", "NO"),
         "created_by": ("text", "NO"),
+    },
+    "backup_schedule_audit": {
+        "audit_id": ("uuid", "NO"),
+        "schedule_id": ("uuid", "NO"),
+        "action": ("text", "NO"),
+        "enabled": ("bool", "NO"),
+        "interval_seconds": ("int8", "NO"),
+        "policy_version": ("text", "NO"),
+        "changed_at": ("timestamptz", "NO"),
+        "changed_by": ("text", "NO"),
     },
     "backup_policy": {
         "singleton": ("bool", "NO"),
@@ -69,7 +79,7 @@ TABLE_COLUMNS = {
 REQUIRED_INDEXES = {
     "backup_schedules_due_idx",
     "backup_runs_available_idx",
-    "backup_runs_expired_lease_idx",
+    "backup_runs_expired_lease_idx",\n    "backup_schedule_audit_schedule_idx",
 }
 
 
@@ -223,7 +233,7 @@ class PostgresBackupControlSchemaVerifier:
                     *([f"{SCHEMA}.backup_schedules"] * 7),
                     *([f"{SCHEMA}.backup_runs"] * 7),
                     *([f"{SCHEMA}.schema_migrations"] * 7),
-                    *([f"{SCHEMA}.backup_policy"] * 7),
+                    *([f"{SCHEMA}.backup_policy"] * 7),\n                    *([f"{SCHEMA}.backup_schedule_audit"] * 7),
                     [OWNER_ROLE, *GROUP_ROLES],
                 ),
             )
@@ -390,7 +400,7 @@ class PostgresBackupControlSchemaVerifier:
             required_fragments = (
                 "schedule_kind", "interval_seconds", "policy_version", "created_by",
                 "scheduled_for", "attempt_count", "lease_token_hash", "fencing_token",
-                "finished_at", "completed", "restore_evidence_sha256",\n                "max_materialize_batch", "max_catchup_occurrences", "retryable_error_codes",
+                "finished_at", "completed", "restore_evidence_sha256",\n                "max_materialize_batch", "max_catchup_occurrences", "retryable_error_codes",\n                "changed_by", "action",
             )
             if not all(fragment in definitions for fragment in required_fragments):
                 raise PostgresBackupControlSchemaVerificationError(
