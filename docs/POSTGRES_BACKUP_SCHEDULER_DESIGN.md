@@ -14,6 +14,8 @@ The composed schema history is continuous through version 26. Version 21 is `nar
 
 Before migration 27 is authored, its SQL must be reviewed against the supported PostgreSQL versions, current role bootstrap, schema search_path rules, and the existing schema verifier. The migration runner applies each migration and history row in one transaction and checks immutable checksums.
 
+A separate legacy prerequisite must also be respected before a fresh database applies the immutable tenant RLS migration 20: that migration transfers SECURITY DEFINER function ownership to `controlador_rls_verifier` and `controlador_identity_verifier`, which PostgreSQL permits only when the target owner has CREATE on the containing schema at transfer time. The operator-controlled migration bootstrap must therefore ensure the `security` schema is owned/administrable by the migration principal and grant CREATE to those two verifier roles only for the migration window. After the complete tenant migration set succeeds, revoke those temporary CREATE grants, leaving only the intended USAGE and object privileges. Do not rewrite migration 20 to hide this prerequisite, because historical checksums are immutable. The CI fixture must exercise this exact grant/revoke lifecycle; it is not a production durability attestation.
+
 ## Control-plane data model
 
 Backup scheduling is control-plane infrastructure, not tenant-owned application data. The initial design uses two dedicated tables in a separately protected `backup_control` schema, not in the tenant application schema:
