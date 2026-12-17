@@ -375,7 +375,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute(
-                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '2 seconds' WHERE schedule_id = %s",
+                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '1 millisecond' WHERE schedule_id = %s",
                 (schedule_id,),
             )
 
@@ -451,7 +451,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             crash_schedule_id = cursor.fetchone()[0]
             cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute(
-                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '2 seconds' WHERE schedule_id = %s",
+                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '1 millisecond' WHERE schedule_id = %s",
                 (crash_schedule_id,),
             )
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
@@ -489,7 +489,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             attestation_schedule_id = cursor.fetchone()[0]
             cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute(
-                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '2 seconds' WHERE schedule_id = %s",
+                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '1 millisecond' WHERE schedule_id = %s",
                 (attestation_schedule_id,),
             )
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
