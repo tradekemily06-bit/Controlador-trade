@@ -264,3 +264,39 @@ def test_environment_factory_rechecks_expiration_after_startup(tmp_path, monkeyp
     path.write_text(json.dumps(expired), encoding="utf-8")
     assert factory.production_durable is False
     assert factory.durability_attestation is None
+
+def test_verifier_bounds_read_if_manifest_grows_after_stat(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    path = tmp_path / "growing-durability.json"
+    path.write_bytes(b" " * (64 * 1024 + 1))
+
+    original_stat = Path.stat
+    stat_calls = 0
+
+    def report_small_size_after_file_check(self, *args, **kwargs):
+        nonlocal stat_calls
+        result = original_stat(self, *args, **kwargs)
+        if self == path:
+            stat_calls += 1
+            # Path.is_file() performs the first stat. Make the explicit
+            # pre-read size check observe a small file, simulating growth
+            # between the metadata check and the bounded read.
+            if stat_calls >= 2:
+                return SimpleNamespace(st_size=1)
+        return result
+
+    monkeypatch.setattr(Path, "stat", report_small_size_after_file_check)
+
+    with pytest.raises(PostgresDurabilityAttestationError, match="file size is invalid"):
+        verify_postgres_durability_attestation(
+            path,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+        )
+
+    assert stat_calls >= 2
+
