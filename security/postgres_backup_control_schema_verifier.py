@@ -135,6 +135,28 @@ class PostgresBackupControlSchemaVerifier:
 
             cursor.execute(
                 """
+                SELECT COALESCE(grantee.rolname, 'PUBLIC'), acl.privilege_type
+                FROM pg_namespace AS nsp
+                CROSS JOIN LATERAL aclexplode(
+                    COALESCE(nsp.nspacl, acldefault('n', nsp.nspowner))
+                ) AS acl
+                LEFT JOIN pg_roles AS grantee ON grantee.oid = acl.grantee
+                WHERE nsp.nspname = %s AND acl.grantee <> nsp.nspowner
+                ORDER BY 1, 2
+                """,
+                (SCHEMA,),
+            )
+            schema_grants = cursor.fetchall()
+            expected_schema_grants = sorted(
+                (role_name, "USAGE") for role_name in GROUP_ROLES
+            )
+            if schema_grants != expected_schema_grants:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup_control schema grants are not restricted to the three dedicated roles"
+                )
+
+            cursor.execute(
+                """
                 SELECT c.relname, owner.rolname
                 FROM pg_class AS c
                 JOIN pg_namespace AS nsp ON nsp.oid = c.relnamespace
@@ -286,6 +308,27 @@ class PostgresBackupControlSchemaVerifier:
 
             cursor.execute(
                 """
+                SELECT c.relname, COALESCE(grantee.rolname, 'PUBLIC'), acl.privilege_type
+                FROM pg_class AS c
+                JOIN pg_namespace AS nsp ON nsp.oid = c.relnamespace
+                CROSS JOIN LATERAL aclexplode(
+                    COALESCE(c.relacl, acldefault('r', c.relowner))
+                ) AS acl
+                LEFT JOIN pg_roles AS grantee ON grantee.oid = acl.grantee
+                WHERE nsp.nspname = %s
+                  AND c.relkind IN ('r', 'p')
+                  AND acl.grantee <> c.relowner
+                ORDER BY 1, 2, 3
+                """,
+                (SCHEMA,),
+            )
+            if cursor.fetchall():
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup-control tables grant privileges outside their owner"
+                )
+
+            cursor.execute(
+                """
                 SELECT p.proname, pg_get_function_identity_arguments(p.oid),
                        owner.rolname, p.prosecdef, p.proconfig
                 FROM pg_proc AS p
@@ -309,6 +352,19 @@ class PostgresBackupControlSchemaVerifier:
                 ),
             )
             functions = cursor.fetchall()
+            cursor.execute(
+                """
+                SELECT count(*)
+                FROM pg_proc AS p
+                JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
+                WHERE nsp.nspname = %s AND p.prokind = 'f'
+                """,
+                (SCHEMA,),
+            )
+            if cursor.fetchone()[0] != 7:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "unexpected extra or missing backup-control functions"
+                )
             expected_signatures = {
                 "configure_backup_policy": "integer, integer, bigint, bigint, integer, bigint, bigint, text[]",
                 "create_backup_schedule": "bigint, text",
@@ -394,6 +450,33 @@ class PostgresBackupControlSchemaVerifier:
             if cursor.fetchall():
                 raise PostgresBackupControlSchemaVerificationError(
                     "PUBLIC has EXECUTE privileges on backup-control functions"
+                )
+
+            cursor.execute(
+                """
+                SELECT p.proname, COALESCE(grantee.rolname, 'PUBLIC'), acl.privilege_type
+                FROM pg_proc AS p
+                JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
+                CROSS JOIN LATERAL aclexplode(
+                    COALESCE(p.proacl, acldefault('f', p.proowner))
+                ) AS acl
+                LEFT JOIN pg_roles AS grantee ON grantee.oid = acl.grantee
+                WHERE nsp.nspname = %s
+                  AND p.prokind = 'f'
+                  AND acl.grantee <> p.proowner
+                  AND acl.privilege_type = 'EXECUTE'
+                ORDER BY 1, 2
+                """,
+                (SCHEMA,),
+            )
+            actual_function_grants = cursor.fetchall()
+            expected_function_grants = sorted(
+                (function_name, role_name, "EXECUTE")
+                for function_name, role_name in expected_function_roles.items()
+            )
+            if actual_function_grants != expected_function_grants:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup-control function grants include unexpected identities or operations"
                 )
 
             cursor.execute(
