@@ -62,6 +62,7 @@ class PostgresBackupAttestationCompletionService:
         lease_token: bytes,
         fencing_token: int,
         manifest_path: str | Path,
+        attestation_ref: str | None = None,
     ) -> dict[str, Any]:
         try:
             normalized_run_id = str(UUID(str(run_id)))
@@ -111,18 +112,48 @@ class PostgresBackupAttestationCompletionService:
             raise PostgresBackupCompletionError("signed evidence must identify one immutable S3 object version")
 
         manifest_digest = evidence.get("manifest_sha256")
+        manifest_file_digest = evidence.get("manifest_file_sha256")
         backup_digest = evidence.get("backup_sha256")
         if (
             not isinstance(manifest_digest, str)
             or len(manifest_digest) != 64
             or any(char not in "0123456789abcdef" for char in manifest_digest)
+            or not isinstance(manifest_file_digest, str)
+            or len(manifest_file_digest) != 64
+            or any(char not in "0123456789abcdef" for char in manifest_file_digest)
             or not isinstance(backup_digest, str)
             or len(backup_digest) != 64
             or any(char not in "0123456789abcdef" for char in backup_digest)
         ):
             raise PostgresBackupCompletionError("signed manifest or backup checksum is invalid")
 
-        attestation_reference = f"postgres-durability-manifest:{manifest_digest}"
+        if attestation_ref is None:
+            attestation_reference = f"postgres-durability-manifest:{manifest_digest}"
+        else:
+            try:
+                reference = urlsplit(attestation_ref)
+                reference_parts = reference.path.lstrip("/").split("/")
+            except Exception as exc:
+                raise PostgresBackupCompletionError("durable manifest object reference is invalid") from exc
+            if (
+                not isinstance(attestation_ref, str)
+                or len(attestation_ref) > 200
+                or reference.scheme != "s3"
+                or not reference.netloc
+                or reference.username is not None
+                or reference.password is not None
+                or reference.query
+                or reference.fragment
+                or reference_parts != [
+                    "attestations",
+                    normalized_run_id,
+                    f"{manifest_file_digest}.json",
+                ]
+            ):
+                raise PostgresBackupCompletionError(
+                    "durable manifest reference must be content-addressed to this run and signed file"
+                )
+            attestation_reference = attestation_ref
         connection = None
         cursor = None
         try:
