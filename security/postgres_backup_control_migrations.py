@@ -6,7 +6,6 @@ from typing import Any, Callable, Iterable
 
 SCHEMA = "backup_control"
 OWNER_ROLE = "controlador_backup_scheduler_owner"
-HISTORY = "backup_control.schema_migrations"
 LOCK_KEY = "controlador:backup-control:migrations"
 
 
@@ -69,9 +68,9 @@ def apply_backup_control_migrations(
         cursor.execute(
             """
             SELECT owner_role.rolname
-            FROM pg_namespace AS schema
-            JOIN pg_roles AS owner_role ON owner_role.oid = schema.nspowner
-            WHERE schema.nspname = %s
+            FROM pg_namespace AS nsp
+            JOIN pg_roles AS owner_role ON owner_role.oid = nsp.nspowner
+            WHERE nsp.nspname = %s
             """,
             (SCHEMA,),
         )
