@@ -61,6 +61,7 @@ def build_standalone_application(
     operation_learning_store: Any | None = None,
     tenant_learning_state_store: Any | None = None,
     tenant_fiscal_store_factory: TenantFiscalStoreFactory | None = None,
+    tenant_ecosystem_state_store: Any | None = None,
     remote_access_required: bool = False,
 ) -> UnifiedEcosystemApplication:
     """Compose seven visible areas and internal capabilities around one shared intelligence coordinator.
@@ -70,6 +71,11 @@ def build_standalone_application(
     """
     if ecosystem_service is None:
         raise ValueError("ecosystem_service is required")
+    if tenant_ecosystem_state_store is not None and not all(
+        callable(getattr(tenant_ecosystem_state_store, name, None))
+        for name in ("load_preferences", "load_notifications")
+    ):
+        raise TypeError("tenant ecosystem state store must expose scoped preference and notification readers")
     if fiscal_reserve is not None and (
         not isinstance(fiscal_owner_id, str) or not fiscal_owner_id.strip()
     ):
@@ -130,16 +136,27 @@ def build_standalone_application(
             else strategy_trial_context or trusted_tenant_context
         )
         if cabin_context is not None and cabin_context.tenant_id != "local-single-user":
-            # The current operational telemetry and notification inbox are
-            # single-runtime views. Never expose them to another tenant until
-            # owner-scoped health, risk and notification readers are injected.
+            # Operational telemetry remains unavailable remotely, but the
+            # private inbox can be read through the verified tenant/subject store.
+            notification_items = (
+                tenant_ecosystem_state_store.load_notifications(cabin_context)
+                if tenant_ecosystem_state_store is not None else []
+            )
+            inbox_status = (
+                "TENANT_SCOPED_AVAILABLE" if tenant_ecosystem_state_store is not None
+                else "TENANT_SCOPED_NOT_CONNECTED"
+            )
             return {
                 "status": "TENANT_SCOPED_OPERATIONAL_TELEMETRY_NOT_CONNECTED",
                 "system": {"status": "NOT_CONNECTED"},
                 "risk": {"status": "NOT_CONNECTED"},
                 "operations": {"status": "NOT_CONNECTED"},
-                "notifications": {"status": "NOT_CONNECTED"},
-                "notification_items": [],
+                "notifications": {
+                    "status": inbox_status,
+                    "count": len(notification_items),
+                    "scope": "TENANT_AND_SUBJECT",
+                },
+                "notification_items": notification_items,
                 "health_alerts": [],
                 "execution_authorized": False,
             }
@@ -980,13 +997,23 @@ def build_standalone_application(
             else strategy_trial_context or trusted_tenant_context
         )
         if center_context is not None and center_context.tenant_id != "local-single-user":
-            # Provider connection and preference readers are not yet wired to
-            # an owner-bound request context; global runtime state is not a
-            # safe substitute.
+            # Only preferences belonging to the verified request subject may
+            # be returned. Provider credentials/connections remain disconnected.
+            preferences = (
+                tenant_ecosystem_state_store.load_preferences(center_context)
+                if tenant_ecosystem_state_store is not None
+                else None
+            )
             return {
-                "status": "TENANT_SCOPED_CENTRAL_SERVICES_NOT_CONNECTED",
+                "status": "TENANT_SCOPED_CENTRAL_PARTIAL",
                 "connections": {"status": "TENANT_SCOPED_NOT_CONNECTED", "items": []},
-                "preferences": {"status": "TENANT_SCOPED_NOT_CONNECTED"},
+                "preferences": {
+                    "status": "TENANT_SCOPED_AVAILABLE" if preferences is not None else (
+                        "TENANT_SCOPED_EMPTY" if tenant_ecosystem_state_store is not None else "TENANT_SCOPED_NOT_CONNECTED"
+                    ),
+                    "items": preferences or {},
+                    "scope": "TENANT_AND_SUBJECT",
+                },
                 "market_data_providers": {"status": "TENANT_SCOPED_NOT_CONNECTED", "count": 0},
                 "saas": {"status": "PLATFORM_FOUNDATION"},
                 "execution_authorized": False,
