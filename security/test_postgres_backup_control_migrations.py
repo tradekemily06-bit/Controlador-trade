@@ -307,13 +307,23 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
     def test_database_operations_require_explicit_policy_and_enforce_lease_fencing(self):
         with self.admin.cursor() as cursor:
-            cursor.execute("SET ROLE controlador_backup_worker")
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
             with self.assertRaises(psycopg.Error):
                 cursor.execute("SELECT backup_control.materialize_due_occurrences()")
-            self.admin.rollback()
-            cursor.execute("RESET ROLE")
+            cursor.execute("RESET SESSION AUTHORIZATION")
 
-            cursor.execute("SET ROLE controlador_backup_schedule_admin")
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            with self.assertRaises(psycopg.Error):
+                cursor.execute(
+                    """
+                    SELECT backup_control.configure_backup_policy(
+                        10, 5, 3600, 60, 3, 1, 30, ARRAY['TEMPORARY']
+                    )
+                    """
+                )
+            cursor.execute("RESET SESSION AUTHORIZATION")
+
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
             cursor.execute(
                 """
                 SELECT backup_control.configure_backup_policy(
@@ -325,13 +335,15 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 "SELECT backup_control.create_backup_schedule(1, 'ci-test-policy-v1')"
             )
             schedule_id = cursor.fetchone()[0]
-            cursor.execute("RESET ROLE")
+            with self.assertRaises(psycopg.Error):
+                cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
+            cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute(
                 "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '2 seconds' WHERE schedule_id = %s",
                 (schedule_id,),
             )
 
-            cursor.execute("SET ROLE controlador_backup_worker")
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
             cursor.execute("SELECT backup_control.materialize_due_occurrences()")
             self.assertEqual(cursor.fetchone()[0], 1)
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
@@ -352,12 +364,12 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (run_id, token_one, fence_one),
             )
             self.assertEqual(cursor.fetchone()[0], "RETRY")
-            cursor.execute("RESET ROLE")
+            cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute(
                 "UPDATE backup_control.backup_runs SET available_at = clock_timestamp() - interval '1 second' WHERE run_id = %s",
                 (run_id,),
             )
-            cursor.execute("SET ROLE controlador_backup_worker")
+            cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             second_claim = cursor.fetchone()
             self.assertIsNotNone(second_claim)
@@ -374,7 +386,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (run_id, token_two, fence_two),
             )
             self.assertEqual(cursor.fetchone()[0], "FAILED")
-            cursor.execute("RESET ROLE")
+            cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute(
                 "SELECT status, fencing_token, attempt_count FROM backup_control.backup_runs WHERE run_id = %s",
                 (run_id,),
