@@ -754,6 +754,64 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         "RESET ROLE",
                     ),
                 ),
+                PostgresMigration(
+                    version=29,
+                    name="restrict_worker_claim_function_execute_to_worker_role",
+                    statements=(
+                        "SET LOCAL ROLE controlador_rls_verifier",
+                        """
+                        DO $migration$
+                        DECLARE
+                            target_schema TEXT := current_schema();
+                            function_name TEXT;
+                            function_oid REGPROCEDURE;
+                        BEGIN
+                            FOREACH function_name IN ARRAY ARRAY[
+                                'controlador_claim_tenant_connection_timeframe_work',
+                                'controlador_claim_market_timeframe_work',
+                                'controlador_claim_tenant_notification_owners'
+                            ] LOOP
+                                function_oid := to_regprocedure(
+                                    format('%I.%I(integer)', target_schema, function_name)
+                                );
+                                IF function_oid IS NULL THEN
+                                    RAISE EXCEPTION 'required worker claim function is missing: %', function_name;
+                                END IF;
+                                EXECUTE format(
+                                    'REVOKE ALL ON FUNCTION %I.%I(INTEGER) FROM PUBLIC',
+                                    target_schema, function_name
+                                );
+                                EXECUTE format(
+                                    'GRANT EXECUTE ON FUNCTION %I.%I(INTEGER) TO controlador_background_worker',
+                                    target_schema, function_name
+                                );
+                                IF EXISTS (
+                                    SELECT 1
+                                    FROM pg_proc AS procedure,
+                                         LATERAL aclexplode(
+                                             COALESCE(procedure.proacl, acldefault('f', procedure.proowner))
+                                         ) AS privilege
+                                    WHERE procedure.oid = function_oid
+                                      AND privilege.grantee = 0
+                                      AND privilege.privilege_type = 'EXECUTE'
+                                ) THEN
+                                    RAISE EXCEPTION 'PUBLIC retains EXECUTE on worker claim function: %', function_name;
+                                END IF;
+                                IF has_function_privilege('controlador_app', function_oid, 'EXECUTE') THEN
+                                    RAISE EXCEPTION 'application role retains EXECUTE on worker claim function: %', function_name;
+                                END IF;
+                                IF NOT has_function_privilege(
+                                    'controlador_background_worker', function_oid, 'EXECUTE'
+                                ) THEN
+                                    RAISE EXCEPTION 'worker role lacks EXECUTE on claim function: %', function_name;
+                                END IF;
+                            END LOOP;
+                        END
+                        $migration$
+                        """,
+                        "RESET ROLE",
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
