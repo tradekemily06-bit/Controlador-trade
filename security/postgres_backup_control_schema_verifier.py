@@ -122,10 +122,17 @@ class PostgresBackupControlSchemaVerifier:
 
             cursor.execute(
                 """
-                SELECT table_name, column_name, udt_name, is_nullable
-                FROM information_schema.columns
-                WHERE table_schema = %s
-                ORDER BY table_name, column_name
+                SELECT c.relname, a.attname, t.typname,
+                       CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END
+                FROM pg_class AS c
+                JOIN pg_namespace AS nsp ON nsp.oid = c.relnamespace
+                JOIN pg_attribute AS a ON a.attrelid = c.oid
+                JOIN pg_type AS t ON t.oid = a.atttypid
+                WHERE nsp.nspname = %s
+                  AND c.relkind IN ('r', 'p')
+                  AND a.attnum > 0
+                  AND NOT a.attisdropped
+                ORDER BY c.relname, a.attname
                 """,
                 (SCHEMA,),
             )
@@ -164,16 +171,24 @@ class PostgresBackupControlSchemaVerifier:
                        has_table_privilege(rolname, %s, 'INSERT'),
                        has_table_privilege(rolname, %s, 'UPDATE'),
                        has_table_privilege(rolname, %s, 'DELETE'),
-                       has_table_privilege(rolname, %s, 'TRUNCATE')
+                       has_table_privilege(rolname, %s, 'TRUNCATE'),
+                       has_table_privilege(rolname, %s, 'REFERENCES'),
+                       has_table_privilege(rolname, %s, 'TRIGGER'),
+                       has_table_privilege(rolname, %s, 'SELECT'),
+                       has_table_privilege(rolname, %s, 'INSERT'),
+                       has_table_privilege(rolname, %s, 'UPDATE'),
+                       has_table_privilege(rolname, %s, 'DELETE'),
+                       has_table_privilege(rolname, %s, 'TRUNCATE'),
+                       has_table_privilege(rolname, %s, 'REFERENCES'),
+                       has_table_privilege(rolname, %s, 'TRIGGER')
                 FROM pg_roles
                 WHERE rolname = ANY(%s)
                 ORDER BY rolname
                 """,
                 (
                     SCHEMA, SCHEMA,
-                    f"{SCHEMA}.backup_schedules", f"{SCHEMA}.backup_schedules",
-                    f"{SCHEMA}.backup_schedules", f"{SCHEMA}.backup_schedules",
-                    f"{SCHEMA}.backup_schedules",
+                    *([f"{SCHEMA}.backup_schedules"] * 7),
+                    *([f"{SCHEMA}.backup_runs"] * 7),
                     [OWNER_ROLE, *GROUP_ROLES],
                 ),
             )
@@ -219,7 +234,7 @@ class PostgresBackupControlSchemaVerifier:
                 """
                 SELECT contype, pg_get_constraintdef(oid)
                 FROM pg_constraint
-                WHERE connamespace = %s::regnamespace
+                WHERE connamespace = (SELECT oid FROM pg_namespace WHERE nspname = %s)
                 """,
                 (SCHEMA,),
             )
