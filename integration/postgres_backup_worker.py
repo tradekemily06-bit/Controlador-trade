@@ -213,6 +213,7 @@ class PostgresBackupWorker:
             return {"status": "IDLE", "materialized_occurrences": materialized}
 
         stop_event, lease_lost, heartbeat_thread = self._start_heartbeat(job, lease_seconds)
+        manifest_result = None
         try:
             pipeline_context = {
                 key: value
@@ -268,6 +269,9 @@ class PostgresBackupWorker:
             }
         finally:
             self._stop_heartbeat(stop_event, heartbeat_thread)
+            cleanup = getattr(manifest_result, "cleanup", None)
+            if callable(cleanup):
+                cleanup()
 
     def run_forever(self, stop_event: threading.Event) -> None:
         if not isinstance(stop_event, threading.Event):
