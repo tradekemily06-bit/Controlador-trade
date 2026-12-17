@@ -243,9 +243,9 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                         SELECT s.schedule_id, s.next_run_at, s.interval_seconds,
                                LEAST(
                                    floor(extract(epoch FROM (clock_timestamp() - s.next_run_at))
-                                       / s.interval_seconds)::BIGINT + 1,
-                                   v_policy.max_catchup_occurrences::BIGINT
-                               ) AS occurrence_count
+                                       / s.interval_seconds) + 1,
+                                   v_policy.max_catchup_occurrences
+                               )::BIGINT AS occurrence_count
                         FROM backup_control.backup_schedules AS s
                         WHERE s.enabled AND s.next_run_at <= clock_timestamp()
                         ORDER BY s.next_run_at, s.schedule_id
@@ -261,7 +261,7 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                             gen_random_uuid(),
                             due.schedule_id,
                             due.next_run_at + make_interval(
-                                secs => (occurrence_number * due.interval_seconds)::DOUBLE PRECISION
+                                secs => occurrence_number::DOUBLE PRECISION * due.interval_seconds::DOUBLE PRECISION
                             ),
                             'PENDING',
                             0,
@@ -274,7 +274,7 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     advanced AS (
                         UPDATE backup_control.backup_schedules AS s
                         SET next_run_at = due.next_run_at + make_interval(
-                                secs => (due.occurrence_count * due.interval_seconds)::DOUBLE PRECISION
+                                secs => due.occurrence_count::DOUBLE PRECISION * due.interval_seconds::DOUBLE PRECISION
                             ),
                             last_materialized_at = clock_timestamp(),
                             updated_at = clock_timestamp()
@@ -317,16 +317,25 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     IF NOT FOUND THEN
                         RAISE EXCEPTION 'backup policy is not configured';
                     END IF;
-                    UPDATE backup_control.backup_runs
+                    WITH exhausted AS (
+                        SELECT run_id
+                        FROM backup_control.backup_runs
+                        WHERE status = 'RUNNING'
+                          AND lease_expires_at <= clock_timestamp()
+                          AND attempt_count >= v_policy.max_attempts
+                        ORDER BY lease_expires_at, run_id
+                        LIMIT v_policy.max_materialize_batch
+                        FOR UPDATE SKIP LOCKED
+                    )
+                    UPDATE backup_control.backup_runs AS r
                     SET status = 'FAILED',
                         finished_at = clock_timestamp(),
                         error_code = 'LEASE_EXHAUSTED',
                         lease_owner = NULL,
                         lease_token_hash = NULL,
                         lease_expires_at = NULL
-                    WHERE status = 'RUNNING'
-                      AND lease_expires_at <= clock_timestamp()
-                      AND attempt_count >= v_policy.max_attempts;
+                    FROM exhausted
+                    WHERE r.run_id = exhausted.run_id;
 
                     SELECT * INTO v_run
                     FROM backup_control.backup_runs AS r
