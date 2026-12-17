@@ -115,6 +115,9 @@ def run_postgres_backup_worker_service(
 
             state["cycle_in_progress"] = True
             state["cycle_started_at_unix"] = time.time()
+            # Publish the transition immediately; the periodic heartbeat then
+            # keeps the health file fresh throughout a long-running cycle.
+            report(force=True)
             heartbeat_thread = threading.Thread(
                 target=publish_cycle_heartbeat,
                 name="postgres-backup-health-heartbeat",
