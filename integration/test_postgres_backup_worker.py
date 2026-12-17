@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -121,6 +122,27 @@ def test_worker_materializes_claims_and_completes_without_exposing_lease_token()
     assert completion.calls[0]["lease_token"] == b"l" * 32
     assert completion.calls[0]["fencing_token"] == 7
     assert all(connection.closed for connection in factory.connections)
+
+
+def test_worker_passes_exact_manifest_version_to_independent_verifier():
+    claim = claim_row()
+    factory = FakeConnectionFactory(claim)
+    completion = FakeCompletionService()
+    manifest = SimpleNamespace(
+        manifest_path="signed-manifest.json",
+        attestation_ref=f"s3://private-backups/attestations/{claim[0]}/" + "a" * 64 + ".json",
+        s3_version_id="immutable-manifest-v7",
+    )
+
+    worker = PostgresBackupWorker(
+        factory,
+        lambda context, cancel: manifest,
+        completion,
+    )
+    result = worker.run_once()
+
+    assert result["status"] == "COMPLETED"
+    assert completion.calls[0]["attestation_object_version"] == "immutable-manifest-v7"
 
 
 def test_worker_returns_idle_when_no_run_is_claimed():
