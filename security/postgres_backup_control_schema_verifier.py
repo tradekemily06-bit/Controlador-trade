@@ -74,6 +74,7 @@ TABLE_COLUMNS = {
         "restore_verified_at": ("timestamptz", "YES"),
         "restore_evidence_sha256": ("text", "YES"),
         "attestation_ref": ("text", "YES"),
+        "attestation_object_version": ("text", "YES"),
     },
 }
 REQUIRED_INDEXES = {
@@ -89,7 +90,7 @@ class PostgresBackupControlSchemaVerificationError(RuntimeError):
 
 
 class PostgresBackupControlSchemaVerifier:
-    """Read-only verifier for the version-1 global backup-control schema."""
+    """Read-only verifier for the version-4 global backup-control schema."""
 
     def __init__(self, connection_factory: Callable[[], Any]) -> None:
         if not callable(connection_factory):
@@ -196,7 +197,7 @@ class PostgresBackupControlSchemaVerifier:
                 )
             if actual_columns != TABLE_COLUMNS:
                 raise PostgresBackupControlSchemaVerificationError(
-                    "backup_control table columns or nullability differ from the version-1 contract"
+                    "backup_control table columns or nullability differ from the version-4 contract"
                 )
 
             cursor.execute(
@@ -418,7 +419,7 @@ class PostgresBackupControlSchemaVerifier:
                 "claim_backup_run": "",
                 "renew_backup_run_lease": "uuid, bytea, bigint",
                 "fail_backup_run": "uuid, bytea, bigint, text",
-                "complete_backup_run": "uuid, bytea, bigint, text, text, text, text, text",
+                "complete_backup_run": "uuid, bytea, bigint, text, text, text, text, text, text",
             }
             if len(functions) != len(expected_signatures):
                 raise PostgresBackupControlSchemaVerificationError(
@@ -541,7 +542,7 @@ class PostgresBackupControlSchemaVerifier:
                 "scheduled_for", "attempt_count", "lease_token_hash", "fencing_token",
                 "finished_at", "completed", "restore_evidence_sha256",
                 "max_materialize_batch", "max_catchup_occurrences", "retryable_error_codes",
-                "changed_by", "action",
+                "changed_by", "action", "attestation_object_version",
             )
             if not all(fragment in definitions for fragment in required_fragments):
                 raise PostgresBackupControlSchemaVerificationError(
@@ -555,7 +556,7 @@ class PostgresBackupControlSchemaVerifier:
             return {
                 "schema_verified": True,
                 "schema": SCHEMA,
-                "schema_version": 3,
+                "schema_version": 4,
                 "tables": list(TABLES),
                 "owner_role": OWNER_ROLE,
                 "runtime_roles_verified": list(GROUP_ROLES),
