@@ -214,12 +214,11 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                     pgsql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
                     .format(pgsql.Identifier(role_name))
                 )
-            cursor.execute(
-                "GRANT controlador_backup_scheduler_owner TO controlador_test"
-            )
-            cursor.execute(
-                "CREATE SCHEMA backup_control AUTHORIZATION controlador_backup_scheduler_owner"
-            )
+            cursor.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
+            cursor.execute("GRANT controlador_backup_scheduler_owner TO controlador_test")
+            cursor.execute("GRANT controlador_backup_worker TO controlador_test")
+            cursor.execute("GRANT controlador_backup_schedule_admin TO controlador_test")
+            cursor.execute("CREATE SCHEMA backup_control AUTHORIZATION controlador_backup_scheduler_owner")
             cursor.execute("REVOKE ALL ON SCHEMA backup_control FROM PUBLIC")
         cls.tenant_schemas = ("bc_test_" + uuid4().hex, "bc_test_" + uuid4().hex)
         with cls.admin.cursor() as cursor:
@@ -232,6 +231,8 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             for schema_name in getattr(cls, "tenant_schemas", ()):
                 cursor.execute(pgsql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(pgsql.Identifier(schema_name)))
             cursor.execute("DROP SCHEMA IF EXISTS backup_control CASCADE")
+            cursor.execute("REVOKE controlador_backup_schedule_admin FROM controlador_test")
+            cursor.execute("REVOKE controlador_backup_worker FROM controlador_test")
             cursor.execute("REVOKE controlador_backup_scheduler_owner FROM controlador_test")
             for role_name in reversed(cls.GROUP_ROLES):
                 cursor.execute(pgsql.SQL("DROP ROLE IF EXISTS {}").format(pgsql.Identifier(role_name)))
@@ -239,7 +240,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
     def test_two_tenant_search_paths_share_global_schema_without_direct_table_grants(self):
         migrations = backup_control_migrations()
-        self.assertEqual(len(migrations), 1)
+        self.assertEqual(len(migrations), 2)
         for tenant_schema in self.tenant_schemas:
             class TenantContextFactory:
                 shared_database = True
@@ -251,7 +252,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                         options=f"-c search_path={tenant_schema}",
                     )
 
-            self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 1)
+            self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 2)
 
         with self.admin.cursor() as cursor:
             cursor.execute("SELECT version, name, checksum FROM backup_control.schema_migrations")
@@ -263,12 +264,12 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 SELECT tablename, tableowner
                 FROM pg_tables
                 WHERE schemaname = 'backup_control'
-                  AND tablename IN ('backup_schedules', 'backup_runs')
+                  AND tablename IN ('backup_policy', 'backup_schedules', 'backup_runs')
                 ORDER BY tablename
                 """
             )
             tables = cursor.fetchall()
-            self.assertEqual([row[0] for row in tables], ["backup_runs", "backup_schedules"])
+            self.assertEqual([row[0] for row in tables], ["backup_policy", "backup_runs", "backup_schedules"])
             self.assertTrue(all(row[1] == "controlador_backup_scheduler_owner" for row in tables))
             for role_name in self.GROUP_ROLES[1:]:
                 cursor.execute("SELECT has_schema_privilege(%s, 'backup_control', 'USAGE')", (role_name,))
@@ -296,9 +297,83 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
         verification = PostgresBackupControlSchemaVerifier(ReadOnlyVerifierFactory()).verify()
         self.assertTrue(verification["schema_verified"])
-        self.assertEqual(verification["schema_version"], 1)
+        self.assertEqual(verification["schema_version"], 2)
         self.assertFalse(verification["direct_table_grants"])
         self.assertFalse(verification["public_grants"])
+
+    def test_database_operations_require_explicit_policy_and_enforce_lease_fencing(self):
+        with self.admin.cursor() as cursor:
+            cursor.execute("SET ROLE controlador_backup_worker")
+            with self.assertRaises(psycopg.Error):
+                cursor.execute("SELECT backup_control.materialize_due_occurrences()")
+            self.admin.rollback()
+            cursor.execute("RESET ROLE")
+
+            cursor.execute("SET ROLE controlador_backup_schedule_admin")
+            cursor.execute(
+                """
+                SELECT backup_control.configure_backup_policy(
+                    10, 5, 3600, 60, 3, 1, 30, ARRAY['TEMPORARY']
+                )
+                """
+            )
+            cursor.execute(
+                "SELECT backup_control.create_backup_schedule(1, 'ci-test-policy-v1')"
+            )
+            schedule_id = cursor.fetchone()[0]
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "UPDATE backup_control.backup_schedules SET next_run_at = clock_timestamp() - interval '2 seconds' WHERE schedule_id = %s",
+                (schedule_id,),
+            )
+
+            cursor.execute("SET ROLE controlador_backup_worker")
+            cursor.execute("SELECT backup_control.materialize_due_occurrences()")
+            self.assertEqual(cursor.fetchone()[0], 1)
+            cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
+            first_claim = cursor.fetchone()
+            self.assertIsNotNone(first_claim)
+            run_id, _schedule_id, _scheduled_for, attempt_one, fence_one, token_one, _expiry = first_claim
+            self.assertEqual(attempt_one, 1)
+            self.assertEqual(fence_one, 1)
+            self.assertEqual(len(token_one), 32)
+
+            cursor.execute(
+                "SELECT backup_control.renew_backup_run_lease(%s, %s, %s)",
+                (run_id, token_one, fence_one),
+            )
+            self.assertTrue(cursor.fetchone()[0])
+            cursor.execute(
+                "SELECT backup_control.fail_backup_run(%s, %s, %s, 'TEMPORARY')",
+                (run_id, token_one, fence_one),
+            )
+            self.assertEqual(cursor.fetchone()[0], "RETRY")
+            cursor.execute(
+                "UPDATE backup_control.backup_runs SET available_at = clock_timestamp() - interval '1 second' WHERE run_id = %s",
+                (run_id,),
+            )
+            cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
+            second_claim = cursor.fetchone()
+            self.assertIsNotNone(second_claim)
+            _run_id, _schedule_id, _scheduled_for, attempt_two, fence_two, token_two, _expiry = second_claim
+            self.assertEqual(attempt_two, 2)
+            self.assertEqual(fence_two, 2)
+            cursor.execute(
+                "SELECT backup_control.renew_backup_run_lease(%s, %s, %s)",
+                (run_id, token_one, fence_one),
+            )
+            self.assertFalse(cursor.fetchone()[0])
+            cursor.execute(
+                "SELECT backup_control.fail_backup_run(%s, %s, %s, 'PERMANENT')",
+                (run_id, token_two, fence_two),
+            )
+            self.assertEqual(cursor.fetchone()[0], "FAILED")
+            cursor.execute("RESET ROLE")
+            cursor.execute(
+                "SELECT status, fencing_token, attempt_count FROM backup_control.backup_runs WHERE run_id = %s",
+                (run_id,),
+            )
+            self.assertEqual(cursor.fetchone(), ("FAILED", 2, 2))
 
 
 if __name__ == "__main__":
