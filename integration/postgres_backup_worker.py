@@ -246,6 +246,12 @@ class PostgresBackupWorker:
                 }
             error_code = self._failure_code_classifier(exc)
             status = self._record_failure(job, error_code)
+            if status not in {"RETRY", "FAILED"}:
+                return {
+                    "status": "LEASE_LOST",
+                    "run_id": job["run_id"],
+                    "materialized_occurrences": materialized,
+                }
             return {
                 "status": status,
                 "run_id": job["run_id"],
