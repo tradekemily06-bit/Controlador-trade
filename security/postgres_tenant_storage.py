@@ -1060,23 +1060,25 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
                 SELECT
                     p.proacl::text,
-                    COALESCE(
-                        json_agg(
-                            json_build_object(
-                                'grantee', CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
-                                                ELSE pg_get_userbyid(acl.grantee) END,
-                                'privilege', acl.privilege_type,
-                                'grantable', acl.is_grantable
-                            )
-                            ORDER BY acl.grantee, acl.privilege_type
-                        ) FILTER (WHERE acl.grantee IS NOT NULL),
-                        '[]'::json
+                    (
+                        SELECT COALESCE(
+                            json_agg(
+                                json_build_object(
+                                    'grantee', CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                                    ELSE pg_get_userbyid(acl.grantee) END,
+                                    'privilege', acl.privilege_type,
+                                    'grantable', acl.is_grantable
+                                )
+                                ORDER BY acl.grantee, acl.privilege_type
+                            ),
+                            '[]'::json
+                        )
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
                     )
                 FROM pg_proc AS p
                 JOIN pg_namespace AS n ON n.oid=p.pronamespace
-                LEFT JOIN LATERAL aclexplode(
-                    COALESCE(p.proacl, acldefault('f', p.proowner))
-                ) AS acl ON TRUE
                 WHERE n.nspname=current_schema()
                   AND p.proname='is_active_membership'
                   AND p.proargtypes = ARRAY[
@@ -1084,7 +1086,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                       'text'::regtype::oid,
                       'text'::regtype::oid
                   ]::oidvector
-                GROUP BY p.proacl
                 """
             )
             identity_function_acl = cursor.fetchone()
