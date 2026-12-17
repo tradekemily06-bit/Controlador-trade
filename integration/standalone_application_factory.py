@@ -951,17 +951,18 @@ def build_standalone_application(
             return remote_context_required_response()
         if assistant is None:
             return {"status": "NOT_CONFIGURED", "execution_authorized": False}
-        if not trusted_identity or not fiscal_owner_id:
-            return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
         request_context = context.get("verified_tenant_context")
-        # The authenticated request owner must override the local runtime
-        # identity. Unverified request payloads are never accepted as owners.
-        assistant_context = (
-            request_context if isinstance(request_context, TenantContext)
-            else trusted_tenant_context or strategy_trial_context
-        )
-        if assistant_context is None and trusted_identity:
-            assistant_context = TenantContext("local-single-user", trusted_identity)
+        # A verified remote request is self-scoped: it must not depend on the
+        # unrelated local single-user identity or local fiscal owner. Those
+        # legacy settings are required only for the local simulation path.
+        if isinstance(request_context, TenantContext) and request_context.tenant_id != "local-single-user":
+            assistant_context = request_context
+        else:
+            if not trusted_identity or not fiscal_owner_id:
+                return {"status": "TRUSTED_IDENTITY_NOT_CONFIGURED", "execution_authorized": False}
+            assistant_context = trusted_tenant_context or strategy_trial_context
+            if assistant_context is None:
+                assistant_context = TenantContext("local-single-user", trusted_identity)
         if assistant_context is None:
             return {"status": "TRUSTED_TENANT_CONTEXT_NOT_CONFIGURED", "execution_authorized": False}
         if assistant_context.tenant_id != "local-single-user":
