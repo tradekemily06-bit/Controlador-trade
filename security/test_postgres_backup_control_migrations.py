@@ -266,7 +266,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
     def test_two_tenant_search_paths_share_global_schema_without_direct_table_grants(self):
         migrations = backup_control_migrations()
-        self.assertEqual(len(migrations), 3)
+        self.assertEqual(len(migrations), 4)
         for tenant_schema in self.tenant_schemas:
             class TenantContextFactory:
                 shared_database = True
@@ -278,13 +278,13 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                         options=f"-c search_path={tenant_schema}",
                     )
 
-            self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 3)
+            self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 4)
 
         with self.admin.cursor() as cursor:
             cursor.execute("SET ROLE controlador_backup_scheduler_owner")
             cursor.execute("SELECT version, name, checksum FROM backup_control.schema_migrations")
             history = cursor.fetchall()
-            self.assertEqual([row[0] for row in history], [1, 2, 3])
+            self.assertEqual([row[0] for row in history], [1, 2, 3, 4])
             cursor.execute("RESET ROLE")
             cursor.execute(
                 """
@@ -324,7 +324,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
 
         verification = PostgresBackupControlSchemaVerifier(ReadOnlyVerifierFactory()).verify()
         self.assertTrue(verification["schema_verified"])
-        self.assertEqual(verification["schema_version"], 3)
+        self.assertEqual(verification["schema_version"], 4)
         self.assertFalse(verification["direct_table_grants"])
         self.assertFalse(verification["public_grants"])
 
@@ -508,11 +508,12 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             attestation_claim = cursor.fetchone()
             self.assertIsNotNone(attestation_claim)
             attestation_run_id, _sid, _scheduled, _attempt, attestation_fence, attestation_token, _expiry = attestation_claim
+            attestation_ref = f"s3://backup-bucket/attestations/{attestation_run_id}/" + "c" * 64 + ".json"
             with self.assertRaises(psycopg.Error):
                 cursor.execute(
                     """
                     SELECT backup_control.complete_backup_run(
-                        %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     """,
                     (
@@ -524,6 +525,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                         "version-id-1",
                         "b" * 64,
                         "attestation:ci-run-1",
+                        None,
                     ),
                 )
             cursor.execute("RESET SESSION AUTHORIZATION")
@@ -532,7 +534,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             cursor.execute(
                 """
                 SELECT backup_control.complete_backup_run(
-                    %s, %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 """,
                 (
@@ -543,7 +545,8 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                     "s3://backup-bucket/tenant-db/backup.dump",
                     "version-id-1",
                     "b" * 64,
-                    "attestation:ci-run-1",
+                    attestation_ref,
+                    "attestation-version-7",
                 ),
             )
             self.assertTrue(cursor.fetchone()[0])
@@ -551,7 +554,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             cursor.execute(
                 """
                 SELECT status, artifact_sha256, object_version,
-                       restore_evidence_sha256, attestation_ref
+                       restore_evidence_sha256, attestation_ref, attestation_object_version
                 FROM backup_control.backup_runs
                 WHERE run_id = %s
                 """,
@@ -564,7 +567,8 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                     "a" * 64,
                     "version-id-1",
                     "b" * 64,
-                    "attestation:ci-run-1",
+                    attestation_ref,
+                    "attestation-version-7",
                 ),
             )
 
