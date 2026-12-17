@@ -45,6 +45,20 @@ def test_remote_runtime_blocks_before_creating_runtime_directory(tmp_path: Path)
     assert not runtime_dir.exists()
 
 
+def test_multi_tenant_storage_mode_blocks_before_creating_runtime_directory(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "multi-tenant-must-not-be-created"
+
+    with patch.dict(
+        os.environ,
+        {"CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED": "1"},
+        clear=True,
+    ):
+        with pytest.raises(RuntimeError, match="process-global stores"):
+            StandaloneRuntime(runtime_dir)
+
+    assert not runtime_dir.exists()
+
+
 def test_legacy_global_learning_document_is_an_explicit_remote_blocker() -> None:
     assert "legacy_global_learning_state" in REMOTE_LEGACY_STORE_BLOCKERS
     with pytest.raises(RuntimeError, match="legacy_global_learning_state"):
