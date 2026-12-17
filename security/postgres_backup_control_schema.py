@@ -20,7 +20,7 @@ def backup_control_migrations() -> tuple[BackupControlMigration, ...]:
                 DO $backup_roles$
                 DECLARE
                     required_role TEXT;
-                    role_record RECORD;
+                    role_is_safe BOOLEAN;
                 BEGIN
                     FOREACH required_role IN ARRAY ARRAY[
                         'controlador_backup_scheduler_owner',
@@ -28,19 +28,18 @@ def backup_control_migrations() -> tuple[BackupControlMigration, ...]:
                         'controlador_backup_schedule_admin',
                         'controlador_backup_attestation_verifier'
                     ] LOOP
-                        SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
-                               rolinherit, rolbypassrls
-                        INTO role_record
-                        FROM pg_roles
-                        WHERE rolname = required_role;
-                        IF NOT FOUND
-                           OR role_record.rolcanlogin
-                           OR role_record.rolsuper
-                           OR role_record.rolcreatedb
-                           OR role_record.rolcreaterole
-                           OR role_record.rolinherit
-                           OR role_record.rolbypassrls
-                        THEN
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM pg_roles
+                            WHERE rolname = required_role
+                              AND NOT rolcanlogin
+                              AND NOT rolsuper
+                              AND NOT rolcreatedb
+                              AND NOT rolcreaterole
+                              AND NOT rolinherit
+                              AND NOT rolbypassrls
+                        ) INTO role_is_safe;
+                        IF NOT role_is_safe THEN
                             RAISE EXCEPTION
                                 'required backup-control group role is absent or has unsafe attributes: %',
                                 required_role;
