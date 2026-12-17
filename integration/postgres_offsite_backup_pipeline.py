@@ -16,14 +16,19 @@ def run_postgres_offsite_backup_pipeline(
     publisher: S3PostgresBackupPublisher,
     *,
     backup_id: str,
+    cancellation_event: Any | None = None,
 ) -> dict[str, Any]:
     """Run an actual isolated restore drill, then publish that exact archive to S3.
 
     This operator-only orchestration never signs an attestation or claims
     production durability. The local restore must pass before any upload begins.
     """
+    if cancellation_event is not None and cancellation_event.is_set():
+        raise PostgresOffsiteBackupPipelineError("backup lease was lost before the restore drill started")
     source_host = urlsplit(drill.source_dsn).hostname
     drill_report = drill.run(backup_id=backup_id)
+    if cancellation_event is not None and cancellation_event.is_set():
+        raise PostgresOffsiteBackupPipelineError("backup lease was lost during the restore drill")
     if drill_report.get("status") != "RESTORE_DRILL_PASSED":
         raise PostgresOffsiteBackupPipelineError("isolated PostgreSQL restore drill did not pass")
     receipt = drill_report.get("attestation")
@@ -38,7 +43,11 @@ def run_postgres_offsite_backup_pipeline(
     if not isinstance(archive_path, str) or not isinstance(backup_digest, str):
         raise PostgresOffsiteBackupPipelineError("restore drill did not return archive evidence")
 
+    if cancellation_event is not None and cancellation_event.is_set():
+        raise PostgresOffsiteBackupPipelineError("backup lease was lost before off-site publication")
     offsite_report = publisher.publish(archive_path, backup_id=backup_id)
+    if cancellation_event is not None and cancellation_event.is_set():
+        raise PostgresOffsiteBackupPipelineError("backup lease was lost during off-site publication")
     if offsite_report.get("status") != "OFFSITE_BACKUP_VERIFIED":
         raise PostgresOffsiteBackupPipelineError("off-site publication was not verified")
     if offsite_report.get("backup_sha256") != backup_digest:
