@@ -99,7 +99,7 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                        OR EXISTS (
                             SELECT 1
                             FROM unnest(p_retryable_error_codes) AS codes(code)
-                            WHERE code !~ '^[A-Z0-9_]{1,80}                       )
+                            WHERE code !~ '^[A-Z0-9_]{1,80}
                     THEN
                         RAISE EXCEPTION 'backup policy values are invalid';
                     END IF;
@@ -602,6 +602,13 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                         clock_timestamp() + make_interval(secs => p_interval_seconds::DOUBLE PRECISION),
                         p_policy_version, session_user
                     );
+                    INSERT INTO backup_control.backup_schedule_audit (
+                        audit_id, schedule_id, action, enabled,
+                        interval_seconds, policy_version, changed_by
+                    ) VALUES (
+                        gen_random_uuid(), v_schedule_id, 'CREATED', TRUE,
+                        p_interval_seconds, p_policy_version, session_user
+                    );
                     RETURN v_schedule_id;
                 END
                 $function$
@@ -617,7 +624,7 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                 SET search_path = pg_catalog, backup_control
                 AS $function$
                 DECLARE
-                    v_rows INTEGER;
+                    v_schedule backup_control.backup_schedules%ROWTYPE;
                 BEGIN
                     IF NOT pg_has_role(session_user, 'controlador_backup_schedule_admin', 'MEMBER') THEN
                         RAISE EXCEPTION 'schedule administrator identity required';
@@ -627,9 +634,21 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     END IF;
                     UPDATE backup_control.backup_schedules
                     SET enabled = p_enabled, updated_at = clock_timestamp()
-                    WHERE schedule_id = p_schedule_id;
-                    GET DIAGNOSTICS v_rows = ROW_COUNT;
-                    RETURN v_rows = 1;
+                    WHERE schedule_id = p_schedule_id
+                    RETURNING * INTO v_schedule;
+                    IF NOT FOUND THEN
+                        RETURN FALSE;
+                    END IF;
+                    INSERT INTO backup_control.backup_schedule_audit (
+                        audit_id, schedule_id, action, enabled,
+                        interval_seconds, policy_version, changed_by
+                    ) VALUES (
+                        gen_random_uuid(), v_schedule.schedule_id,
+                        CASE WHEN p_enabled THEN 'ENABLED' ELSE 'DISABLED' END,
+                        v_schedule.enabled, v_schedule.interval_seconds,
+                        v_schedule.policy_version, session_user
+                    );
+                    RETURN TRUE;
                 END
                 $function$
                 """,
@@ -665,8 +684,8 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                         FROM backup_control.backup_schedules AS s
                         WHERE s.enabled AND s.next_run_at <= clock_timestamp()
                         ORDER BY s.next_run_at, s.schedule_id
-                        FOR UPDATE SKIP LOCKED
                         LIMIT v_policy.max_materialize_batch
+                        FOR UPDATE SKIP LOCKED
                     ),
                     inserted AS (
                         INSERT INTO backup_control.backup_runs (
@@ -733,6 +752,17 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     IF NOT FOUND THEN
                         RAISE EXCEPTION 'backup policy is not configured';
                     END IF;
+                    UPDATE backup_control.backup_runs
+                    SET status = 'FAILED',
+                        finished_at = clock_timestamp(),
+                        error_code = 'LEASE_EXHAUSTED',
+                        lease_owner = NULL,
+                        lease_token_hash = NULL,
+                        lease_expires_at = NULL
+                    WHERE status = 'RUNNING'
+                      AND lease_expires_at <= clock_timestamp()
+                      AND attempt_count >= v_policy.max_attempts;
+
                     SELECT * INTO v_run
                     FROM backup_control.backup_runs AS r
                     WHERE (
@@ -741,10 +771,11 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                     ) OR (
                         r.status = 'RUNNING'
                         AND r.lease_expires_at <= clock_timestamp()
+                        AND r.attempt_count < v_policy.max_attempts
                     )
                     ORDER BY r.available_at, r.created_at, r.run_id
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 1;
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED;
                     IF NOT FOUND THEN
                         RETURN;
                     END IF;
@@ -890,6 +921,9 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                 """,
                 """
                 REVOKE ALL ON TABLE backup_control.backup_policy FROM PUBLIC
+                """,
+                """
+                REVOKE ALL ON TABLE backup_control.backup_schedule_audit FROM PUBLIC
                 """,
                 """
                 REVOKE ALL ON FUNCTION backup_control.configure_backup_policy(
