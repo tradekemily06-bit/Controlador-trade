@@ -83,7 +83,10 @@ class UnifiedEcosystemApplication:
             "request_id": route.request_id,
             "area": route.area.value,
             "area_name": route.area_contract.name,
-            "status": "CONNECTED",
+            "status": "HANDLER_REGISTERED",
+            "handler_registration_status": "REGISTERED",
+            "service_status": result.get("status", "STATUS_NOT_REPORTED"),
+            "functional_readiness": "NOT_ATTESTED",
             "result": dict(result),
             "execution_authorized": False,
         }
