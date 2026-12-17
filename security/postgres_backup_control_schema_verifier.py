@@ -287,6 +287,31 @@ class PostgresBackupControlSchemaVerifier:
                 raise PostgresBackupControlSchemaVerificationError(
                     "backup worker, schedule administrator, and attestation verifier identities must be separate"
                 )
+            cursor.execute(
+                """
+                SELECT granted.rolname, member.rolname,
+                       membership.inherit_option, membership.set_option
+                FROM pg_auth_members AS membership
+                JOIN pg_roles AS granted ON granted.oid = membership.roleid
+                JOIN pg_roles AS member ON member.oid = membership.member
+                WHERE granted.rolname = ANY(%s)
+                  AND member.rolcanlogin
+                ORDER BY granted.rolname, member.rolname
+                """,
+                (list(GROUP_ROLES),),
+            )
+            memberships = cursor.fetchall()
+            memberships_by_role = {role_name: [] for role_name in GROUP_ROLES}
+            for role_name, member_name, inherit_option, set_option in memberships:
+                if inherit_option is not True or set_option is not True:
+                    raise PostgresBackupControlSchemaVerificationError(
+                        f"backup service login membership must enable INHERIT and SET: {member_name}"
+                    )
+                memberships_by_role[str(role_name)].append(str(member_name))
+            if any(not members for members in memberships_by_role.values()):
+                raise PostgresBackupControlSchemaVerificationError(
+                    "each backup service role requires a dedicated login identity"
+                )
             if set(roles) != {OWNER_ROLE, *GROUP_ROLES}:
                 raise PostgresBackupControlSchemaVerificationError(
                     "one or more required backup-control roles are missing"
