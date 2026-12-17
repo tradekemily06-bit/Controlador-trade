@@ -402,7 +402,9 @@ class PostgresBackupControlSchemaVerifier:
             required_fragments = (
                 "schedule_kind", "interval_seconds", "policy_version", "created_by",
                 "scheduled_for", "attempt_count", "lease_token_hash", "fencing_token",
-                "finished_at", "completed", "restore_evidence_sha256",\n                "max_materialize_batch", "max_catchup_occurrences", "retryable_error_codes",\n                "changed_by", "action",
+                "finished_at", "completed", "restore_evidence_sha256",
+                "max_materialize_batch", "max_catchup_occurrences", "retryable_error_codes",
+                "changed_by", "action",
             )
             if not all(fragment in definitions for fragment in required_fragments):
                 raise PostgresBackupControlSchemaVerificationError(
