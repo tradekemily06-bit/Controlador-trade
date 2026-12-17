@@ -328,7 +328,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
         self.assertFalse(verification["direct_table_grants"])
         self.assertFalse(verification["public_grants"])
 
-    def test_database_operations_require_explicit_policy_and_enforce_lease_fencing(self):
+    def test_z_database_operations_require_explicit_policy_and_enforce_lease_fencing(self):
         with self.admin.cursor() as cursor:
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
             cursor.execute("SET ROLE controlador_backup_worker")
