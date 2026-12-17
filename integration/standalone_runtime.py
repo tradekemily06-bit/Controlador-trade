@@ -313,10 +313,15 @@ def _validate_backup_scheduler_mode(
     """Never run the legacy SQLite backup scheduler for shared PostgreSQL runtimes."""
     if type(backup_enabled) is not bool or type(shared_storage_required) is not bool:
         raise TypeError("backup scheduler mode flags must be booleans")
-    if backup_enabled and shared_storage_required:
+    if shared_storage_required:
+        if backup_enabled:
+            raise RuntimeError(
+                "shared-storage runtime cannot use the SQLite backup scheduler; "
+                "a PostgreSQL-native backup scheduler must be injected"
+            )
         raise RuntimeError(
-            "shared-storage runtime cannot use the SQLite backup scheduler; "
-            "a PostgreSQL-native backup scheduler must be injected"
+            "shared-storage runtime requires an integrated PostgreSQL-native "
+            "backup scheduler; remote startup is blocked until it is available"
         )
 
 
