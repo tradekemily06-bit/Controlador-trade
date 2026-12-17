@@ -283,6 +283,30 @@ def _cleanup_failed_startup(process_lock: Any, workers: tuple[tuple[Any, str], .
     return still_running
 
 
+def _select_assistant_conversation_store(
+    runtime_dir: str | Path,
+    storage,
+    *,
+    shared_storage_required: bool,
+):
+    """Select tenant-scoped shared history or local-only SQLite, never silently fall back."""
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if storage is None:
+        if shared_storage_required:
+            raise RuntimeError(
+                "shared assistant conversation storage is required; SQLite fallback is forbidden"
+            )
+        return AssistantConversationStore(Path(runtime_dir) / "assistant-conversations.sqlite3")
+    if not all(
+        callable(getattr(storage, name, None))
+        for name in ("initialize_schema", "list", "history", "append", "delete")
+    ):
+        raise TypeError("assistant conversation storage adapter is incomplete")
+    storage.initialize_schema()
+    return storage
+
+
 def _build_legacy_notification_outbox(runtime_dir: str | Path, *, shared_storage_required: bool):
     """Keep the process-global SQLite outbox out of shared-storage runtimes."""
     if type(shared_storage_required) is not bool:
@@ -1279,16 +1303,11 @@ class StandaloneRuntime:
                 self.tenant_market_monitor.start()
                 self.timeframe_worker_status["account"] = "RUNNING"
 
-            if assistant_conversation_storage is None:
-                self.conversation_store = AssistantConversationStore(
-                    self.runtime_dir / "assistant-conversations.sqlite3"
-                )
-            else:
-                if not all(callable(getattr(assistant_conversation_storage, name, None))
-                           for name in ("initialize_schema", "list", "history", "append", "delete")):
-                    raise TypeError("assistant conversation storage adapter is incomplete")
-                assistant_conversation_storage.initialize_schema()
-                self.conversation_store = assistant_conversation_storage
+            self.conversation_store = _select_assistant_conversation_store(
+                self.runtime_dir,
+                assistant_conversation_storage,
+                shared_storage_required=remote_persistence_required,
+            )
             self.assistant = EcosystemAssistant(
                 store=self.conversation_store,
                 service=self.ecosystem_service,
