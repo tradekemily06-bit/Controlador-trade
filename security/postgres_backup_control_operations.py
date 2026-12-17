@@ -209,8 +209,8 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                         FROM backup_control.backup_schedules AS s
                         WHERE s.enabled AND s.next_run_at <= clock_timestamp()
                         ORDER BY s.next_run_at, s.schedule_id
-                        FOR UPDATE SKIP LOCKED
                         LIMIT v_policy.max_materialize_batch
+                        FOR UPDATE SKIP LOCKED
                     ),
                     inserted AS (
                         INSERT INTO backup_control.backup_runs (
@@ -299,8 +299,8 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                         AND r.attempt_count < v_policy.max_attempts
                     )
                     ORDER BY r.available_at, r.created_at, r.run_id
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 1;
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED;
                     IF NOT FOUND THEN
                         RETURN;
                     END IF;
