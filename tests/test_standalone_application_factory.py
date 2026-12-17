@@ -81,23 +81,23 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
         app = build_standalone_application(ecosystem_service=FakeService())
         architecture = app.architecture()
         self.assertEqual(architecture["architecture"], "ONE_SHARED_INTELLIGENCE")
-        self.assertEqual(architecture["area_handler_status"]["command_cabin"], "CONNECTED")
-        self.assertEqual(architecture["area_handler_status"]["analysis"], "CONNECTED")
-        self.assertEqual(architecture["area_handler_status"]["study"], "CONNECTED")
-        self.assertEqual(architecture["area_handler_status"]["memory"], "CONNECTED")
-        self.assertEqual(architecture["area_handler_status"]["control_center"], "CONNECTED")
-        self.assertEqual(architecture["area_handler_status"]["tax_reserve"], "CONNECTED")
-        self.assertEqual(architecture["area_handler_status"]["ecosystem_assistant"], "CONNECTED")
-        self.assertEqual(len(architecture["area_handler_status"]), 7)
-        self.assertTrue(architecture["all_area_handlers_connected"])
+        self.assertEqual(architecture["area_handler_registration_status"]["command_cabin"], "HANDLER_REGISTERED")
+        self.assertEqual(architecture["area_handler_registration_status"]["analysis"], "HANDLER_REGISTERED")
+        self.assertEqual(architecture["area_handler_registration_status"]["study"], "HANDLER_REGISTERED")
+        self.assertEqual(architecture["area_handler_registration_status"]["memory"], "HANDLER_REGISTERED")
+        self.assertEqual(architecture["area_handler_registration_status"]["control_center"], "HANDLER_REGISTERED")
+        self.assertEqual(architecture["area_handler_registration_status"]["tax_reserve"], "HANDLER_REGISTERED")
+        self.assertEqual(architecture["area_handler_registration_status"]["ecosystem_assistant"], "HANDLER_REGISTERED")
+        self.assertEqual(len(architecture["area_handler_registration_status"]), 7)
+        self.assertTrue(architecture["all_area_handlers_registered"])
 
     def test_fiscal_and_assistant_areas_remain_routable_when_unconfigured(self):
         app = build_standalone_application(ecosystem_service=FakeService())
         fiscal = app.handle(area=ApplicationArea.TAX_RESERVE, task="consultar")
         assistant = app.handle(area=ApplicationArea.ECOSYSTEM_ASSISTANT, task="consultar")
-        self.assertEqual(fiscal["status"], "CONNECTED")
+        self.assertEqual(fiscal["status"], "HANDLER_REGISTERED")
         self.assertEqual(fiscal["result"]["status"], "NOT_CONFIGURED")
-        self.assertEqual(assistant["status"], "CONNECTED")
+        self.assertEqual(assistant["status"], "HANDLER_REGISTERED")
         self.assertEqual(assistant["result"]["status"], "NOT_CONFIGURED")
         self.assertFalse(fiscal["execution_authorized"])
         self.assertFalse(assistant["execution_authorized"])
@@ -105,7 +105,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
     def test_command_cabin_is_read_only(self):
         app = build_standalone_application(ecosystem_service=FakeService())
         result = app.handle(area=ApplicationArea.COMMAND_CABIN, task="status")
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertFalse(result["execution_authorized"])
         self.assertFalse(result["result"]["execution_authorized"])
 
@@ -137,7 +137,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 task="consultar",
                 context={"operation": operation},
             )
-            self.assertEqual(result["status"], "CONNECTED")
+            self.assertEqual(result["status"], "HANDLER_REGISTERED")
             self.assertIn(expected, result["result"])
 
 
@@ -161,7 +161,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
             area=ApplicationArea.ECOSYSTEM_ASSISTANT,
             task="Explique o estado do ecossistema",
         )
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertEqual(assistant.received["architecture"], "ONE_SHARED_INTELLIGENCE")
         self.assertEqual(assistant.received["area"], "ecosystem_assistant")
         self.assertIn("risk_assessment", assistant.received["shared_capabilities"])
@@ -174,7 +174,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
             task="consultar tentativas",
             context={"operation": "attempts"},
         )
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertEqual(result["result"]["attempts"], [])
         self.assertFalse(result["execution_authorized"])
 
@@ -185,7 +185,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
             task="replay de laboratório",
             context={"operation": "replay", "cases": [{"symbol": "EURUSD"}]},
         )
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertEqual(result["result"]["replay"][0]["symbol"], "EURUSD")
         self.assertFalse(result["execution_authorized"])
 
@@ -344,7 +344,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 },
             )
 
-            self.assertEqual(result["status"], "CONNECTED")
+            self.assertEqual(result["status"], "HANDLER_REGISTERED")
             replay = result["result"]
             self.assertEqual(
                 replay["data_provenance"]["persisted_market_snapshot"]["snapshot_id"],
@@ -389,7 +389,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 "gap_buffer_ticks": 3.0,
             },
         )
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertEqual(result["result"]["status"], "RESEARCH_SIZE_AVAILABLE")
         self.assertEqual(result["result"]["quantity"], 0.18)
         self.assertFalse(result["result"]["execution_authorized"])
@@ -405,7 +405,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 "instrument_specification": {},
             },
         )
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertEqual(result["result"]["status"], "INSUFFICIENT_OR_INVALID_RISK_INPUTS")
         self.assertFalse(result["execution_authorized"])
 
@@ -432,7 +432,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 "periods_per_year": 252,
             },
         )
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertEqual(
             result["result"]["cost_status"],
             "BENCHMARK_COSTS_NOT_ATTESTED_NET",
@@ -462,7 +462,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 "outcome_basis": "NET_PROFIT_AFTER_ALL_COSTS",
             },
         )
-        self.assertEqual(result["status"], "CONNECTED")
+        self.assertEqual(result["status"], "HANDLER_REGISTERED")
         self.assertEqual(result["result"]["status"], "DESCRIPTIVE_SAMPLE_AVAILABLE")
         self.assertFalse(result["result"]["calibrated_probability_model_established"])
         self.assertFalse(result["result"]["promotion_allowed"])
@@ -502,7 +502,7 @@ if __name__ == "__main__":
                 task="persistir avaliação de robustez",
                 context=context,
             )
-            self.assertEqual(evaluated["status"], "CONNECTED")
+            self.assertEqual(evaluated["status"], "HANDLER_REGISTERED")
             self.assertEqual(evaluated["result"]["persistence_status"], "RECORDED")
             self.assertFalse(evaluated["result"]["execution_authorized"])
             self.assertFalse(evaluated["result"]["promotion_allowed"])
@@ -585,7 +585,7 @@ def test_remote_study_replay_uses_verified_request_tenant_not_global_replay():
         },
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert service.received == ([{"symbol": "EURUSD"}], request_owner)
     assert result["result"]["replay"][0]["symbol"] == "EURUSD"
     assert result["execution_authorized"] is False
@@ -615,7 +615,7 @@ def test_remote_study_replay_fails_closed_when_tenant_replay_is_missing():
         },
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["status"] == "TENANT_SCOPED_REPLAY_NOT_CONNECTED"
     assert result["execution_authorized"] is False
     assert result["result"]["promotion_allowed"] is False
@@ -650,7 +650,7 @@ def test_study_handler_prefers_verified_request_tenant_over_local_context():
             "verified_tenant_context": request_owner,
         },
     )
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert ledger.received == (request_owner, "exp-remote")
     assert result["result"]["strategy_trials"] == [{"trial_id": "trial-remote"}]
     assert result["execution_authorized"] is False
@@ -688,9 +688,11 @@ def test_seven_visible_areas_share_one_read_only_simulation_facade():
         "command_cabin", "analysis", "study", "memory",
         "tax_reserve", "ecosystem_assistant", "control_center",
     }
-    assert set(architecture["area_handler_status"]) == visible
-    assert all(value == "CONNECTED" for value in architecture["area_handler_status"].values())
-    assert architecture["all_area_handlers_connected"] is True
+    assert set(architecture["area_handler_registration_status"]) == visible
+    assert all(value == "REGISTERED" for value in architecture["area_handler_registration_status"].values())
+    assert architecture["all_area_handlers_registered"] is True
+    assert set(architecture["area_functional_readiness"]) == visible
+    assert all(value == "NOT_ATTESTED" for value in architecture["area_functional_readiness"].values())
     assert "decision_memory" in architecture["internal_capabilities"]
 
     requests = (
@@ -722,7 +724,7 @@ def test_seven_visible_areas_share_one_read_only_simulation_facade():
         app.handle(area=area, task=task, context=context)
         for area, task, context in requests
     ]
-    assert all(item["status"] == "CONNECTED" for item in results)
+    assert all(item["status"] == "HANDLER_REGISTERED" for item in results)
     assert all(item["execution_authorized"] is False for item in results)
     assert all(
         item.get("result", {}).get("execution_authorized", False) is False
@@ -767,7 +769,7 @@ def test_fiscal_handler_prefers_verified_request_tenant_over_local_context():
         },
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert factory.received == request_owner
     assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
     assert result["result"]["reserve"]["owner"] == "tenant:opaque-owner"
@@ -799,7 +801,7 @@ def test_fiscal_handler_does_not_trust_plain_request_tenant_context():
         context={"tenant_context": spoofed_owner},
     )
 
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["scope"] == "LOCAL_SINGLE_USER"
     assert result["result"]["reserve"]["owner"] == "legacy-local-owner"
     assert result["execution_authorized"] is False
@@ -859,7 +861,7 @@ def test_remote_study_snapshot_write_uses_verified_tenant_storage_end_to_end():
                 "verified_tenant_context": owner,
             },
         )
-        assert result["status"] == "CONNECTED"
+        assert result["status"] == "HANDLER_REGISTERED"
         assert result["result"]["status"] == "TENANT_STUDY_SNAPSHOT_SAVED"
         assert result["result"]["scope"] == "TENANT_AND_SUBJECT"
         assert result["result"]["counts"] == {
@@ -897,7 +899,7 @@ def test_remote_study_snapshot_write_fails_closed_without_tenant_store():
             "verified_tenant_context": owner,
         },
     )
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["status"] == "TENANT_STUDY_STORE_NOT_CONNECTED"
     assert result["execution_authorized"] is False
 
@@ -919,7 +921,7 @@ def test_local_study_cannot_call_remote_tenant_snapshot_write():
             "verified_tenant_context": local_owner,
         },
     )
-    assert result["status"] == "CONNECTED"
+    assert result["status"] == "HANDLER_REGISTERED"
     assert result["result"]["status"] == "REMOTE_VERIFIED_TENANT_CONTEXT_REQUIRED"
     assert result["execution_authorized"] is False
 
