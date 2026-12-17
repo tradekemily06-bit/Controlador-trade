@@ -39,7 +39,7 @@ Migration 27 must create the owner and worker group roles idempotently, then cre
 
 The database API should expose only narrow operations:
 
-1. `materialize_due_occurrences(now, limit)`: atomically locks due schedule rows with `FOR UPDATE SKIP LOCKED`, inserts one run per due occurrence with `ON CONFLICT DO NOTHING`, and advances `next_run_at` only in the same transaction. Bounded catch-up prevents an outage from creating an unbounded burst.
+1. `materialize_due_occurrences()`: uses database time and a database-side bounded catch-up policy, atomically locks due schedule rows with `FOR UPDATE SKIP LOCKED`, inserts one run per due occurrence with `ON CONFLICT DO NOTHING`, and advances `next_run_at` only in the same transaction. The caller cannot supply an arbitrary clock or unbounded materialization limit.
 2. `claim_backup_run()`: derives the worker identity from the authenticated database session (`session_user`), uses database time, and applies lease duration from a bounded database-side policy; it atomically selects an available pending/retry run or an expired lease with `FOR UPDATE SKIP LOCKED`, increments its fencing token, sets a fresh unpredictable lease token/owner/expiry, and returns only the claimed run metadata. The caller must not supply an arbitrary worker identity or clock.
 3. `renew_backup_run_lease(run_id, lease_token, fencing_token)`: uses database time and the bounded lease policy; succeeds only for the current unexpired lease, authenticated session identity, and exact fencing token.
 4. `complete_backup_run(run_id, lease_token, fencing_token, evidence)`: succeeds only for the current lease; stores bounded evidence references/checksums and marks the run complete. The worker must provide a verified result from the backup/restore/off-site pipeline, not arbitrary success booleans.
@@ -51,7 +51,7 @@ Every transition must be compare-and-set against the authenticated `session_user
 
 The worker is a separately supervised process/service, independent of the HTTP runtime. It owns its own restricted PostgreSQL login and approved cloud identity. It performs:
 
-1. materialize and claim due work;
+1. materialize and claim due work using database time and the authenticated deployment identity;
 2. run the existing PostgreSQL dump -> immutable off-site upload/read-back -> isolated restore -> externally signed manifest pipeline;
 3. verify the returned signed manifest with a configured trusted public key and expected source identity;
 4. complete the run with exact backup checksum, object version reference, restore result, and signed attestation ID;
@@ -66,7 +66,7 @@ The worker must have bounded concurrency, bounded retry/backoff, execution deadl
 The HTTP runtime must not create or supervise the backup worker as an in-process thread. Remote startup remains blocked unless a separately deployed backup-worker readiness adapter verifies all of the following from trusted deployment evidence:
 
 - the PostgreSQL schema version and exact control-plane schema/table/constraint/role/function/grant contract are present, independently of the tenant RLS schema verifier;
-- the scheduler control-plane can materialize and claim work using the dedicated identity;
+- the scheduler control-plane can materialize and claim work using the dedicated identity without caller-supplied clock, lease duration, worker identity, or retry timestamp;
 - an independent worker heartbeat is recent and belongs to the expected deployment identity;
 - the most recent required backup run has a valid signed manifest and verified isolated restore/off-site evidence;
 - configured RPO/RTO policy is present and within the operator-approved limits;
