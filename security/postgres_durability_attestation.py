@@ -166,5 +166,6 @@ def verify_postgres_durability_attestation(
         "expires_at": expires.isoformat(),
         "restore_completed_at": restore_completed.isoformat(),
         "manifest_sha256": hashlib.sha256(canonical).hexdigest(),
+        "manifest_file_sha256": hashlib.sha256(raw).hexdigest(),
         "production_durable_claim_trusted": True,
     }
