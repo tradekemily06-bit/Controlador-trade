@@ -145,6 +145,20 @@ class BackupControlMigrationTests(unittest.TestCase):
         self.assertEqual((connection.commits, connection.rollbacks), (0, 1))
         self.assertTrue(connection.closed and connection.cursor_closed)
 
+
+    def test_schema_verifier_requires_explicit_read_only_authority(self):
+        class UnprivilegedFactory:
+            shared_database = True
+
+            def __call__(self):
+                raise AssertionError("connection must not be opened without verification authority")
+
+        with self.assertRaisesRegex(
+            PostgresBackupControlSchemaVerificationError,
+            "verification authority",
+        ):
+            PostgresBackupControlSchemaVerifier(UnprivilegedFactory()).verify()
+
     def test_checksum_is_stable_and_sensitive_to_sql(self):
         first = BackupControlMigration(1, "initial", ("CREATE TABLE a (id TEXT)",))
         self.assertEqual(first.checksum, BackupControlMigration(1, "initial", ("CREATE TABLE a (id TEXT)",)).checksum)
@@ -156,6 +170,10 @@ import os
 from uuid import uuid4
 
 from security.postgres_backup_control_schema import backup_control_migrations
+from security.postgres_backup_control_schema_verifier import (
+    PostgresBackupControlSchemaVerificationError,
+    PostgresBackupControlSchemaVerifier,
+)
 
 _DSN = os.getenv("CONTROLADOR_TEST_POSTGRES_DSN", "").strip()
 try:
@@ -268,6 +286,19 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             for tenant_schema in self.tenant_schemas:
                 cursor.execute("SELECT count(*) FROM pg_tables WHERE schemaname = %s", (tenant_schema,))
                 self.assertEqual(cursor.fetchone()[0], 0)
+
+        class ReadOnlyVerifierFactory:
+            shared_database = True
+            backup_control_schema_verification_allowed = True
+
+            def __call__(_self):
+                return psycopg.connect(_DSN)
+
+        verification = PostgresBackupControlSchemaVerifier(ReadOnlyVerifierFactory()).verify()
+        self.assertTrue(verification["schema_verified"])
+        self.assertEqual(verification["schema_version"], 1)
+        self.assertFalse(verification["direct_table_grants"])
+        self.assertFalse(verification["public_grants"])
 
 
 if __name__ == "__main__":
