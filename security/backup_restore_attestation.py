@@ -154,17 +154,23 @@ def create_backup_restore_attestation_from_durability_manifest(
     unless the existing signed manifest passes its verifier.
     """
     from security.postgres_durability_attestation import (
+        PostgresDurabilityAttestationError,
         verify_postgres_durability_attestation,
     )
 
-    verified_manifest = verify_postgres_durability_attestation(
-        manifest_path,
-        durability_public_key_b64,
-        expected_host=expected_host,
-        expected_database=expected_database,
-        expected_signing_key_ref=expected_signing_key_ref,
-        now=now,
-    )
+    try:
+        verified_manifest = verify_postgres_durability_attestation(
+            manifest_path,
+            durability_public_key_b64,
+            expected_host=expected_host,
+            expected_database=expected_database,
+            expected_signing_key_ref=expected_signing_key_ref,
+            now=now,
+        )
+    except PostgresDurabilityAttestationError as exc:
+        raise BackupRestoreAttestationError(
+            "signed durability manifest did not satisfy the runtime attestation contract"
+        ) from exc
     manifest_file = Path(manifest_path)
     try:
         import os
