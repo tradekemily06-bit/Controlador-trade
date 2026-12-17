@@ -730,6 +730,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         $migration$
                         """,
                     ),
+                ),
                 PostgresMigration(
                     version=28,
                     name="apply_identity_membership_function_acl_as_owner",
@@ -752,7 +753,6 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         """,
                         "RESET ROLE",
                     ),
-                ),
                 ),
             ),
         )
