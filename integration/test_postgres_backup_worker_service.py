@@ -184,3 +184,47 @@ def test_host_main_fails_closed_without_deployment_factory(tmp_path, monkeypatch
     assert payload["process_healthy"] is False
     assert payload["backup_readiness"] is False
     assert payload["last_error_type"] == "RuntimeError"
+
+
+def test_foreground_service_refreshes_health_during_long_backup_cycle():
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+    worker_calls = {"count": 0}
+    reports = []
+
+    class SlowWorker:
+        def run_once(self):
+            worker_calls["count"] += 1
+            entered.set()
+            assert release.wait(timeout=2.0)
+            return {"status": "COMPLETED"}
+
+    def release_after_heartbeat():
+        assert entered.wait(timeout=1.0)
+        # Allow multiple heartbeat intervals while run_once remains active.
+        threading.Event().wait(0.18)
+        release.set()
+
+    releaser = threading.Thread(target=release_after_heartbeat, daemon=True)
+    releaser.start()
+
+    result = run_postgres_backup_worker_service(
+        SlowWorker(),
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        health_reporter=reports.append,
+        health_poll_interval_seconds=0.05,
+        stop_requested=lambda: worker_calls["count"] >= 1,
+    )
+    releaser.join(timeout=1.0)
+
+    during_cycle = [
+        item for item in reports
+        if item.get("cycle_in_progress") is True
+    ]
+    assert len(during_cycle) >= 2
+    assert all(item["backup_readiness"] is False for item in reports)
+    assert result["cycle_in_progress"] is False
+    assert result["state"] == "STOPPED"
