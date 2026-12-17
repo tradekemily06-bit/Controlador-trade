@@ -281,9 +281,11 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             self.assertEqual(apply_backup_control_migrations(TenantContextFactory(), migrations), 3)
 
         with self.admin.cursor() as cursor:
+            cursor.execute("SET ROLE controlador_backup_scheduler_owner")
             cursor.execute("SELECT version, name, checksum FROM backup_control.schema_migrations")
             history = cursor.fetchall()
             self.assertEqual([row[0] for row in history], [1, 2, 3])
+            cursor.execute("RESET ROLE")
             cursor.execute(
                 """
                 SELECT tablename, tableowner
@@ -329,11 +331,13 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
     def test_database_operations_require_explicit_policy_and_enforce_lease_fencing(self):
         with self.admin.cursor() as cursor:
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SET ROLE controlador_backup_worker")
             with self.assertRaises(psycopg.Error):
                 cursor.execute("SELECT backup_control.materialize_due_occurrences()")
             cursor.execute("RESET SESSION AUTHORIZATION")
 
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SET ROLE controlador_backup_worker")
             with self.assertRaises(psycopg.Error):
                 cursor.execute(
                     """
@@ -345,6 +349,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             cursor.execute("RESET SESSION AUTHORIZATION")
 
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
+            cursor.execute("SET ROLE controlador_backup_schedule_admin")
             cursor.execute(
                 """
                 SELECT backup_control.configure_backup_policy(
@@ -375,6 +380,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             )
 
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SELECT backup_control.materialize_due_occurrences()")
             self.assertEqual(cursor.fetchone()[0], 1)
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
@@ -401,6 +407,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (run_id,),
             )
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             second_claim = cursor.fetchone()
             self.assertIsNotNone(second_claim)
@@ -437,6 +444,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             self.assertTrue(all(row[1] == "bc_backup_admin_login" for row in audit_rows))
 
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
+            cursor.execute("SET ROLE controlador_backup_schedule_admin")
             cursor.execute(
                 "SELECT backup_control.create_backup_schedule(1, 'ci-crash-recovery-v1')"
             )
@@ -447,6 +455,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (crash_schedule_id,),
             )
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SELECT backup_control.materialize_due_occurrences()")
             self.assertEqual(cursor.fetchone()[0], 1)
             for expected_attempt in (1, 2, 3):
@@ -461,6 +470,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                     (crash_run_id,),
                 )
                 cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             self.assertIsNone(cursor.fetchone())
             cursor.execute("RESET SESSION AUTHORIZATION")
@@ -471,6 +481,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
             self.assertEqual(cursor.fetchone(), ("FAILED", 3, "LEASE_EXHAUSTED"))
 
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_admin_login")
+            cursor.execute("SET ROLE controlador_backup_schedule_admin")
             cursor.execute(
                 "SELECT backup_control.create_backup_schedule(1, 'ci-attestation-v1')"
             )
@@ -481,6 +492,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 (attestation_schedule_id,),
             )
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_worker_login")
+            cursor.execute("SET ROLE controlador_backup_worker")
             cursor.execute("SELECT backup_control.materialize_due_occurrences()")
             self.assertEqual(cursor.fetchone()[0], 1)
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
@@ -507,6 +519,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 )
             cursor.execute("RESET SESSION AUTHORIZATION")
             cursor.execute("SET SESSION AUTHORIZATION bc_backup_verifier_login")
+            cursor.execute("SET ROLE controlador_backup_attestation_verifier")
             cursor.execute(
                 """
                 SELECT backup_control.complete_backup_run(
