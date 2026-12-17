@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from security.postgres_backup_control_migrations import BackupControlMigration
 from security.postgres_backup_control_operations import backup_control_operation_migrations
+from security.postgres_backup_control_attestation import backup_control_attestation_migrations
 
 
 def backup_control_migrations() -> tuple[BackupControlMigration, ...]:
@@ -161,4 +162,5 @@ def backup_control_migrations() -> tuple[BackupControlMigration, ...]:
             ),
         ),
         *backup_control_operation_migrations(),
+        *backup_control_attestation_migrations(),
     )
