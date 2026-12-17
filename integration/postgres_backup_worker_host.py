@@ -76,6 +76,8 @@ def _write_health(path: Path, snapshot: Mapping[str, Any]) -> None:
         "backup_readiness": False,
         "last_cycle_status": snapshot.get("last_cycle_status"),
         "last_cycle_age_seconds": snapshot.get("last_cycle_age_seconds"),
+        "cycle_in_progress": snapshot.get("cycle_in_progress") is True,
+        "cycle_started_at_unix": snapshot.get("cycle_started_at_unix"),
         "consecutive_failures": int(snapshot.get("consecutive_failures", 0)),
         "last_error_type": snapshot.get("last_error_type"),
     }
