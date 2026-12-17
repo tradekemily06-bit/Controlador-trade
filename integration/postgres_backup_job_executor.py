@@ -111,6 +111,7 @@ class PostgresOffsiteBackupJobExecutor:
             signed = sign_postgres_durability_manifest_with_kms(
                 source_dsn=self._source_dsn,
                 restore_and_offsite_report=report,
+                kms_key_id=self._expected_signing_key_arn,
                 expected_signing_key_arn=self._expected_signing_key_arn,
                 manifest_path=manifest_path,
                 s3_client=self._s3_client,
