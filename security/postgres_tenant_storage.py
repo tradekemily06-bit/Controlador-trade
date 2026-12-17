@@ -730,6 +730,29 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         $migration$
                         """,
                     ),
+                PostgresMigration(
+                    version=28,
+                    name="apply_identity_membership_function_acl_as_owner",
+                    statements=(
+                        "SET LOCAL ROLE controlador_identity_verifier",
+                        """
+                        DO $migration$
+                        DECLARE target_schema TEXT := current_schema();
+                        BEGIN
+                            EXECUTE format(
+                                'REVOKE ALL ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) FROM PUBLIC',
+                                target_schema
+                            );
+                            EXECUTE format(
+                                'GRANT EXECUTE ON FUNCTION %I.is_active_membership(TEXT, TEXT, TEXT) TO controlador_identity_reader',
+                                target_schema
+                            );
+                        END
+                        $migration$
+                        """,
+                        "RESET ROLE",
+                    ),
+                ),
                 ),
             ),
         )
