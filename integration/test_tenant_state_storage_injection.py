@@ -5,6 +5,7 @@ import pytest
 from integration.standalone_runtime import (
     _build_legacy_notification_outbox,
     _select_assistant_conversation_store,
+    _select_ecosystem_state_store,
     _select_local_fiscal_repositories,
     _select_tenant_state_storage,
 )
@@ -193,3 +194,35 @@ def test_runtime_accepts_injected_storage_with_complete_atomic_contract(tmp_path
 def test_runtime_rejects_injected_storage_without_atomic_batch_and_index_operations():
     with pytest.raises(TypeError, match="TenantAtomicListStorage"):
         _select_tenant_state_storage(None, InMemoryTenantStorage())
+
+
+def test_remote_runtime_does_not_create_global_ecosystem_state_sqlite(tmp_path):
+    runtime_dir = tmp_path / "remote-runtime"
+
+    store = _select_ecosystem_state_store(
+        runtime_dir,
+        shared_storage_required=True,
+    )
+
+    assert store is None
+    assert not runtime_dir.exists()
+
+
+def test_local_simulation_keeps_global_ecosystem_state_sqlite(tmp_path):
+    runtime_dir = tmp_path / "local-runtime"
+
+    store = _select_ecosystem_state_store(
+        runtime_dir,
+        shared_storage_required=False,
+    )
+
+    assert store.__class__.__name__ == "EcosystemStateStore"
+    assert (runtime_dir / "ecosystem-state.sqlite3").is_file()
+
+
+def test_ecosystem_state_storage_gate_requires_boolean(tmp_path):
+    with pytest.raises(TypeError, match="shared_storage_required must be a boolean"):
+        _select_ecosystem_state_store(
+            tmp_path / "invalid-runtime",
+            shared_storage_required=1,
+        )
