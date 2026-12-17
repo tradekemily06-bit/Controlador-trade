@@ -64,6 +64,8 @@ def run_postgres_backup_worker_service(
         "backup_readiness": False,
         "last_cycle_status": None,
         "last_cycle_age_seconds": None,
+        "cycle_in_progress": False,
+        "cycle_started_at_unix": None,
         "consecutive_failures": 0,
         "last_error_type": None,
     }
@@ -99,9 +101,35 @@ def run_postgres_backup_worker_service(
             if stop_requested is not None and stop_requested():
                 stop_event.set()
                 break
+            cycle_heartbeat_stop = threading.Event()
+            heartbeat_errors: list[BaseException] = []
+
+            def publish_cycle_heartbeat() -> None:
+                while not cycle_heartbeat_stop.wait(health_interval):
+                    try:
+                        report(force=True)
+                    except BaseException as exc:
+                        heartbeat_errors.append(exc)
+                        stop_event.set()
+                        return
+
+            state["cycle_in_progress"] = True
+            state["cycle_started_at_unix"] = time.time()
+            heartbeat_thread = threading.Thread(
+                target=publish_cycle_heartbeat,
+                name="postgres-backup-health-heartbeat",
+                daemon=True,
+            )
+            heartbeat_thread.start()
             try:
                 result = worker.run_once()
-                if not isinstance(result, Mapping):
+            finally:
+                cycle_heartbeat_stop.set()
+                heartbeat_thread.join(timeout=max(1.0, health_interval * 2))
+                state["cycle_in_progress"] = False
+            if heartbeat_errors:
+                raise RuntimeError("backup worker health reporting failed") from heartbeat_errors[0]
+            if not isinstance(result, Mapping):
                     raise RuntimeError("backup worker returned an invalid cycle result")
                 status = result.get("status")
                 if status not in {"IDLE", "COMPLETED", "LEASE_LOST", "RETRY", "FAILED"}:
@@ -132,6 +160,7 @@ def run_postgres_backup_worker_service(
             stop_event.wait(delay)
         state["state"] = "STOPPED"
         state["process_healthy"] = False
+        state["cycle_in_progress"] = False
         report(force=True)
     finally:
         stop_event.set()
