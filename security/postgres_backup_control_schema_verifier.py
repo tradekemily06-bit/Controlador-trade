@@ -206,6 +206,13 @@ class PostgresBackupControlSchemaVerifier:
                        has_table_privilege(rolname, %s, 'DELETE'),
                        has_table_privilege(rolname, %s, 'TRUNCATE'),
                        has_table_privilege(rolname, %s, 'REFERENCES'),
+                       has_table_privilege(rolname, %s, 'TRIGGER'),
+                       has_table_privilege(rolname, %s, 'SELECT'),
+                       has_table_privilege(rolname, %s, 'INSERT'),
+                       has_table_privilege(rolname, %s, 'UPDATE'),
+                       has_table_privilege(rolname, %s, 'DELETE'),
+                       has_table_privilege(rolname, %s, 'TRUNCATE'),
+                       has_table_privilege(rolname, %s, 'REFERENCES'),
                        has_table_privilege(rolname, %s, 'TRIGGER')
                 FROM pg_roles
                 WHERE rolname = ANY(%s)
