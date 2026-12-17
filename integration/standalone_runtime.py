@@ -632,13 +632,10 @@ class StandaloneRuntime:
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
 
-        # The current runtime uses local SQLite and process-local adapters.
-        # Fail closed when the deployment declares multiple replicas; readiness
-        # must not rely on operators remembering an undocumented topology limit.
-        # Shared-persistence mode is also incompatible with this SQLite
-        # runtime, even when remote HTTP access has not been enabled yet.
-        # Do not let the multi-tenant gate pass and then create global SQLite
-        # repositories (fiscal reserve, legacy state, leases or worker stores).
+        # The topology guard runs only after the complete multi-tenant adapter
+        # and signed backup/restore gate above. It permits one shared-PostgreSQL
+        # remote replica only; HA and multi-replica worker failover remain blocked.
+        # Local SIMULAÇÃO continues to use the existing single-host SQLite mode.
         self.deployment_topology = validate_single_replica_sqlite_topology(
             remote_access_required=remote_persistence_required,
             # The complete multi-tenant adapter and signed backup/restore gate
