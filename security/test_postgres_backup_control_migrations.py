@@ -215,7 +215,13 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                     pgsql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
                     .format(pgsql.Identifier(role_name))
                 )
-            cursor.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
+            cursor.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
+            cursor.execute(
+                "SELECT to_regprocedure('public.gen_random_bytes(integer)'), to_regprocedure('public.digest(bytea,text)')"
+            )
+            if cursor.fetchone() != ("public.gen_random_bytes(integer)", "public.digest(bytea,text)"):
+                cls.admin.close()
+                raise unittest.SkipTest("disposable PostgreSQL CI database lacks pgcrypto functions in public")
             cursor.execute("GRANT controlador_backup_scheduler_owner TO controlador_test")
             cursor.execute("CREATE ROLE bc_backup_worker_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS")
             cursor.execute("CREATE ROLE bc_backup_admin_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS")
@@ -231,6 +237,7 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         with cls.admin.cursor() as cursor:
+            cursor.execute("RESET SESSION AUTHORIZATION")
             for schema_name in getattr(cls, "tenant_schemas", ()):
                 cursor.execute(pgsql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(pgsql.Identifier(schema_name)))
             cursor.execute("DROP SCHEMA IF EXISTS backup_control CASCADE")
