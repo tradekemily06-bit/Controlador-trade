@@ -119,6 +119,8 @@ def test_health_file_is_atomic_shape_and_explicitly_not_backup_readiness(tmp_pat
         "backup_readiness": True,
         "last_cycle_status": "IDLE",
         "last_cycle_age_seconds": 0.2,
+        "cycle_in_progress": True,
+        "cycle_started_at_unix": 123.0,
         "consecutive_failures": 0,
     })
 
@@ -127,6 +129,8 @@ def test_health_file_is_atomic_shape_and_explicitly_not_backup_readiness(tmp_pat
     assert payload["process_healthy"] is True
     assert payload["backup_readiness"] is False
     assert payload["last_cycle_status"] == "IDLE"
+    assert payload["cycle_in_progress"] is True
+    assert payload["cycle_started_at_unix"] == 123.0
     assert not list(Path(tmp_path).glob("*.tmp"))
 
 def test_foreground_service_rejects_unknown_worker_cycle_status():
