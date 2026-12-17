@@ -1079,8 +1079,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 ) AS acl ON TRUE
                 WHERE n.nspname=current_schema()
                   AND p.proname='is_active_membership'
-                  AND pg_get_function_identity_arguments(p.oid) =
-                      'requested_issuer text, requested_tenant text, requested_subject text'
+                  AND p.proargtypes = 'text text text'::oidvector
                 GROUP BY p.proacl
                 """
             )
