@@ -26,7 +26,6 @@ class PostgresOffsiteBackupJobExecutor:
         publisher_factory: Callable[[dict[str, Any]], Any],
         *,
         source_dsn: str,
-        kms_key_id: str,
         expected_signing_key_arn: str,
         manifest_path_factory: Callable[[str], str | Path],
         s3_client: Any,
@@ -40,8 +39,6 @@ class PostgresOffsiteBackupJobExecutor:
             raise TypeError("manifest_path_factory must be callable")
         if not isinstance(source_dsn, str) or not source_dsn:
             raise ValueError("source PostgreSQL DSN is required")
-        if not isinstance(kms_key_id, str) or not kms_key_id:
-            raise ValueError("durability signing KMS key identifier is required")
         if not isinstance(expected_signing_key_arn, str) or not expected_signing_key_arn.startswith("arn:"):
             raise ValueError("pinned durability signing key ARN is required")
         if not isinstance(expected_restore_attestor_key_arn, str) or not expected_restore_attestor_key_arn.startswith("arn:"):
@@ -51,7 +48,6 @@ class PostgresOffsiteBackupJobExecutor:
         self._drill_factory = drill_factory
         self._publisher_factory = publisher_factory
         self._source_dsn = source_dsn
-        self._kms_key_id = kms_key_id
         self._expected_signing_key_arn = expected_signing_key_arn
         self._manifest_path_factory = manifest_path_factory
         self._s3_client = s3_client
@@ -89,7 +85,6 @@ class PostgresOffsiteBackupJobExecutor:
             signed = sign_postgres_durability_manifest_with_kms(
                 source_dsn=self._source_dsn,
                 restore_and_offsite_report=report,
-                kms_key_id=self._kms_key_id,
                 expected_signing_key_arn=self._expected_signing_key_arn,
                 manifest_path=manifest_path,
                 s3_client=self._s3_client,
