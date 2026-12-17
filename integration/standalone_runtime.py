@@ -304,6 +304,10 @@ def _select_assistant_conversation_store(
     ):
         raise TypeError("assistant conversation storage adapter is incomplete")
     storage.initialize_schema()
+    if shared_storage_required and getattr(storage, "ready_for_production", False) is not True:
+        raise RuntimeError(
+            "shared assistant conversation storage must attest production durability"
+        )
     return storage
 
 
