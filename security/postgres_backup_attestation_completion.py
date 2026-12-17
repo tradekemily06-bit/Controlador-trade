@@ -113,6 +113,14 @@ class PostgresBackupAttestationCompletionService:
                 or any(char not in "0123456789abcdef" for char in expected_file_digest)
             ):
                 raise PostgresBackupCompletionError("durable manifest reference digest is invalid")
+            if (
+                not isinstance(attestation_object_version, str)
+                or not attestation_object_version
+                or len(attestation_object_version) > 512
+                or any(char.isspace() for char in attestation_object_version)
+                or attestation_object_version == "null"
+            ):
+                raise PostgresBackupCompletionError("exact S3 manifest version identifier is required")
             if self._s3_client is None:
                 raise PostgresBackupCompletionError("independent S3 read-back client is required for durable manifest verification")
             bucket = reference.netloc
