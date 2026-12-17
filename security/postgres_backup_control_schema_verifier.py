@@ -274,6 +274,7 @@ class PostgresBackupControlSchemaVerifier:
                 SELECT member.rolname
                 FROM pg_roles AS member
                 WHERE member.rolcanlogin
+                  AND NOT member.rolsuper
                   AND (
                     (CASE WHEN pg_has_role(member.oid, 'controlador_backup_worker', 'MEMBER') THEN 1 ELSE 0 END
                      + CASE WHEN pg_has_role(member.oid, 'controlador_backup_schedule_admin', 'MEMBER') THEN 1 ELSE 0 END
