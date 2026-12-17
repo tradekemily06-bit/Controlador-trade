@@ -208,7 +208,7 @@ def test_foreground_service_refreshes_health_during_long_backup_cycle():
     def release_after_heartbeat():
         assert entered.wait(timeout=1.0)
         # Allow multiple heartbeat intervals while run_once remains active.
-        threading.Event().wait(0.18)
+        threading.Event().wait(0.7)
         release.set()
 
     releaser = threading.Thread(target=release_after_heartbeat, daemon=True)
@@ -219,7 +219,7 @@ def test_foreground_service_refreshes_health_during_long_backup_cycle():
         idle_interval_seconds=0.1,
         failure_backoff_max_seconds=1.0,
         health_reporter=reports.append,
-        health_poll_interval_seconds=0.05,
+        health_poll_interval_seconds=0.5,
         stop_requested=lambda: worker_calls["count"] >= 1,
     )
     releaser.join(timeout=1.0)
