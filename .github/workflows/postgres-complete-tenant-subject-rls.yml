@@ -81,9 +81,12 @@ jobs:
           GRANT controlador_rls_verifier, controlador_identity_verifier TO controlador_migration_login;
           GRANT CONNECT, CREATE ON DATABASE controlador_rls_test TO controlador_migration_login;
           GRANT USAGE, CREATE ON SCHEMA public TO controlador_migration_login;
-          -- Migration 20 is immutable and transfers SECURITY DEFINER function
-          -- ownership to these verifier roles. Pre-provision the legacy schema
-          -- and grant CREATE only for this migration window, then revoke it.
+          -- The immutable migration 20 transfers several public-schema
+          -- SECURITY DEFINER functions to verifier roles. PostgreSQL requires
+          -- the new owner to have CREATE on that schema at transfer time.
+          GRANT CREATE ON SCHEMA public TO controlador_rls_verifier, controlador_identity_verifier;
+          -- Migration 20 also transfers functions in the dedicated security
+          -- schema; pre-provision it and grant CREATE only for this test window.
           CREATE SCHEMA security AUTHORIZATION controlador_migration_login;
           GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier, controlador_identity_verifier;
           SQL
@@ -113,6 +116,9 @@ jobs:
           with psycopg.connect(os.environ["CONTROLADOR_TEST_MIGRATION_DSN"]) as connection:
               connection.execute(
                   "REVOKE CREATE ON SCHEMA security FROM controlador_rls_verifier, controlador_identity_verifier"
+              )
+              connection.execute(
+                  "REVOKE CREATE ON SCHEMA public FROM controlador_rls_verifier, controlador_identity_verifier"
               )
           PY
 
