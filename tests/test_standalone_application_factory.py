@@ -970,6 +970,7 @@ def test_remote_cabin_and_central_read_only_use_verified_tenant_state():
                 context={"verified_tenant_context": owner},
             )
             assert central["status"] == "HANDLER_REGISTERED"
+            assert central["result"]["status"] == "TENANT_SCOPED_CENTRAL_PARTIAL"
             assert central["result"]["preferences"]["status"] == "TENANT_SCOPED_AVAILABLE"
             assert central["result"]["preferences"]["scope"] == "TENANT_AND_SUBJECT"
             assert central["result"]["preferences"]["items"]["theme"] == expected_theme
@@ -981,6 +982,7 @@ def test_remote_cabin_and_central_read_only_use_verified_tenant_state():
                 context={"verified_tenant_context": owner},
             )
             assert cabin["status"] == "HANDLER_REGISTERED"
+            assert cabin["result"]["status"] == "TENANT_SCOPED_CABIN_PARTIAL"
             assert cabin["result"]["notifications"]["scope"] == "TENANT_AND_SUBJECT"
             notification_ids = {
                 item["notification_id"] for item in cabin["result"]["notification_items"]
