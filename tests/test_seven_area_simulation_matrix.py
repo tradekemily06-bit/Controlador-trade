@@ -62,7 +62,7 @@ def test_all_seven_visible_areas_route_in_local_simulation_without_execution_aut
     architecture = application.architecture()
     assert architecture["architecture"] == "ONE_SHARED_INTELLIGENCE"
     assert architecture["visible_area_count"] == 7
-    assert architecture["all_area_handlers_connected"] is True
+    assert architecture["all_area_handlers_registered"] is True
     assert "decision_memory" in architecture["internal_capabilities"]
     assert [item["id"] for item in architecture["application_areas"]] == [
         area.value for area in expected
@@ -73,7 +73,7 @@ def test_all_seven_visible_areas_route_in_local_simulation_without_execution_aut
         for area in expected
     ]
     assert [result["area"] for result in results] == [area.value for area in expected]
-    assert all(result["status"] == "CONNECTED" for result in results)
+    assert all(result["status"] == "HANDLER_REGISTERED" for result in results)
     assert all(result["execution_authorized"] is False for result in results)
     assert all(result["result"]["execution_authorized"] is False for result in results)
     assert all(result.get("order_submitted") is not True for result in results)
