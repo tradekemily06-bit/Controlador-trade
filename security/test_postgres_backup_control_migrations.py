@@ -217,6 +217,17 @@ class BackupControlMigrationLiveTests(unittest.TestCase):
                 )
             cursor.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
             cursor.execute(
+                """
+                SELECT n.nspname
+                FROM pg_extension AS e
+                JOIN pg_namespace AS n ON n.oid = e.extnamespace
+                WHERE e.extname = 'pgcrypto'
+                """
+            )
+            extension_schema = cursor.fetchone()[0]
+            if extension_schema != "public":
+                cursor.execute("ALTER EXTENSION pgcrypto SET SCHEMA public")
+            cursor.execute(
                 "SELECT to_regprocedure('public.gen_random_bytes(integer)') IS NOT NULL, to_regprocedure('public.digest(bytea,text)') IS NOT NULL"
             )
             if cursor.fetchone() != (True, True):
