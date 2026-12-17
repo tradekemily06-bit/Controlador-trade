@@ -10,9 +10,9 @@ Do not remove the startup gate, create a local thread as a substitute, reuse not
 
 ## Migration numbering and compatibility
 
-The composed schema history is continuous through version 26. Version 21 is `narrow_identity_membership_lookup` in `postgres_tenant_rls_migrations()`; version 26 is the single-use backup-restore attestation registry. The next additive schema change is migration 27. Do not renumber or rewrite historical migrations.
+The composed schema history is continuous through version 29. Version 21 is `narrow_identity_membership_lookup` in `postgres_tenant_rls_migrations()`; version 26 is the single-use backup-restore attestation registry; versions 27–29 harden identity-membership and worker-claim function ACLs. The next additive schema change, if approved after design and privilege review, is migration 30. Do not renumber or rewrite historical migrations.
 
-Before migration 27 is authored, its SQL must be reviewed against the supported PostgreSQL versions, current role bootstrap, schema search_path rules, and the existing schema verifier. The migration runner applies each migration and history row in one transaction and checks immutable checksums.
+Before migration 30 is authored, its SQL must be reviewed against the supported PostgreSQL versions, current role bootstrap, schema search_path rules, and the existing schema verifier. The migration runner applies each migration and history row in one transaction and checks immutable checksums.
 
 A separate legacy prerequisite must also be respected before a fresh database applies the immutable tenant RLS migration 20: that migration transfers SECURITY DEFINER function ownership to `controlador_rls_verifier` and `controlador_identity_verifier`, which PostgreSQL permits only when the target owner has CREATE on the containing schema at transfer time. The operator-controlled migration bootstrap must therefore ensure the `security` schema is owned/administrable by the migration principal and grant CREATE to those two verifier roles only for the migration window. After the complete tenant migration set succeeds, revoke those temporary CREATE grants, leaving only the intended USAGE and object privileges. Do not rewrite migration 20 to hide this prerequisite, because historical checksums are immutable. The CI fixture must exercise this exact grant/revoke lifecycle; it is not a production durability attestation.
 
@@ -29,7 +29,7 @@ The run ledger is authoritative for recovery and audit. A schedule row alone is 
 
 ## Roles and privilege boundary
 
-Before migration 27 runs, an operator-controlled bootstrap step outside the migration must provision and verify the dedicated least-privilege group roles and the deployment-specific migration login membership. The roles are separate from `controlador_app`, notification workers, timeframe workers, calendar ingesters, and the RLS verifier. Migration 27 must not create these roles or grant its own membership, because it must already be able to assume the schema-owner role before executing DDL:
+Before migration 30 runs, an operator-controlled bootstrap step outside the migration must provision and verify the dedicated least-privilege group roles and the deployment-specific migration login membership. The roles are separate from `controlador_app`, notification workers, timeframe workers, calendar ingesters, and the RLS verifier. Migration 30 must not create these roles or grant its own membership, because it must already be able to assume the schema-owner role before executing DDL:
 
 - `controlador_backup_scheduler_owner`: NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOBYPASSRLS. Owns the two tables in the dedicated `backup_control` schema and narrowly scoped SECURITY DEFINER functions. It receives only the schema privileges needed to own/manage those objects.
 - `controlador_backup_worker`: NOLOGIN group role. Receives USAGE on the dedicated `backup_control` schema so PostgreSQL can resolve approved worker function names, and may EXECUTE only materialize/claim/renew/fail operations. It receives no direct SELECT/INSERT/UPDATE/DELETE privileges on either table. It must not be able to mark a run successful.
@@ -37,7 +37,7 @@ Before migration 27 runs, an operator-controlled bootstrap step outside the migr
 - `controlador_backup_attestation_verifier`: NOLOGIN group role for a separate attestation-verifier service identity. It may EXECUTE only the completion transition after that service independently validates the signed manifest, expected source identity, exact object version/checksum, and isolated restore evidence. The ordinary backup worker must not be a member.
 - Deployment-specific login identities for worker, schedule administration, and attestation verification are provisioned outside the migration through separate role-grant processes. The application login must not be a member of any of these roles.
 
-The bootstrap step must create the owner, worker, schedule-admin, and attestation-verifier group roles with the exact attributes above, provision distinct login identities, and grant the migration login membership in the owner role with only the authority needed to `SET ROLE`. Migration 27 must first verify that all required roles exist, their attributes are exact, and the migration identity can safely assume the owner role; otherwise it must fail before any DDL. It then creates `backup_control` with `AUTHORIZATION controlador_backup_scheduler_owner`, revokes schema privileges from PUBLIC, executes object creation as that owner, and restores the migration role before writing migration history. Do not let the migration login create roles, grant memberships, or self-elevate as part of the migration transaction. Do not grant schema USAGE to the application or unrelated runtime identities. Grant schema USAGE only to the three dedicated group roles that call functions. The worker must have no CREATE privilege on the schema. All SECURITY DEFINER functions must set a fixed safe search_path, schema-qualify referenced objects, revoke EXECUTE from PUBLIC, and grant EXECUTE to exactly one intended group role per operation. Function ownership and role attributes must be verified, not assumed. No function may accept arbitrary SQL, caller-supplied clock values, worker identities, unbounded retry times, or unbounded lease durations.
+The bootstrap step must create the owner, worker, schedule-admin, and attestation-verifier group roles with the exact attributes above, provision distinct login identities, and grant the migration login membership in the owner role with only the authority needed to `SET ROLE`. Migration 30 must first verify that all required roles exist, their attributes are exact, and the migration identity can safely assume the owner role; otherwise it must fail before any DDL. It then creates `backup_control` with `AUTHORIZATION controlador_backup_scheduler_owner`, revokes schema privileges from PUBLIC, executes object creation as that owner, and restores the migration role before writing migration history. Do not let the migration login create roles, grant memberships, or self-elevate as part of the migration transaction. Do not grant schema USAGE to the application or unrelated runtime identities. Grant schema USAGE only to the three dedicated group roles that call functions. The worker must have no CREATE privilege on the schema. All SECURITY DEFINER functions must set a fixed safe search_path, schema-qualify referenced objects, revoke EXECUTE from PUBLIC, and grant EXECUTE to exactly one intended group role per operation. Function ownership and role attributes must be verified, not assumed. No function may accept arbitrary SQL, caller-supplied clock values, worker identities, unbounded retry times, or unbounded lease durations.
 
 ## Transactional worker protocol
 
@@ -81,7 +81,7 @@ Missing, stale, contradictory, or unverifiable evidence fails closed. A boolean 
 
 ## Required tests before integration
 
-- Migration 27 applies atomically after 1–26 and is checksum-stable.
+- Migration 30 applies atomically after 1–29 and is checksum-stable.
 - The tenant schema verifier continues to reject unknown application-schema tables; a separate control-plane verifier discovers only the two expected `backup_control` tables and fails readiness on unexpected tables, columns, owners, role attributes, function definitions, or grants.
 - Role attributes, ownership, grants, PUBLIC revocations, function search_path, and exact EXECUTE privileges are asserted in PostgreSQL integration tests; worker, schedule-admin, and attestation-verifier identities are proven mutually non-interchangeable.
 - App, notification, timeframe, calendar, and ordinary DB identities cannot read or mutate scheduler tables or invoke claim/transition functions.
@@ -99,7 +99,7 @@ Unit tests and fake S3/KMS adapters are not production proof. Before any product
 ## Implementation sequence
 
 1. Review this contract and approve the operational schedule/RPO/RTO policy.
-2. Implement migration 27 and schema-verifier classification with real PostgreSQL role/grant tests.
+2. Implement migration 30 and schema-verifier classification with real PostgreSQL role/grant tests.
 3. Implement database functions and concurrency/fencing tests.
 4. Implement the independent worker service and failure-injection tests.
 5. Integrate the existing signed backup/restore pipeline.
