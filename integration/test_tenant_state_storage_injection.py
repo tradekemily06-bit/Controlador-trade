@@ -32,7 +32,7 @@ def test_remote_fiscal_runtime_does_not_create_global_sqlite_fallback(tmp_path):
 
     selected = _select_local_fiscal_repositories(
         runtime_dir,
-        remote_access_required=True,
+        shared_storage_required=True,
     )
 
     assert selected == (None, None, None, None)
@@ -43,7 +43,7 @@ def test_fiscal_runtime_selection_requires_explicit_boolean(tmp_path):
     with pytest.raises(TypeError, match="must be a boolean"):
         _select_local_fiscal_repositories(
             tmp_path / "invalid-runtime",
-            remote_access_required=1,
+            shared_storage_required=1,
         )
 
     assert not (tmp_path / "invalid-runtime").exists()
