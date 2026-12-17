@@ -17,12 +17,13 @@ from security.postgres_durability_attestation import (
 def _signed_manifest(private_key, **overrides):
     now = datetime.now(timezone.utc)
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "provider": "POSTGRESQL",
         "database_host": "db.example.test",
         "database_name": "controlador",
         "restore_target_database": "controlador_restore_drill_20261201",
         "restore_target_host": "restore.db.example.test",
+        "restore_completed_at": (now - timedelta(minutes=2)).isoformat(),
         "pg_dump_verified": True,
         "pg_restore_verified": True,
         "integrity_verified": True,
