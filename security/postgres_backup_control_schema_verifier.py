@@ -269,6 +269,24 @@ class PostgresBackupControlSchemaVerifier:
                 ),
             )
             roles = {str(row[0]): row[1:] for row in cursor.fetchall()}
+            cursor.execute(
+                """
+                SELECT member.rolname
+                FROM pg_roles AS member
+                WHERE member.rolcanlogin
+                  AND (
+                    (pg_has_role(member.oid, 'controlador_backup_worker', 'MEMBER')::INTEGER
+                     + pg_has_role(member.oid, 'controlador_backup_schedule_admin', 'MEMBER')::INTEGER
+                     + pg_has_role(member.oid, 'controlador_backup_attestation_verifier', 'MEMBER')::INTEGER) > 1
+                  )
+                ORDER BY member.rolname
+                """
+            )
+            overlapping_identities = cursor.fetchall()
+            if overlapping_identities:
+                raise PostgresBackupControlSchemaVerificationError(
+                    "backup worker, schedule administrator, and attestation verifier identities must be separate"
+                )
             if set(roles) != {OWNER_ROLE, *GROUP_ROLES}:
                 raise PostgresBackupControlSchemaVerificationError(
                     "one or more required backup-control roles are missing"
@@ -348,6 +366,7 @@ class PostgresBackupControlSchemaVerifier:
                         "claim_backup_run",
                         "renew_backup_run_lease",
                         "fail_backup_run",
+                        "complete_backup_run",
                     ],
                 ),
             )
@@ -361,7 +380,7 @@ class PostgresBackupControlSchemaVerifier:
                 """,
                 (SCHEMA,),
             )
-            if cursor.fetchone()[0] != 7:
+            if cursor.fetchone()[0] != 8:
                 raise PostgresBackupControlSchemaVerificationError(
                     "unexpected extra or missing backup-control functions"
                 )
@@ -373,6 +392,7 @@ class PostgresBackupControlSchemaVerifier:
                 "claim_backup_run": "",
                 "renew_backup_run_lease": "uuid, bytea, bigint",
                 "fail_backup_run": "uuid, bytea, bigint, text",
+                "complete_backup_run": "uuid, bytea, bigint, text, text, text, text, text",
             }
             if len(functions) != len(expected_signatures):
                 raise PostgresBackupControlSchemaVerificationError(
@@ -402,6 +422,7 @@ class PostgresBackupControlSchemaVerifier:
                 "claim_backup_run": "controlador_backup_worker",
                 "renew_backup_run_lease": "controlador_backup_worker",
                 "fail_backup_run": "controlador_backup_worker",
+                "complete_backup_run": "controlador_backup_attestation_verifier",
             }
             for function_name, role_name in expected_function_roles.items():
                 other_roles = [candidate for candidate in GROUP_ROLES if candidate != role_name]
@@ -508,7 +529,7 @@ class PostgresBackupControlSchemaVerifier:
             return {
                 "schema_verified": True,
                 "schema": SCHEMA,
-                "schema_version": 2,
+                "schema_version": 3,
                 "tables": list(TABLES),
                 "owner_role": OWNER_ROLE,
                 "runtime_roles_verified": list(GROUP_ROLES),
