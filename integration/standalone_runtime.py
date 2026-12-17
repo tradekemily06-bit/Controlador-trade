@@ -124,12 +124,12 @@ def _market_data_provenance_for_provider(provider_id: str | None) -> str | None:
 def _select_local_fiscal_repositories(
     runtime_dir: str | Path,
     *,
-    remote_access_required: bool,
+    shared_storage_required: bool,
 ) -> tuple[str | None, FiscalReserve | None, FiscalPendingQueue | None, FiscalDomesticPendingQueue | None]:
     """Create legacy fiscal SQLite repositories only for local single-user mode."""
-    if type(remote_access_required) is not bool:
-        raise TypeError("remote_access_required must be a boolean")
-    if remote_access_required:
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if shared_storage_required:
         # Remote fiscal requests resolve their repositories from the verified
         # TenantContext through TenantFiscalStoreFactory. A process-global
         # fiscal database must never be created as a hidden remote fallback.
@@ -713,7 +713,7 @@ class StandaloneRuntime:
                 self.domestic_pending,
             ) = _select_local_fiscal_repositories(
                 self.runtime_dir,
-                remote_access_required=remote_access_required,
+                shared_storage_required=remote_persistence_required,
             )
 
             ecosystem_state_store = EcosystemStateStore(
