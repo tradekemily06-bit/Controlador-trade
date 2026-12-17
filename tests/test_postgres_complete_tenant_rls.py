@@ -879,6 +879,7 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
                 session_user,
                 current_user,
                 has_function_privilege('controlador_app', procedure.oid, 'EXECUTE'),
+                has_function_privilege('controlador_background_worker', procedure.oid, 'EXECUTE'),
                 pg_get_userbyid(procedure.proowner),
                 procedure.proacl::text,
                 pg_has_role('controlador_app', 'controlador_background_worker', 'MEMBER'),
@@ -892,6 +893,10 @@ def test_background_worker_claims_only_signed_scoped_tasks_without_table_access(
         assert acl_diagnostic is not None, "worker claim function is missing from the app search path"
         assert acl_diagnostic[2] is False, (
             "application login unexpectedly has EXECUTE on the worker claim function; "
+            f"session/current/owner/ACL/membership={acl_diagnostic!r}"
+        )
+        assert acl_diagnostic[3] is True, (
+            "background worker role lacks EXECUTE on the worker claim function; "
             f"session/current/owner/ACL/membership={acl_diagnostic!r}"
         )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
