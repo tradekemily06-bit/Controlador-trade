@@ -73,6 +73,12 @@ jobs:
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
           CREATE ROLE controlador_migration_login LOGIN PASSWORD 'migration-test-password'
             CREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS;
+          -- Pre-provision owner roles as the bootstrap administrator. The
+          -- migration login receives only membership needed for SET ROLE;
+          -- it is not granted superuser or BYPASSRLS privileges.
+          CREATE ROLE controlador_rls_verifier NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE controlador_identity_verifier NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          GRANT controlador_rls_verifier, controlador_identity_verifier TO controlador_migration_login;
           GRANT CONNECT, CREATE ON DATABASE controlador_rls_test TO controlador_migration_login;
           GRANT USAGE, CREATE ON SCHEMA public TO controlador_migration_login;
           SQL
