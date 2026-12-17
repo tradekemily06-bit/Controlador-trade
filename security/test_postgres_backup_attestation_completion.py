@@ -118,6 +118,7 @@ class FakeS3Reader:
         self.version_id = "manifest-version-verified"
         self.object_lock_mode = object_lock_mode
         self.metadata_sha256 = metadata_sha256 or hashlib.sha256(payload).hexdigest()
+        self.retention_until = datetime.now(timezone.utc) + timedelta(days=7)
 
     def head_object(self, *, Bucket, Key, VersionId=None):
         if Key.startswith("attestations/"):
@@ -127,7 +128,7 @@ class FakeS3Reader:
                 "ServerSideEncryption": "aws:kms",
                 "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/data-key",
                 "ObjectLockMode": self.object_lock_mode,
-                "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=7),
+                "ObjectLockRetainUntilDate": self.retention_until,
                 "Metadata": {"manifest-sha256": self.metadata_sha256},
             }
         return {
