@@ -41,8 +41,11 @@ def test_shared_storage_rejects_legacy_sqlite_backup_scheduler():
         _validate_backup_scheduler_mode(True, shared_storage_required=True)
 
 
-def test_shared_storage_allows_backup_scheduler_to_remain_disabled():
-    _validate_backup_scheduler_mode(False, shared_storage_required=True)
+def test_shared_storage_rejects_startup_without_native_backup_scheduler():
+    import pytest
+
+    with pytest.raises(RuntimeError, match="requires an integrated PostgreSQL-native backup scheduler"):
+        _validate_backup_scheduler_mode(False, shared_storage_required=True)
 
 
 def test_backup_scheduler_mode_requires_boolean_flags():
