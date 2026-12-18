@@ -202,7 +202,7 @@ class StandaloneMarketAnalysisService:
         timeframe: str,
         limit: int = 120,
         confirmed: bool = False,
-        filters_ok: bool = True,
+        filters_ok: bool = False,
         decision_context: TenantContext | None = None,
         live_candle: Candle | None = None,
     ) -> dict[str, Any]:
