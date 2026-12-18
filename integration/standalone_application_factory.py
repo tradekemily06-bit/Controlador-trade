@@ -507,7 +507,7 @@ def build_standalone_application(
                     cost_observed_at=context.get("cost_observed_at"),
                     adverse_slippage_ticks=context.get("adverse_slippage_ticks", 0.0),
                     gap_buffer_ticks=context.get("gap_buffer_ticks", 0.0),
-                    existing_open_risk_account_currency=context.get("existing_open_risk_account_currency", 0.0),
+                    existing_open_risk_account_currency=context.get("existing_open_risk_account_currency"),
                     portfolio_risk_cap_percent=context.get("portfolio_risk_cap_percent", 100.0),
                 )
                 result["integration_status"] = "STUDY_RESEARCH_OPERATION"
