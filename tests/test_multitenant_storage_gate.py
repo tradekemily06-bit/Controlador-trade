@@ -215,6 +215,30 @@ def test_multi_tenant_gate_accepts_only_explicit_shared_durable_adapters() -> No
     )
 
 
+def test_late_invalid_adapter_does_not_consume_any_restore_proof() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["tenant_membership_resolver"].trusted_membership = False
+    providers = []
+    for adapter in adapters.values():
+        for attribute in (
+            "_connection_factory",
+            "_read_connection_factory",
+            "_ingest_connection_factory",
+        ):
+            provider = getattr(adapter, attribute, None)
+            if provider is not None:
+                providers.append(provider)
+
+    with pytest.raises(RuntimeError, match="tenant_membership_resolver"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+    assert providers
+    assert all(provider._consumed_attestations == set() for provider in providers)
+
+
 def test_multi_tenant_gate_rejects_present_but_unattested_sqlite_adapters() -> None:
     adapters = _fully_attested_adapters()
     adapters["news_evidence_storage"] = object()
