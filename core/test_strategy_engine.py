@@ -23,6 +23,16 @@ def make_input(**overrides):
     return StrategyInput(**values)
 
 
+def test_missing_filter_attestation_defaults_to_wait():
+    data = StrategyInput(
+        trend=100.0, pressure=100.0, structure=100.0,
+        rejection=100.0, volume=100.0, confirmation=100.0,
+        confirmed=True,
+    )
+    result = StrategyEngine().evaluate(data)
+    assert result.signal == Signal.AGUARDAR
+
+
 def test_strategy_engine_generates_buy_from_strong_score():
     result = StrategyEngine().evaluate(make_input())
 
