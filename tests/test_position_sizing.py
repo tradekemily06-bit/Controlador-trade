@@ -34,6 +34,8 @@ class PositionSizingTests(unittest.TestCase):
             cost_observed_at="2026-11-28T12:00:00Z",
             adverse_slippage_ticks=2.0,
             gap_buffer_ticks=3.0,
+            # Explicit zero is valid only for isolated research fixtures.
+            existing_open_risk_account_currency=0.0,
         )
 
     def test_sizes_down_using_risk_margin_and_buffers(self):
@@ -43,6 +45,12 @@ class PositionSizingTests(unittest.TestCase):
         self.assertAlmostEqual(result["quantity"], 0.18)
         self.assertLessEqual(result["estimated_loss_at_buffered_stop"], result["risk_budget"])
         self.assertFalse(result["execution_authorized"])
+
+    def test_unknown_existing_open_risk_is_rejected(self):
+        kwargs = dict(self.kwargs)
+        kwargs.pop("existing_open_risk_account_currency")
+        with self.assertRaisesRegex(ValueError, "unknown open-position risk"):
+            calculate_research_position_size(**kwargs)
 
     def test_missing_cost_provenance_rejected(self):
         with self.assertRaisesRegex(ValueError, "cost_source_id"):
