@@ -219,7 +219,7 @@ class EcosystemService:
         if self.default_tenant_context is not None:
             return self.analyze_for_tenant(payload, self.default_tenant_context)
         self._require_legacy_decision_history_enabled()
-        result = self.engine.evaluate(score=payload.get("score", 50), confirmed=payload.get("confirmed", False), filters_ok=payload.get("filters_ok", True), symbol=payload.get("symbol"), timeframe=payload.get("timeframe"))
+        result = self.engine.evaluate(score=payload.get("score", 50), confirmed=payload.get("confirmed", False), filters_ok=payload.get("filters_ok", False), symbol=payload.get("symbol"), timeframe=payload.get("timeframe"))
         record = DecisionRecord.from_analysis(result)
         self.memory.append(record)
         self.store.save(record)
@@ -297,7 +297,7 @@ class EcosystemService:
         result = self.engine.evaluate(
             score=payload.get("score", 50),
             confirmed=payload.get("confirmed", False),
-            filters_ok=payload.get("filters_ok", True),
+            filters_ok=payload.get("filters_ok", False),
             symbol=payload.get("symbol"),
             timeframe=payload.get("timeframe"),
         )
