@@ -29,6 +29,11 @@ def rising_candles():
     ]
 
 
+def test_pipeline_missing_filter_attestation_defaults_to_wait():
+    result = StrategyPipeline().evaluate(rising_candles(), confirmed=True)
+    assert result.signal == Signal.AGUARDAR
+
+
 def test_pipeline_connects_candles_to_buy_signal():
     result = StrategyPipeline().evaluate(
         rising_candles(),
