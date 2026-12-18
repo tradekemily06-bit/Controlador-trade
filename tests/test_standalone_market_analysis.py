@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import unittest
 from datetime import datetime, timedelta
 
@@ -40,6 +41,12 @@ def candle_series(timeframe="5m", count=8, age_intervals=1):
 
 
 class StandaloneMarketAnalysisTests(unittest.TestCase):
+    def test_missing_external_filter_attestation_defaults_to_blocked(self):
+        default = inspect.signature(
+            StandaloneMarketAnalysisService.analyze
+        ).parameters["filters_ok"].default
+        self.assertIs(default, False)
+
     def test_live_candle_is_used_by_the_analysis_pipeline(self):
         candles = candle_series()
         provider = FakeMarketDataProvider(candles)
