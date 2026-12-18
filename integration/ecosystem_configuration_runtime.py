@@ -103,7 +103,7 @@ class ConfiguredEcosystemService(EcosystemService):
         candidate = self.engine.evaluate(
             score=payload.get("score", 50),
             confirmed=payload.get("confirmed", False),
-            filters_ok=payload.get("filters_ok", True),
+            filters_ok=payload.get("filters_ok", False),
             symbol=payload.get("symbol"),
             timeframe=payload.get("timeframe"),
         )
