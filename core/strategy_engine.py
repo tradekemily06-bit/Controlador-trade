@@ -18,7 +18,7 @@ class StrategyInput:
     volume: float
     confirmation: float
     confirmed: bool
-    filters_ok: bool = True
+    filters_ok: bool = False
     filters_required: bool = True
     symbol: str | None = None
     timeframe: str | None = None
