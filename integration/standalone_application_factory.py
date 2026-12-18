@@ -307,7 +307,7 @@ def build_standalone_application(
             timeframe = context.get("timeframe", "5m")
             limit = context.get("limit", 120)
             confirmed = context.get("confirmed", False)
-            filters_ok = context.get("filters_ok", True)
+            filters_ok = context.get("filters_ok", False)
             if not isinstance(symbol, str) or not symbol.strip():
                 raise ValueError("symbol é obrigatório para análise")
             result = market_analyzer.analyze(
