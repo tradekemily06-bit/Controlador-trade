@@ -135,7 +135,12 @@ def validate_multi_tenant_storage_gate(
         )
 
     invalid = []
-    consumed_provider_digests: dict[tuple[str, ...], str] = {}
+    # Preflight every adapter and signature before consuming any one-time
+    # deployment proof. A late invalid adapter must not burn proofs belonging
+    # to otherwise healthy adapters and make a corrected retry impossible.
+    pending_consumptions: dict[
+        tuple[str, ...], tuple[Any, Any, str]
+    ] = {}
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         providers = _attested_providers(name, adapter)
@@ -155,18 +160,16 @@ def validate_multi_tenant_storage_gate(
                         trusted_public_keys=getattr(provider, "backup_restore_public_keys", {}),
                     )
                     consume = getattr(provider, "consume_backup_restore_attestation", None)
-                    # One database provider may back many adapters. Consume its
-                    # deployment proof once per gate evaluation, not once per
-                    # adapter; a later process start must still be rejected by
-                    # the persistent PostgreSQL registry.
                     provider_identity = _attestation_provider_identity(provider)
-                    previous_digest = consumed_provider_digests.get(provider_identity)
-                    if previous_digest is None:
-                        if not callable(consume) or consume(verified) is not True:
+                    previous = pending_consumptions.get(provider_identity)
+                    if previous is None:
+                        if not callable(consume):
                             durable = False
                             break
-                        consumed_provider_digests[provider_identity] = verified.payload_sha256
-                    elif previous_digest != verified.payload_sha256:
+                        pending_consumptions[provider_identity] = (
+                            provider, verified, verified.payload_sha256
+                        )
+                    elif previous[2] != verified.payload_sha256:
                         # Different proofs for the same physical database are
                         # an inconsistent deployment, not a second valid use.
                         durable = False
@@ -201,3 +204,12 @@ def validate_multi_tenant_storage_gate(
             "evidence or trusted-membership "
             "attestation (SQLite fallback forbidden): " + ", ".join(invalid)
         )
+
+    # Consume only after the complete adapter set passed preflight. The
+    # persistent PostgreSQL registry still rejects reuse across process starts.
+    for provider, verified, _digest in pending_consumptions.values():
+        if provider.consume_backup_restore_attestation(verified) is not True:
+            raise RuntimeError(
+                "multi-tenant startup blocked: backup/restore attestation "
+                "was already consumed or could not be registered"
+            )
