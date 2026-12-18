@@ -65,7 +65,7 @@ class TradingOrchestrator:
         market_context: MarketContextResult | None,
         senior_context: SeniorContextCycle | None = None,
         confirmed: bool = False,
-        filters_ok: bool = True,
+        filters_ok: bool = False,
         filters_required: bool = True,
         daily_result=None,
         operations_count=None,
