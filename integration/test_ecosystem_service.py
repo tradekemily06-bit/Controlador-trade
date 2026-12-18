@@ -18,6 +18,14 @@ def _candles(count=5):
     )
 
 
+def test_analyze_without_filter_attestation_defaults_to_wait():
+    record = EcosystemService().analyze({
+        "score": 95, "confirmed": True, "symbol": "EURUSD", "timeframe": "5m"
+    })
+    assert record.signal == "AGUARDAR"
+    assert record.execution_allowed is False
+
+
 def test_analyze_is_recorded_and_execution_stays_blocked():
     service = EcosystemService()
     record = service.analyze({"score": 85, "confirmed": True, "filters_ok": True, "symbol": "EURUSD", "timeframe": "5m"})
