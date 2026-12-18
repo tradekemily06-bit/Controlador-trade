@@ -589,6 +589,34 @@ class StandaloneMarketAnalysisService:
             # directional confidence cue based only on COMPRA/VENDA.
             "profit_probability_color": "NEUTRAL",
         }
+        # Keep directional analysis separate from an executable trade plan.
+        # This service has no independently verified executable quote, technical
+        # stop/target approval, net trading costs, account/margin snapshot, or
+        # portfolio open-risk snapshot. A candle extreme is only a candidate
+        # invalidation reference and must never be promoted to an approved stop.
+        trade_plan = {
+            "status": "BLOCKED_INCOMPLETE_VALIDATION",
+            "direction": signal,
+            "entry_price": None,
+            "stop_loss": None,
+            "take_profit": None,
+            "risk_amount": None,
+            "risk_currency": None,
+            "position_size": None,
+            "estimated_profit": None,
+            "risk_reward_ratio": None,
+            "blockers": [
+                "EXECUTABLE_ENTRY_PRICE_NOT_VERIFIED",
+                "TECHNICAL_STOP_NOT_VALIDATED",
+                "TAKE_PROFIT_NOT_VALIDATED",
+                "NET_TRANSACTION_COSTS_NOT_VERIFIED",
+                "ACCOUNT_AND_MARGIN_SNAPSHOT_NOT_AVAILABLE",
+                "PORTFOLIO_OPEN_RISK_NOT_VERIFIED",
+            ],
+            "candidate_invalidation_is_not_an_approved_stop": True,
+            "execution_authorized": False,
+            "order_submitted": False,
+        }
         signal_card = {
             "symbol": symbol,
             "direction": signal,
@@ -604,6 +632,7 @@ class StandaloneMarketAnalysisService:
             "score_semantics": score_semantics,
             "display": f"{symbol} · {signal} · {score}/100",
             "state": "READY_FOR_MANUAL_REVIEW" if safe else "WAIT",
+            "trade_plan": trade_plan,
             "recommendation_evidence_review": recommendation_evidence_review,
             "technical_component_evidence": technical_component_evidence,
             "news_context": news_context,
@@ -656,6 +685,7 @@ class StandaloneMarketAnalysisService:
             "score": score,
             "score_semantics": score_semantics,
             "signal_card": signal_card,
+            "trade_plan": trade_plan,
             "recommendation_evidence_review": recommendation_evidence_review,
             "technical_component_evidence": technical_component_evidence,
             "news_context": news_context,
