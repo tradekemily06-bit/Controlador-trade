@@ -89,7 +89,7 @@ def calculate_research_position_size(
     cost_observed_at: str,
     adverse_slippage_ticks: float = 0.0,
     gap_buffer_ticks: float = 0.0,
-    existing_open_risk_account_currency: float = 0.0,
+    existing_open_risk_account_currency: float | None = None,
     portfolio_risk_cap_percent: float = 100.0,
 ) -> dict[str, Any]:
     """Size quantity conservatively; never rounds up or fills missing values."""
@@ -106,6 +106,11 @@ def calculate_research_position_size(
         round_trip_cost_per_lot_account_currency,
         "round_trip_cost_per_lot_account_currency",
     )
+    if existing_open_risk_account_currency is None:
+        raise ValueError(
+            "existing_open_risk_account_currency is required; "
+            "unknown open-position risk must never be treated as zero"
+        )
     existing_risk = _non_negative(
         existing_open_risk_account_currency,
         "existing_open_risk_account_currency",
