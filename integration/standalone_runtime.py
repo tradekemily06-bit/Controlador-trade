@@ -153,6 +153,19 @@ def _market_data_provenance_for_provider(provider_id: str | None) -> str | None:
     )
 
 
+def _publish_news_notification(
+    ecosystem_service: Any,
+    notification: EcosystemNotification,
+    *,
+    shared_runtime: bool,
+) -> str:
+    """Never route shared public-news events through the local single-user identity."""
+    if shared_runtime:
+        return "BLOCKED_EXPLICIT_TENANT_RECIPIENT_REQUIRED"
+    ecosystem_service.publish_notification(notification)
+    return "PUBLISHED_LOCAL_SINGLE_USER"
+
+
 def _select_local_fiscal_repositories(
     runtime_dir: str | Path,
     *,
@@ -1461,10 +1474,14 @@ class StandaloneRuntime:
                         ),
                         requires_attention=True,
                     )
-                    # Persist in the existing single-user notification center
-                    # consumed by the current app/API, and in the tenant inbox/
-                    # outbox used by the owner-scoped delivery boundary.
-                    self.ecosystem_service.publish_notification(notification)
+                    # Public evidence is shared, but notification delivery is
+                    # recipient-specific. Never route it through the local
+                    # single-user context in a shared/remote runtime.
+                    self.remote_news_notification_status = _publish_news_notification(
+                        self.ecosystem_service,
+                        notification,
+                        shared_runtime=remote_persistence_required,
+                    )
 
                 self.news_polling_worker = NewsPollingWorker(
                     self.news_provider,
