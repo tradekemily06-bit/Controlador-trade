@@ -108,3 +108,42 @@ def test_runtime_store_location_rejects_symlink_even_when_target_is_inside_runti
         _validate_runtime_store_location(
             Store(link), runtime_dir, "news-evidence.sqlite3"
         )
+
+
+def test_shared_news_notification_requires_explicit_tenant_recipient():
+    from integration.standalone_runtime import _publish_news_notification
+
+    class Service:
+        def __init__(self):
+            self.published = []
+
+        def publish_notification(self, notification):
+            self.published.append(notification)
+
+    service = Service()
+    result = _publish_news_notification(
+        service, object(), shared_runtime=True
+    )
+
+    assert result == "BLOCKED_EXPLICIT_TENANT_RECIPIENT_REQUIRED"
+    assert service.published == []
+
+
+def test_local_news_notification_keeps_single_user_delivery():
+    from integration.standalone_runtime import _publish_news_notification
+
+    class Service:
+        def __init__(self):
+            self.published = []
+
+        def publish_notification(self, notification):
+            self.published.append(notification)
+
+    service = Service()
+    notification = object()
+    result = _publish_news_notification(
+        service, notification, shared_runtime=False
+    )
+
+    assert result == "PUBLISHED_LOCAL_SINGLE_USER"
+    assert service.published == [notification]
