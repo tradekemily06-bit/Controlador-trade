@@ -141,15 +141,33 @@ def run_postgres_backup_worker_service(
                 previous_state = state["state"]
                 previous_status = state["last_cycle_status"]
                 last_cycle_monotonic = time.monotonic()
-                state.update({
-                    "state": "RUNNING",
-                    "process_healthy": True,
-                    "last_cycle_status": status,
-                    "consecutive_failures": 0,
-                    "last_error_type": None,
-                })
-                report(force=previous_state != "RUNNING" or previous_status != status)
-                delay = idle_interval if status == "IDLE" else 0.1
+                if status in {"RETRY", "FAILED"}:
+                    # The process is alive, but the backup run did not complete.
+                    # Keep liveness separate from work health and never erase
+                    # the failure merely because run_once returned a status.
+                    state.update({
+                        "state": "DEGRADED",
+                        "process_healthy": True,
+                        "last_cycle_status": status,
+                        "consecutive_failures": int(state["consecutive_failures"]) + 1,
+                        "last_error_type": "BackupCycle" + status.title(),
+                    })
+                    report(force=True)
+                    exponent = min(int(state["consecutive_failures"]) - 1, 8)
+                    delay = min(
+                        failure_backoff,
+                        max(idle_interval, idle_interval * (2 ** exponent)),
+                    )
+                else:
+                    state.update({
+                        "state": "RUNNING",
+                        "process_healthy": True,
+                        "last_cycle_status": status,
+                        "consecutive_failures": 0,
+                        "last_error_type": None,
+                    })
+                    report(force=previous_state != "RUNNING" or previous_status != status)
+                    delay = idle_interval if status == "IDLE" else 0.1
             except Exception as exc:
                 was_degraded = state["state"] == "DEGRADED"
                 state.update({
