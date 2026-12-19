@@ -37,3 +37,21 @@ def test_schema_verification_does_not_claim_durability_without_provider_attestat
     store.initialize_schema()
 
     assert store.ready_for_production is False
+
+
+def test_failed_read_only_schema_verification_keeps_store_unready():
+    factory = _ReadOnlyPostgresFactory(production_durable=True)
+    store = PostgresTenantStorage(factory, schema_connection_factory=factory)
+
+    def reject_schema(*, connection_factory):
+        raise RuntimeError("schema verification failed")
+
+    store.verify_schema = reject_schema
+    try:
+        store.initialize_schema()
+    except RuntimeError as exc:
+        assert "schema verification failed" in str(exc)
+    else:
+        raise AssertionError("schema verification failure must block initialization")
+
+    assert store.ready_for_production is False
