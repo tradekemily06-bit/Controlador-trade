@@ -235,6 +235,10 @@ class TenantProviderConnectionService:
         )
         if account is None:
             raise PermissionError("connection does not belong to this tenant and subject")
+        if account.get("provider_id") in {"ctrader", "ctrader_open_api"}:
+            raise PermissionError(
+                "cTrader recovery must use the tenant-scoped OAuth account service"
+            )
         # Fail closed: stale CONNECTED metadata is cleared before reconnect.
         self.connections.mark_disconnected(owner, connection_id=connection_id)
         credential_ref = self.connections.get_credential_reference(
