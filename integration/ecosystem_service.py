@@ -297,7 +297,9 @@ class EcosystemService:
         result = self.engine.evaluate(
             score=payload.get("score", 50),
             confirmed=payload.get("confirmed", False),
-            filters_ok=payload.get("filters_ok", False),
+            # Tenant payloads are untrusted; filter clearance must come from
+            # the server-side market validation pipeline, never the request body.
+            filters_ok=False,
             symbol=payload.get("symbol"),
             timeframe=payload.get("timeframe"),
         )
