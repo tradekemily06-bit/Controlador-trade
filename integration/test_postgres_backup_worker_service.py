@@ -234,6 +234,9 @@ def test_foreground_service_refreshes_health_during_long_backup_cycle():
         if item.get("cycle_in_progress") is True
     ]
     assert len(during_cycle) >= 2
+    assert all(item["process_healthy"] is True for item in during_cycle)
+    first_running = next(item for item in reports if item["state"] == "RUNNING")
+    assert first_running["process_healthy"] is True
     assert all(item["backup_readiness"] is False for item in reports)
     assert result["cycle_in_progress"] is False
     assert result["state"] == "STOPPED"
