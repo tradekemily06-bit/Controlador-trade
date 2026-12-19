@@ -1276,8 +1276,26 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 if expected_role == "controlador_app"
                 else (True, False, False)
             )
+            cursor.execute(
+                """
+                SELECT membership.admin_option, membership.inherit_option,
+                       membership.set_option
+                FROM pg_auth_members AS membership
+                JOIN pg_roles AS granted_role ON granted_role.oid=membership.roleid
+                JOIN pg_roles AS member_role ON member_role.oid=membership.member
+                WHERE granted_role.rolname='controlador_identity_reader'
+                  AND member_role.rolname='controlador_app'
+                """
+            )
+            identity_reader_membership_options = cursor.fetchone()
+            expected_identity_reader_membership_options = (
+                (False, False, False)
+                if expected_role == "controlador_app"
+                else None
+            )
             if (
                 identity_role_memberships != expected_identity_role_memberships
+                or identity_reader_membership_options != expected_identity_reader_membership_options
                 or (directory_select, membership_select, membership_function_execute, verifier_role_usage)
                 != expected_identity_privileges
                 or identity_verifier_flags != (False, False, False)
