@@ -407,3 +407,34 @@ def test_foreground_service_stops_if_cycle_health_heartbeat_cannot_join():
     assert result["consecutive_failures"] == 1
     assert result["last_error_type"] == "RuntimeError"
     assert result["backup_readiness"] is False
+
+
+def test_health_writer_rejects_symlink_target_without_touching_referent(tmp_path):
+    target = tmp_path / "trusted-target.json"
+    target.write_text("keep-me", encoding="utf-8")
+    link = tmp_path / "worker-health.json"
+    link.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="regular non-symlink"):
+        _write_health(
+            link,
+            {"state": "RUNNING", "process_healthy": True},
+        )
+
+    assert target.read_text(encoding="utf-8") == "keep-me"
+    assert link.is_symlink()
+
+
+def test_health_writer_rejects_symlinked_parent_directory(tmp_path):
+    real_directory = tmp_path / "real"
+    real_directory.mkdir()
+    linked_directory = tmp_path / "linked"
+    linked_directory.symlink_to(real_directory, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        _write_health(
+            linked_directory / "worker-health.json",
+            {"state": "RUNNING", "process_healthy": True},
+        )
+
+    assert not (real_directory / "worker-health.json").exists()
