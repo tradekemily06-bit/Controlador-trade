@@ -142,3 +142,13 @@ def test_health_probe_accepts_exact_atomic_report_written_by_worker_host(tmp_pat
     assert result["healthy"] is True
     assert result["cycle_in_progress"] is True
     assert result["backup_readiness"] is False
+
+
+def test_health_probe_rejects_oversized_health_report(tmp_path):
+    path = tmp_path / "worker-health.json"
+    path.write_bytes(b" " * (64 * 1024 + 1))
+
+    with pytest.raises(BackupWorkerHealthError, match="size limit"):
+        verify_backup_worker_health(
+            path, now_unix=1010.0, process_probe=lambda _pid: True
+        )
