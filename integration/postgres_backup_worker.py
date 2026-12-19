@@ -4,6 +4,7 @@ import math
 import re
 import threading
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from uuid import UUID
@@ -144,7 +145,7 @@ class PostgresBackupWorker:
             lease_value = lease_row[0] if lease_row and lease_row[0] is not None else 0.0
             if (
                 isinstance(lease_value, bool)
-                or not isinstance(lease_value, (int, float))
+                or not isinstance(lease_value, (int, float, Decimal))
                 or not math.isfinite(float(lease_value))
                 or float(lease_value) <= 0
             ):
