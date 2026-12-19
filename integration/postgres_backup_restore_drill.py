@@ -264,6 +264,23 @@ class PostgresBackupRestoreDrill:
                            grantee_name, grantor_name, privilege_type,
                            is_grantable
                     FROM (
+                        SELECT 'DATABASE'::text AS object_kind,
+                               database.datname::text AS object_identity,
+                               owner_role.rolname::text AS owner_name,
+                               CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                    ELSE grantee_role.rolname END::text AS grantee_name,
+                               grantor_role.rolname::text AS grantor_name,
+                               acl.privilege_type::text AS privilege_type,
+                               acl.is_grantable
+                        FROM pg_catalog.pg_database database
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = database.datdba
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(database.datacl, acldefault('d', database.datdba))
+                        ) acl
+                        LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                        LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                        WHERE database.datname = current_database()
+                        UNION ALL
                         SELECT 'SCHEMA'::text AS object_kind,
                                n.nspname::text AS object_identity,
                                owner_role.rolname::text AS owner_name,
