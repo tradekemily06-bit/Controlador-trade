@@ -1795,13 +1795,17 @@ class StandaloneRuntime:
             generic_tenant_keys = _GENERIC_POSTGRES_TENANT_STORAGE_KEYS
             if any(selected.get(key, False) for key in generic_tenant_keys):
                 from security.postgres_tenant_storage import PostgresTenantStorage
+                if getattr(connection_factory, "schema_migrations_allowed", False) is True:
+                    raise RuntimeError(
+                        "runtime PostgreSQL tenant storage cannot use a schema-migration identity"
+                    )
                 generic_tenant_storage = PostgresTenantStorage(
                     scoped_connection_factory,
                     schema_connection_factory=connection_factory,
                 )
-                # shared_storage.initialize_schema() above has already performed
-                # read-only catalog verification for this request-scoped factory.
-                # The generic store never applies DDL from the runtime login.
+                # Verify this exact adapter's schema through the restricted
+                # startup identity. Runtime startup must never apply DDL.
+                generic_tenant_storage.initialize_schema()
                 _inject_generic_postgres_tenant_stores(
                     kwargs, generic_tenant_storage, selected
                 )
