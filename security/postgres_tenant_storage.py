@@ -81,6 +81,9 @@ class PostgresTenantStorage(TenantStorageBoundary):
             # checks; the request-scoped factory requires a tenant assertion
             # and must never be called during process startup.
             self.verify_schema(connection_factory=self._schema_connection_factory)
+            # Read-only catalog verification is the runtime's schema gate.
+            # Mark this instance initialized only after that verification succeeds.
+            self._schema_initialized = True
             return
 
         from security.postgres_schema_migrations import (
