@@ -698,15 +698,17 @@ class StandaloneRuntime:
             shared_storage_verified=remote_persistence_required,
         )
 
+        # Parse supervisor configuration before creating runtime directories or locks.
+        backup_worker_readiness_adapter = (
+            build_backup_supervisor_readiness_adapter_from_environment()
+        )
         self.runtime_dir = Path(
             runtime_dir or os.getenv("CONTROLADOR_RUNTIME_DIR", ".runtime-standalone")
         ).resolve()
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         # This adapter only verifies a separately produced supervisor report.
         # It never starts a worker and cannot prove database or restore readiness.
-        self.backup_worker_readiness_adapter = (
-            build_backup_supervisor_readiness_adapter_from_environment()
-        )
+        self.backup_worker_readiness_adapter = backup_worker_readiness_adapter
         self.process_lock = RuntimeProcessLock(self.runtime_dir / "standalone-app.lock")
         self.process_lock.acquire()
         self.closed = False
