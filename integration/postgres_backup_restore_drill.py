@@ -410,7 +410,7 @@ class PostgresBackupRestoreDrill:
                     [
                         database_name, name, owner, bool(enabled), slot_name,
                         sync_commit, list(publication_names or []), origin,
-                        bool(binary), stream, two_phase_state, bool(disable_on_error),
+                        bool(binary), str(stream), two_phase_state, bool(disable_on_error),
                         bool(password_required), bool(run_as_owner), skip_lsn,
                         connection_mode,
                     ]
