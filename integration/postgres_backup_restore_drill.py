@@ -359,7 +359,7 @@ class PostgresBackupRestoreDrill:
                 or require_system_identifier(restored_state, "restored database")
                 != restore_system_identifier
             ):
-                raise PostgresBackupRestoreDrillError("restored database table inventory or row count does not match source")
+                raise PostgresBackupRestoreDrillError("restored database table, row-count, RLS, or security-policy inventory does not match source")
             restore_completed_at = datetime.now(timezone.utc).isoformat()
             report = {
                 "status": "RESTORE_DRILL_PASSED",
