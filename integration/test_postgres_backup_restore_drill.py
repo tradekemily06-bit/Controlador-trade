@@ -412,6 +412,9 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
             self.subscription_relation_rows = [
                 ("controlador", "trade_subscription", "public", "market_events", "r")
             ]
+            self.replication_slot_rows = [
+                ("trade_slot", "pgoutput", "logical", "controlador", False, False)
+            ]
 
         def __enter__(self):
             return self
@@ -433,6 +436,8 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
                 return self.setting_rows
             if "pg_publication" in self.query:
                 return self.publication_rows
+            if "pg_replication_slots" in self.query:
+                return self.replication_slot_rows
             if "pg_subscription_rel" in self.query:
                 return self.subscription_relation_rows
             if "pg_subscription" in self.query:
@@ -518,6 +523,16 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         changed_relation_state_result["security_inventory_sha256"]
         != changed_stream_mode_result["security_inventory_sha256"]
     )
+    connection.fake_cursor.replication_slot_rows = [
+        ("trade_slot", "pgoutput", "logical", "controlador", False, True)
+    ]
+    changed_replication_slot_result = PostgresBackupRestoreDrill._probe_database(
+        "postgresql://probe:secret@db.example.test/controlador"
+    )
+    assert (
+        changed_replication_slot_result["security_inventory_sha256"]
+        != changed_relation_state_result["security_inventory_sha256"]
+    )
     assert "subconninfo" not in repr(connection.fake_cursor.queries).lower()
     acl_query = next(
         query for query in connection.fake_cursor.queries
@@ -570,6 +585,15 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
     )
     assert "srsubstate" in subscription_relation_query
     assert "srsublsn" not in subscription_relation_query
+    slot_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_replication_slots" in query
+    )
+    assert "slot_name" in slot_query
+    assert "slot_type" in slot_query
+    assert "two_phase" in slot_query
+    assert "restart_lsn" not in slot_query
+    assert "active_pid" not in slot_query
     assert "'DIRECT_CONNINFO'" in subscription_query
     placement_query = next(
         query for query in connection.fake_cursor.queries
