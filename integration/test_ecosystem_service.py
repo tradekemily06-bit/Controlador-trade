@@ -290,7 +290,7 @@ def test_remote_tenant_mode_never_loads_or_uses_legacy_global_learning():
         )
 
     service = EcosystemService(legacy_learning_disabled=True)
-    assert service.system_status()["learning_persistence"] == "TENANT_SCOPED_ONLY"
+    assert service.system_status()["learning_persistence"] == "TENANT_SCOPED_NOT_INTEGRATED"
 
     with pytest.raises(RuntimeError, match="verified tenant-scoped Study store"):
         service.learning_sources_view()
