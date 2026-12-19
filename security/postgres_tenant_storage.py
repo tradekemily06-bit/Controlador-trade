@@ -1301,6 +1301,75 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 )
             cursor.execute(
                 """
+                SELECT
+                    p.proname,
+                    owner_role.rolname,
+                    EXISTS (
+                        SELECT 1
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.grantee = 0
+                          AND acl.privilege_type = 'EXECUTE'
+                    ),
+                    ARRAY(
+                        SELECT CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                    ELSE pg_get_userbyid(acl.grantee) END
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.privilege_type = 'EXECUTE'
+                          AND acl.is_grantable = FALSE
+                        ORDER BY 1
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.privilege_type = 'EXECUTE'
+                          AND acl.is_grantable = TRUE
+                    )
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid=p.pronamespace
+                JOIN pg_roles AS owner_role ON owner_role.oid=p.proowner
+                WHERE n.nspname=current_schema()
+                  AND p.proname = ANY(%s)
+                  AND p.proargtypes = ARRAY['integer'::regtype::oid]::oidvector
+                ORDER BY p.proname
+                """
+            )
+            worker_claim_function_acls = cursor.fetchall()
+            expected_worker_claim_function_names = [
+                "controlador_claim_market_timeframe_work",
+                "controlador_claim_tenant_connection_timeframe_work",
+                "controlador_claim_tenant_notification_owners",
+            ]
+            unsafe_worker_claim_function_acls = [
+                tuple(row)
+                for row in worker_claim_function_acls
+                if (
+                    row[1] != "controlador_rls_verifier"
+                    or bool(row[2])
+                    or sorted(row[3]) != [
+                        "controlador_background_worker",
+                        "controlador_rls_verifier",
+                    ]
+                    or bool(row[4])
+                )
+            ]
+            if (
+                [str(row[0]) for row in worker_claim_function_acls]
+                != expected_worker_claim_function_names
+                or unsafe_worker_claim_function_acls
+            ):
+                raise RuntimeError(
+                    "PostgreSQL worker claim function ownership or EXECUTE ACL is unsafe: "
+                    f"observed={worker_claim_function_acls!r}, "
+                    f"unsafe={unsafe_worker_claim_function_acls!r}"
+                )
+            cursor.execute(
+                """
                 SELECT c.relname, r.rolname
                 FROM pg_class AS c
                 JOIN pg_namespace AS n ON n.oid=c.relnamespace
