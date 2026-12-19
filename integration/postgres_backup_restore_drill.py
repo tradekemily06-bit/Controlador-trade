@@ -224,7 +224,7 @@ class PostgresBackupRestoreDrill:
                            rolcreaterole, rolcreatedb, rolreplication,
                            rolbypassrls, rolconnlimit, rolvaliduntil::text
                     FROM pg_catalog.pg_roles
-                    WHERE left(rolname, 11) = 'controlador_'
+                    WHERE left(rolname, 12) = 'controlador_'
                     ORDER BY rolname
                 """)
                 application_roles = [
@@ -247,8 +247,8 @@ class PostgresBackupRestoreDrill:
                     FROM pg_catalog.pg_auth_members membership
                     JOIN pg_catalog.pg_roles granted ON granted.oid = membership.roleid
                     JOIN pg_catalog.pg_roles member ON member.oid = membership.member
-                    WHERE left(granted.rolname, 11) = 'controlador_'
-                       OR left(member.rolname, 11) = 'controlador_'
+                    WHERE left(granted.rolname, 12) = 'controlador_'
+                       OR left(member.rolname, 12) = 'controlador_'
                     ORDER BY granted.rolname, member.rolname
                 """)
                 application_role_memberships = [
