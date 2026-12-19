@@ -536,6 +536,8 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
     assert "subslotname" in subscription_query
     assert "subconninfo" not in subscription_query
     assert "subenabled" in subscription_query
+    assert "subserver" not in subscription_query
+    assert "'DIRECT_CONNINFO'" in subscription_query
     placement_query = next(
         query for query in connection.fake_cursor.queries
         if "DATABASE_DEFAULT" in query
