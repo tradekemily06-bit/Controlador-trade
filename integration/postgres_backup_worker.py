@@ -3,8 +3,10 @@ from __future__ import annotations
 import math
 import re
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
+from uuid import UUID
 
 from security.postgres_backup_attestation_completion import (
     PostgresBackupCompletionError,
@@ -90,7 +92,16 @@ class PostgresBackupWorker:
             connection, cursor = self._open_worker_session()
             cursor.execute("SELECT backup_control.materialize_due_occurrences()")
             materialized_row = cursor.fetchone()
-            materialized = int(materialized_row[0]) if materialized_row else 0
+            materialized_value = materialized_row[0] if materialized_row else 0
+            if (
+                isinstance(materialized_value, bool)
+                or not isinstance(materialized_value, int)
+                or materialized_value < 0
+            ):
+                raise PostgresBackupWorkerError(
+                    "backup occurrence materialization returned an invalid count"
+                )
+            materialized = materialized_value
 
             cursor.execute("SELECT * FROM backup_control.claim_backup_run()")
             claim = cursor.fetchone()
@@ -98,9 +109,31 @@ class PostgresBackupWorker:
                 connection.commit()
                 return None, 0.0, materialized
 
-            if len(claim) != 7:
+            if not isinstance(claim, (tuple, list)) or len(claim) != 7:
                 raise PostgresBackupWorkerError("backup claim returned an unexpected result shape")
             run_id, schedule_id, scheduled_for, attempt_count, fencing_token, lease_token, lease_expires_at = claim
+            try:
+                normalized_run_id = str(UUID(str(run_id)))
+                normalized_schedule_id = str(UUID(str(schedule_id)))
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise PostgresBackupWorkerError("backup claim returned an invalid run or schedule identifier") from exc
+            if (
+                isinstance(attempt_count, bool)
+                or not isinstance(attempt_count, int)
+                or attempt_count < 1
+                or isinstance(fencing_token, bool)
+                or not isinstance(fencing_token, int)
+                or fencing_token < 1
+            ):
+                raise PostgresBackupWorkerError(
+                    "backup claim returned an invalid attempt count or fencing token"
+                )
+            if (
+                not isinstance(scheduled_for, datetime)
+                or scheduled_for.tzinfo is None
+                or scheduled_for.utcoffset() is None
+            ):
+                raise PostgresBackupWorkerError("backup claim returned an invalid scheduled timestamp")
             if not isinstance(lease_token, (bytes, bytearray)) or len(lease_token) != 32:
                 raise PostgresBackupWorkerError("backup claim returned an invalid lease token")
             cursor.execute(
@@ -108,13 +141,19 @@ class PostgresBackupWorker:
                 (lease_expires_at,),
             )
             lease_row = cursor.fetchone()
-            lease_seconds = float(lease_row[0]) if lease_row and lease_row[0] is not None else 0.0
-            if lease_seconds <= 0:
-                raise PostgresBackupWorkerError("backup lease has no remaining database-time validity")
+            lease_value = lease_row[0] if lease_row and lease_row[0] is not None else 0.0
+            if (
+                isinstance(lease_value, bool)
+                or not isinstance(lease_value, (int, float))
+                or not math.isfinite(float(lease_value))
+                or float(lease_value) <= 0
+            ):
+                raise PostgresBackupWorkerError("backup lease has no valid remaining database-time validity")
+            lease_seconds = float(lease_value)
             connection.commit()
             job = {
-                "run_id": str(run_id),
-                "schedule_id": str(schedule_id),
+                "run_id": normalized_run_id,
+                "schedule_id": normalized_schedule_id,
                 "scheduled_for": scheduled_for,
                 "attempt_count": int(attempt_count),
                 "fencing_token": int(fencing_token),
