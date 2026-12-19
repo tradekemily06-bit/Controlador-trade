@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -21,7 +22,7 @@ def _probe_from(probes):
         value = dict(next(probes))
         value.setdefault(
             "system_identifier",
-            "100" if "db.example.test" in dsn else "200",
+            "100" if urlsplit(dsn).hostname == "db.example.test" else "200",
         )
         return value
     return probe
