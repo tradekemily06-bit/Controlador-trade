@@ -93,7 +93,7 @@ The worker must have bounded concurrency, bounded retry/backoff, execution deadl
 
 ## Runtime readiness contract
 
-The HTTP runtime must not create or supervise the backup worker as an in-process thread. Remote startup remains blocked unless a separately deployed backup-worker readiness adapter verifies all of the following from trusted deployment evidence:
+The HTTP runtime must not create or supervise the backup worker as an in-process thread. Its foundation-status response exposes separate `process_liveness`, `worker_supervised`, `database_connection`, `persistence_ready`, and `backup_restore_proven` fields under `backup_worker`. Until an independently verified readiness adapter is integrated, these remain unverified/false even if a local SQLite scheduler reports `SUCCESS` or an adapter object is merely injected. Remote startup remains blocked unless a separately deployed backup-worker readiness adapter verifies all of the following from trusted deployment evidence:
 
 - the PostgreSQL schema version and exact control-plane schema/table/constraint/role/function/grant contract are present, independently of the tenant RLS schema verifier;
 - the scheduler control-plane can materialize and claim work using the dedicated worker identity without caller-supplied clock, lease duration, worker identity, or retry timestamp; schedule administration and attestation completion are exercised through their own distinct identities;
