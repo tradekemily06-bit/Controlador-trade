@@ -18,7 +18,7 @@ _RECEIPT_FIELDS = (
     "status", "provider", "source_host", "source_database", "backup_id", "backup_sha256", "backup_size",
     "source_table_count", "source_row_count", "restored_table_count", "restored_row_count",
     "source_inventory_sha256", "restored_inventory_sha256", "restore_target_database", "restore_target_host", "restore_target_isolated",
-    "restore_completed_at",
+    "restore_completed_at", "source_system_identifier", "restore_system_identifier",
 )
 
 
@@ -34,6 +34,21 @@ def canonical_restore_receipt(report: dict[str, Any]) -> bytes:
         raise PostgresRestoreAttestationError("restore archive size is invalid")
     if payload["restore_target_isolated"] is not True:
         raise PostgresRestoreAttestationError("restore target is not attested as isolated")
+    for field in ("source_system_identifier", "restore_system_identifier"):
+        value = payload[field]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (str, int))
+            or not str(value).isdigit()
+            or int(value) <= 0
+        ):
+            raise PostgresRestoreAttestationError(
+                "PostgreSQL cluster identity evidence is missing or invalid"
+            )
+    if int(payload["source_system_identifier"]) == int(payload["restore_system_identifier"]):
+        raise PostgresRestoreAttestationError(
+            "restore target belongs to the source PostgreSQL cluster"
+        )
     completed_at = payload["restore_completed_at"]
     if not isinstance(completed_at, str) or not completed_at.strip():
         raise PostgresRestoreAttestationError("restore completion timestamp is missing")
