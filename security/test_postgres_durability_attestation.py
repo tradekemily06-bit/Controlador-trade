@@ -24,6 +24,10 @@ def _signed_manifest(private_key, **overrides):
         "restore_target_database": "controlador_restore_drill_20261201",
         "restore_target_host": "restore.db.example.test",
         "restore_completed_at": (now - timedelta(minutes=2)).isoformat(),
+        "source_system_identifier": "1001",
+        "restore_system_identifier": "2002",
+        "source_security_inventory_sha256": "c" * 64,
+        "restored_security_inventory_sha256": "c" * 64,
         "pg_dump_verified": True,
         "pg_restore_verified": True,
         "integrity_verified": True,
@@ -304,3 +308,28 @@ def test_verifier_bounds_read_if_manifest_grows_after_stat(tmp_path, monkeypatch
 
     assert stat_calls >= 2
 
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"source_system_identifier": "2002"}, "same source PostgreSQL cluster"),
+        ({"source_security_inventory_sha256": "d" * 64}, "differs from source"),
+        ({"restored_security_inventory_sha256": "not-a-digest"}, "evidence is missing or invalid"),
+    ],
+)
+def test_durability_verifier_requires_distinct_clusters_and_matching_security_digest(
+    tmp_path, overrides, message
+):
+    private_key = Ed25519PrivateKey.generate()
+    path = tmp_path / "durability.json"
+    path.write_text(
+        json.dumps(_signed_manifest(private_key, **overrides)), encoding="utf-8"
+    )
+    with pytest.raises(PostgresDurabilityAttestationError, match=message):
+        verify_postgres_durability_attestation(
+            path,
+            _public_key(private_key),
+            expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+        )
