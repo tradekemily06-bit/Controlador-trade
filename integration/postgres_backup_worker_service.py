@@ -136,20 +136,20 @@ def run_postgres_backup_worker_service(
                 if not isinstance(result, Mapping):
                     raise RuntimeError("backup worker returned an invalid cycle result")
                 status = result.get("status")
-                    if status not in {"IDLE", "COMPLETED", "LEASE_LOST", "RETRY", "FAILED"}:
-                        raise RuntimeError("backup worker returned an unknown cycle status")
-                    previous_state = state["state"]
-                    previous_status = state["last_cycle_status"]
-                    last_cycle_monotonic = time.monotonic()
-                    state.update({
-                        "state": "RUNNING",
-                        "process_healthy": True,
-                        "last_cycle_status": status,
-                        "consecutive_failures": 0,
-                        "last_error_type": None,
-                    })
-                    report(force=previous_state != "RUNNING" or previous_status != status)
-                    delay = idle_interval if status == "IDLE" else 0.1
+                if status not in {"IDLE", "COMPLETED", "LEASE_LOST", "RETRY", "FAILED"}:
+                    raise RuntimeError("backup worker returned an unknown cycle status")
+                previous_state = state["state"]
+                previous_status = state["last_cycle_status"]
+                last_cycle_monotonic = time.monotonic()
+                state.update({
+                    "state": "RUNNING",
+                    "process_healthy": True,
+                    "last_cycle_status": status,
+                    "consecutive_failures": 0,
+                    "last_error_type": None,
+                })
+                report(force=previous_state != "RUNNING" or previous_status != status)
+                delay = idle_interval if status == "IDLE" else 0.1
             except Exception as exc:
                 was_degraded = state["state"] == "DEGRADED"
                 state.update({
