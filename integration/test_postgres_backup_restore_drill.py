@@ -16,6 +16,17 @@ SOURCE_DSN = "postgresql://backup:source-secret@db.example.test/controlador?sslm
 RESTORE_DSN = "postgresql://restore:restore-secret@restore.db.example.test/controlador_restore_drill?sslmode=verify-full"
 
 
+def _probe_from(probes):
+    def probe(dsn):
+        value = dict(next(probes))
+        value.setdefault(
+            "system_identifier",
+            "100" if "db.example.test" in dsn else "200",
+        )
+        return value
+    return probe
+
+
 def test_pg_dump_and_actual_pg_restore_run_against_separate_empty_database(tmp_path):
     commands = []
     probes = iter([
@@ -37,7 +48,7 @@ def test_pg_dump_and_actual_pg_restore_run_against_separate_empty_database(tmp_p
         RESTORE_DSN,
         backup_directory=tmp_path / "backups",
         command_runner=runner,
-        database_probe=lambda dsn: next(probes),
+        database_probe=_probe_from(probes),
     )
     report = drill.run(backup_id="drill-001")
 
@@ -202,3 +213,35 @@ def test_restore_drill_rejects_same_counts_with_different_table_inventory(tmp_pa
     )
     with pytest.raises(PostgresBackupRestoreDrillError, match="inventory"):
         drill.run(backup_id="inventory-mismatch")
+
+
+def test_restore_drill_rejects_dns_alias_to_same_postgresql_cluster(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "987654321"},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64, "system_identifier": "987654321"},
+    ])
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        database_probe=_probe_from(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="same source PostgreSQL cluster"):
+        drill.run(backup_id="dns-alias-same-cluster")
+
+
+def test_restore_drill_fails_closed_when_cluster_identity_is_missing(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64},
+    ])
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        database_probe=lambda _dsn: next(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="system identifier is unavailable"):
+        drill.run(backup_id="missing-cluster-id")
