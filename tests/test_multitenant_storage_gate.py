@@ -118,6 +118,8 @@ class _SharedDurableProvider:
     production_durable = True
 
     def __init__(self):
+        self.database_host = "shared-postgres.test"
+        self.database_name = "controlador-test"
         now = datetime.now(timezone.utc)
         payload = {
             "attestation_id": "test-restore-proof",
@@ -133,7 +135,7 @@ class _SharedDurableProvider:
             "restore_target_database_id": "isolated-test-restore",
             "schema_version": "test-schema-v1",
             "signer_key_id": "test-backup-key",
-            "source_database_id": "test-source-database",
+            "source_database_id": f"{self.database_host}/{self.database_name}",
         }
         private_key = Ed25519PrivateKey.generate()
         signature = private_key.sign(canonical_attestation_bytes(payload))
@@ -266,6 +268,28 @@ def test_multi_tenant_gate_rejects_adapter_self_attestation_without_provider() -
         production_durable = True
     adapters["news_evidence_storage"] = SpoofedAdapter()
     with pytest.raises(RuntimeError, match="shared PostgreSQL"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_restore_proof_for_different_database() -> None:
+    adapters = _fully_attested_adapters()
+    adapters["news_evidence_storage"]._connection_factory.database_name = "other-database"
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_provider_without_concrete_database_identity() -> None:
+    adapters = _fully_attested_adapters()
+    provider = adapters["news_evidence_storage"]._connection_factory
+    del provider.database_host
+    del provider.database_name
+    with pytest.raises(RuntimeError, match="production-durability"):
         validate_multi_tenant_storage_gate(
             required=True,
             configured_adapters=adapters,
