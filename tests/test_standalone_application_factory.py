@@ -1087,3 +1087,39 @@ def test_remote_cabin_and_central_read_only_use_verified_tenant_state():
         )
         assert denied["result"]["status"] == "VERIFIED_REQUEST_TENANT_CONTEXT_REQUIRED"
         assert denied["execution_authorized"] is False
+
+
+def test_remote_analysis_does_not_trust_caller_filters_ok_assertion():
+    owner = TenantContext("tenant-remote", "subject-remote")
+
+    class AnalyzerSpy:
+        def __init__(self):
+            self.received = None
+
+        def analyze(self, **kwargs):
+            self.received = kwargs
+            return {"status": "ANALYZED", "execution_authorized": False}
+
+    analyzer = AnalyzerSpy()
+    app = build_standalone_application(
+        ecosystem_service=FakeService(),
+        market_analyzer=analyzer,
+        remote_access_required=True,
+    )
+    result = app.handle(
+        area=ApplicationArea.ANALYSIS,
+        task="analisar EURUSD",
+        context={
+            "operation": "analyze",
+            "symbol": "EURUSD",
+            "timeframe": "5m",
+            "confirmed": True,
+            "filters_ok": True,
+            "verified_tenant_context": owner,
+        },
+    )
+
+    assert result["status"] == "HANDLER_REGISTERED"
+    assert analyzer.received["filters_ok"] is False
+    assert analyzer.received["decision_context"] == owner
+    assert result["execution_authorized"] is False
