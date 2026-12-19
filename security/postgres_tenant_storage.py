@@ -1241,6 +1241,47 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 )
             cursor.execute(
                 """
+                SELECT c.relname, r.rolname
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                JOIN pg_roles AS r ON r.oid=c.relowner
+                WHERE n.nspname=current_schema()
+                  AND c.relname = ANY(%s)
+                  AND r.rolname = ANY(%s)
+                ORDER BY c.relname, r.rolname
+                """,
+                (
+                    [
+                        'controlador_tenant_strategy_trials',
+                        'controlador_tenant_strategy_robustness_assessments',
+                        'controlador_tenant_operation_learning',
+                        'controlador_economic_calendar_observations',
+                    ],
+                    [
+                        'controlador_app',
+                        'controlador_background_worker',
+                        'controlador_timeframe_worker_data',
+                        'controlador_calendar_ingester',
+                        'controlador_audit_reader',
+                        'controlador_identity_reader',
+                        'controlador_membership_admin',
+                        'controlador_tenant_provisioner',
+                        'controlador_rls_verifier',
+                        'controlador_identity_verifier',
+                    ],
+                ),
+            )
+            append_only_runtime_owners = [
+                (str(table_name), str(owner_name))
+                for table_name, owner_name in cursor.fetchall()
+            ]
+            if append_only_runtime_owners:
+                raise RuntimeError(
+                    "PostgreSQL append-only ledger tables are owned by runtime roles: "
+                    f"observed={append_only_runtime_owners!r}"
+                )
+            cursor.execute(
+                """
                 SELECT table_name,
                        has_table_privilege(
                            current_user,
