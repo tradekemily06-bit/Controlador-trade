@@ -334,7 +334,7 @@ class PostgresBackupRestoreDrill:
                                 ELSE explicit_tablespace.spcname END
                     FROM pg_catalog.pg_class relation_entry
                     JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation_entry.relnamespace
-                    JOIN pg_catalog.pg_database database ON db_entry.datname = current_database()
+                    JOIN pg_catalog.pg_database db_entry ON db_entry.datname = current_database()
                     LEFT JOIN pg_catalog.pg_tablespace database_tablespace
                       ON database_tablespace.oid = db_entry.dattablespace
                     LEFT JOIN pg_catalog.pg_tablespace explicit_tablespace
