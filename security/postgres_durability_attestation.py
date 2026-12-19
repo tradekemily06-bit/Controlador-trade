@@ -131,6 +131,39 @@ def verify_postgres_durability_attestation(
     if not isinstance(manifest.get("backup_sha256"), str) or not _SHA256.fullmatch(manifest["backup_sha256"]):
         raise PostgresDurabilityAttestationError("backup checksum is invalid")
 
+    # Bind the signed proof to the exact PostgreSQL clusters and security catalog.
+    source_cluster = manifest.get("source_system_identifier")
+    restore_cluster = manifest.get("restore_system_identifier")
+    for value in (source_cluster, restore_cluster):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (str, int))
+            or not str(value).isdigit()
+            or int(value) <= 0
+        ):
+            raise PostgresDurabilityAttestationError(
+                "restore cluster identity evidence is missing or invalid"
+            )
+    if int(source_cluster) == int(restore_cluster):
+        raise PostgresDurabilityAttestationError(
+            "restore target belongs to the source PostgreSQL cluster"
+        )
+    source_security = manifest.get("source_security_inventory_sha256")
+    restored_security = manifest.get("restored_security_inventory_sha256")
+    if (
+        not isinstance(source_security, str)
+        or not _SHA256.fullmatch(source_security)
+        or not isinstance(restored_security, str)
+        or not _SHA256.fullmatch(restored_security)
+    ):
+        raise PostgresDurabilityAttestationError(
+            "RLS and security-policy inventory evidence is missing or invalid"
+        )
+    if source_security != restored_security:
+        raise PostgresDurabilityAttestationError(
+            "restored RLS and security-policy inventory differs from source"
+        )
+
     if now is not None and (
         not isinstance(now, datetime)
         or now.tzinfo is None
@@ -160,6 +193,9 @@ def verify_postgres_durability_attestation(
         "database_host": expected_host,
         "database_name": expected_database,
         "backup_sha256": manifest["backup_sha256"],
+        "source_system_identifier": str(int(source_cluster)),
+        "restore_system_identifier": str(int(restore_cluster)),
+        "security_inventory_sha256": source_security,
         "offsite_object_ref": manifest["offsite_object_ref"],
         "kms_key_ref": manifest["kms_key_ref"],
         "issued_at": issued.isoformat(),
