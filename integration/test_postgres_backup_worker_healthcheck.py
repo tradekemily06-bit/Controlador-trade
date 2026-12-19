@@ -41,6 +41,11 @@ def test_health_probe_accepts_fresh_running_process_without_claiming_backup_read
         "state": "RUNNING",
         "report_age_seconds": 10.0,
         "cycle_in_progress": False,
+        "process_liveness": "VERIFIED",
+        "worker_supervised": False,
+        "database_connection": "NOT_VERIFIED",
+        "persistence_ready": False,
+        "backup_restore_proven": False,
         "supervision_verified": False,
         "backup_readiness": False,
     }
@@ -57,6 +62,11 @@ def test_health_probe_accepts_degraded_but_live_worker_without_claiming_backup_r
 
     assert result["healthy"] is True
     assert result["state"] == "DEGRADED"
+    assert result["process_liveness"] == "VERIFIED"
+    assert result["worker_supervised"] is False
+    assert result["database_connection"] == "NOT_VERIFIED"
+    assert result["persistence_ready"] is False
+    assert result["backup_restore_proven"] is False
     assert result["supervision_verified"] is False
     assert result["backup_readiness"] is False
 
