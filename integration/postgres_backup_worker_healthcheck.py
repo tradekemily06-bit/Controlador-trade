@@ -6,6 +6,7 @@ restarts the worker and never claims backup readiness.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
 import os
@@ -71,7 +72,13 @@ def verify_backup_worker_health(
         report = json.loads(payload.decode("utf-8"))
     except BackupWorkerHealthError:
         raise
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise BackupWorkerHealthError(
+                "worker health file must be a regular, non-symlink file"
+            ) from exc
+        raise BackupWorkerHealthError("worker health file is unreadable or invalid JSON") from exc
+    except (UnicodeError, json.JSONDecodeError) as exc:
         raise BackupWorkerHealthError("worker health file is unreadable or invalid JSON") from exc
     finally:
         if descriptor is not None:
