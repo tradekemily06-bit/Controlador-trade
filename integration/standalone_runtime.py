@@ -676,7 +676,7 @@ class StandaloneRuntime:
         # remote replica only; HA and multi-replica worker failover remain blocked.
         # Local SIMULAÇÃO continues to use the existing single-host SQLite mode.
         self.deployment_topology = validate_single_replica_sqlite_topology(
-            remote_access_required=remote_persistence_required,
+            remote_access_required=remote_access_required,
             # The complete multi-tenant adapter and signed backup/restore gate
             # above must succeed before PostgreSQL topology can be accepted.
             shared_storage_verified=remote_persistence_required,
@@ -1058,7 +1058,6 @@ class StandaloneRuntime:
             # The multi-tenant persistence flag is also a remote composition
             # mode: never let it instantiate legacy global learning/decision/
             # notification stores merely because REMOTE_ACCESS_REQUIRED is unset.
-            remote_notification_runtime = remote_persistence_required
             self.tenant_notification_worker = _build_tenant_notification_worker(
                 outbox=self.tenant_notification_dispatcher.outbox,
                 sink=tenant_notification_sink,
@@ -1174,24 +1173,24 @@ class StandaloneRuntime:
             self.ecosystem_service = EcosystemService(
                 # Remote mode must not even load global decision or Study history.
                 decision_store=(
-                    None if remote_notification_runtime
+                    None if remote_persistence_required
                     else DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3"))
                 ),
                 learning_state_store=(
-                    None if remote_notification_runtime
+                    None if remote_persistence_required
                     else LearningStateStore(ecosystem_state_store)
                 ),
-                legacy_learning_disabled=remote_notification_runtime,
-                legacy_decision_history_disabled=remote_notification_runtime,
+                legacy_learning_disabled=remote_persistence_required,
+                legacy_decision_history_disabled=remote_persistence_required,
                 # The tenant dispatcher owns remote notification reads/writes;
                 # never hydrate or enqueue the legacy process-global inbox.
                 notification_state_store=(
-                    None if remote_notification_runtime else ecosystem_state_store
+                    None if remote_persistence_required else ecosystem_state_store
                 ),
                 notification_outbox=(
-                    None if remote_notification_runtime else self.notification_outbox
+                    None if remote_persistence_required else self.notification_outbox
                 ),
-                legacy_notifications_disabled=remote_notification_runtime,
+                legacy_notifications_disabled=remote_persistence_required,
                 news_provider=RSSNewsProvider.from_environment(),
                 news_evidence_correlator=news_evidence_correlator,
                 tenant_decision_memory=self.tenant_decision_memory,
