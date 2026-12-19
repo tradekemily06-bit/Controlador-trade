@@ -440,6 +440,23 @@ class PostgresBackupRestoreDrill:
                     for database_name, subscription_name, schema_name, relation_name, state
                     in cursor.fetchall()
                 ]
+                cursor.execute("""
+                    SELECT slot.slot_name, slot.plugin, slot.slot_type,
+                           database.datname, slot.temporary, slot.two_phase
+                    FROM pg_catalog.pg_replication_slots slot
+                    LEFT JOIN pg_catalog.pg_database database
+                      ON database.oid = slot.datoid
+                    ORDER BY slot.slot_name
+                """)
+                replication_slots = [
+                    [name, plugin, slot_type, database_name, bool(temporary), bool(two_phase)]
+                    for name, plugin, slot_type, database_name, temporary, two_phase
+                    in cursor.fetchall()
+                ]
+                # Slot identity/configuration is stable recovery metadata.
+                # Active PID, xmin and WAL LSN positions are intentionally
+                # excluded because they are volatile and require separate
+                # continuity/retention validation.
                 # Keep relation synchronization state, but not its moving LSN:
                 # the state code is the recovery-relevant readiness signal.
                 # Replication slot state, physical standbys, WAL/archive
@@ -699,6 +716,7 @@ class PostgresBackupRestoreDrill:
                         "logical_publications": publications,
                         "logical_subscriptions": subscriptions,
                         "logical_subscription_relations": subscription_relations,
+                        "replication_slots": replication_slots,
                     },
                     ensure_ascii=False,
                     separators=(",", ":"),
