@@ -133,8 +133,8 @@ def run_postgres_backup_worker_service(
             if heartbeat_errors:
                 raise RuntimeError("backup worker health reporting failed") from heartbeat_errors[0]
             if not isinstance(result, Mapping):
-                    raise RuntimeError("backup worker returned an invalid cycle result")
-                status = result.get("status")
+                raise RuntimeError("backup worker returned an invalid cycle result")
+            status = result.get("status")
                 if status not in {"IDLE", "COMPLETED", "LEASE_LOST", "RETRY", "FAILED"}:
                     raise RuntimeError("backup worker returned an unknown cycle status")
                 previous_state = state["state"]
