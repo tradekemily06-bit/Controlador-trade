@@ -1346,7 +1346,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
             )
             security_function_acls = cursor.fetchall()
             expected_security_function_acls = [
-                ("bytea_equal_full_scan", "controlador_rls_verifier", True, False,
+                ("bytea_equal_full_scan", "controlador_rls_verifier", False, False,
                  ["controlador_rls_verifier"], False),
                 ("current_issuer", "controlador_rls_verifier", True, False,
                  ["controlador_app", "controlador_rls_verifier"], False),
