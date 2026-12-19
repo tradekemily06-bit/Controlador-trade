@@ -133,3 +133,27 @@ def test_supervisor_evidence_rejects_boolean_values_for_integer_attestations(tmp
 
     with pytest.raises(BackupSupervisorEvidenceError):
         _verify(path)
+
+
+def test_supervisor_evidence_rejects_symlink_in_ancestor_path_component(tmp_path):
+    real_parent = tmp_path / "real" / "supervisor"
+    real_parent.mkdir(parents=True)
+    report_path = _report_file(real_parent)
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path / "real", target_is_directory=True)
+    redirected_path = alias / "supervisor" / report_path.name
+
+    with pytest.raises(BackupSupervisorEvidenceError, match="symlink components"):
+        _verify(redirected_path)
+
+
+def test_supervisor_evidence_rejects_group_writable_ancestor_directory(tmp_path):
+    parent = tmp_path / "deployment"
+    parent.mkdir()
+    nested = parent / "supervisor"
+    nested.mkdir()
+    path = _report_file(nested)
+    parent.chmod(0o770)
+
+    with pytest.raises(BackupSupervisorEvidenceError, match="ancestor permissions"):
+        _verify(path)
