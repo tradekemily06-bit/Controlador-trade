@@ -255,6 +255,130 @@ class PostgresBackupRestoreDrill:
                     [granted, member, bool(admin), bool(inherit), bool(set_role)]
                     for granted, member, admin, inherit, set_role in cursor.fetchall()
                 ]
+                # Ownership and object ACLs are database-local, while role
+                # membership is cluster-global. Fingerprint normalized names,
+                # never OIDs, and include default privileges without exporting
+                # password verifiers or arbitrary role settings.
+                cursor.execute("""
+                    SELECT object_kind, object_identity, owner_name,
+                           grantee_name, grantor_name, privilege_type,
+                           is_grantable
+                    FROM (
+                        SELECT 'SCHEMA'::text AS object_kind,
+                               n.nspname::text AS object_identity,
+                               owner_role.rolname::text AS owner_name,
+                               CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                    ELSE grantee_role.rolname END::text AS grantee_name,
+                               grantor_role.rolname::text AS grantor_name,
+                               acl.privilege_type::text AS privilege_type,
+                               acl.is_grantable
+                        FROM pg_catalog.pg_namespace n
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = n.nspowner
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(n.nspacl, acldefault('n', n.nspowner))
+                        ) acl
+                        LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                        LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                          AND n.nspname NOT LIKE 'pg_toast%%'
+                        UNION ALL
+                        SELECT CASE WHEN c.relkind = 'S' THEN 'SEQUENCE' ELSE 'RELATION' END,
+                               n.nspname || '.' || c.relname,
+                               owner_role.rolname,
+                               CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
+                               grantor_role.rolname,
+                               acl.privilege_type,
+                               acl.is_grantable
+                        FROM pg_catalog.pg_class c
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = c.relowner
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(c.relacl, acldefault(
+                                CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END,
+                                c.relowner
+                            ))
+                        ) acl
+                        LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                        LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                          AND n.nspname NOT LIKE 'pg_toast%%'
+                          AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+                        UNION ALL
+                        SELECT 'ROUTINE',
+                               n.nspname || '.' || p.proname || '(' ||
+                                   pg_catalog.pg_get_function_identity_arguments(p.oid) || ')',
+                               owner_role.rolname,
+                               CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
+                               grantor_role.rolname,
+                               acl.privilege_type,
+                               acl.is_grantable
+                        FROM pg_catalog.pg_proc p
+                        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = p.proowner
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) acl
+                        LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                        LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                          AND n.nspname NOT LIKE 'pg_%%'
+                        UNION ALL
+                        SELECT 'TYPE',
+                               n.nspname || '.' || t.typname,
+                               owner_role.rolname,
+                               CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
+                               grantor_role.rolname,
+                               acl.privilege_type,
+                               acl.is_grantable
+                        FROM pg_catalog.pg_type t
+                        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = t.typowner
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(t.typacl, acldefault('T', t.typowner))
+                        ) acl
+                        LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                        LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                          AND n.nspname NOT LIKE 'pg_%%'
+                          AND t.typtype IN ('e', 'd', 'c', 'r', 'm')
+                    ) privilege_rows
+                    ORDER BY object_kind, object_identity, grantee_name,
+                             grantor_name, privilege_type, is_grantable
+                """)
+                object_privileges = [
+                    [
+                        kind, identity, owner, grantee, grantor,
+                        privilege, bool(grantable),
+                    ]
+                    for kind, identity, owner, grantee, grantor, privilege, grantable
+                    in cursor.fetchall()
+                ]
+                cursor.execute("""
+                    SELECT owner_role.rolname, namespace.nspname,
+                           defaults.defaclobjtype,
+                           CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                ELSE grantee_role.rolname END,
+                           grantor_role.rolname,
+                           acl.privilege_type, acl.is_grantable
+                    FROM pg_catalog.pg_default_acl defaults
+                    JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = defaults.defaclrole
+                    LEFT JOIN pg_catalog.pg_namespace namespace ON namespace.oid = defaults.defaclnamespace
+                    CROSS JOIN LATERAL aclexplode(defaults.defaclacl) acl
+                    LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                    LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                    ORDER BY owner_role.rolname, namespace.nspname,
+                             defaults.defaclobjtype, grantee_role.rolname,
+                             grantor_role.rolname, acl.privilege_type,
+                             acl.is_grantable
+                """)
+                default_privileges = [
+                    [
+                        owner, schema_name, object_type, grantee, grantor,
+                        privilege, bool(grantable),
+                    ]
+                    for owner, schema_name, object_type, grantee, grantor,
+                        privilege, grantable in cursor.fetchall()
+                ]
                 total_rows = 0
                 for schema_name, table_name in tables:
                     from psycopg import sql
@@ -275,6 +399,8 @@ class PostgresBackupRestoreDrill:
                         "policies": policies,
                         "application_roles": application_roles,
                         "application_role_memberships": application_role_memberships,
+                        "object_privileges": object_privileges,
+                        "default_privileges": default_privileges,
                     },
                     ensure_ascii=False,
                     separators=(",", ":"),
