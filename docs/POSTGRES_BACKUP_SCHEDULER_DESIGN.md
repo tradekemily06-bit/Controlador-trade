@@ -144,3 +144,23 @@ python -m integration.postgres_backup_worker_healthcheck \
 ```
 
 Exit code 0 means only that the worker PID is verifiably alive, its atomic health report is fresh, and any active cycle is within the configured maximum duration. The probe also compares the report's Linux `/proc/<pid>/stat` start-time ticks with the live process, so a recycled PID cannot satisfy liveness. Exit code 1 means the report/process/cycle failed the liveness contract. Its JSON output explicitly sets `supervision_verified=false`: the probe does not prove that systemd, Kubernetes, or another external supervisor owns the process. It does not restart the process, inspect PostgreSQL leases, validate the backup artifact, or assert backup readiness. The external supervisor must still apply its own restart policy and independently monitor the database lease/heartbeat; alerting and a real hosted supervisor remain deployment work. A `DEGRADED` but live process passes this liveness probe intentionally, because restarting on every pipeline error can create retry loops; operational backup failures must be alerted separately.
+
+
+## External supervisor evidence verifier
+
+`integration/postgres_backup_supervisor_healthcheck.py` validates a separate host-agent report for a systemd-managed backup worker. It is deliberately independent from the worker's own liveness report. The verifier requires a deployment-provisioned expected service-unit name and owner UID; a fresh JSON report in a trusted, non-group/world-writable directory and file; systemd active/running state; an approved restart policy and bounded restart count; matching live Linux process start-time ticks; active watchdog and database lease/heartbeat monitor attestations; and a successful external worker healthcheck exit code.
+
+Example (the owner UID and unit must come from the actual deployment configuration):
+
+```bash
+python -m integration.postgres_backup_supervisor_healthcheck \
+  --report-file /var/lib/controlador/supervisor/backup-worker.json \
+  --expected-owner-uid 0 \
+  --expected-unit controlador-backup-worker.service \
+  --max-report-age-seconds 30 \
+  --max-restarts 6
+```
+
+A successful result proves only that the trusted report satisfies this supervision contract at the time checked. It does not verify a live PostgreSQL connection, shared persistence, signed backup artifact, isolated restore, RPO/RTO, or production readiness; those fields remain false/unverified. The report producer must itself be a separately provisioned trusted host agent that obtains service state from the actual supervisor and monitors the database lease/heartbeat. A JSON report written by the worker itself is not acceptable evidence. The final report directory and file must be owned by the configured UID and not group/world writable; ancestor directories must also be provisioned and protected by the deployment operator. The verifier is Linux-specific because it binds the supervisor's MainPID to `/proc/<pid>/stat` start-time ticks.
+
+This verifier is not yet wired into the HTTP runtime readiness adapter. Until that adapter and the actual external host agent are deployed and independently exercised, runtime `worker_supervised` and `backup_readiness` remain false.
