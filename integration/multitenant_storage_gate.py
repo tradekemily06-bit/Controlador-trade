@@ -78,6 +78,33 @@ def _attestation_provider_identity(provider: Any) -> tuple[str, ...]:
     return ("object", str(id(current)))
 
 
+def _provider_database_identity(provider: Any) -> tuple[str, str] | None:
+    """Return the concrete host/database identity behind a provider wrapper."""
+    current = provider
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        nested = next(
+            (
+                getattr(current, attribute, None)
+                for attribute in ("_connection_factory", "connection_factory", "_factory")
+                if getattr(current, attribute, None) is not None
+            ),
+            None,
+        )
+        if nested is None or id(nested) in visited:
+            break
+        current = nested
+    host = getattr(current, "database_host", None)
+    database = getattr(current, "database_name", None)
+    if (
+        not isinstance(host, str) or not host.strip()
+        or not isinstance(database, str) or not database.strip()
+    ):
+        return None
+    return host.strip().lower(), database.strip()
+
+
 def _is_sqlite_fallback(adapter: Any, providers: tuple[Any, ...] = ()) -> bool:
     """Reject SQLite paths on adapters, wrappers, and their backing providers."""
     pending = [adapter, *providers]
@@ -160,6 +187,17 @@ def validate_multi_tenant_storage_gate(
                         trusted_public_keys=getattr(provider, "backup_restore_public_keys", {}),
                     )
                     consume = getattr(provider, "consume_backup_restore_attestation", None)
+                    database_identity = _provider_database_identity(provider)
+                    expected_source_identity = (
+                        f"{database_identity[0]}/{database_identity[1]}"
+                        if database_identity is not None else None
+                    )
+                    if (
+                        expected_source_identity is None
+                        or verified.source_database_id != expected_source_identity
+                    ):
+                        durable = False
+                        break
                     provider_identity = _attestation_provider_identity(provider)
                     previous = pending_consumptions.get(provider_identity)
                     if previous is None:
