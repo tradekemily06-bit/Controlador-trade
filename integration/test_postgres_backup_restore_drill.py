@@ -296,3 +296,19 @@ def test_restore_drill_rejects_changed_rls_or_policy_inventory(tmp_path):
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="RLS, or security-policy inventory"):
         drill.run(backup_id="rls-policy-mismatch")
+
+
+def test_restore_drill_fails_closed_when_security_inventory_is_missing(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100"},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64, "system_identifier": "200"},
+    ])
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        database_probe=lambda _dsn: next(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="RLS and security-policy inventory evidence"):
+        drill.run(backup_id="missing-security-inventory")
