@@ -79,6 +79,15 @@ class TenantCTraderOAuthService:
         self.refresh_tokens = refresh_tokens
         if refresh_lease_provider is not None and not callable(getattr(refresh_lease_provider, "acquire", None)):
             raise ValueError("distributed refresh lease provider must implement acquire(key, lease_seconds, wait_seconds)")
+        token_storage = getattr(token_vault, "storage", None)
+        if (
+            getattr(token_storage, "production_durable", False) is True
+            and refresh_lease_provider is None
+        ):
+            raise RuntimeError(
+                "shared OAuth token storage requires a distributed refresh lease; "
+                "process-local locks are not safe across replicas"
+            )
         self.refresh_lease_provider = refresh_lease_provider
         if on_tokens_stored is not None and not callable(on_tokens_stored):
             raise ValueError("OAuth token stored callback is invalid")
