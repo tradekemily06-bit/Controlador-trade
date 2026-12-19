@@ -445,7 +445,7 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
     assert "pg_foreign_server" in acl_query
     assert "pg_tablespace" in acl_query
     assert "attacl" in acl_query
-    assert "acldefault('s'" in acl_query
+    assert "THEN 's' ELSE 'r' END" in acl_query
     assert "acldefault('d'" in acl_query
     default_acl_query = next(
         query for query in connection.fake_cursor.queries
