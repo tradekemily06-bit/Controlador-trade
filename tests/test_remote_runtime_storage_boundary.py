@@ -39,9 +39,11 @@ def test_remote_runtime_blocks_before_creating_runtime_directory(tmp_path: Path)
         {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1"},
         clear=True,
     ):
-        with pytest.raises(RuntimeError, match="missing explicit tenant/owner storage adapters"):
+        with pytest.raises(RuntimeError, match="process-global stores") as error:
             StandaloneRuntime(runtime_dir)
 
+    for blocker in REMOTE_LEGACY_STORE_BLOCKERS:
+        assert blocker in str(error.value)
     assert not runtime_dir.exists()
 
 
