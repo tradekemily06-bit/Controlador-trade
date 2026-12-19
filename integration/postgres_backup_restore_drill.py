@@ -321,6 +321,35 @@ class PostgresBackupRestoreDrill:
                           AND n.nspname NOT LIKE 'pg_toast%%'
                           AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
                         UNION ALL
+                        SELECT 'COLUMN',
+                               n.nspname || '.' || c.relname || '.' || a.attname,
+                               owner_role.rolname,
+                               CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
+                               grantor_role.rolname,
+                               acl.privilege_type,
+                               acl.is_grantable
+                        FROM pg_catalog.pg_attribute a
+                        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = c.relowner
+                        CROSS JOIN LATERAL aclexplode(
+                            COALESCE(a.attacl, acldefault('c', c.relowner))
+                        ) acl
+                        LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                        LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                        WHERE a.attnum > 0
+                          AND NOT a.attisdropped
+                          AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                          AND n.nspname NOT LIKE 'pg_toast%%'
+                        UNION ALL
+                        SELECT 'PARAMETER', parameter.parname, 'SYSTEM',
+                               CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
+                               grantor_role.rolname, acl.privilege_type, acl.is_grantable
+                        FROM pg_catalog.pg_parameter_acl parameter
+                        CROSS JOIN LATERAL aclexplode(parameter.paracl) acl
+                        LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
+                        LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
+                        UNION ALL
                         SELECT 'ROUTINE',
                                n.nspname || '.' || p.proname || '(' ||
                                    pg_catalog.pg_get_function_identity_arguments(p.oid) || ')',
