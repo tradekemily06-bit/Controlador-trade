@@ -40,6 +40,24 @@ def _pid_is_alive(pid: int) -> bool:
         return False
 
 
+def _process_start_time_ticks(pid: int) -> int:
+    """Return Linux /proc start ticks so a recycled PID cannot satisfy liveness."""
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        closing = raw.rfind(")")
+        if closing < 0:
+            raise ValueError("malformed proc stat")
+        fields = raw[closing + 1 :].split()
+        value = int(fields[19])
+        if value <= 0:
+            raise ValueError("invalid process start time")
+        return value
+    except (OSError, UnicodeError, ValueError, IndexError) as exc:
+        raise BackupWorkerHealthError(
+            "worker process start identity is unavailable"
+        ) from exc
+
+
 def verify_backup_worker_health(
     health_file: str | Path,
     *,
@@ -47,6 +65,7 @@ def verify_backup_worker_health(
     max_cycle_duration_seconds: float = 7200.0,
     now_unix: float | None = None,
     process_probe: Callable[[int], bool] = _pid_is_alive,
+    process_start_time_probe: Callable[[int], int] = _process_start_time_ticks,
 ) -> Mapping[str, Any]:
     """Validate process liveness and heartbeat freshness, not backup readiness."""
     max_age = _finite_number(max_report_age_seconds, "max_report_age_seconds")
@@ -101,6 +120,27 @@ def verify_backup_worker_health(
         raise BackupWorkerHealthError("worker must not self-assert backup readiness")
     if process_probe(pid) is not True:
         raise BackupWorkerHealthError("worker PID is not alive or cannot be verified")
+    reported_start = report.get("process_start_time_ticks")
+    if (
+        isinstance(reported_start, bool)
+        or not isinstance(reported_start, int)
+        or reported_start <= 0
+    ):
+        raise BackupWorkerHealthError("worker process start identity is missing or invalid")
+    try:
+        actual_start = process_start_time_probe(pid)
+    except Exception as exc:
+        raise BackupWorkerHealthError(
+            "worker process start identity cannot be verified"
+        ) from exc
+    if (
+        isinstance(actual_start, bool)
+        or not isinstance(actual_start, int)
+        or actual_start != reported_start
+    ):
+        raise BackupWorkerHealthError(
+            "worker PID was recycled or its process identity changed"
+        )
 
     if report.get("cycle_in_progress") is True:
         cycle_started = _finite_number(
