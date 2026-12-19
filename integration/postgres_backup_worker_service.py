@@ -71,6 +71,10 @@ def run_postgres_backup_worker_service(
     }
     last_cycle_monotonic: float | None = None
     last_health_monotonic = 0.0
+    # A cycle heartbeat and the main loop can publish at the same time.
+    # Serialize snapshot + reporter so an older in-progress snapshot cannot
+    # overwrite a newer post-cycle state in the host health file.
+    report_lock = threading.Lock()
 
     def snapshot() -> dict[str, Any]:
         age = None if last_cycle_monotonic is None else max(0.0, time.monotonic() - last_cycle_monotonic)
@@ -81,11 +85,12 @@ def run_postgres_backup_worker_service(
 
     def report(force: bool = False) -> None:
         nonlocal last_health_monotonic
-        now = time.monotonic()
-        if health_reporter is None or (not force and now - last_health_monotonic < health_interval):
-            return
-        health_reporter(snapshot())
-        last_health_monotonic = now
+        with report_lock:
+            now = time.monotonic()
+            if health_reporter is None or (not force and now - last_health_monotonic < health_interval):
+                return
+            health_reporter(snapshot())
+            last_health_monotonic = now
 
     def request_stop(_signum: int, _frame: Any) -> None:
         stop_event.set()
