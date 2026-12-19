@@ -812,6 +812,35 @@ class PostgresTenantStorage(TenantStorageBoundary):
                         "RESET ROLE",
                     ),
                 ),
+                PostgresMigration(
+                    version=30,
+                    name="revoke_runtime_mutation_on_append_only_ledgers",
+                    statements=(
+                        """
+                        DO $migration$
+                        DECLARE
+                            target_schema TEXT := current_schema();
+                            table_name TEXT;
+                        BEGIN
+                            FOREACH table_name IN ARRAY ARRAY[
+                                'controlador_tenant_strategy_trials',
+                                'controlador_tenant_strategy_robustness_assessments',
+                                'controlador_tenant_operation_learning',
+                                'controlador_economic_calendar_observations'
+                            ] LOOP
+                                IF to_regclass(format('%I.%I', target_schema, table_name)) IS NULL THEN
+                                    RAISE EXCEPTION 'required append-only ledger table is missing: %', table_name;
+                                END IF;
+                                EXECUTE format(
+                                    'REVOKE UPDATE, DELETE, TRUNCATE ON TABLE %I.%I FROM PUBLIC, controlador_app, controlador_background_worker, controlador_timeframe_worker_data, controlador_calendar_ingester, controlador_audit_reader, controlador_identity_reader, controlador_membership_admin, controlador_tenant_provisioner, controlador_rls_verifier, controlador_identity_verifier',
+                                    target_schema, table_name
+                                );
+                            END LOOP;
+                        END
+                        $migration$
+                        """,
+                    ),
+                ),
             ),
         )
         self._schema_initialized = True
