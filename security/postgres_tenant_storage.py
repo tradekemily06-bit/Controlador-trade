@@ -1333,12 +1333,13 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 JOIN pg_roles AS owner_role ON owner_role.oid=p.proowner
                 WHERE n.nspname='security'
                   AND (
-                    (p.proname IN ('bytea_equal_full_scan', 'current_tenant_claims',
-                                   'issue_worker_assertion')
-                     AND p.pronargs = CASE WHEN p.proname='issue_worker_assertion' THEN 3 ELSE 0 END)
+                    (p.proname='bytea_equal_full_scan' AND p.pronargs=2)
                     OR
-                    (p.proname IN ('current_tenant_id','current_subject_id','current_issuer')
+                    (p.proname IN ('current_tenant_claims','current_tenant_id',
+                                   'current_subject_id','current_issuer')
                      AND p.pronargs=0)
+                    OR
+                    (p.proname='issue_worker_assertion' AND p.pronargs=3)
                   )
                 ORDER BY p.proname
                 """
