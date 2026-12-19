@@ -24,6 +24,7 @@ def _probe_from(probes):
             "system_identifier",
             "100" if urlsplit(dsn).hostname == "db.example.test" else "200",
         )
+        value.setdefault("security_inventory_sha256", "c" * 64)
         return value
     return probe
 
@@ -270,3 +271,26 @@ def test_restore_drill_rejects_source_cluster_identity_change_during_dump(tmp_pa
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="source database changed"):
         drill.run(backup_id="source-cluster-changed")
+
+
+def test_restore_drill_rejects_changed_rls_or_policy_inventory(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100", "security_inventory_sha256": "c" * 64},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64, "system_identifier": "200", "security_inventory_sha256": "d" * 64},
+    ])
+
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        command_runner=runner,
+        database_probe=lambda _dsn: next(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="RLS, or security-policy inventory"):
+        drill.run(backup_id="rls-policy-mismatch")
