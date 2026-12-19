@@ -164,7 +164,7 @@ def test_restore_drill_rejects_row_count_mismatch_after_restore(tmp_path):
         command_runner=runner,
         database_probe=_probe_from(probes),
     )
-    with pytest.raises(PostgresBackupRestoreDrillError, match="row count"):
+    with pytest.raises(PostgresBackupRestoreDrillError, match="row-count"):
         drill.run(backup_id="drill-row-mismatch")
 
 
@@ -185,7 +185,7 @@ def test_successful_restore_emits_separate_attestation_receipt(tmp_path):
     drill = PostgresBackupRestoreDrill(
         SOURCE_DSN, RESTORE_DSN, backup_directory=tmp_path,
         command_runner=runner,
-        database_probe=lambda dsn: next(probes),
+        database_probe=_probe_from(probes),
         restore_attestor=lambda report: {
             "key_arn": "arn:aws:kms:region:account:key/restore-attestor",
             "payload_sha256": report["backup_sha256"],
@@ -277,6 +277,7 @@ def test_restore_drill_rejects_changed_rls_or_policy_inventory(tmp_path):
     probes = iter([
         {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100", "security_inventory_sha256": "c" * 64},
         {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64, "system_identifier": "200", "security_inventory_sha256": "d" * 64},
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100", "security_inventory_sha256": "c" * 64},
     ])
 
     def runner(command, **kwargs):
@@ -289,7 +290,7 @@ def test_restore_drill_rejects_changed_rls_or_policy_inventory(tmp_path):
         RESTORE_DSN,
         backup_directory=tmp_path,
         command_runner=runner,
-        database_probe=lambda _dsn: next(probes),
+        database_probe=_probe_from(probes),
     )
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="RLS, or security-policy inventory"):
