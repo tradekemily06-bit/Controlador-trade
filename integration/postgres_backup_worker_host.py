@@ -65,6 +65,23 @@ def _validated_dependencies(value: Any) -> tuple[PostgresBackupWorker, dict[str,
     return worker, options
 
 
+def _process_start_time_ticks(pid: int) -> int:
+    """Read Linux process start ticks, distinguishing a live PID from PID reuse."""
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        closing = raw.rfind(")")
+        if closing < 0:
+            raise ValueError("malformed proc stat")
+        fields = raw[closing + 1 :].split()
+        # The suffix starts at field 3 (state); starttime is field 22.
+        value = int(fields[19])
+        if value <= 0:
+            raise ValueError("invalid process start time")
+        return value
+    except (OSError, UnicodeError, ValueError, IndexError) as exc:
+        raise RuntimeError("Linux process start identity is unavailable") from exc
+
+
 def _write_health(path: Path, snapshot: Mapping[str, Any]) -> None:
     if not path.name or path.name in {".", ".."} or os.sep in path.name:
         raise RuntimeError("backup worker health path must name a file in a pre-provisioned directory")
@@ -89,6 +106,7 @@ def _write_health(path: Path, snapshot: Mapping[str, Any]) -> None:
         payload = {
             "schema": 1,
             "pid": os.getpid(),
+            "process_start_time_ticks": _process_start_time_ticks(os.getpid()),
             "observed_at_unix": time.time(),
             "state": str(snapshot.get("state", "UNKNOWN")),
             "process_healthy": snapshot.get("process_healthy") is True,
