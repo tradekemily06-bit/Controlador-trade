@@ -53,6 +53,9 @@ from finance.tenant_fiscal_store import TenantFiscalStoreFactory
 from finance.fiscal_schema import migrate_fiscal_schema
 from integration.ecosystem_service import EcosystemService
 from integration.standalone_application_factory import build_standalone_application
+from integration.postgres_backup_supervisor_readiness import (
+    build_backup_supervisor_readiness_adapter_from_environment,
+)
 from integration.standalone_market_analysis import StandaloneMarketAnalysisService
 from integration.market_data_provider_registry import MarketDataProviderRegistry
 from integration.standalone_market_data_providers import build_configured_market_data_providers
@@ -699,6 +702,11 @@ class StandaloneRuntime:
             runtime_dir or os.getenv("CONTROLADOR_RUNTIME_DIR", ".runtime-standalone")
         ).resolve()
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
+        # This adapter only verifies a separately produced supervisor report.
+        # It never starts a worker and cannot prove database or restore readiness.
+        self.backup_worker_readiness_adapter = (
+            build_backup_supervisor_readiness_adapter_from_environment()
+        )
         self.process_lock = RuntimeProcessLock(self.runtime_dir / "standalone-app.lock")
         self.process_lock.acquire()
         self.closed = False
