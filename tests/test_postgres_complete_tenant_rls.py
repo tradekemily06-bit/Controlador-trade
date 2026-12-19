@@ -352,6 +352,30 @@ def test_append_only_ledgers_reject_runtime_mutation_privileges():
                     f"{role} has mutation privilege on append-only table {table}: {privileges}"
                 )
 
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    probe_table = "controlador_tenant_operation_learning"
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            f"GRANT UPDATE ON TABLE public.{probe_table} TO controlador_app"
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="append-only ledger privileges are missing or unsafe",
+        ):
+            PostgresTenantStorage(AppFactory()).verify_schema()
+    finally:
+        with psycopg.connect(OWNER_DSN) as owner:
+            owner.execute(
+                f"REVOKE UPDATE ON TABLE public.{probe_table} FROM controlador_app"
+            )
+
 
 def test_runtime_schema_verification_is_read_only_and_requires_restricted_role():
     _prepare_schema()
