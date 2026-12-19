@@ -95,6 +95,8 @@ def evidence():
         "restore_target_host": "restore.db.example.test",
         "source_system_identifier": "100",
         "restore_system_identifier": "200",
+        "source_security_inventory_sha256": "c" * 64,
+        "restored_security_inventory_sha256": "c" * 64,
         "restore_completed_at": (datetime(2026, 12, 1, tzinfo=timezone.utc) - timedelta(minutes=2)).isoformat(),
         "status": "RESTORE_DRILL_PASSED",
         "restore_target_isolated": True,
