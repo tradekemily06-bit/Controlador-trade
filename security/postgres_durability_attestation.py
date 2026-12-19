@@ -101,7 +101,7 @@ def verify_postgres_durability_attestation(
     except (InvalidSignature, ValueError, TypeError) as exc:
         raise PostgresDurabilityAttestationError("durability evidence signature is invalid") from exc
 
-    if manifest.get("schema_version") != 3 or manifest.get("provider") != "POSTGRESQL":
+    if manifest.get("schema_version") != 4 or manifest.get("provider") != "POSTGRESQL":
         raise PostgresDurabilityAttestationError("durability evidence format is unsupported")
     if not isinstance(expected_signing_key_ref, str) or not expected_signing_key_ref.startswith("arn:") or manifest.get("signing_key_ref") != expected_signing_key_ref:
         raise PostgresDurabilityAttestationError("durability evidence signing key is not the configured trusted key")
