@@ -158,8 +158,13 @@ def verify_backup_worker_health(
         "state": report["state"],
         "report_age_seconds": age,
         "cycle_in_progress": report["cycle_in_progress"],
-        # This command verifies process liveness only; it cannot attest that
-        # systemd, Kubernetes, or another external supervisor owns restarts.
+        "process_liveness": "VERIFIED",
+        # Keep four independent operational claims separate. This local probe
+        # cannot infer any of them from a fresh heartbeat or a live PID.
+        "worker_supervised": False,
+        "database_connection": "NOT_VERIFIED",
+        "persistence_ready": False,
+        "backup_restore_proven": False,
         "supervision_verified": False,
         "backup_readiness": False,
     }
