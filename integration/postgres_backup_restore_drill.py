@@ -359,57 +359,57 @@ class PostgresBackupRestoreDrill:
                           AND n.nspname NOT LIKE 'pg_%%'
                           AND t.typtype IN ('e', 'd', 'c', 'r', 'm')
                         UNION ALL
-                        SELECT 'LANGUAGE', language.lanname, owner_role.rolname,
+                        SELECT 'LANGUAGE', lang_entry.lanname, owner_role.rolname,
                                CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
                                grantor_role.rolname, acl.privilege_type, acl.is_grantable
-                        FROM pg_catalog.pg_language language
-                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = language.lanowner
+                        FROM pg_catalog.pg_language lang_entry
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = lang_entry.lanowner
                         CROSS JOIN LATERAL aclexplode(
-                            COALESCE(language.lanacl, acldefault('l', language.lanowner))
+                            COALESCE(lang_entry.lanacl, acldefault('l', lang_entry.lanowner))
                         ) acl
                         LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
                         LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
                         UNION ALL
-                        SELECT 'FOREIGN_DATA_WRAPPER', wrapper.fdwname, owner_role.rolname,
+                        SELECT 'FOREIGN_DATA_WRAPPER', fdw_entry.fdwname, owner_role.rolname,
                                CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
                                grantor_role.rolname, acl.privilege_type, acl.is_grantable
-                        FROM pg_catalog.pg_foreign_data_wrapper wrapper
-                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = wrapper.fdwowner
+                        FROM pg_catalog.pg_foreign_data_wrapper fdw_entry
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = fdw_entry.fdwowner
                         CROSS JOIN LATERAL aclexplode(
-                            COALESCE(wrapper.fdwacl, acldefault('F', wrapper.fdwowner))
+                            COALESCE(fdw_entry.fdwacl, acldefault('F', fdw_entry.fdwowner))
                         ) acl
                         LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
                         LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
                         UNION ALL
-                        SELECT 'FOREIGN_SERVER', server.srvname, owner_role.rolname,
+                        SELECT 'FOREIGN_SERVER', foreign_server_entry.srvname, owner_role.rolname,
                                CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
                                grantor_role.rolname, acl.privilege_type, acl.is_grantable
-                        FROM pg_catalog.pg_foreign_server server
-                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = server.srvowner
+                        FROM pg_catalog.pg_foreign_server foreign_server_entry
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = foreign_server_entry.srvowner
                         CROSS JOIN LATERAL aclexplode(
-                            COALESCE(server.srvacl, acldefault('S', server.srvowner))
+                            COALESCE(foreign_server_entry.srvacl, acldefault('S', foreign_server_entry.srvowner))
                         ) acl
                         LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
                         LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
                         UNION ALL
-                        SELECT 'LARGE_OBJECT', large_object.oid::text, owner_role.rolname,
+                        SELECT 'LARGE_OBJECT', lo_entry.oid::text, owner_role.rolname,
                                CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
                                grantor_role.rolname, acl.privilege_type, acl.is_grantable
-                        FROM pg_catalog.pg_largeobject_metadata large_object
-                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = large_object.lomowner
+                        FROM pg_catalog.pg_largeobject_metadata lo_entry
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = lo_entry.lomowner
                         CROSS JOIN LATERAL aclexplode(
-                            COALESCE(large_object.lomacl, acldefault('L', large_object.lomowner))
+                            COALESCE(lo_entry.lomacl, acldefault('L', lo_entry.lomowner))
                         ) acl
                         LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
                         LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
                         UNION ALL
-                        SELECT 'TABLESPACE', tablespace.spcname, owner_role.rolname,
+                        SELECT 'TABLESPACE', ts_entry.spcname, owner_role.rolname,
                                CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee_role.rolname END,
                                grantor_role.rolname, acl.privilege_type, acl.is_grantable
-                        FROM pg_catalog.pg_tablespace tablespace
-                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = tablespace.spcowner
+                        FROM pg_catalog.pg_tablespace ts_entry
+                        JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = ts_entry.spcowner
                         CROSS JOIN LATERAL aclexplode(
-                            COALESCE(tablespace.spcacl, acldefault('t', tablespace.spcowner))
+                            COALESCE(ts_entry.spcacl, acldefault('t', ts_entry.spcowner))
                         ) acl
                         LEFT JOIN pg_catalog.pg_roles grantee_role ON grantee_role.oid = acl.grantee
                         LEFT JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid = acl.grantor
