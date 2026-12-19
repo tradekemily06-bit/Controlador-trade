@@ -37,6 +37,9 @@ _REQUIRED_FIELDS = frozenset({
     "schema_version",
     "signer_key_id",
     "source_database_id",
+    "source_system_identifier",
+    "restore_system_identifier",
+    "security_inventory_sha256",
 })
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _KEY_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -52,6 +55,9 @@ class VerifiedBackupRestoreAttestation:
 
     attestation_id: str
     source_database_id: str
+    source_system_identifier: str
+    restore_system_identifier: str
+    security_inventory_sha256: str
     restore_target_database_id: str
     backup_id: str
     backup_object_version: str
@@ -237,6 +243,9 @@ def create_backup_restore_attestation_from_durability_manifest(
         "schema_version": str(manifest["schema_version"]),
         "signer_key_id": signer_key_id,
         "source_database_id": f"{expected_host}/{expected_database}",
+        "source_system_identifier": verified_manifest["source_system_identifier"],
+        "restore_system_identifier": verified_manifest["restore_system_identifier"],
+        "security_inventory_sha256": verified_manifest["security_inventory_sha256"],
     }
     if signing_key is not None:
         return sign_backup_restore_attestation(payload, signing_key=signing_key, now=now)
@@ -316,6 +325,14 @@ def verify_backup_restore_attestation(
             raise BackupRestoreAttestationError(f"{field} must be a lowercase SHA-256 digest")
     if values["source_database_id"] == values["restore_target_database_id"]:
         raise BackupRestoreAttestationError("restore target must be isolated from the source database")
+    for field in ("source_system_identifier", "restore_system_identifier"):
+        cluster_id = values[field]
+        if not cluster_id.isdigit() or int(cluster_id) <= 0:
+            raise BackupRestoreAttestationError("restore cluster identity evidence is invalid")
+    if int(values["source_system_identifier"]) == int(values["restore_system_identifier"]):
+        raise BackupRestoreAttestationError("restore target belongs to the source PostgreSQL cluster")
+    if not _SHA256_RE.fullmatch(values["security_inventory_sha256"]):
+        raise BackupRestoreAttestationError("security inventory digest is invalid")
     if payload.get("restore_succeeded") is not True:
         raise BackupRestoreAttestationError("isolated restore was not explicitly successful")
 
@@ -343,6 +360,9 @@ def verify_backup_restore_attestation(
     return VerifiedBackupRestoreAttestation(
         attestation_id=values["attestation_id"],
         source_database_id=values["source_database_id"],
+        source_system_identifier=values["source_system_identifier"],
+        restore_system_identifier=values["restore_system_identifier"],
+        security_inventory_sha256=values["security_inventory_sha256"],
         restore_target_database_id=values["restore_target_database_id"],
         backup_id=values["backup_id"],
         backup_object_version=values["backup_object_version"],
