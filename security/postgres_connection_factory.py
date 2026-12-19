@@ -253,6 +253,32 @@ class EnvironmentPostgresConnectionFactory:
                 cursor.close()
             connection.close()
 
+    def get_database_system_identifier(self) -> str:
+        """Read the live PostgreSQL cluster identity for restore-proof binding."""
+        connection = self()
+        cursor = None
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                "SELECT system_identifier::text FROM pg_catalog.pg_control_system()"
+            )
+            row = cursor.fetchone()
+            value = row[0] if row else None
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (str, int))
+                or not str(value).isdigit()
+                or int(value) <= 0
+            ):
+                raise PostgresConnectionConfigurationError(
+                    "PostgreSQL cluster system identifier is unavailable or invalid"
+                )
+            return str(int(value))
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
+
     def __call__(self):
         try:
             import psycopg
