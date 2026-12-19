@@ -303,7 +303,7 @@ def test_durability_manifest_requires_distinct_clusters_and_matching_security_in
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"source_system_identifier": "0"}, "identity evidence is missing or invalid"),
+        ({"source_system_identifier": "0"}, "cluster identity evidence is invalid"),
         ({"security_inventory_sha256": "d" * 64}, "security inventory digest is invalid"),
     ],
 )
