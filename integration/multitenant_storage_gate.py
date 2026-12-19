@@ -78,6 +78,37 @@ def _attestation_provider_identity(provider: Any) -> tuple[str, ...]:
     return ("object", str(id(current)))
 
 
+def _provider_database_system_identifier(provider: Any) -> str | None:
+    """Read the live cluster identity from the unwrapped PostgreSQL factory."""
+    current = provider
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        nested = next(
+            (
+                getattr(current, attribute, None)
+                for attribute in ("_connection_factory", "connection_factory", "_factory")
+                if getattr(current, attribute, None) is not None
+            ),
+            None,
+        )
+        if nested is None or id(nested) in visited:
+            break
+        current = nested
+    probe = getattr(current, "get_database_system_identifier", None)
+    if not callable(probe):
+        return None
+    value = probe()
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (str, int))
+        or not str(value).isdigit()
+        or int(value) <= 0
+    ):
+        return None
+    return str(int(value))
+
+
 def _provider_database_identity(provider: Any) -> tuple[str, str] | None:
     """Return the concrete host/database identity behind a provider wrapper."""
     current = provider
@@ -168,6 +199,7 @@ def validate_multi_tenant_storage_gate(
     pending_consumptions: dict[
         tuple[str, ...], tuple[Any, Any, str]
     ] = {}
+    live_cluster_identities: dict[tuple[str, ...], str | None] = {}
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         providers = _attested_providers(name, adapter)
@@ -199,6 +231,17 @@ def validate_multi_tenant_storage_gate(
                         durable = False
                         break
                     provider_identity = _attestation_provider_identity(provider)
+                    if provider_identity not in live_cluster_identities:
+                        live_cluster_identities[provider_identity] = (
+                            _provider_database_system_identifier(provider)
+                        )
+                    if (
+                        live_cluster_identities[provider_identity] is None
+                        or verified.source_system_identifier
+                        != live_cluster_identities[provider_identity]
+                    ):
+                        durable = False
+                        break
                     previous = pending_consumptions.get(provider_identity)
                     if previous is None:
                         if not callable(consume):
