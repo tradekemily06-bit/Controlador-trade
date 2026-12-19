@@ -337,3 +337,52 @@ def test_restore_drill_rejects_different_application_role_membership_contract(tm
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="RLS, or security-policy inventory"):
         drill.run(backup_id="role-membership-mismatch")
+
+
+@pytest.mark.parametrize(
+    "backup_id,source_digest,restored_digest",
+    [
+        ("object-acl-mismatch", "c" * 64, "d" * 64),
+        ("default-privileges-mismatch", "e" * 64, "f" * 64),
+        ("object-owner-mismatch", "1" * 64, "2" * 64),
+    ],
+)
+def test_restore_drill_rejects_acl_owner_or_default_privilege_drift(
+    tmp_path, backup_id, source_digest, restored_digest
+):
+    probes = iter([
+        {
+            "table_count": 1, "object_count": 2, "row_count": 1,
+            "inventory_sha256": "a" * 64, "system_identifier": "100",
+            "security_inventory_sha256": source_digest,
+        },
+        {
+            "table_count": 0, "object_count": 0, "row_count": 0,
+            "inventory_sha256": "b" * 64, "system_identifier": "200",
+        },
+        {
+            "table_count": 1, "object_count": 2, "row_count": 1,
+            "inventory_sha256": "a" * 64, "system_identifier": "100",
+            "security_inventory_sha256": source_digest,
+        },
+        {
+            "table_count": 1, "object_count": 2, "row_count": 1,
+            "inventory_sha256": "a" * 64, "system_identifier": "200",
+            "security_inventory_sha256": restored_digest,
+        },
+    ])
+
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN, RESTORE_DSN, backup_directory=tmp_path,
+        command_runner=runner, database_probe=_probe_from(probes),
+    )
+    with pytest.raises(
+        PostgresBackupRestoreDrillError,
+        match="RLS, or security-policy inventory",
+    ):
+        drill.run(backup_id=backup_id)
