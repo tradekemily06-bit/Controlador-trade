@@ -312,7 +312,7 @@ def test_verifier_bounds_read_if_manifest_grows_after_stat(tmp_path, monkeypatch
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"source_system_identifier": "2002"}, "same source PostgreSQL cluster"),
+        ({"source_system_identifier": "2002"}, "belongs to the source PostgreSQL cluster"),
         ({"source_security_inventory_sha256": "d" * 64}, "differs from source"),
         ({"restored_security_inventory_sha256": "not-a-digest"}, "evidence is missing or invalid"),
     ],
