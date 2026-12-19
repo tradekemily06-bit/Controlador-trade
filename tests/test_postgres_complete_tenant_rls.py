@@ -532,11 +532,25 @@ def test_request_scoped_connection_factory_enforces_signed_identity_against_real
             )
             assert cursor.fetchall() == [("rls-proof-a",)]
             connection.commit()
+
+            # The tenant assertion must be transaction-local. Inspect the raw
+            # connection so the scoped wrapper cannot re-inject it for this check.
+            with connection._connection.cursor() as raw_cursor:
+                raw_cursor.execute(
+                    "SELECT security.current_tenant_id(), security.current_subject_id()"
+                )
+                assert raw_cursor.fetchone() == (None, None)
+
             cursor.execute(
                 "SELECT key FROM controlador_tenant_state WHERE key LIKE 'rls-proof-%' ORDER BY key"
             )
             assert cursor.fetchall() == [("rls-proof-a",)]
             connection.rollback()
+            with connection._connection.cursor() as raw_cursor:
+                raw_cursor.execute(
+                    "SELECT security.current_tenant_id(), security.current_subject_id()"
+                )
+                assert raw_cursor.fetchone() == (None, None)
         finally:
             connection.close()
     assert current_postgres_tenant_assertion() is None
