@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from integration.standalone_runtime import StandaloneRuntime
+from integration.standalone_runtime import _validate_backup_scheduler_mode
 
 from integration.remote_runtime_storage_boundary import (
     REMOTE_LEGACY_STORE_BLOCKERS,
@@ -106,3 +107,12 @@ def test_remote_boundary_rejects_unknown_or_duplicate_disabled_store_names() -> 
             required=True,
             disabled_stores=("legacy_global_learning_state", "legacy_global_learning_state"),
         )
+
+
+def test_shared_storage_never_falls_back_to_sqlite_backup_scheduler() -> None:
+    for backup_enabled in (False, True):
+        with pytest.raises(RuntimeError, match="PostgreSQL-native"):
+            _validate_backup_scheduler_mode(
+                backup_enabled, shared_storage_required=True
+            )
+
