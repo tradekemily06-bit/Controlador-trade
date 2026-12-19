@@ -311,6 +311,17 @@ class PostgresBackupRestoreDrill:
 
             source_system_identifier = require_system_identifier(source_state, "source")
             restore_system_identifier = require_system_identifier(target_state, "restore target")
+
+            def require_security_inventory(state: Any, label: str) -> str:
+                value = state.get("security_inventory_sha256") if isinstance(state, dict) else None
+                if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+                    raise PostgresBackupRestoreDrillError(
+                        f"{label} RLS and security-policy inventory evidence is unavailable or invalid"
+                    )
+                return value
+
+            source_security_inventory = require_security_inventory(source_state, "source")
+            restore_security_inventory = require_security_inventory(target_state, "restore target")
             if source_system_identifier == restore_system_identifier:
                 raise PostgresBackupRestoreDrillError(
                     "restore target resolves to the source PostgreSQL cluster; independent restore is not proven"
@@ -333,7 +344,7 @@ class PostgresBackupRestoreDrill:
                 or source_state_after_dump.get("row_count") != source_state.get("row_count")
                 or source_state_after_dump.get("object_count") != source_state.get("object_count")
                 or source_state_after_dump.get("inventory_sha256") != source_state.get("inventory_sha256")
-                or source_state_after_dump.get("security_inventory_sha256") != source_state.get("security_inventory_sha256")
+                or require_security_inventory(source_state_after_dump, "source after dump") != source_security_inventory
                 or require_system_identifier(source_state_after_dump, "source after dump")
                 != source_system_identifier
             ):
@@ -355,7 +366,7 @@ class PostgresBackupRestoreDrill:
                 or restored_state.get("row_count", -1) != source_state.get("row_count")
                 or restored_state.get("object_count") != source_state.get("object_count")
                 or restored_state.get("inventory_sha256") != source_state.get("inventory_sha256")
-                or restored_state.get("security_inventory_sha256") != source_state.get("security_inventory_sha256")
+                or require_security_inventory(restored_state, "restored database") != source_security_inventory
                 or require_system_identifier(restored_state, "restored database")
                 != restore_system_identifier
             ):
@@ -379,8 +390,8 @@ class PostgresBackupRestoreDrill:
                 "restored_row_count": restored_state["row_count"],
                 "source_inventory_sha256": source_state["inventory_sha256"],
                 "restored_inventory_sha256": restored_state["inventory_sha256"],
-                "source_security_inventory_sha256": source_state["security_inventory_sha256"],
-                "restored_security_inventory_sha256": restored_state["security_inventory_sha256"],
+                "source_security_inventory_sha256": source_security_inventory,
+                "restored_security_inventory_sha256": require_security_inventory(restored_state, "restored database"),
                 "restore_target_database": unquote(urlsplit(self.restore_dsn).path.lstrip("/")),
                 "restore_target_host": urlsplit(self.restore_dsn).hostname,
                 "restore_target_isolated": True,
