@@ -141,23 +141,33 @@ def run_postgres_backup_worker_service(
                 previous_state = state["state"]
                 previous_status = state["last_cycle_status"]
                 last_cycle_monotonic = time.monotonic()
-                if status in {"RETRY", "FAILED"}:
-                    # The process is alive, but the backup run did not complete.
-                    # Keep liveness separate from work health and never erase
-                    # the failure merely because run_once returned a status.
+                if status in {"RETRY", "FAILED", "LEASE_LOST"}:
+                    # The process is alive, but no verified backup completion
+                    # occurred. A lost lease is not counted as a pipeline
+                    # exception, yet it must not be reported as a healthy cycle.
+                    is_pipeline_failure = status in {"RETRY", "FAILED"}
+                    failures = int(state["consecutive_failures"])
+                    if is_pipeline_failure:
+                        failures += 1
                     state.update({
                         "state": "DEGRADED",
                         "process_healthy": True,
                         "last_cycle_status": status,
-                        "consecutive_failures": int(state["consecutive_failures"]) + 1,
-                        "last_error_type": "BackupCycle" + status.title(),
+                        "consecutive_failures": failures,
+                        "last_error_type": (
+                            "BackupCycle" + status.title()
+                            if is_pipeline_failure else "BackupLeaseLost"
+                        ),
                     })
                     report(force=True)
-                    exponent = min(int(state["consecutive_failures"]) - 1, 8)
-                    delay = min(
-                        failure_backoff,
-                        max(idle_interval, idle_interval * (2 ** exponent)),
-                    )
+                    if is_pipeline_failure:
+                        exponent = min(failures - 1, 8)
+                        delay = min(
+                            failure_backoff,
+                            max(idle_interval, idle_interval * (2 ** exponent)),
+                        )
+                    else:
+                        delay = idle_interval
                 else:
                     state.update({
                         "state": "RUNNING",
@@ -171,8 +181,11 @@ def run_postgres_backup_worker_service(
             except Exception as exc:
                 was_degraded = state["state"] == "DEGRADED"
                 state.update({
+                    # The worker cycle failed, but this process is still alive
+                    # and will retry. Stale health timestamps, not this flag,
+                    # let the external supervisor detect a hung/dead process.
                     "state": "DEGRADED",
-                    "process_healthy": False,
+                    "process_healthy": True,
                     "consecutive_failures": int(state["consecutive_failures"]) + 1,
                     "last_error_type": type(exc).__name__,
                 })
