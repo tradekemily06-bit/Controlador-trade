@@ -74,8 +74,9 @@ def test_tenant_scoped_fiscal_preferences_and_notifications_are_not_global_block
     assert "fiscal_reserve_and_pending_queues" not in REMOTE_LEGACY_STORE_BLOCKERS
     assert "ecosystem_preferences_and_notification_state" not in REMOTE_LEGACY_STORE_BLOCKERS
 
-    # This is not remote readiness: global learning, decisions and legacy
-    # notification delivery remain fail-closed.
+    # A direct boundary call without explicit disablement proof remains
+    # fail-closed. StandaloneRuntime supplies the exact three-store attestation
+    # only because its remote composition omits those legacy dependencies.
     with pytest.raises(RuntimeError, match="legacy_global_learning_state"):
         validate_remote_legacy_store_boundary(required=True)
 
