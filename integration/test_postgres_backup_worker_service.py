@@ -66,6 +66,9 @@ def test_foreground_service_reports_cycle_exception_without_leaking_message():
     assert result["state"] == "STOPPED"
     assert result["consecutive_failures"] == 1
     assert result["last_error_type"] == "RuntimeError"
+    degraded = [item for item in reports if item["state"] == "DEGRADED"]
+    assert degraded
+    assert degraded[-1]["process_healthy"] is True
     assert all("password" not in repr(report) for report in reports)
 
 
@@ -262,4 +265,32 @@ def test_foreground_service_marks_returned_retry_and_failed_statuses_degraded(st
     assert degraded[-1]["last_cycle_status"] == status
     assert degraded[-1]["consecutive_failures"] == 1
     assert degraded[-1]["last_error_type"] == "BackupCycle" + status.title()
+    assert result["backup_readiness"] is False
+
+
+
+def test_foreground_service_reports_lost_lease_as_degraded_without_counting_pipeline_failure():
+    worker = StubWorker()
+    worker.run_once = lambda: {"status": "LEASE_LOST"}
+    reports = []
+    probes = {"count": 0}
+
+    def stop_requested():
+        probes["count"] += 1
+        return probes["count"] > 1
+
+    result = run_postgres_backup_worker_service(
+        worker,
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        health_reporter=reports.append,
+        stop_requested=stop_requested,
+    )
+
+    degraded = [item for item in reports if item["state"] == "DEGRADED"]
+    assert degraded
+    assert degraded[-1]["process_healthy"] is True
+    assert degraded[-1]["last_cycle_status"] == "LEASE_LOST"
+    assert degraded[-1]["consecutive_failures"] == 0
+    assert degraded[-1]["last_error_type"] == "BackupLeaseLost"
     assert result["backup_readiness"] is False
