@@ -972,21 +972,36 @@ class StandaloneRuntime:
                 return self.market_snapshot_store.record(
                     owner, snapshot_id=snapshot_id, source_id=source_id, snapshot=snapshot
                 )
-            # Rebuild configured generic provider sessions only after a fresh
-            # tenant-scoped vault resolution and provider handshake.
-            self.provider_recovery_status = self.tenant_provider_connection_service.reconnect_available(
-                self.local_tenant_context
-            )
-            self.ctrader_recovery_status = []
-            if self.tenant_oauth_refresh_worker is not None:
-                for refresh_owner in self.tenant_ctrader_token_vault.list_refresh_owners(limit=100):
-                    self.tenant_oauth_refresh_worker.register_owner(refresh_owner)
-            if self.tenant_ctrader_account_service is not None:
-                self.ctrader_recovery_status = (
-                    self.tenant_ctrader_account_service.reconnect_available(
-                        self.local_tenant_context
-                    )
+            # Startup has no authenticated request principal. In remote mode,
+            # using the synthetic local-single-user context here would either
+            # miss remote owners or risk treating local identity as their owner.
+            # Defer recovery until a tenant-scoped lifecycle supplies a verified
+            # TenantContext; never enumerate all tenants from this process.
+            if remote_persistence_required:
+                self.provider_recovery_status = [{
+                    "status": "RECOVERY_DEFERRED_VERIFIED_TENANT_CONTEXT_REQUIRED",
+                    "execution_authorized": False,
+                }]
+                self.ctrader_recovery_status = [{
+                    "status": "RECOVERY_DEFERRED_VERIFIED_TENANT_CONTEXT_REQUIRED",
+                    "execution_authorized": False,
+                }]
+            else:
+                # Local single-user mode may recover only its explicitly scoped
+                # owner after fresh vault resolution and provider handshake.
+                self.provider_recovery_status = self.tenant_provider_connection_service.reconnect_available(
+                    self.local_tenant_context
                 )
+                self.ctrader_recovery_status = []
+                if self.tenant_oauth_refresh_worker is not None:
+                    for refresh_owner in self.tenant_ctrader_token_vault.list_refresh_owners(limit=100):
+                        self.tenant_oauth_refresh_worker.register_owner(refresh_owner)
+                if self.tenant_ctrader_account_service is not None:
+                    self.ctrader_recovery_status = (
+                        self.tenant_ctrader_account_service.reconnect_available(
+                            self.local_tenant_context
+                        )
+                    )
             # Prepared owner-sharded fiscal repositories are available as an
             # internal primitive; remote HTTP requests remain fail-closed until
             # trusted identity, durable storage and recovery are production-ready.
