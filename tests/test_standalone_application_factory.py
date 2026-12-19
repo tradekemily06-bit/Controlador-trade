@@ -5,6 +5,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from analysis.decision_record import DecisionRecord
 from analysis.tenant_market_snapshot_store import TenantMarketSnapshotStore
 from analysis.tenant_strategy_trial_ledger import TenantStrategyTrialLedger
 from core.p122_broker_market_data import BrokerMarketDataSnapshot
@@ -12,6 +13,7 @@ from data.models import Candle
 from security.tenant_context import TenantContext
 from security.sqlite_tenant_storage import SQLiteTenantStorage
 from security.tenant_scoped_learning_state import TenantScopedLearningStateStore
+from security.tenant_scoped_decision_memory import TenantScopedDecisionMemory
 from core.unified_intelligence import ApplicationArea
 from integration.standalone_application_factory import build_standalone_application
 from integration.ecosystem_service import EcosystemService
@@ -1123,3 +1125,50 @@ def test_remote_analysis_does_not_trust_caller_filters_ok_assertion():
     assert analyzer.received["filters_ok"] is False
     assert analyzer.received["decision_context"] == owner
     assert result["execution_authorized"] is False
+
+
+def test_remote_memory_reads_only_verified_request_subject_and_never_local_fallback(tmp_path):
+    local_owner = TenantContext("local-single-user", "local-subject")
+    remote_owner = TenantContext("tenant-remote", "remote-subject")
+    memory_store = TenantScopedDecisionMemory(
+        SQLiteTenantStorage(str(tmp_path / "tenant-decision-memory.sqlite3"))
+    )
+    service = EcosystemService(
+        tenant_decision_memory=memory_store,
+        default_tenant_context=local_owner,
+        legacy_decision_history_disabled=True,
+    )
+    local_record = DecisionRecord(
+        decision_id="local-only", created_at="2026-12-18T00:00:00Z",
+        symbol="EURUSD", timeframe="M5", signal="AGUARDAR", score=50,
+        confirmed=False, reason="local",
+    )
+    remote_record = DecisionRecord(
+        decision_id="remote-only", created_at="2026-12-18T00:01:00Z",
+        symbol="GBPUSD", timeframe="M15", signal="AGUARDAR", score=45,
+        confirmed=False, reason="remote",
+    )
+    memory_store.save(local_owner, local_record)
+    memory_store.save(remote_owner, remote_record)
+    app = build_standalone_application(
+        ecosystem_service=service,
+        trusted_identity="local-subject",
+        trusted_tenant_context=local_owner,
+        remote_access_required=True,
+    )
+
+    remote_result = app.handle(
+        area=ApplicationArea.MEMORY,
+        task="consultar memória",
+        context={"operation": "history", "verified_tenant_context": remote_owner},
+    )
+    assert remote_result["result"]["status"] == "TENANT_MEMORY_AVAILABLE"
+    assert [item["decision_id"] for item in remote_result["result"]["records"]] == ["remote-only"]
+
+    missing_context_result = app.handle(
+        area=ApplicationArea.MEMORY,
+        task="consultar memória",
+        context={"operation": "history"},
+    )
+    assert missing_context_result["result"]["status"] == "VERIFIED_REQUEST_TENANT_CONTEXT_REQUIRED"
+    assert missing_context_result["result"]["execution_authorized"] is False
