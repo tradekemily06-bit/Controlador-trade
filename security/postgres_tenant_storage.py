@@ -1212,6 +1212,48 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 )
             cursor.execute(
                 """
+                SELECT table_name,
+                       has_table_privilege(
+                           current_user,
+                           format('%I.%I', current_schema(), table_name),
+                           'TRUNCATE'
+                       ),
+                       has_table_privilege(
+                           current_user,
+                           format('%I.%I', current_schema(), table_name),
+                           'UPDATE'
+                       ),
+                       has_table_privilege(
+                           current_user,
+                           format('%I.%I', current_schema(), table_name),
+                           'DELETE'
+                       )
+                FROM unnest(ARRAY[
+                    'controlador_tenant_strategy_trials',
+                    'controlador_tenant_strategy_robustness_assessments',
+                    'controlador_tenant_operation_learning',
+                    'controlador_economic_calendar_observations'
+                ]) AS table_name
+                ORDER BY table_name
+                """
+            )
+            append_only_privileges = cursor.fetchall()
+            unsafe_append_only_privileges = [
+                (str(table_name), bool(can_truncate), bool(can_update), bool(can_delete))
+                for table_name, can_truncate, can_update, can_delete in append_only_privileges
+                if can_truncate or can_update or can_delete
+            ]
+            if (
+                len(append_only_privileges) != 4
+                or unsafe_append_only_privileges
+            ):
+                raise RuntimeError(
+                    "PostgreSQL append-only ledger privileges are missing or unsafe: "
+                    f"observed={append_only_privileges!r}, "
+                    f"unsafe={unsafe_append_only_privileges!r}"
+                )
+            cursor.execute(
+                """
                 SELECT
                     to_regclass(format('%I.%I', current_schema(),
                         'controlador_backup_restore_attestation_uses')) IS NOT NULL,
@@ -1253,6 +1295,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 "runtime_role_verified": expected_role,
                 "lease_tables_scoped_by_tenant_subject": True,
                 "signing_keys_hidden_from_runtime_role": True,
+                "append_only_ledger_mutations_blocked": True,
             }
         except Exception:
             connection.rollback()
