@@ -5,6 +5,10 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from integration.postgres_backup_supervisor_readiness import (
+    PostgresBackupSupervisorReadinessAdapter,
+)
+
 
 _DATABASES = (
     ("fiscal", "fiscal-reserve.sqlite3", True, {
@@ -376,31 +380,54 @@ def _module_persistence_inventory(
 
 
 def _backup_worker_readiness_status(runtime: Any) -> dict[str, Any]:
-    """Expose independent backup-worker proof dimensions without trusting local state.
-
-    The HTTP runtime must not infer external supervision, shared persistence, or
-    restore proof from a local SQLite scheduler or an injected adapter's presence.
-    """
+    """Expose supervision proof separately from PostgreSQL and restore readiness."""
     adapter = getattr(runtime, "backup_worker_readiness_adapter", None)
-    adapter_state = (
-        "NOT_CONFIGURED"
-        if adapter is None
-        else "PRESENT_NOT_INDEPENDENTLY_VERIFIED"
-    )
+    adapter_state = "NOT_CONFIGURED" if adapter is None else "PRESENT_NOT_INDEPENDENTLY_VERIFIED"
+    supervision_verified = False
+    evidence: dict[str, Any] = {}
+    if isinstance(adapter, PostgresBackupSupervisorReadinessAdapter):
+        try:
+            report = adapter.readiness_report()
+            if (
+                isinstance(report, dict)
+                and report.get("worker_supervised") is True
+                and report.get("supervision_verified") is True
+            ):
+                supervision_verified = True
+                adapter_state = "EXTERNAL_SUPERVISION_VERIFIED"
+                evidence = {
+                    "supervisor": report.get("supervisor"),
+                    "service_unit": report.get("service_unit"),
+                    "main_pid": report.get("main_pid"),
+                    "restart_count": report.get("restart_count"),
+                    "report_age_seconds": report.get("report_age_seconds"),
+                }
+            else:
+                adapter_state = "EXTERNAL_SUPERVISION_EVIDENCE_REJECTED"
+        except Exception as exc:
+            adapter_state = "EXTERNAL_SUPERVISION_EVIDENCE_REJECTED"
+            evidence = {"error_class": type(exc).__name__}
+
+    blockers = ["BACKUP_RESTORE_EVIDENCE_NOT_VERIFIED_BY_RUNTIME"]
+    if not supervision_verified:
+        blockers.extend([
+            "EXTERNAL_BACKUP_WORKER_READINESS_ADAPTER_NOT_INDEPENDENTLY_VERIFIED",
+            "EXTERNAL_WORKER_SUPERVISION_NOT_PROVEN",
+        ])
     return {
         "adapter": adapter_state,
-        "process_liveness": "NOT_VERIFIED_BY_HTTP_RUNTIME",
-        "worker_supervised": False,
+        "process_liveness": (
+            "VERIFIED_BY_EXTERNAL_SUPERVISOR_REPORT"
+            if supervision_verified else "NOT_VERIFIED_BY_HTTP_RUNTIME"
+        ),
+        "worker_supervised": supervision_verified,
+        "supervision_evidence": evidence,
         "database_connection": "NOT_VERIFIED",
         "persistence_ready": False,
         "backup_restore_proven": False,
         "backup_readiness": False,
         "production_claim_trusted": False,
-        "blockers": [
-            "EXTERNAL_BACKUP_WORKER_READINESS_ADAPTER_NOT_INDEPENDENTLY_VERIFIED",
-            "EXTERNAL_WORKER_SUPERVISION_NOT_PROVEN",
-            "BACKUP_RESTORE_EVIDENCE_NOT_VERIFIED_BY_RUNTIME",
-        ],
+        "blockers": blockers,
     }
 
 
