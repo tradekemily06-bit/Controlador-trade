@@ -157,3 +157,12 @@ def test_supervisor_evidence_rejects_group_writable_ancestor_directory(tmp_path)
 
     with pytest.raises(BackupSupervisorEvidenceError, match="ancestor permissions"):
         _verify(path)
+
+
+def test_supervisor_evidence_rejects_fifo_report_without_blocking(tmp_path):
+    tmp_path.chmod(0o700)
+    fifo = tmp_path / "supervisor-report.json"
+    os.mkfifo(fifo, 0o600)
+
+    with pytest.raises(BackupSupervisorEvidenceError, match="regular non-symlink"):
+        _verify(fifo)
