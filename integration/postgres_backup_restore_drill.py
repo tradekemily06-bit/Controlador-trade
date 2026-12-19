@@ -216,6 +216,45 @@ class PostgresBackupRestoreDrill:
                         permissive, roles, using_expression, check_expression,
                     ) in cursor.fetchall()
                 ]
+                # Cluster-global application roles are not included by pg_dump.
+                # Require the pre-provisioned controlador_* role contract and
+                # membership graph to match on the isolated restore cluster.
+                cursor.execute("""
+                    SELECT rolname, rolcanlogin, rolsuper, rolinherit,
+                           rolcreaterole, rolcreatedb, rolreplication,
+                           rolbypassrls, rolconnlimit, rolvaliduntil::text
+                    FROM pg_catalog.pg_roles
+                    WHERE left(rolname, 11) = 'controlador_'
+                    ORDER BY rolname
+                """)
+                application_roles = [
+                    [
+                        name, bool(can_login), bool(is_superuser), bool(inherit),
+                        bool(create_role), bool(create_db), bool(replication),
+                        bool(bypass_rls), int(connection_limit), valid_until,
+                    ]
+                    for (
+                        name, can_login, is_superuser, inherit, create_role,
+                        create_db, replication, bypass_rls, connection_limit,
+                        valid_until,
+                    ) in cursor.fetchall()
+                ]
+                cursor.execute("""
+                    SELECT granted.rolname, member.rolname,
+                           membership.admin_option,
+                           membership.inherit_option,
+                           membership.set_option
+                    FROM pg_catalog.pg_auth_members membership
+                    JOIN pg_catalog.pg_roles granted ON granted.oid = membership.roleid
+                    JOIN pg_catalog.pg_roles member ON member.oid = membership.member
+                    WHERE left(granted.rolname, 11) = 'controlador_'
+                       OR left(member.rolname, 11) = 'controlador_'
+                    ORDER BY granted.rolname, member.rolname
+                """)
+                application_role_memberships = [
+                    [granted, member, bool(admin), bool(inherit), bool(set_role)]
+                    for granted, member, admin, inherit, set_role in cursor.fetchall()
+                ]
                 total_rows = 0
                 for schema_name, table_name in tables:
                     from psycopg import sql
@@ -231,7 +270,12 @@ class PostgresBackupRestoreDrill:
             ).hexdigest()
             security_inventory_sha256 = hashlib.sha256(
                 json.dumps(
-                    {"rls_tables": rls_tables, "policies": policies},
+                    {
+                        "rls_tables": rls_tables,
+                        "policies": policies,
+                        "application_roles": application_roles,
+                        "application_role_memberships": application_role_memberships,
+                    },
                     ensure_ascii=False,
                     separators=(",", ":"),
                 ).encode("utf-8")
