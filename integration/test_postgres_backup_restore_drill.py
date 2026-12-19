@@ -491,6 +491,18 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         changed_subscription_result["security_inventory_sha256"]
         != changed_publication_result["security_inventory_sha256"]
     )
+    connection.fake_cursor.subscription_rows = [
+        ("controlador", "trade_subscription", "replication_owner", False,
+         "trade_slot", "remote_apply", ["trade_publication"], "any", False,
+         "p", "d", True, True, True, "0/0", "DIRECT_CONNINFO")
+    ]
+    changed_stream_mode_result = PostgresBackupRestoreDrill._probe_database(
+        "postgresql://probe:secret@db.example.test/controlador"
+    )
+    assert (
+        changed_stream_mode_result["security_inventory_sha256"]
+        != changed_subscription_result["security_inventory_sha256"]
+    )
     assert "subconninfo" not in repr(connection.fake_cursor.queries).lower()
     acl_query = next(
         query for query in connection.fake_cursor.queries
