@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import threading
 import time
+
+import pytest
 from types import SimpleNamespace
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -195,3 +197,29 @@ def test_worker_stops_processing_when_heartbeat_loses_lease():
     assert completion.calls == []
     assert len(factory.connections) >= 2
     assert all(connection.closed for connection in factory.connections)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("idle_interval_seconds", float("nan")),
+        ("idle_interval_seconds", float("inf")),
+        ("idle_interval_seconds", True),
+        ("idle_interval_seconds", 0),
+        ("idle_interval_seconds", -1),
+        ("heartbeat_max_interval_seconds", float("nan")),
+        ("heartbeat_max_interval_seconds", float("inf")),
+        ("heartbeat_max_interval_seconds", False),
+        ("heartbeat_max_interval_seconds", 0),
+        ("heartbeat_max_interval_seconds", -1),
+    ],
+)
+def test_worker_rejects_non_finite_or_non_positive_timing_configuration(field, value):
+    options = {field: value}
+    with pytest.raises(ValueError, match=field):
+        PostgresBackupWorker(
+            FakeConnectionFactory(claim_row()),
+            lambda context, cancel: "unused",
+            FakeCompletionService(),
+            **options,
+        )
