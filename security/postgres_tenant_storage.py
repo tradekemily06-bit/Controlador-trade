@@ -1233,7 +1233,7 @@ class PostgresTenantStorage(TenantStorageBoundary):
                     'controlador_tenant_strategy_robustness_assessments',
                     'controlador_tenant_operation_learning',
                     'controlador_economic_calendar_observations'
-                ]) AS table_name
+                ]) AS names(table_name)
                 ORDER BY table_name
                 """
             )
