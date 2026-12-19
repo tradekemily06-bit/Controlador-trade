@@ -165,6 +165,9 @@ def test_signer_independently_reads_exact_s3_version_and_manifest_is_accepted(tm
         now=datetime(2026, 12, 2, tzinfo=timezone.utc),
     )
     assert verified["verified"] is True
+    assert verified["source_system_identifier"] == "100"
+    assert verified["restore_system_identifier"] == "200"
+    assert verified["security_inventory_sha256"] == "c" * 64
     assert kms.calls[0]["MessageType"] == "RAW"
     assert kms.calls[0]["SigningAlgorithm"] == "ED25519_SHA_512"
 
