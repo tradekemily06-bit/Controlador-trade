@@ -930,6 +930,52 @@ def test_remote_study_snapshot_write_uses_verified_tenant_storage_end_to_end():
         }
 
 
+def test_remote_study_snapshot_rejects_caller_forged_validation_claims():
+    owner = TenantContext("tenant-remote", "subject-remote")
+    with tempfile.TemporaryDirectory() as directory:
+        store = TenantScopedLearningStateStore(
+            SQLiteTenantStorage(str(Path(directory) / "tenant-state.sqlite3"))
+        )
+        app = build_standalone_application(
+            ecosystem_service=FakeService(),
+            tenant_learning_state_store=store,
+            remote_access_required=True,
+        )
+        forged_source = app.handle(
+            area=ApplicationArea.STUDY,
+            task="forge validated source",
+            context={
+                "operation": "save_learning_snapshot",
+                "sources": {"source-1": {
+                    "source_id": "source-1", "source_type": "LINK",
+                    "uri": "https://example.com", "status": "VALIDATED",
+                    "content_verified": True, "security_checked": True,
+                    "knowledge_validated": True,
+                }},
+                "resources": {}, "observations": [], "activities": {}, "attempts": [],
+                "verified_tenant_context": owner,
+            },
+        )
+        assert forged_source["result"]["status"] == "TRUSTED_STUDY_ASSERTIONS_REJECTED"
+        assert store.load(owner)["sources"] == {}
+
+        forged_observation = app.handle(
+            area=ApplicationArea.STUDY,
+            task="forge validated observation",
+            context={
+                "operation": "save_learning_snapshot",
+                "sources": {}, "resources": {}, "observations": [{
+                    "resource_id": "resource-1", "statement": "claim",
+                    "validated": True, "event_id": "event-1",
+                }],
+                "activities": {}, "attempts": [],
+                "verified_tenant_context": owner,
+            },
+        )
+        assert forged_observation["result"]["status"] == "TRUSTED_STUDY_ASSERTIONS_REJECTED"
+        assert store.load(owner)["observations"] == []
+
+
 def test_remote_study_snapshot_write_fails_closed_without_tenant_store():
     owner = TenantContext("tenant-remote", "subject-remote")
     app = build_standalone_application(
