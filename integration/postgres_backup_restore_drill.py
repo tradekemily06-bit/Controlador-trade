@@ -259,32 +259,32 @@ class PostgresBackupRestoreDrill:
                 # installed version, target schema, owner and configured-data
                 # relation identities/filters; never persist catalog OIDs.
                 cursor.execute("""
-                    SELECT extension.extname, extension.extversion,
+                    SELECT extension_entry.extname, extension_entry.extversion,
                            namespace.nspname, owner_role.rolname,
-                           extension.extrelocatable,
+                           extension_entry.extrelocatable,
                            COALESCE(
                                array_agg(
-                                   format('%I.%I', data_namespace.nspname, data_relation.relname)
+                                   format('%I.%I', data_namespace.nspname, data_relation_entry.relname)
                                    ORDER BY config.ordinality
                                ) FILTER (WHERE config.relation_oid IS NOT NULL),
                                ARRAY[]::text[]
                            ),
-                           COALESCE(extension.extcondition, ARRAY[]::text[])
-                    FROM pg_catalog.pg_extension extension
+                           COALESCE(extension_entry.extcondition, ARRAY[]::text[])
+                    FROM pg_catalog.pg_extension extension_entry
                     JOIN pg_catalog.pg_namespace namespace
-                      ON namespace.oid = extension.extnamespace
+                      ON namespace.oid = extension_entry.extnamespace
                     JOIN pg_catalog.pg_roles owner_role
-                      ON owner_role.oid = extension.extowner
-                    LEFT JOIN LATERAL unnest(extension.extconfig)
+                      ON owner_role.oid = extension_entry.extowner
+                    LEFT JOIN LATERAL unnest(extension_entry.extconfig)
                       WITH ORDINALITY AS config(relation_oid, ordinality) ON true
                     LEFT JOIN pg_catalog.pg_class data_relation
-                      ON data_relation.oid = config.relation_oid
+                      ON data_relation_entry.oid = config.relation_oid
                     LEFT JOIN pg_catalog.pg_namespace data_namespace
-                      ON data_namespace.oid = data_relation.relnamespace
-                    GROUP BY extension.extname, extension.extversion,
+                      ON data_namespace.oid = data_relation_entry.relnamespace
+                    GROUP BY extension_entry.extname, extension_entry.extversion,
                              namespace.nspname, owner_role.rolname,
-                             extension.extrelocatable, extension.extcondition
-                    ORDER BY extension.extname
+                             extension_entry.extrelocatable, extension_entry.extcondition
+                    ORDER BY extension_entry.extname
                 """)
                 extensions = [
                     [
@@ -298,16 +298,16 @@ class PostgresBackupRestoreDrill:
                 # secrets. Hash the complete normalized rows; never put values
                 # in the report, logs, or KMS receipt.
                 cursor.execute("""
-                    SELECT CASE WHEN setting.setrole = 0 THEN 'ALL_ROLES'
+                    SELECT CASE WHEN setting_entry.setrole = 0 THEN 'ALL_ROLES'
                                 ELSE role.rolname END,
-                           CASE WHEN setting.setdatabase = 0 THEN 'ALL_DATABASES'
+                           CASE WHEN setting_entry.setdatabase = 0 THEN 'ALL_DATABASES'
                                 ELSE database.datname END,
-                           setting.setconfig
-                    FROM pg_catalog.pg_db_role_setting setting
-                    LEFT JOIN pg_catalog.pg_roles role ON role.oid = setting.setrole
-                    LEFT JOIN pg_catalog.pg_database database ON database.oid = setting.setdatabase
+                           setting_entry.setconfig
+                    FROM pg_catalog.pg_db_role_setting setting_entry
+                    LEFT JOIN pg_catalog.pg_roles role ON role.oid = setting_entry.setrole
+                    LEFT JOIN pg_catalog.pg_database database ON database.oid = setting_entry.setdatabase
                     ORDER BY role.rolname NULLS FIRST, database.datname NULLS FIRST,
-                             setting.setconfig
+                             setting_entry.setconfig
                 """)
                 role_setting_rows = [
                     [role_name, database_name, list(config or [])]
@@ -329,19 +329,19 @@ class PostgresBackupRestoreDrill:
                       ON tablespace.oid = database.dattablespace
                     WHERE database.datname = current_database()
                     UNION ALL
-                    SELECT 'RELATION', namespace.nspname || '.' || relation.relname,
-                           CASE WHEN relation.reltablespace = 0 THEN database_tablespace.spcname
+                    SELECT 'RELATION', namespace.nspname || '.' || relation_entry.relname,
+                           CASE WHEN relation_entry.reltablespace = 0 THEN database_tablespace.spcname
                                 ELSE explicit_tablespace.spcname END
-                    FROM pg_catalog.pg_class relation
-                    JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
+                    FROM pg_catalog.pg_class relation_entry
+                    JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation_entry.relnamespace
                     JOIN pg_catalog.pg_database database ON database.datname = current_database()
                     LEFT JOIN pg_catalog.pg_tablespace database_tablespace
                       ON database_tablespace.oid = database.dattablespace
                     LEFT JOIN pg_catalog.pg_tablespace explicit_tablespace
-                      ON explicit_tablespace.oid = relation.reltablespace
+                      ON explicit_tablespace.oid = relation_entry.reltablespace
                     WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
                       AND namespace.nspname NOT LIKE 'pg_toast%%'
-                      AND relation.relkind IN ('r', 'p', 'i', 'I', 'm', 'S')
+                      AND relation_entry.relkind IN ('r', 'p', 'i', 'I', 'm', 'S')
                     ORDER BY 1, 2
                 """)
                 tablespace_placements = [
