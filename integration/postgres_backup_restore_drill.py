@@ -186,7 +186,13 @@ class PostgresBackupRestoreDrill:
                 ]
                 cursor.execute("""
                     SELECT n.nspname, c.relname, p.polname, p.polcmd,
-                           p.polpermissive, p.polroles,
+                           p.polpermissive,
+                           ARRAY(
+                               SELECT r.rolname
+                               FROM unnest(p.polroles) AS role_oid
+                               JOIN pg_catalog.pg_roles r ON r.oid = role_oid
+                               ORDER BY r.rolname
+                           ),
                            pg_catalog.pg_get_expr(p.polqual, p.polrelid),
                            pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)
                     FROM pg_catalog.pg_policy p
