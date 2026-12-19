@@ -254,6 +254,8 @@ def test_ctrader_startup_recovery_isolates_failed_demo_account(tmp_path):
         "execution_authorized": False,
     }]
     assert second_sessions.get(owner, connection_id=pending["connection_id"]) is None
+    # A failed handshake must not leave stale CONNECTED metadata behind.
+    assert second_connections.list_connections(owner)[0]["status"] == "DISCONNECTED"
 
 
 def test_real_account_selection_is_rejected_and_pending_connection_is_preserved(tmp_path):
