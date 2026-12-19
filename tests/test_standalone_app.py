@@ -1923,6 +1923,71 @@ class StandaloneWSGITests(unittest.TestCase):
         self.assertEqual(service.calls[0][1], "a" * 32)
         self.assertFalse(body["execution_authorized"])
 
+    def test_ctrader_reconnect_api_uses_oauth_account_service_not_generic_adapter(self):
+        connection_id = "c" * 32
+
+        class ConnectionRegistry:
+            def list_connections(self, context):
+                assert context.tenant_id == "tenant-a"
+                return [{
+                    "connection_id": connection_id,
+                    "provider_id": "ctrader_open_api",
+                    "status": "CONNECTED",
+                }]
+
+        class GenericConnectionService:
+            def __init__(self):
+                self.calls = []
+
+            def reconnect_saved(self, context, *, connection_id):
+                self.calls.append(connection_id)
+                raise AssertionError("cTrader must use its OAuth-aware recovery service")
+
+        class CTraderAccountService:
+            def __init__(self):
+                self.calls = []
+
+            def reconnect_saved(self, context, *, connection_id):
+                self.calls.append((context, connection_id))
+                return {
+                    "connection_id": connection_id,
+                    "provider_id": "ctrader_open_api",
+                    "status": "RECONNECTED",
+                    "adapter_status": "ADAPTER_BOUND",
+                    "account_mode": "DEMO",
+                    "read_only": True,
+                    "execution_authorized": False,
+                }
+
+        runtime = FakeRuntime()
+        generic = GenericConnectionService()
+        ctrader = CTraderAccountService()
+        runtime.tenant_provider_connections = ConnectionRegistry()
+        runtime.tenant_provider_connection_service = generic
+        runtime.tenant_ctrader_account_service = ctrader
+        app = StandaloneWSGIApplication(runtime)
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+            "CONTROLADOR_STANDALONE_ACCESS_TOKEN": "shared-gateway-secret",
+            "CONTROLADOR_TRUSTED_IDENTITY_MIDDLEWARE": "1",
+        }
+        with patch.dict("os.environ", settings):
+            status, body = call_wsgi(
+                app, f"/api/market-data/connections/{connection_id}/reconnect",
+                method="POST",
+                remote_addr="203.0.113.24",
+                authorization="Bearer shared-gateway-secret",
+                identity_verified=True, remote_user="alice", tenant_id="tenant-a",
+            )
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(body["status"], "RECONNECTED")
+        self.assertEqual(body["provider_id"], "ctrader_open_api")
+        self.assertEqual(ctrader.calls[0][0].tenant_id, "tenant-a")
+        self.assertEqual(ctrader.calls[0][1], connection_id)
+        self.assertEqual(generic.calls, [])
+        self.assertFalse(body["execution_authorized"])
+
+
     def test_provider_reconnect_api_rejects_invalid_connection_id(self):
         class ConnectionService:
             def reconnect_saved(self, *args, **kwargs):
