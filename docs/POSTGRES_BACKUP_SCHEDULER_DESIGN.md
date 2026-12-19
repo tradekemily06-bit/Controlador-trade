@@ -8,6 +8,8 @@ The shared-storage runtime is intentionally blocked until a PostgreSQL-native ba
 
 Do not remove the startup gate, create a local thread as a substitute, reuse notification outbox tables, or treat configuration flags as proof that a worker is running.
 
+The multi-tenant startup gate also binds each signed backup/restore proof to the concrete host and database name exposed by the unwrapped PostgreSQL connection factory. Missing provider identity or a proof issued for a different database blocks startup before the anti-replay receipt is consumed. This prevents a valid signature for one database from being reused to bless a different configured endpoint.
+
 ## Migration numbering and compatibility
 
 The tenant/application schema history is continuous through version 29. Version 21 is `narrow_identity_membership_lookup` in `postgres_tenant_rls_migrations()`; version 26 is the single-use backup-restore attestation registry; versions 27–29 harden identity-membership and worker-claim function ACLs. Do not append global backup-control objects as tenant migration 30, and do not renumber or rewrite historical migrations. The dedicated global `backup_control` history starts independently at version 1.
