@@ -300,3 +300,42 @@ def test_oauth_service_accepts_valid_https_redirect_uri_with_path(tmp_path):
         exchange_code=lambda code, redirect: {},
     )
     assert configured.redirect_uri == "https://app.example.com/oauth/ctrader/callback"
+
+
+
+def test_shared_durable_token_storage_requires_distributed_refresh_lease(tmp_path):
+    owner, connections, _account, tokens, service = _setup(tmp_path)
+    tokens.storage.production_durable = True
+
+    with pytest.raises(RuntimeError, match="distributed refresh lease"):
+        TenantCTraderOAuthService(
+            connections,
+            service.state_vault,
+            tokens,
+            client_id="client-id",
+            redirect_uri="https://app.example.com/oauth/ctrader/callback",
+            exchange_code=lambda code, redirect: {},
+            refresh_tokens=lambda old: {},
+        )
+
+
+def test_shared_durable_token_storage_accepts_distributed_refresh_lease(tmp_path):
+    owner, connections, _account, tokens, service = _setup(tmp_path)
+    tokens.storage.production_durable = True
+
+    class SharedLeaseProvider:
+        def acquire(self, key, *, lease_seconds, wait_seconds):
+            from contextlib import nullcontext
+            return nullcontext()
+
+    configured = TenantCTraderOAuthService(
+        connections,
+        service.state_vault,
+        tokens,
+        client_id="client-id",
+        redirect_uri="https://app.example.com/oauth/ctrader/callback",
+        exchange_code=lambda code, redirect: {},
+        refresh_tokens=lambda old: {},
+        refresh_lease_provider=SharedLeaseProvider(),
+    )
+    assert configured.refresh_lease_provider is not None
