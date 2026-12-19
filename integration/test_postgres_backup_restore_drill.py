@@ -396,6 +396,9 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         def __init__(self):
             self.query = ""
             self.queries = []
+            self.setting_rows = [
+                ("worker_role", "controlador", ["application_name=private-setting-value"])
+            ]
 
         def __enter__(self):
             return self
@@ -414,7 +417,7 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
 
         def fetchall(self):
             if "pg_db_role_setting" in self.query:
-                return [("worker_role", "controlador", ["application_name=private-setting-value"])]
+                return self.setting_rows
             return []
 
     class Connection:
@@ -439,6 +442,17 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
     assert result["system_identifier"] == "123456789"
     assert len(result["security_inventory_sha256"]) == 64
     assert "private-setting-value" not in repr(result)
+    connection.fake_cursor.setting_rows = [
+        ("worker_role", "controlador", ["application_name=changed-private-setting"])
+    ]
+    changed_settings_result = PostgresBackupRestoreDrill._probe_database(
+        "postgresql://probe:secret@db.example.test/controlador"
+    )
+    assert (
+        changed_settings_result["security_inventory_sha256"]
+        != result["security_inventory_sha256"]
+    )
+    assert "changed-private-setting" not in repr(changed_settings_result)
     acl_query = next(
         query for query in connection.fake_cursor.queries
         if "pg_parameter_acl" in query
