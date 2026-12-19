@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import threading
 from pathlib import Path
@@ -44,8 +45,17 @@ class PostgresBackupWorker:
             raise TypeError("execute_backup must be callable")
         if not callable(getattr(completion_service, "verify_and_complete", None)):
             raise TypeError("completion_service must expose verify_and_complete")
-        if idle_interval_seconds <= 0 or heartbeat_max_interval_seconds <= 0:
-            raise ValueError("worker intervals must be positive")
+        for name, value in (
+            ("idle_interval_seconds", idle_interval_seconds),
+            ("heartbeat_max_interval_seconds", heartbeat_max_interval_seconds),
+        ):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                or float(value) <= 0
+            ):
+                raise ValueError(f"{name} must be a finite positive number")
         self._connection_factory = connection_factory
         self._execute_backup = execute_backup
         self._completion_service = completion_service
