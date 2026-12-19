@@ -476,12 +476,12 @@ def test_ctrader_startup_recovery_is_delegated_to_oauth_aware_account_service(tm
     sessions = TenantMarketDataSessionRegistry(connections)
     initial = TenantProviderConnectionService(
         connections, sessions, secret_resolver=Vault(),
-        adapter_factories={"ctrader": lambda credentials: Adapter(
-            credentials, provider_id="ctrader"
+        adapter_factories={"ctrader_open_api": lambda credentials: Adapter(
+            credentials, provider_id="ctrader_open_api"
         )},
     )
     account = initial.connect(
-        owner, provider_id="ctrader", account_alias="cTrader DEMO",
+        owner, provider_id="ctrader_open_api", account_alias="cTrader DEMO",
         credential_ref="vault://tenant-a/broker-a",
     )
     # Recreate registries to model a real process restart: persisted account
@@ -493,8 +493,8 @@ def test_ctrader_startup_recovery_is_delegated_to_oauth_aware_account_service(tm
     calls = []
     restarted = TenantProviderConnectionService(
         restarted_connections, restarted_sessions, secret_resolver=Vault(),
-        adapter_factories={"ctrader": lambda credentials: (
-            calls.append(credentials) or Adapter(credentials, provider_id="ctrader")
+        adapter_factories={"ctrader_open_api": lambda credentials: (
+            calls.append(credentials) or Adapter(credentials, provider_id="ctrader_open_api")
         )},
     )
 
@@ -502,7 +502,7 @@ def test_ctrader_startup_recovery_is_delegated_to_oauth_aware_account_service(tm
 
     assert outcomes == [{
         "connection_id": account["connection_id"],
-        "provider_id": "ctrader",
+        "provider_id": "ctrader_open_api",
         "status": "RECOVERY_DELEGATED",
         "recovery_owner": "TENANT_CTRADER_ACCOUNT_SERVICE",
         "execution_authorized": False,
