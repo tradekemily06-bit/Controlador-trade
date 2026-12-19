@@ -14,6 +14,7 @@ def _write_report(path, **overrides):
     report = {
         "schema": 1,
         "pid": 4321,
+        "process_start_time_ticks": 987,
         "observed_at_unix": 1000.0,
         "state": "RUNNING",
         "process_healthy": True,
@@ -30,7 +31,8 @@ def test_health_probe_accepts_fresh_running_process_without_claiming_backup_read
     _write_report(path)
 
     result = verify_backup_worker_health(
-        path, now_unix=1010.0, process_probe=lambda pid: pid == 4321
+        path, now_unix=1010.0, process_probe=lambda pid: pid == 4321,
+        process_start_time_probe=lambda _pid: 987,
     )
 
     assert result == {
@@ -64,6 +66,7 @@ def test_health_probe_rejects_stale_report(tmp_path):
         verify_backup_worker_health(
             path, now_unix=1040.0, max_report_age_seconds=30.0,
             process_probe=lambda _pid: True,
+            process_start_time_probe=lambda _pid: 987,
         )
 
 
@@ -73,7 +76,8 @@ def test_health_probe_rejects_dead_process_even_when_report_is_fresh(tmp_path):
 
     with pytest.raises(BackupWorkerHealthError, match="PID"):
         verify_backup_worker_health(
-            path, now_unix=1010.0, process_probe=lambda _pid: False
+            path, now_unix=1010.0, process_probe=lambda _pid: False,
+            process_start_time_probe=lambda _pid: 987,
         )
 
 
@@ -89,6 +93,7 @@ def test_health_probe_rejects_cycle_exceeding_configured_maximum(tmp_path):
         verify_backup_worker_health(
             path, now_unix=1000.0, max_cycle_duration_seconds=600.0,
             process_probe=lambda _pid: True,
+            process_start_time_probe=lambda _pid: 987,
         )
 
 
@@ -137,6 +142,8 @@ def test_health_probe_accepts_exact_atomic_report_written_by_worker_host(tmp_pat
         health_file,
         now_unix=1000.0,
         process_probe=lambda pid: pid > 0,
+        # _write_health reports this test process; the default /proc probe
+        # independently checks its actual start identity.
     )
 
     assert result["healthy"] is True
@@ -151,4 +158,32 @@ def test_health_probe_rejects_oversized_health_report(tmp_path):
     with pytest.raises(BackupWorkerHealthError, match="size limit"):
         verify_backup_worker_health(
             path, now_unix=1010.0, process_probe=lambda _pid: True
+        )
+
+def test_health_probe_rejects_recycled_pid_even_when_pid_is_alive(tmp_path):
+    path = tmp_path / "worker-health.json"
+    _write_report(path, process_start_time_ticks=987)
+
+    with pytest.raises(BackupWorkerHealthError, match="recycled"):
+        verify_backup_worker_health(
+            path,
+            now_unix=1010.0,
+            process_probe=lambda _pid: True,
+            process_start_time_probe=lambda _pid: 654,
+        )
+
+
+def test_health_probe_rejects_missing_process_start_identity(tmp_path):
+    path = tmp_path / "worker-health.json"
+    _write_report(path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("process_start_time_ticks")
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(BackupWorkerHealthError, match="start identity"):
+        verify_backup_worker_health(
+            path,
+            now_unix=1010.0,
+            process_probe=lambda _pid: True,
+            process_start_time_probe=lambda _pid: 987,
         )
