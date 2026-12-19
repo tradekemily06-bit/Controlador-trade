@@ -386,6 +386,38 @@ def build_standalone_application(
                 "activities": context.get("activities"),
                 "attempts": context.get("attempts"),
             }
+            # Caller-supplied snapshots cannot forge server-side source verification
+            # or knowledge admission normally produced by LearningSourceGate.
+            sources = snapshot["sources"]
+            observations = snapshot["observations"]
+            if not isinstance(sources, dict) or not isinstance(observations, list):
+                raise ValueError("Study snapshot sources/observations have invalid shapes")
+            for source in sources.values():
+                if not isinstance(source, dict):
+                    raise ValueError("Study source records must be objects")
+                if (
+                    str(source.get("status", "")).upper() == "VALIDATED"
+                    or source.get("content_verified") is True
+                    or source.get("security_checked") is True
+                    or source.get("knowledge_validated") is True
+                    or source.get("operation_eligible") is True
+                ):
+                    return {
+                        "status": "TRUSTED_STUDY_ASSERTIONS_REJECTED",
+                        "reason": "source verification and knowledge admission require server-side validation",
+                        "execution_authorized": False,
+                        "learning_authorizes_trading": False,
+                    }
+            for observation in observations:
+                if not isinstance(observation, dict):
+                    raise ValueError("Study observation records must be objects")
+                if observation.get("validated") is True:
+                    return {
+                        "status": "TRUSTED_STUDY_ASSERTIONS_REJECTED",
+                        "reason": "observation validation requires server-side review",
+                        "execution_authorized": False,
+                        "learning_authorizes_trading": False,
+                    }
             tenant_learning_state_store.save(request_context, **snapshot)
             saved_state = tenant_learning_state_store.load(request_context)
             return _plain({
