@@ -17,8 +17,6 @@ class PostgresBackupWorkerError(RuntimeError):
 
 
 class PostgresBackupWorker:
-    _HEARTBEAT_STOP_TIMEOUT_SECONDS = 10.0
-
     """One-claim-at-a-time worker using only the dedicated PostgreSQL function API.
 
     The injected execute_backup callback must run the isolated restore + off-site
@@ -26,6 +24,8 @@ class PostgresBackupWorker:
     separate completion service verifies that manifest and uses the verifier
     database identity. This worker never reads or writes backup-control tables.
     """
+
+    _HEARTBEAT_STOP_TIMEOUT_SECONDS = 10.0
 
     def __init__(
         self,
