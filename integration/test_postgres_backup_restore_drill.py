@@ -386,3 +386,69 @@ def test_restore_drill_rejects_acl_owner_or_default_privilege_drift(
         match="RLS, or security-policy inventory",
     ):
         drill.run(backup_id=backup_id)
+
+
+def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    class Cursor:
+        def __init__(self):
+            self.query = ""
+            self.queries = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, query, _params=None):
+            self.query = query
+            self.queries.append(query)
+
+        def fetchone(self):
+            if "system_identifier" in self.query:
+                return ("123456789",)
+            return (0,)
+
+        def fetchall(self):
+            return []
+
+    class Connection:
+        def __init__(self):
+            self.fake_cursor = Cursor()
+
+        def cursor(self):
+            return self.fake_cursor
+
+        def close(self):
+            pass
+
+    connection = Connection()
+    psycopg = ModuleType("psycopg")
+    psycopg.connect = lambda *_args, **_kwargs: connection
+    monkeypatch.setitem(sys.modules, "psycopg", psycopg)
+
+    result = PostgresBackupRestoreDrill._probe_database(
+        "postgresql://probe:secret@db.example.test/controlador"
+    )
+
+    assert result["system_identifier"] == "123456789"
+    assert len(result["security_inventory_sha256"]) == 64
+    acl_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_parameter_acl" in query
+    )
+    assert "pg_largeobject_metadata" in acl_query
+    assert "pg_foreign_data_wrapper" in acl_query
+    assert "pg_foreign_server" in acl_query
+    assert "pg_tablespace" in acl_query
+    assert "attacl" in acl_query
+    assert "acldefault('s'" in acl_query
+    assert "acldefault('d'" in acl_query
+    default_acl_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_default_acl" in query
+    )
+    assert "defaclnamespace" in default_acl_query
