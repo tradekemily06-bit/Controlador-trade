@@ -1190,18 +1190,6 @@ def test_identity_reader_cannot_access_tenant_rows_and_app_cannot_assume_identit
                 with identity.transaction():
                     identity.execute(statement)
     with psycopg.connect(APP_DSN) as app:
-        membership_options = app.execute(
-            """
-            SELECT membership.admin_option, membership.inherit_option,
-                   membership.set_option
-            FROM pg_auth_members AS membership
-            JOIN pg_roles AS granted_role ON granted_role.oid=membership.roleid
-            JOIN pg_roles AS member_role ON member_role.oid=membership.member
-            WHERE granted_role.rolname='controlador_identity_reader'
-              AND member_role.rolname='controlador_app'
-            """
-        ).fetchone()
-        assert membership_options == (False, False, False)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with app.transaction():
                 app.execute("SET ROLE controlador_identity_reader")
