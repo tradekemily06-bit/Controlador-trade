@@ -42,6 +42,9 @@ def _envelope(**overrides):
         "schema_version": "migration-25",
         "signer_key_id": "backup-signer-v1",
         "source_database_id": "production-source-db",
+        "source_system_identifier": "1001",
+        "restore_system_identifier": "2002",
+        "security_inventory_sha256": "c" * 64,
     }
     payload.update(overrides)
     signature = PRIVATE_KEY.sign(canonical_attestation_bytes(payload))
@@ -79,6 +82,10 @@ def _signed_durability_manifest(**overrides):
         "issued_at": (NOW - timedelta(minutes=5)).isoformat(),
         "expires_at": (NOW + timedelta(days=2)).isoformat(),
         "restore_completed_at": (NOW - timedelta(minutes=10)).isoformat(),
+        "source_system_identifier": "1001",
+        "restore_system_identifier": "2002",
+        "source_security_inventory_sha256": "c" * 64,
+        "restored_security_inventory_sha256": "c" * 64,
     }
     manifest.update(overrides)
     canonical = json.dumps(
@@ -113,6 +120,9 @@ def test_runtime_attestation_is_derived_only_from_verified_durability_manifest(t
     verified = _verify(envelope)
     assert verified.backup_object_version == "object-version-7"
     assert verified.restore_target_database_id == "restore.postgres.internal/controlador_restore"
+    assert verified.source_system_identifier == "1001"
+    assert verified.restore_system_identifier == "2002"
+    assert verified.security_inventory_sha256 == "c" * 64
 
 
 def test_runtime_attestation_generation_requires_restore_completion_evidence(tmp_path):
@@ -261,3 +271,43 @@ def test_untrusted_key_material_type_is_rejected():
         verify_backup_restore_attestation(
             envelope, trusted_public_keys={"backup-signer-v1": object()}, now=NOW
         )
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"source_system_identifier": "2002"}, "same source PostgreSQL cluster"),
+        ({"source_security_inventory_sha256": "d" * 64}, "differs from source"),
+        ({"restored_security_inventory_sha256": None}, "evidence is missing or invalid"),
+    ],
+)
+def test_durability_manifest_requires_distinct_clusters_and_matching_security_inventory(
+    tmp_path, overrides, message
+):
+    manifest_path = tmp_path / "durability-manifest.json"
+    manifest_path.write_text(
+        json.dumps(_signed_durability_manifest(**overrides)), encoding="utf-8"
+    )
+    public_key_b64 = base64.b64encode(PUBLIC_BYTES).decode("ascii")
+    with pytest.raises(BackupRestoreAttestationError, match=message):
+        create_backup_restore_attestation_from_durability_manifest(
+            manifest_path,
+            durability_public_key_b64=public_key_b64,
+            expected_host="source.postgres.internal",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:us-east-1:123456789012:key/manifest-signing",
+            signer_key_id="backup-signer-v1",
+            signing_key=PRIVATE_KEY,
+        )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"source_system_identifier": "0"}, "identity evidence is missing or invalid"),
+        ({"security_inventory_sha256": "d" * 64}, "security inventory digest is invalid"),
+    ],
+)
+def test_runtime_attestation_rejects_invalid_cluster_and_security_claims(overrides, message):
+    envelope = _envelope(**overrides)
+    with pytest.raises(BackupRestoreAttestationError, match=message):
+        _verify(envelope)
