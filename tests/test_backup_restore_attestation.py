@@ -275,7 +275,7 @@ def test_untrusted_key_material_type_is_rejected():
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"source_system_identifier": "2002"}, "same source PostgreSQL cluster"),
+        ({"source_system_identifier": "2002"}, "belongs to the source PostgreSQL cluster"),
         ({"source_security_inventory_sha256": "d" * 64}, "differs from source"),
         ({"restored_security_inventory_sha256": None}, "evidence is missing or invalid"),
     ],
