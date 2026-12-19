@@ -19,6 +19,7 @@ _RECEIPT_FIELDS = (
     "source_table_count", "source_row_count", "restored_table_count", "restored_row_count",
     "source_inventory_sha256", "restored_inventory_sha256", "restore_target_database", "restore_target_host", "restore_target_isolated",
     "restore_completed_at", "source_system_identifier", "restore_system_identifier",
+    "source_security_inventory_sha256", "restored_security_inventory_sha256",
 )
 
 
@@ -48,6 +49,18 @@ def canonical_restore_receipt(report: dict[str, Any]) -> bytes:
     if int(payload["source_system_identifier"]) == int(payload["restore_system_identifier"]):
         raise PostgresRestoreAttestationError(
             "restore target belongs to the source PostgreSQL cluster"
+        )
+    for field in ("source_security_inventory_sha256", "restored_security_inventory_sha256"):
+        value = payload[field]
+        if not isinstance(value, str) or len(value) != 64 or any(
+            char not in "0123456789abcdef" for char in value
+        ):
+            raise PostgresRestoreAttestationError(
+                "RLS and security-policy inventory evidence is missing or invalid"
+            )
+    if payload["source_security_inventory_sha256"] != payload["restored_security_inventory_sha256"]:
+        raise PostgresRestoreAttestationError(
+            "restored RLS and security-policy inventory differs from source"
         )
     completed_at = payload["restore_completed_at"]
     if not isinstance(completed_at, str) or not completed_at.strip():
