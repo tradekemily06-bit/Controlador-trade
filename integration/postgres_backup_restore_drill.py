@@ -255,6 +255,99 @@ class PostgresBackupRestoreDrill:
                     [granted, member, bool(admin), bool(inherit), bool(set_role)]
                     for granted, member, admin, inherit, set_role in cursor.fetchall()
                 ]
+                # Extensions are database-local prerequisites. Include the
+                # installed version, target schema, owner and configured-data
+                # relation identities/filters; never persist catalog OIDs.
+                cursor.execute("""
+                    SELECT extension.extname, extension.extversion,
+                           namespace.nspname, owner_role.rolname,
+                           extension.extrelocatable,
+                           COALESCE(
+                               array_agg(
+                                   format('%I.%I', data_namespace.nspname, data_relation.relname)
+                                   ORDER BY config.ordinality
+                               ) FILTER (WHERE config.relation_oid IS NOT NULL),
+                               ARRAY[]::text[]
+                           ),
+                           COALESCE(extension.extcondition, ARRAY[]::text[])
+                    FROM pg_catalog.pg_extension extension
+                    JOIN pg_catalog.pg_namespace namespace
+                      ON namespace.oid = extension.extnamespace
+                    JOIN pg_catalog.pg_roles owner_role
+                      ON owner_role.oid = extension.extowner
+                    LEFT JOIN LATERAL unnest(extension.extconfig)
+                      WITH ORDINALITY AS config(relation_oid, ordinality) ON true
+                    LEFT JOIN pg_catalog.pg_class data_relation
+                      ON data_relation.oid = config.relation_oid
+                    LEFT JOIN pg_catalog.pg_namespace data_namespace
+                      ON data_namespace.oid = data_relation.relnamespace
+                    GROUP BY extension.extname, extension.extversion,
+                             namespace.nspname, owner_role.rolname,
+                             extension.extrelocatable, extension.extcondition
+                    ORDER BY extension.extname
+                """)
+                extensions = [
+                    [
+                        name, version, schema_name, owner, bool(relocatable),
+                        list(config_tables or []), list(config_conditions or []),
+                    ]
+                    for name, version, schema_name, owner, relocatable,
+                        config_tables, config_conditions in cursor.fetchall()
+                ]
+                # Role/database GUC settings may contain credentials or other
+                # secrets. Hash the complete normalized rows; never put values
+                # in the report, logs, or KMS receipt.
+                cursor.execute("""
+                    SELECT CASE WHEN setting.setrole = 0 THEN 'ALL_ROLES'
+                                ELSE role.rolname END,
+                           CASE WHEN setting.setdatabase = 0 THEN 'ALL_DATABASES'
+                                ELSE database.datname END,
+                           setting.setconfig
+                    FROM pg_catalog.pg_db_role_setting setting
+                    LEFT JOIN pg_catalog.pg_roles role ON role.oid = setting.setrole
+                    LEFT JOIN pg_catalog.pg_database database ON database.oid = setting.setdatabase
+                    ORDER BY role.rolname NULLS FIRST, database.datname NULLS FIRST,
+                             setting.setconfig
+                """)
+                role_setting_rows = [
+                    [role_name, database_name, list(config or [])]
+                    for role_name, database_name, config in cursor.fetchall()
+                ]
+                role_settings_sha256 = hashlib.sha256(
+                    json.dumps(
+                        role_setting_rows, ensure_ascii=False,
+                        separators=(",", ":"), allow_nan=False,
+                    ).encode("utf-8")
+                ).hexdigest()
+                # Tablespace placement can differ while object ACLs still match.
+                # Record the effective placement by stable tablespace name.
+                cursor.execute("""
+                    SELECT 'DATABASE_DEFAULT', database.datname,
+                           tablespace.spcname
+                    FROM pg_catalog.pg_database database
+                    LEFT JOIN pg_catalog.pg_tablespace tablespace
+                      ON tablespace.oid = database.dattablespace
+                    WHERE database.datname = current_database()
+                    UNION ALL
+                    SELECT 'RELATION', namespace.nspname || '.' || relation.relname,
+                           CASE WHEN relation.reltablespace = 0 THEN database_tablespace.spcname
+                                ELSE explicit_tablespace.spcname END
+                    FROM pg_catalog.pg_class relation
+                    JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
+                    JOIN pg_catalog.pg_database database ON database.datname = current_database()
+                    LEFT JOIN pg_catalog.pg_tablespace database_tablespace
+                      ON database_tablespace.oid = database.dattablespace
+                    LEFT JOIN pg_catalog.pg_tablespace explicit_tablespace
+                      ON explicit_tablespace.oid = relation.reltablespace
+                    WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND namespace.nspname NOT LIKE 'pg_toast%%'
+                      AND relation.relkind IN ('r', 'p', 'i', 'I', 'm', 'S')
+                    ORDER BY 1, 2
+                """)
+                tablespace_placements = [
+                    [kind, identity, tablespace]
+                    for kind, identity, tablespace in cursor.fetchall()
+                ]
                 # Ownership and object ACLs are database-local, while role
                 # membership is cluster-global. Fingerprint normalized names,
                 # never OIDs, and include default privileges without exporting
@@ -502,6 +595,9 @@ class PostgresBackupRestoreDrill:
                         "application_role_memberships": application_role_memberships,
                         "object_privileges": object_privileges,
                         "default_privileges": default_privileges,
+                        "extensions": extensions,
+                        "role_settings_sha256": role_settings_sha256,
+                        "tablespace_placements": tablespace_placements,
                     },
                     ensure_ascii=False,
                     separators=(",", ":"),
