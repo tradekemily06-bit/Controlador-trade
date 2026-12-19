@@ -298,6 +298,61 @@ def test_all_35_tables_have_an_explicit_security_classification():
             )
 
 
+
+def test_append_only_ledgers_reject_runtime_mutation_privileges():
+    _prepare_schema()
+    append_only_tables = (
+        "controlador_tenant_strategy_trials",
+        "controlador_tenant_strategy_robustness_assessments",
+        "controlador_tenant_operation_learning",
+        "controlador_economic_calendar_observations",
+    )
+    runtime_roles = (
+        "controlador_app",
+        "controlador_background_worker",
+        "controlador_timeframe_worker_data",
+        "controlador_calendar_ingester",
+        "controlador_audit_reader",
+        "controlador_identity_reader",
+        "controlador_membership_admin",
+        "controlador_tenant_provisioner",
+        "controlador_rls_verifier",
+        "controlador_identity_verifier",
+    )
+    with psycopg.connect(OWNER_DSN) as owner:
+        for table in append_only_tables:
+            facts = owner.execute(
+                """
+                SELECT pg_get_userbyid(c.relowner),
+                       has_table_privilege(%s, c.oid, 'TRUNCATE'),
+                       has_table_privilege(%s, c.oid, 'UPDATE'),
+                       has_table_privilege(%s, c.oid, 'DELETE')
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                WHERE n.nspname=current_schema() AND c.relname=%s
+                """,
+                (runtime_roles[0], runtime_roles[0], runtime_roles[0], table),
+            ).fetchone()
+            assert facts is not None, f"append-only table missing: {table}"
+            assert facts[0] not in runtime_roles, (
+                f"runtime role owns append-only table {table}: {facts[0]}"
+            )
+            for role in runtime_roles:
+                privileges = owner.execute(
+                    """
+                    SELECT has_table_privilege(%s, %s, 'TRUNCATE'),
+                           has_table_privilege(%s, %s, 'UPDATE'),
+                           has_table_privilege(%s, %s, 'DELETE')
+                    """,
+                    (role, f"{owner.execute('SELECT current_schema()').fetchone()[0]}.{table}",
+                     role, f"{owner.execute('SELECT current_schema()').fetchone()[0]}.{table}",
+                     role, f"{owner.execute('SELECT current_schema()').fetchone()[0]}.{table}"),
+                ).fetchone()
+                assert privileges == (False, False, False), (
+                    f"{role} has mutation privilege on append-only table {table}: {privileges}"
+                )
+
+
 def test_runtime_schema_verification_is_read_only_and_requires_restricted_role():
     _prepare_schema()
 
