@@ -307,7 +307,15 @@ def build_standalone_application(
             timeframe = context.get("timeframe", "5m")
             limit = context.get("limit", 120)
             confirmed = context.get("confirmed", False)
-            filters_ok = context.get("filters_ok", False)
+            # A remote caller cannot self-attest that market filters passed.
+            # Until the server-side analyzer supplies verified filter evidence,
+            # tenant requests remain fail-closed regardless of payload.
+            filters_ok = (
+                False
+                if isinstance(request_context, TenantContext)
+                and request_context.tenant_id != "local-single-user"
+                else context.get("filters_ok", False)
+            )
             if not isinstance(symbol, str) or not symbol.strip():
                 raise ValueError("symbol é obrigatório para análise")
             result = market_analyzer.analyze(
