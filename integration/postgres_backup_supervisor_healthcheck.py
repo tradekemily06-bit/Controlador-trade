@@ -46,23 +46,57 @@ def _proc_start_ticks(pid: int) -> int:
         ) from exc
 
 
+def _open_trusted_report_directory(path: Path, expected_owner_uid: int) -> int:
+    """Walk every absolute path component with openat and O_NOFOLLOW."""
+    absolute = Path(os.path.abspath(os.fspath(path)))
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    current_fd = os.open("/", flags)
+    try:
+        root_stat = os.fstat(current_fd)
+        if not stat.S_ISDIR(root_stat.st_mode) or root_stat.st_uid not in {0, expected_owner_uid}:
+            raise BackupSupervisorEvidenceError("supervisor report path root is not trusted")
+        for index, component in enumerate(absolute.parts[1:], start=1):
+            next_fd = os.open(component, flags, dir_fd=current_fd)
+            os.close(current_fd)
+            current_fd = next_fd
+            info = os.fstat(current_fd)
+            if not stat.S_ISDIR(info.st_mode):
+                raise BackupSupervisorEvidenceError("supervisor report path component is not a directory")
+            is_final_parent = index == len(absolute.parts) - 1
+            if is_final_parent:
+                if info.st_uid != expected_owner_uid or info.st_mode & 0o022:
+                    raise BackupSupervisorEvidenceError(
+                        "supervisor report directory ownership or permissions are unsafe"
+                    )
+            else:
+                # Root-owned sticky directories such as /tmp are permitted as
+                # ancestors; the sticky bit prevents other users replacing
+                # entries they do not own. All other ancestors must be
+                # root-owned or owned by the configured deployment UID and
+                # must not be group/world writable.
+                sticky_root = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+                if info.st_uid not in {0, expected_owner_uid}:
+                    raise BackupSupervisorEvidenceError("supervisor report ancestor ownership is unsafe")
+                if info.st_mode & 0o022 and not sticky_root:
+                    raise BackupSupervisorEvidenceError("supervisor report ancestor permissions are unsafe")
+        return current_fd
+    except OSError:
+        os.close(current_fd)
+        raise
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
 def _read_trusted_report(path: Path, expected_owner_uid: int) -> Mapping[str, Any]:
     if isinstance(expected_owner_uid, bool) or not isinstance(expected_owner_uid, int) or expected_owner_uid < 0:
         raise ValueError("expected_owner_uid must be a non-negative integer")
     directory_fd = None
     file_fd = None
     try:
-        # Open the final report directory without following a symlink. Its
-        # ancestors must be provisioned as trusted deployment directories.
-        directory_fd = os.open(
-            path.parent,
-            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-        )
-        directory_stat = os.fstat(directory_fd)
-        if not stat.S_ISDIR(directory_stat.st_mode):
-            raise BackupSupervisorEvidenceError("supervisor report parent must be a directory")
-        if directory_stat.st_uid != expected_owner_uid or directory_stat.st_mode & 0o022:
-            raise BackupSupervisorEvidenceError("supervisor report directory ownership or permissions are unsafe")
+        # Every path component is opened relative to the preceding directory
+        # descriptor, so no ancestor symlink can redirect the report lookup.
+        directory_fd = _open_trusted_report_directory(path.parent, expected_owner_uid)
         file_fd = os.open(
             path.name,
             os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
@@ -82,7 +116,7 @@ def _read_trusted_report(path: Path, expected_owner_uid: int) -> Mapping[str, An
         raise
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise BackupSupervisorEvidenceError("supervisor report path must not contain a final symlink") from exc
+            raise BackupSupervisorEvidenceError("supervisor report path must not contain symlink components") from exc
         raise BackupSupervisorEvidenceError("supervisor report is unavailable") from exc
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise BackupSupervisorEvidenceError("supervisor report is not valid UTF-8 JSON") from exc
