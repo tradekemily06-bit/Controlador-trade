@@ -324,7 +324,6 @@ class PostgresBackupRestoreDrill:
                 return value
 
             source_security_inventory = require_security_inventory(source_state, "source")
-            restore_security_inventory = require_security_inventory(target_state, "restore target")
             if source_system_identifier == restore_system_identifier:
                 raise PostgresBackupRestoreDrillError(
                     "restore target resolves to the source PostgreSQL cluster; independent restore is not proven"
