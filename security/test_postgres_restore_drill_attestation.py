@@ -43,6 +43,8 @@ def report():
         "source_inventory_sha256": "b" * 64, "restored_inventory_sha256": "b" * 64,
         "restore_target_database": "restore_db", "restore_target_host": "restore.example.test",
         "source_system_identifier": "100", "restore_system_identifier": "200",
+        "source_security_inventory_sha256": "c" * 64,
+        "restored_security_inventory_sha256": "c" * 64,
         "restore_target_isolated": True,
         "restore_completed_at": "2026-12-17T00:00:00+00:00",
     }
@@ -119,6 +121,19 @@ def test_restore_receipt_rejects_missing_cluster_identity_before_kms_signing():
     item.pop("restore_system_identifier")
 
     with pytest.raises(PostgresRestoreAttestationError, match="cluster identity"):
+        sign_restore_drill_receipt_with_kms(
+            item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
+        )
+
+    assert kms.sign_calls == 0
+
+
+def test_restore_receipt_rejects_mismatched_security_inventory_before_kms_signing():
+    kms = FakeKms()
+    item = report()
+    item["restored_security_inventory_sha256"] = "d" * 64
+
+    with pytest.raises(PostgresRestoreAttestationError, match="security-policy inventory"):
         sign_restore_drill_receipt_with_kms(
             item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
         )
