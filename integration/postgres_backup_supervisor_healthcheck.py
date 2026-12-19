@@ -99,7 +99,7 @@ def _read_trusted_report(path: Path, expected_owner_uid: int) -> Mapping[str, An
         directory_fd = _open_trusted_report_directory(path.parent, expected_owner_uid)
         file_fd = os.open(
             path.name,
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
             dir_fd=directory_fd,
         )
         file_stat = os.fstat(file_fd)
