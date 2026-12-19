@@ -164,3 +164,32 @@ python -m integration.postgres_backup_supervisor_healthcheck \
 A successful result proves only that the trusted report satisfies this supervision contract at the time checked. It does not verify a live PostgreSQL connection, shared persistence, signed backup artifact, isolated restore, RPO/RTO, or production readiness; those fields remain false/unverified. The report producer must itself be a separately provisioned trusted host agent that obtains service state from the actual supervisor and monitors the database lease/heartbeat. A JSON report written by the worker itself is not acceptable evidence. The final report directory and file must be owned by the configured UID and not group/world writable; ancestor directories must also be provisioned and protected by the deployment operator. The verifier is Linux-specific because it binds the supervisor's MainPID to `/proc/<pid>/stat` start-time ticks.
 
 This verifier is not yet wired into the HTTP runtime readiness adapter. Until that adapter and the actual external host agent are deployed and independently exercised, runtime `worker_supervised` and `backup_readiness` remain false.
+
+
+## HTTP runtime supervision-status integration
+
+The local HTTP runtime can optionally load the concrete
+`PostgresBackupSupervisorReadinessAdapter` from deployment environment
+configuration. The adapter is read-only and calls the verifier above; arbitrary
+injected objects are not accepted as proof by the foundation-status function.
+Configure all three required values together:
+
+- `CONTROLADOR_BACKUP_SUPERVISOR_REPORT_FILE`: report path on the same Linux host and PID namespace as the HTTP runtime;
+- `CONTROLADOR_BACKUP_SUPERVISOR_OWNER_UID`: expected numeric owner UID of the report directory and file;
+- `CONTROLADOR_BACKUP_SUPERVISOR_SYSTEMD_UNIT`: exact systemd unit name.
+
+Optional bounded settings are `CONTROLADOR_BACKUP_SUPERVISOR_MAX_AGE_SECONDS`
+(default 30) and `CONTROLADOR_BACKUP_SUPERVISOR_MAX_RESTARTS` (default 6).
+Partial or invalid configuration fails closed. When valid evidence is read, the
+HTTP foundation status may set `worker_supervised=true` and
+`process_liveness=VERIFIED_BY_EXTERNAL_SUPERVISOR_REPORT`. It still reports
+`database_connection=NOT_VERIFIED`, `persistence_ready=false`,
+`backup_restore_proven=false`, `backup_readiness=false`, and
+`production_claim_trusted=false`. The adapter is not a substitute for the
+PostgreSQL scheduler gate and does not unlock remote startup.
+
+This integration requires the worker and HTTP runtime to share the host's
+`/proc` PID namespace and the report directory. It is not suitable for a
+separate container/host unless an independently authenticated remote evidence
+transport is implemented. No report producer, systemd unit, or host resource is
+created by this code.
