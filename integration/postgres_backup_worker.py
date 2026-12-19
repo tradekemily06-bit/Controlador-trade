@@ -4,7 +4,7 @@ import math
 import re
 import threading
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from security.postgres_backup_attestation_completion import (
     PostgresBackupCompletionError,
@@ -263,6 +263,14 @@ class PostgresBackupWorker:
                 attestation_ref=attestation_ref,
                 attestation_object_version=attestation_object_version,
             )
+            if (
+                not isinstance(completion, Mapping)
+                or completion.get("status") != "COMPLETED"
+                or completion.get("run_id") != job["run_id"]
+            ):
+                raise PostgresBackupWorkerError(
+                    "backup completion service did not confirm this exact run as completed"
+                )
             return {
                 "status": "COMPLETED",
                 "run_id": job["run_id"],
