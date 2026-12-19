@@ -376,6 +376,23 @@ def test_append_only_ledgers_reject_runtime_mutation_privileges():
                 f"REVOKE UPDATE ON TABLE public.{probe_table} FROM controlador_app"
             )
 
+    # A different runtime role must not own an immutable ledger either.
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            f"ALTER TABLE public.{probe_table} OWNER TO controlador_background_worker"
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="append-only ledger tables are owned by runtime roles",
+        ):
+            PostgresTenantStorage(AppFactory()).verify_schema()
+    finally:
+        with psycopg.connect(OWNER_DSN) as owner:
+            owner.execute(
+                f"ALTER TABLE public.{probe_table} OWNER TO controlador_schema_owner"
+            )
+
 
 def test_runtime_schema_verification_is_read_only_and_requires_restricted_role():
     _prepare_schema()
