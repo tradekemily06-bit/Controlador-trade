@@ -10,7 +10,8 @@ import importlib
 import json
 import math
 import os
-import tempfile
+import secrets
+import stat
 import time
 from pathlib import Path
 from typing import Any, Mapping
@@ -65,37 +66,75 @@ def _validated_dependencies(value: Any) -> tuple[PostgresBackupWorker, dict[str,
 
 
 def _write_health(path: Path, snapshot: Mapping[str, Any]) -> None:
-    if path.is_symlink() or not path.parent.is_dir() or path.parent.is_symlink():
-        raise RuntimeError("backup worker health path must be a regular file in a pre-provisioned directory")
-    payload = {
-        "schema": 1,
-        "pid": os.getpid(),
-        "observed_at_unix": time.time(),
-        "state": str(snapshot.get("state", "UNKNOWN")),
-        "process_healthy": snapshot.get("process_healthy") is True,
-        "backup_readiness": False,
-        "last_cycle_status": snapshot.get("last_cycle_status"),
-        "last_cycle_age_seconds": snapshot.get("last_cycle_age_seconds"),
-        "cycle_in_progress": snapshot.get("cycle_in_progress") is True,
-        "cycle_started_at_unix": snapshot.get("cycle_started_at_unix"),
-        "consecutive_failures": int(snapshot.get("consecutive_failures", 0)),
-        "last_error_type": snapshot.get("last_error_type"),
-    }
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
-    )
+    if not path.name or path.name in {".", ".."} or os.sep in path.name:
+        raise RuntimeError("backup worker health path must name a file in a pre-provisioned directory")
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise RuntimeError("backup worker health publication requires no-follow directory file descriptors")
+    directory_fd = None
+    temporary_name = None
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
-            json.dump(payload, stream, separators=(",", ":"), allow_nan=False)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
+        directory_fd = os.open(
+            path.parent,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+        )
+        if not stat.S_ISDIR(os.fstat(directory_fd).st_mode):
+            raise RuntimeError("backup worker health parent must be a real directory")
         try:
-            os.unlink(temporary)
+            existing = os.stat(path.name, dir_fd=directory_fd, follow_symlinks=False)
         except FileNotFoundError:
-            pass
+            existing = None
+        if existing is not None and not stat.S_ISREG(existing.st_mode):
+            raise RuntimeError("backup worker health target must be a regular non-symlink file")
+
+        payload = {
+            "schema": 1,
+            "pid": os.getpid(),
+            "observed_at_unix": time.time(),
+            "state": str(snapshot.get("state", "UNKNOWN")),
+            "process_healthy": snapshot.get("process_healthy") is True,
+            "backup_readiness": False,
+            "last_cycle_status": snapshot.get("last_cycle_status"),
+            "last_cycle_age_seconds": snapshot.get("last_cycle_age_seconds"),
+            "cycle_in_progress": snapshot.get("cycle_in_progress") is True,
+            "cycle_started_at_unix": snapshot.get("cycle_started_at_unix"),
+            "consecutive_failures": int(snapshot.get("consecutive_failures", 0)),
+            "last_error_type": snapshot.get("last_error_type"),
+        }
+        temporary_name = "." + path.name + "." + secrets.token_hex(16) + ".tmp"
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory_fd,
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
+                json.dump(payload, stream, separators=(",", ":"), allow_nan=False)
+                stream.write("\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+            raise
+        os.replace(
+            temporary_name,
+            path.name,
+            src_dir_fd=directory_fd,
+            dst_dir_fd=directory_fd,
+        )
+        temporary_name = None
+        os.fsync(directory_fd)
+    finally:
+        if directory_fd is not None:
+            if temporary_name is not None:
+                try:
+                    os.unlink(temporary_name, dir_fd=directory_fd)
+                except FileNotFoundError:
+                    pass
+            os.close(directory_fd)
 
 
 def main() -> int:
