@@ -666,6 +666,7 @@ class StandaloneWSGIApplication:
             except Exception:
                 context = None
             service = getattr(self.runtime, "tenant_provider_connection_service", None)
+            connection_registry = getattr(self.runtime, "tenant_provider_connections", None)
             if context is None or service is None:
                 return _json_response(
                     start_response, HTTPStatus.SERVICE_UNAVAILABLE,
@@ -673,7 +674,26 @@ class StandaloneWSGIApplication:
                     request_id,
                 )
             try:
-                result = service.reconnect_saved(context, connection_id=connection_id)
+                owned_connection = None
+                if connection_registry is not None:
+                    owned_connection = next(
+                        (
+                            item for item in connection_registry.list_connections(context)
+                            if item.get("connection_id") == connection_id
+                        ),
+                        None,
+                    )
+                if owned_connection is not None and owned_connection.get("provider_id") == "ctrader_open_api":
+                    ctrader_service = getattr(self.runtime, "tenant_ctrader_account_service", None)
+                    if ctrader_service is None:
+                        return _json_response(
+                            start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "serviço OAuth cTrader não está disponível para recuperar esta conta", "execution_authorized": False},
+                            request_id,
+                        )
+                    result = ctrader_service.reconnect_saved(context, connection_id=connection_id)
+                else:
+                    result = service.reconnect_saved(context, connection_id=connection_id)
             except PermissionError as exc:
                 return _json_response(
                     start_response, HTTPStatus.FORBIDDEN,
