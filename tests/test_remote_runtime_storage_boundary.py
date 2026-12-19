@@ -6,8 +6,10 @@ from unittest.mock import patch
 
 import pytest
 
-from integration.standalone_runtime import StandaloneRuntime
-from integration.standalone_runtime import _validate_backup_scheduler_mode
+from integration.standalone_runtime import (
+    StandaloneRuntime,
+    _validate_backup_scheduler_mode,
+)
 
 from integration.remote_runtime_storage_boundary import (
     REMOTE_LEGACY_STORE_BLOCKERS,
