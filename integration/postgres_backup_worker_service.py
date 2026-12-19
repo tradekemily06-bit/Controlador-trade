@@ -71,17 +71,31 @@ def run_postgres_backup_worker_service(
     }
     last_cycle_monotonic: float | None = None
     last_health_monotonic = 0.0
-    # A cycle heartbeat and the main loop can publish at the same time.
-    # Serialize snapshot + reporter so an older in-progress snapshot cannot
-    # overwrite a newer post-cycle state in the host health file.
+    # State snapshots and transitions are shared with the heartbeat thread.
+    # The report lock serializes publication; the state lock makes each snapshot
+    # internally consistent while the main loop updates multiple fields.
     report_lock = threading.Lock()
+    state_lock = threading.Lock()
+
+    def update_state(**changes: Any) -> None:
+        with state_lock:
+            state.update(changes)
+
+    def read_state(key: str) -> Any:
+        with state_lock:
+            return state[key]
 
     def snapshot() -> dict[str, Any]:
-        age = None if last_cycle_monotonic is None else max(0.0, time.monotonic() - last_cycle_monotonic)
-        result = dict(state)
-        result["last_cycle_age_seconds"] = age
-        result["backup_readiness"] = False
-        return result
+        with state_lock:
+            age = (
+                None
+                if last_cycle_monotonic is None
+                else max(0.0, time.monotonic() - last_cycle_monotonic)
+            )
+            result = dict(state)
+            result["last_cycle_age_seconds"] = age
+            result["backup_readiness"] = False
+            return result
 
     def report(force: bool = False) -> None:
         nonlocal last_health_monotonic
@@ -102,8 +116,7 @@ def run_postgres_backup_worker_service(
 
         # The process is live once the service loop is active, even before its
         # first backup cycle completes. Backup readiness remains independently gated.
-        state["state"] = "RUNNING"
-        state["process_healthy"] = True
+        update_state(state="RUNNING", process_healthy=True)
         report(force=True)
         while not stop_event.is_set():
             if stop_requested is not None and stop_requested():
@@ -122,8 +135,7 @@ def run_postgres_backup_worker_service(
                             stop_event.set()
                             return
     
-                state["cycle_in_progress"] = True
-                state["cycle_started_at_unix"] = time.time()
+                update_state(cycle_in_progress=True, cycle_started_at_unix=time.time())
                 # Publish the transition immediately; the periodic heartbeat then
                 # keeps the health file fresh throughout a long-running cycle.
                 report(force=True)
@@ -138,7 +150,10 @@ def run_postgres_backup_worker_service(
                 finally:
                     cycle_heartbeat_stop.set()
                     heartbeat_thread.join(timeout=max(1.0, health_interval * 2))
-                    state["cycle_in_progress"] = False
+                    update_state(cycle_in_progress=False)
+                if heartbeat_thread.is_alive():
+                    stop_event.set()
+                    raise RuntimeError("backup worker health heartbeat did not stop cleanly")
                 if heartbeat_errors:
                     raise RuntimeError("backup worker health reporting failed") from heartbeat_errors[0]
                 if not isinstance(result, Mapping):
@@ -146,18 +161,19 @@ def run_postgres_backup_worker_service(
                 status = result.get("status")
                 if status not in {"IDLE", "COMPLETED", "LEASE_LOST", "RETRY", "FAILED"}:
                     raise RuntimeError("backup worker returned an unknown cycle status")
-                previous_state = state["state"]
-                previous_status = state["last_cycle_status"]
-                last_cycle_monotonic = time.monotonic()
+                previous_state = read_state("state")
+                previous_status = read_state("last_cycle_status")
+                with state_lock:
+                    last_cycle_monotonic = time.monotonic()
                 if status in {"RETRY", "FAILED", "LEASE_LOST"}:
                     # The process is alive, but no verified backup completion
                     # occurred. A lost lease is not counted as a pipeline
                     # exception, yet it must not be reported as a healthy cycle.
                     is_pipeline_failure = status in {"RETRY", "FAILED"}
-                    failures = int(state["consecutive_failures"])
+                    failures = int(read_state("consecutive_failures"))
                     if is_pipeline_failure:
                         failures += 1
-                    state.update({
+                    update_state(**{
                         "state": "DEGRADED",
                         "process_healthy": True,
                         "last_cycle_status": status,
@@ -177,7 +193,7 @@ def run_postgres_backup_worker_service(
                     else:
                         delay = idle_interval
                 else:
-                    state.update({
+                    update_state(**{
                         "state": "RUNNING",
                         "process_healthy": True,
                         "last_cycle_status": status,
@@ -187,23 +203,22 @@ def run_postgres_backup_worker_service(
                     report(force=previous_state != "RUNNING" or previous_status != status)
                     delay = idle_interval if status == "IDLE" else 0.1
             except Exception as exc:
-                was_degraded = state["state"] == "DEGRADED"
-                state.update({
+                was_degraded = read_state("state") == "DEGRADED"
+                update_state(**{
                     # The worker cycle failed, but this process is still alive
                     # and will retry. Stale health timestamps, not this flag,
                     # let the external supervisor detect a hung/dead process.
                     "state": "DEGRADED",
                     "process_healthy": True,
-                    "consecutive_failures": int(state["consecutive_failures"]) + 1,
+                    "consecutive_failures": int(read_state("consecutive_failures")) + 1,
                     "last_error_type": type(exc).__name__,
                 })
                 report(force=not was_degraded)
-                exponent = min(int(state["consecutive_failures"]) - 1, 8)
+                failures = int(read_state("consecutive_failures"))
+                exponent = min(failures - 1, 8)
                 delay = min(failure_backoff, max(idle_interval, idle_interval * (2 ** exponent)))
             stop_event.wait(delay)
-        state["state"] = "STOPPED"
-        state["process_healthy"] = False
-        state["cycle_in_progress"] = False
+        update_state(state="STOPPED", process_healthy=False, cycle_in_progress=False)
         report(force=True)
     finally:
         stop_event.set()
