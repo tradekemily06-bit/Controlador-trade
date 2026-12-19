@@ -5,6 +5,7 @@ signed backup artifacts and isolated restore remain separate proofs.
 """
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any, Mapping
@@ -47,7 +48,7 @@ class PostgresBackupSupervisorReadinessAdapter:
             max_restarts = int(os.getenv("CONTROLADOR_BACKUP_SUPERVISOR_MAX_RESTARTS", "6"), 10)
         except ValueError as exc:
             raise ValueError("external backup supervisor numeric configuration is invalid") from exc
-        if parsed_owner_uid < 0 or max_age <= 0 or max_restarts < 0:
+        if parsed_owner_uid < 0 or not math.isfinite(max_age) or max_age <= 0 or max_restarts < 0:
             raise ValueError("external backup supervisor limits are invalid")
         return cls(
             report_file=report_file,
