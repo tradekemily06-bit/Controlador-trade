@@ -128,3 +128,17 @@ Unit tests and fake S3/KMS adapters are not production proof. Before any product
 5. Integrate the existing signed backup/restore pipeline.
 6. Add remote runtime readiness verification while preserving fail-closed startup.
 7. Only after separate operator authorization, perform a controlled infrastructure proof. Until then, do not claim remote 24/7 or production durability.
+
+
+## External liveness probe
+
+`integration/postgres_backup_worker_healthcheck.py` provides a read-only probe for an external supervisor or monitoring agent:
+
+```bash
+python -m integration.postgres_backup_worker_healthcheck \
+  --health-file /var/lib/controlador/backup-worker-health.json \
+  --max-report-age-seconds 30 \
+  --max-cycle-duration-seconds 7200
+```
+
+Exit code 0 means only that the worker PID is verifiably alive, its atomic health report is fresh, and any active cycle is within the configured maximum duration. Exit code 1 means the report/process/cycle failed the liveness contract. The probe does not restart the process, inspect PostgreSQL leases, validate the backup artifact, or assert backup readiness. The external supervisor must still apply its own restart policy and independently monitor the database lease/heartbeat; alerting and a real hosted supervisor remain deployment work. A `DEGRADED` but live process passes this liveness probe intentionally, because restarting on every pipeline error can create retry loops; operational backup failures must be alerted separately.
