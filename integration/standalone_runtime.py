@@ -595,16 +595,11 @@ class StandaloneRuntime:
         # The tenant adapters below do not yet replace the runtime's legacy
         # global fiscal/state/decision/notification stores. Reject remote
         # startup before creating directories, locks, SQLite files or workers.
+        # Remote access is not evidence that process-global stores have
+        # actually been disabled. Until each store is replaced or isolated,
+        # keep the boundary fail-closed for every remote persistence mode.
         validate_remote_legacy_store_boundary(
             required=remote_persistence_required,
-            disabled_stores=(
-                (
-                    "legacy_global_learning_state",
-                    "legacy_decision_history",
-                    "legacy_notification_outbox",
-                )
-                if remote_access_required else ()
-            ),
         )
         validate_multi_tenant_storage_gate(
             required=(
