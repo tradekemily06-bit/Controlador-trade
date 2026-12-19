@@ -509,3 +509,6 @@ def test_ctrader_startup_recovery_is_delegated_to_oauth_aware_account_service(tm
     }]
     assert calls == []
     assert restarted_sessions.get(owner, connection_id=account["connection_id"]) is None
+    with pytest.raises(PermissionError, match="OAuth account service"):
+        restarted.reconnect_saved(owner, connection_id=account["connection_id"])
+    assert calls == []
