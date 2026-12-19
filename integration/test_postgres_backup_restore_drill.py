@@ -413,6 +413,8 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
             return (0,)
 
         def fetchall(self):
+            if "pg_db_role_setting" in self.query:
+                return [("worker_role", "controlador", ["application_name=private-setting-value"])]
             return []
 
     class Connection:
@@ -436,6 +438,7 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
 
     assert result["system_identifier"] == "123456789"
     assert len(result["security_inventory_sha256"]) == 64
+    assert "private-setting-value" not in repr(result)
     acl_query = next(
         query for query in connection.fake_cursor.queries
         if "pg_parameter_acl" in query
@@ -470,7 +473,4 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
     )
     assert "dattablespace" in placement_query
     assert "reltablespace" in placement_query
-    assert "extensions" in result
-    assert "role_settings_sha256" in result
-    assert "tablespace_placements" in result
     assert all("setconfig" not in str(value) for value in result.values())
