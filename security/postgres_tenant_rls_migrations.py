@@ -971,7 +971,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             ),
         ),
         PostgresMigration(
-            version=22,
+            version=31,
             name="revoke_mutation_privileges_from_append_only_ledgers",
             statements=(
                 """
