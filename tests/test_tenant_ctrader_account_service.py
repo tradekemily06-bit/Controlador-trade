@@ -278,3 +278,26 @@ def test_other_tenant_cannot_list_or_bind_oauth_owned_cTrader_account(tmp_path):
         assert False, "cross-tenant access must be rejected"
     except PermissionError:
         pass
+
+
+def test_same_tenant_different_subject_cannot_reconnect_saved_ctrader_account(tmp_path):
+    owner, connections, sessions, pending, transports, service = setup(tmp_path)
+    connected = service.connect_demo(
+        owner, connection_id=pending["connection_id"], account_id=111
+    )
+    other_subject = TenantContext("tenant-a", "mallory")
+
+    try:
+        service.reconnect_saved(
+            other_subject, connection_id=pending["connection_id"]
+        )
+        assert False, "another subject in the same tenant must not recover this account"
+    except PermissionError:
+        pass
+
+    assert connected["status"] == "CONNECTED"
+    assert sessions.get(owner, connection_id=pending["connection_id"]) is not None
+    assert sessions.get(other_subject, connection_id=pending["connection_id"]) is None
+    # The denied request must not create a transport or expose the stored token.
+    assert len(transports) == 1
+
