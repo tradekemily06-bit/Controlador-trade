@@ -86,7 +86,7 @@ class FakeCompletionService:
 
     def verify_and_complete(self, **kwargs):
         self.calls.append(kwargs)
-        return {"status": "COMPLETED"}
+        return {"status": "COMPLETED", "run_id": kwargs["run_id"]}
 
 
 def claim_row():
@@ -261,3 +261,32 @@ def test_worker_never_completes_when_lease_heartbeat_cannot_be_joined(monkeypatc
         assert completion.calls == []
     finally:
         release_renewal.set()
+
+
+@pytest.mark.parametrize(
+    "completion_result",
+    [
+        None,
+        {},
+        {"status": "RETRY", "run_id": "expected"},
+        {"status": "COMPLETED", "run_id": "another-run"},
+    ],
+)
+def test_worker_rejects_unconfirmed_or_mismatched_completion_result(completion_result):
+    claim = claim_row()
+    factory = FakeConnectionFactory(claim)
+
+    class UntrustedCompletion:
+        def verify_and_complete(self, **_kwargs):
+            return completion_result
+
+    worker = PostgresBackupWorker(
+        factory,
+        lambda context, cancel: "signed-manifest.json",
+        UntrustedCompletion(),
+    )
+    result = worker.run_once()
+
+    assert result["status"] == "RETRY"
+    assert result["error_code"] == "BACKUP_PIPELINE_FAILED"
+    assert result["run_id"] == str(claim[0])
