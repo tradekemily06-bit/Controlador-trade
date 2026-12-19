@@ -375,6 +375,35 @@ def _module_persistence_inventory(
     return inventory
 
 
+def _backup_worker_readiness_status(runtime: Any) -> dict[str, Any]:
+    """Expose independent backup-worker proof dimensions without trusting local state.
+
+    The HTTP runtime must not infer external supervision, shared persistence, or
+    restore proof from a local SQLite scheduler or an injected adapter's presence.
+    """
+    adapter = getattr(runtime, "backup_worker_readiness_adapter", None)
+    adapter_state = (
+        "NOT_CONFIGURED"
+        if adapter is None
+        else "PRESENT_NOT_INDEPENDENTLY_VERIFIED"
+    )
+    return {
+        "adapter": adapter_state,
+        "process_liveness": "NOT_VERIFIED_BY_HTTP_RUNTIME",
+        "worker_supervised": False,
+        "database_connection": "NOT_VERIFIED",
+        "persistence_ready": False,
+        "backup_restore_proven": False,
+        "backup_readiness": False,
+        "production_claim_trusted": False,
+        "blockers": [
+            "EXTERNAL_BACKUP_WORKER_READINESS_ADAPTER_NOT_INDEPENDENTLY_VERIFIED",
+            "EXTERNAL_WORKER_SUPERVISION_NOT_PROVEN",
+            "BACKUP_RESTORE_EVIDENCE_NOT_VERIFIED_BY_RUNTIME",
+        ],
+    }
+
+
 def standalone_storage_status(runtime: Any) -> dict[str, Any]:
     """Report actual local SQLite presence/integrity without overstating production readiness."""
     runtime_dir = getattr(runtime, "runtime_dir", None)
@@ -389,6 +418,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
             "multi_tenant_isolation": "NOT_IMPLEMENTED",
             "backup_restore": backup["state"],
             "backup_scheduler": backup["scheduler"],
+            "backup_worker": _backup_worker_readiness_status(runtime),
             "production_storage": "NOT_PROVEN_BY_LOCAL_SQLITE_HEALTH",
             "deployment_topology": "UNKNOWN_NO_RUNTIME_DIRECTORY",
             "multi_replica_readiness": "BLOCKED_RUNTIME_NOT_AVAILABLE",
@@ -480,6 +510,7 @@ def standalone_storage_status(runtime: Any) -> dict[str, Any]:
         "multi_tenant_isolation": "NOT_IMPLEMENTED",
         "backup_restore": backup["state"],
         "backup_scheduler": backup["scheduler"],
+        "backup_worker": _backup_worker_readiness_status(runtime),
         "production_storage": "NOT_PROVEN_BY_LOCAL_SQLITE_HEALTH",
         "deployment_topology": "SINGLE_HOST_ONLY",
         "multi_replica_readiness": "BLOCKED_SHARED_TRANSACTIONAL_DATABASE_REQUIRED",
