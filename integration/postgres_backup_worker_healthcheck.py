@@ -9,6 +9,7 @@ import argparse
 import json
 import math
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -54,13 +55,27 @@ def verify_backup_worker_health(
         raise ValueError("health age and maximum cycle duration must be positive")
 
     path = Path(health_file)
-    if path.is_symlink() or not path.is_file():
-        raise BackupWorkerHealthError("worker health file must be a regular, non-symlink file")
+    descriptor = None
     try:
-        with path.open("r", encoding="utf-8") as stream:
-            report = json.load(stream)
+        descriptor = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        file_stat = os.fstat(descriptor)
+        if not stat.S_ISREG(file_stat.st_mode):
+            raise BackupWorkerHealthError("worker health file must be a regular, non-symlink file")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            payload = stream.read(64 * 1024 + 1)
+        if len(payload) > 64 * 1024:
+            raise BackupWorkerHealthError("worker health report exceeds the size limit")
+        report = json.loads(payload.decode("utf-8"))
+    except BackupWorkerHealthError:
+        raise
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise BackupWorkerHealthError("worker health file is unreadable or invalid JSON") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
     if not isinstance(report, Mapping) or report.get("schema") != 1:
         raise BackupWorkerHealthError("unsupported worker health report schema")
 
