@@ -297,3 +297,62 @@ def test_foreground_service_reports_lost_lease_as_degraded_without_counting_pipe
     assert degraded[-1]["consecutive_failures"] == 0
     assert degraded[-1]["last_error_type"] == "BackupLeaseLost"
     assert result["backup_readiness"] is False
+
+
+def test_foreground_service_serializes_heartbeat_and_cycle_completion_reports():
+    import threading
+    import time
+
+    release = threading.Event()
+    worker_calls = {"count": 0}
+    reports = []
+    report_state = {"active": 0, "max_active": 0, "cycle_reports": 0}
+    report_guard = threading.Lock()
+
+    class CoordinatedWorker:
+        def run_once(self):
+            worker_calls["count"] += 1
+            assert release.wait(timeout=2.0)
+            return {"status": "COMPLETED"}
+
+    def reporter(snapshot):
+        with report_guard:
+            report_state["active"] += 1
+            report_state["max_active"] = max(
+                report_state["max_active"], report_state["active"]
+            )
+            if snapshot.get("cycle_in_progress") is True:
+                report_state["cycle_reports"] += 1
+                if report_state["cycle_reports"] == 2:
+                    release.set()
+                    should_hold = True
+                else:
+                    should_hold = False
+            else:
+                should_hold = False
+        if should_hold:
+            # Keep the heartbeat publisher inside its callback while the main
+            # worker loop completes and attempts to publish the post-cycle state.
+            time.sleep(0.15)
+        reports.append(dict(snapshot))
+        with report_guard:
+            report_state["active"] -= 1
+
+    result = run_postgres_backup_worker_service(
+        CoordinatedWorker(),
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        health_reporter=reporter,
+        health_poll_interval_seconds=0.5,
+        stop_requested=lambda: worker_calls["count"] >= 1,
+    )
+
+    assert worker_calls["count"] == 1
+    assert report_state["max_active"] == 1
+    assert any(
+        item["last_cycle_status"] == "COMPLETED"
+        and item["cycle_in_progress"] is False
+        for item in reports
+    )
+    assert result["cycle_in_progress"] is False
+    assert result["backup_readiness"] is False
