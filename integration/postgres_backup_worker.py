@@ -17,6 +17,8 @@ class PostgresBackupWorkerError(RuntimeError):
 
 
 class PostgresBackupWorker:
+    _HEARTBEAT_STOP_TIMEOUT_SECONDS = 10.0
+
     """One-claim-at-a-time worker using only the dedicated PostgreSQL function API.
 
     The injected execute_backup callback must run the isolated restore + off-site
@@ -186,9 +188,10 @@ class PostgresBackupWorker:
     def _stop_heartbeat(
         stop_event: threading.Event,
         thread: threading.Thread,
-    ) -> None:
+    ) -> bool:
         stop_event.set()
-        thread.join(timeout=10.0)
+        thread.join(timeout=PostgresBackupWorker._HEARTBEAT_STOP_TIMEOUT_SECONDS)
+        return not thread.is_alive()
 
     def _record_failure(self, job: dict[str, Any], error_code: str) -> str:
         if not isinstance(error_code, str) or re.fullmatch(r"[A-Z0-9_]{1,80}", error_code) is None:
@@ -231,6 +234,9 @@ class PostgresBackupWorker:
                 if key not in {"lease_token", "lease_expires_at"}
             }
             manifest_result = self._execute_backup(pipeline_context, lease_lost)
+            heartbeat_stopped = self._stop_heartbeat(stop_event, heartbeat_thread)
+            if not heartbeat_stopped:
+                lease_lost.set()
             if lease_lost.is_set():
                 return {
                     "status": "LEASE_LOST",
@@ -266,7 +272,9 @@ class PostgresBackupWorker:
                 "materialized_occurrences": materialized,
             }
         except Exception as exc:
-            self._stop_heartbeat(stop_event, heartbeat_thread)
+            heartbeat_stopped = self._stop_heartbeat(stop_event, heartbeat_thread)
+            if not heartbeat_stopped:
+                lease_lost.set()
             if lease_lost.is_set() or isinstance(exc, PostgresBackupLeaseNoLongerCurrent):
                 return {
                     "status": "LEASE_LOST",
