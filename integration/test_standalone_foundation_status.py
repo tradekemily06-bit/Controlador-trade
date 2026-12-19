@@ -279,3 +279,56 @@ def test_module_inventory_does_not_mark_inactive_optional_modules_as_connected()
     assert by_module["oauth_state"]["state"] == "NOT_ACTIVE"
     assert by_module["oauth_tokens"]["state"] == "NOT_ACTIVE"
     assert by_module["news_evidence"]["state"] == "NOT_ACTIVE"
+
+
+def test_backup_worker_status_keeps_four_readiness_dimensions_separate(tmp_path):
+    class SuccessfulLocalScheduler:
+        worker_running = True
+
+        def status(self):
+            return {
+                "worker_running": True,
+                "last_status": "SUCCESS",
+                "last_run_at": "2026-12-19T12:00:00Z",
+            }
+
+    runtime = SimpleNamespace(
+        runtime_dir=tmp_path,
+        backup_scheduler=SuccessfulLocalScheduler(),
+    )
+    status = standalone_storage_status(runtime)
+
+    # A local SQLite backup success is not a signed PostgreSQL restore proof
+    # and cannot attest an independently supervised remote worker.
+    assert status["backup_restore"] == "SCHEDULED_LOCAL_ONLY"
+    worker = status["backup_worker"]
+    assert worker["adapter"] == "NOT_CONFIGURED"
+    assert worker["process_liveness"] == "NOT_VERIFIED_BY_HTTP_RUNTIME"
+    assert worker["worker_supervised"] is False
+    assert worker["database_connection"] == "NOT_VERIFIED"
+    assert worker["persistence_ready"] is False
+    assert worker["backup_restore_proven"] is False
+    assert worker["backup_readiness"] is False
+    assert worker["production_claim_trusted"] is False
+
+
+def test_backup_worker_status_does_not_trust_adapter_presence(tmp_path):
+    runtime = SimpleNamespace(
+        runtime_dir=tmp_path,
+        backup_worker_readiness_adapter=object(),
+    )
+    status = standalone_storage_status(runtime)
+
+    worker = status["backup_worker"]
+    assert worker["adapter"] == "PRESENT_NOT_INDEPENDENTLY_VERIFIED"
+    assert worker["worker_supervised"] is False
+    assert worker["backup_restore_proven"] is False
+    assert worker["backup_readiness"] is False
+
+
+def test_backup_worker_status_is_explicit_when_runtime_is_unavailable():
+    status = standalone_storage_status(SimpleNamespace(runtime_dir=None))
+
+    assert status["backup_worker"]["adapter"] == "NOT_CONFIGURED"
+    assert status["backup_worker"]["worker_supervised"] is False
+    assert status["backup_worker"]["backup_readiness"] is False
