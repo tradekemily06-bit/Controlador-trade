@@ -82,7 +82,7 @@ def test_restore_drill_refuses_non_empty_target_before_dump(tmp_path):
         RESTORE_DSN,
         backup_directory=tmp_path,
         command_runner=lambda command, **kwargs: commands.append(command),
-        database_probe=lambda dsn: next(probes),
+        database_probe=_probe_from(probes),
     )
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="not empty"):
@@ -116,7 +116,7 @@ def test_restore_drill_fails_closed_when_pg_restore_fails(tmp_path):
         RESTORE_DSN,
         backup_directory=tmp_path,
         command_runner=runner,
-        database_probe=lambda dsn: next(probes),
+        database_probe=_probe_from(probes),
     )
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="exit code 1"):
@@ -162,7 +162,7 @@ def test_restore_drill_rejects_row_count_mismatch_after_restore(tmp_path):
         RESTORE_DSN,
         backup_directory=tmp_path,
         command_runner=runner,
-        database_probe=lambda dsn: next(probes),
+        database_probe=_probe_from(probes),
     )
     with pytest.raises(PostgresBackupRestoreDrillError, match="row count"):
         drill.run(backup_id="drill-row-mismatch")
@@ -211,7 +211,7 @@ def test_restore_drill_rejects_same_counts_with_different_table_inventory(tmp_pa
 
     drill = PostgresBackupRestoreDrill(
         SOURCE_DSN, RESTORE_DSN, backup_directory=tmp_path,
-        command_runner=runner, database_probe=lambda dsn: next(probes),
+        command_runner=runner, database_probe=_probe_from(probes),
     )
     with pytest.raises(PostgresBackupRestoreDrillError, match="inventory"):
         drill.run(backup_id="inventory-mismatch")
