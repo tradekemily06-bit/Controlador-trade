@@ -110,6 +110,23 @@ class PostgresBackupRestoreDrill:
         connection = psycopg.connect(dsn, connect_timeout=10)
         try:
             with connection.cursor() as cursor:
+                # A different DNS name is not proof of a different PostgreSQL
+                # cluster. Bind restore evidence to PostgreSQL's cluster-wide
+                # system_identifier; missing privilege/data must fail closed.
+                cursor.execute(
+                    "SELECT system_identifier::text FROM pg_catalog.pg_control_system()"
+                )
+                identity_row = cursor.fetchone()
+                system_identifier = identity_row[0] if identity_row else None
+                if (
+                    not isinstance(system_identifier, (str, int))
+                    or isinstance(system_identifier, bool)
+                    or not str(system_identifier).isdigit()
+                    or int(system_identifier) <= 0
+                ):
+                    raise PostgresBackupRestoreDrillError(
+                        "PostgreSQL cluster system identifier is unavailable or invalid"
+                    )
                 cursor.execute("""
                     SELECT n.nspname, c.relname
                     FROM pg_catalog.pg_class c
@@ -165,6 +182,7 @@ class PostgresBackupRestoreDrill:
                 json.dumps(inventory, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             ).hexdigest()
             return {
+                "system_identifier": str(system_identifier),
                 "table_count": len(tables),
                 "object_count": object_count,
                 "row_count": total_rows,
@@ -224,6 +242,26 @@ class PostgresBackupRestoreDrill:
                 or target_state.get("object_count") != 0
             ):
                 raise PostgresBackupRestoreDrillError("restore target database is not empty")
+
+            def require_system_identifier(state: Any, label: str) -> str:
+                value = state.get("system_identifier") if isinstance(state, dict) else None
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (str, int))
+                    or not str(value).isdigit()
+                    or int(value) <= 0
+                ):
+                    raise PostgresBackupRestoreDrillError(
+                        f"{label} PostgreSQL cluster system identifier is unavailable or invalid"
+                    )
+                return str(int(value))
+
+            source_system_identifier = require_system_identifier(source_state, "source")
+            restore_system_identifier = require_system_identifier(target_state, "restore target")
+            if source_system_identifier == restore_system_identifier:
+                raise PostgresBackupRestoreDrillError(
+                    "restore target resolves to the source PostgreSQL cluster; independent restore is not proven"
+                )
             self._run(
                 ["pg_dump", "--format=custom", "--no-owner", "--no-acl", "--file", str(archive)],
                 source_env,
@@ -242,6 +280,8 @@ class PostgresBackupRestoreDrill:
                 or source_state_after_dump.get("row_count") != source_state.get("row_count")
                 or source_state_after_dump.get("object_count") != source_state.get("object_count")
                 or source_state_after_dump.get("inventory_sha256") != source_state.get("inventory_sha256")
+                or require_system_identifier(source_state_after_dump, "source after dump")
+                != source_system_identifier
             ):
                 raise PostgresBackupRestoreDrillError(
                     "source database changed during backup; refusing an unverified restore comparison"
@@ -261,6 +301,8 @@ class PostgresBackupRestoreDrill:
                 or restored_state.get("row_count", -1) != source_state.get("row_count")
                 or restored_state.get("object_count") != source_state.get("object_count")
                 or restored_state.get("inventory_sha256") != source_state.get("inventory_sha256")
+                or require_system_identifier(restored_state, "restored database")
+                != restore_system_identifier
             ):
                 raise PostgresBackupRestoreDrillError("restored database table inventory or row count does not match source")
             restore_completed_at = datetime.now(timezone.utc).isoformat()
@@ -269,6 +311,8 @@ class PostgresBackupRestoreDrill:
                 "restore_completed_at": restore_completed_at,
                 "provider": "POSTGRESQL",
                 "source_host": urlsplit(self.source_dsn).hostname,
+                "source_system_identifier": source_system_identifier,
+                "restore_system_identifier": restore_system_identifier,
                 "source_database": unquote(urlsplit(self.source_dsn).path.lstrip("/")),
                 "backup_file": str(archive),
                 "backup_id": selected_id,
