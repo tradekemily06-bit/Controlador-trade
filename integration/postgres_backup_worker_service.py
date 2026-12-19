@@ -95,7 +95,10 @@ def run_postgres_backup_worker_service(
             previous_handlers[signum] = signal.getsignal(signum)
             signal.signal(signum, request_stop)
 
+        # The process is live once the service loop is active, even before its
+        # first backup cycle completes. Backup readiness remains independently gated.
         state["state"] = "RUNNING"
+        state["process_healthy"] = True
         report(force=True)
         while not stop_event.is_set():
             if stop_requested is not None and stop_requested():
