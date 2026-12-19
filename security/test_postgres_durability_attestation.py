@@ -17,7 +17,7 @@ from security.postgres_durability_attestation import (
 def _signed_manifest(private_key, **overrides):
     now = datetime.now(timezone.utc)
     payload = {
-        "schema_version": 3,
+        "schema_version": 4,
         "provider": "POSTGRESQL",
         "database_host": "db.example.test",
         "database_name": "controlador",
