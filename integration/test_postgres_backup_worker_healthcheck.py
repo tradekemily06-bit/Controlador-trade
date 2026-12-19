@@ -50,7 +50,8 @@ def test_health_probe_accepts_degraded_but_live_worker_without_claiming_backup_r
     _write_report(path, state="DEGRADED")
 
     result = verify_backup_worker_health(
-        path, now_unix=1010.0, process_probe=lambda _pid: True
+        path, now_unix=1010.0, process_probe=lambda _pid: True,
+        process_start_time_probe=lambda _pid: 987,
     )
 
     assert result["healthy"] is True
