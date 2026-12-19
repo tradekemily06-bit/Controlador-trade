@@ -1304,6 +1304,71 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 SELECT
                     p.proname,
                     owner_role.rolname,
+                    p.prosecdef,
+                    EXISTS (
+                        SELECT 1 FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE'
+                    ),
+                    ARRAY(
+                        SELECT CASE WHEN acl.grantee=0 THEN 'PUBLIC'
+                                    ELSE pg_get_userbyid(acl.grantee) END
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.privilege_type='EXECUTE'
+                          AND acl.is_grantable=FALSE
+                        ORDER BY 1
+                    ),
+                    EXISTS (
+                        SELECT 1 FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.privilege_type='EXECUTE'
+                          AND acl.is_grantable=TRUE
+                    )
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid=p.pronamespace
+                JOIN pg_roles AS owner_role ON owner_role.oid=p.proowner
+                WHERE n.nspname='security'
+                  AND (
+                    (p.proname IN ('bytea_equal_full_scan', 'current_tenant_claims',
+                                   'issue_worker_assertion')
+                     AND p.pronargs = CASE WHEN p.proname='issue_worker_assertion' THEN 3 ELSE 0 END)
+                    OR
+                    (p.proname IN ('current_tenant_id','current_subject_id','current_issuer')
+                     AND p.pronargs=0)
+                  )
+                ORDER BY p.proname
+                """
+            )
+            security_function_acls = cursor.fetchall()
+            expected_security_function_acls = [
+                ("bytea_equal_full_scan", "controlador_rls_verifier", True, False,
+                 ["controlador_rls_verifier"], False),
+                ("current_issuer", "controlador_rls_verifier", True, False,
+                 ["controlador_app", "controlador_rls_verifier"], False),
+                ("current_subject_id", "controlador_rls_verifier", True, False,
+                 ["controlador_app", "controlador_rls_verifier"], False),
+                ("current_tenant_claims", "controlador_rls_verifier", True, False,
+                 ["controlador_rls_verifier"], False),
+                ("current_tenant_id", "controlador_rls_verifier", True, False,
+                 ["controlador_app", "controlador_rls_verifier"], False),
+                ("issue_worker_assertion", "controlador_rls_verifier", True, False,
+                 ["controlador_rls_verifier"], False),
+            ]
+            if [tuple(row) for row in security_function_acls] != expected_security_function_acls:
+                raise RuntimeError(
+                    "PostgreSQL security function ownership, SECURITY DEFINER or EXECUTE ACL is unsafe: "
+                    f"observed={security_function_acls!r}, "
+                    f"expected={expected_security_function_acls!r}"
+                )
+            cursor.execute(
+                """
+                SELECT
+                    p.proname,
+                    owner_role.rolname,
                     EXISTS (
                         SELECT 1
                         FROM aclexplode(
