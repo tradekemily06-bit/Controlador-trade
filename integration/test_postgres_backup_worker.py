@@ -223,3 +223,41 @@ def test_worker_rejects_non_finite_or_non_positive_timing_configuration(field, v
             FakeCompletionService(),
             **options,
         )
+
+
+def test_worker_never_completes_when_lease_heartbeat_cannot_be_joined(monkeypatch):
+    claim = claim_row()
+    factory = FakeConnectionFactory(claim, lease_seconds=0.15)
+    completion = FakeCompletionService()
+    renewal_started = threading.Event()
+    release_renewal = threading.Event()
+
+    worker = PostgresBackupWorker(
+        factory,
+        lambda context, cancel: "signed-manifest.json",
+        completion,
+    )
+    monkeypatch.setattr(
+        PostgresBackupWorker,
+        "_HEARTBEAT_STOP_TIMEOUT_SECONDS",
+        0.01,
+    )
+
+    def blocked_renewal(job):
+        renewal_started.set()
+        assert release_renewal.wait(timeout=2.0)
+        return True
+
+    monkeypatch.setattr(worker, "_renew_once", blocked_renewal)
+
+    def execute_backup(context, cancellation_event):
+        assert renewal_started.wait(timeout=2.0)
+        return "signed-manifest.json"
+
+    worker._execute_backup = execute_backup
+    try:
+        result = worker.run_once()
+        assert result["status"] == "LEASE_LOST"
+        assert completion.calls == []
+    finally:
+        release_renewal.set()
