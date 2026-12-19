@@ -232,3 +232,37 @@ def test_foreground_service_refreshes_health_during_long_backup_cycle():
     assert all(item["backup_readiness"] is False for item in reports)
     assert result["cycle_in_progress"] is False
     assert result["state"] == "STOPPED"
+
+
+def test_foreground_service_marks_returned_retry_and_failed_statuses_degraded():
+    import pytest
+
+    @pytest.mark.parametrize("status", ["RETRY", "FAILED"])
+    def run_status_case(status):
+        worker = StubWorker()
+        worker.run_once = lambda: {"status": status}
+        reports = []
+        probes = {"count": 0}
+
+        def stop_requested():
+            probes["count"] += 1
+            return probes["count"] > 1
+
+        result = run_postgres_backup_worker_service(
+            worker,
+            idle_interval_seconds=0.1,
+            failure_backoff_max_seconds=1.0,
+            health_reporter=reports.append,
+            stop_requested=stop_requested,
+        )
+
+        degraded = [item for item in reports if item["state"] == "DEGRADED"]
+        assert degraded
+        assert degraded[-1]["process_healthy"] is True
+        assert degraded[-1]["last_cycle_status"] == status
+        assert degraded[-1]["consecutive_failures"] == 1
+        assert degraded[-1]["last_error_type"] == "BackupCycle" + status.title()
+        assert result["backup_readiness"] is False
+
+    run_status_case("RETRY")
+    run_status_case("FAILED")
