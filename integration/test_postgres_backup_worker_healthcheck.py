@@ -112,3 +112,33 @@ def test_health_probe_rejects_symlinked_health_file(tmp_path):
         verify_backup_worker_health(
             link, now_unix=1010.0, process_probe=lambda _pid: True
         )
+
+
+def test_health_probe_accepts_exact_atomic_report_written_by_worker_host(tmp_path):
+    from integration.postgres_backup_worker_host import _write_health
+
+    health_file = tmp_path / "worker-health.json"
+    _write_health(
+        health_file,
+        {
+            "state": "RUNNING",
+            "process_healthy": True,
+            "backup_readiness": False,
+            "last_cycle_status": "COMPLETED",
+            "last_cycle_age_seconds": 4.0,
+            "cycle_in_progress": True,
+            "cycle_started_at_unix": 995.0,
+            "consecutive_failures": 0,
+            "last_error_type": None,
+        },
+    )
+
+    result = verify_backup_worker_health(
+        health_file,
+        now_unix=1000.0,
+        process_probe=lambda pid: pid > 0,
+    )
+
+    assert result["healthy"] is True
+    assert result["cycle_in_progress"] is True
+    assert result["backup_readiness"] is False
