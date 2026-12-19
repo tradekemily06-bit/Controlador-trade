@@ -399,6 +399,16 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
             self.setting_rows = [
                 ("worker_role", "controlador", ["application_name=private-setting-value"])
             ]
+            self.publication_rows = [
+                ("trade_publication", "replication_owner", True, True, True, False, False, False, [
+                    ["public", "market_events", ["symbol", "price"], "symbol IS NOT NULL"]
+                ])
+            ]
+            self.subscription_rows = [
+                ("controlador", "trade_subscription", "replication_owner", True,
+                 "trade_slot", "remote_apply", ["trade_publication"], "any", False,
+                 "t", "d", True, True, True, "0/0", "DIRECT_CONNINFO")
+            ]
 
         def __enter__(self):
             return self
@@ -418,6 +428,10 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         def fetchall(self):
             if "pg_db_role_setting" in self.query:
                 return self.setting_rows
+            if "pg_publication" in self.query:
+                return self.publication_rows
+            if "pg_subscription" in self.query:
+                return self.subscription_rows
             return []
 
     class Connection:
@@ -453,6 +467,19 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         != result["security_inventory_sha256"]
     )
     assert "changed-private-setting" not in repr(changed_settings_result)
+    connection.fake_cursor.publication_rows = [
+        ("trade_publication", "replication_owner", True, True, True, True, False, False, [
+            ["public", "market_events", ["symbol", "price"], "symbol IS NOT NULL"]
+        ])
+    ]
+    changed_publication_result = PostgresBackupRestoreDrill._probe_database(
+        "postgresql://probe:secret@db.example.test/controlador"
+    )
+    assert (
+        changed_publication_result["security_inventory_sha256"]
+        != changed_settings_result["security_inventory_sha256"]
+    )
+    assert "subconninfo" not in repr(connection.fake_cursor.queries).lower()
     acl_query = next(
         query for query in connection.fake_cursor.queries
         if "pg_parameter_acl" in query
@@ -482,6 +509,21 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         if "pg_db_role_setting" in query
     )
     assert "setconfig" in settings_query
+    publication_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_publication" in query
+    )
+    assert "puballtables" in publication_query
+    assert "pg_publication_tables" in publication_query
+    assert "rowfilter" in publication_query
+    subscription_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_subscription" in query
+    )
+    assert "subpublications" in subscription_query
+    assert "subslotname" in subscription_query
+    assert "subconninfo" not in subscription_query
+    assert "subenabled" in subscription_query
     placement_query = next(
         query for query in connection.fake_cursor.queries
         if "DATABASE_DEFAULT" in query
