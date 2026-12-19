@@ -137,6 +137,34 @@ def sign_postgres_durability_manifest_with_kms(
     restore_host = restore_report.get("restore_target_host")
     if restore_report.get("restore_target_isolated") is not True or not isinstance(restore_host, str) or not restore_host or restore_host == parsed.hostname:
         raise PostgresDurabilitySigningError("restore target must be on a separate PostgreSQL host")
+    source_cluster = restore_report.get("source_system_identifier")
+    restore_cluster = restore_report.get("restore_system_identifier")
+    for value in (source_cluster, restore_cluster):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (str, int))
+            or not str(value).isdigit()
+            or int(value) <= 0
+        ):
+            raise PostgresDurabilitySigningError(
+                "restore cluster identity evidence is missing or invalid"
+            )
+    if int(source_cluster) == int(restore_cluster):
+        raise PostgresDurabilitySigningError(
+            "restore target belongs to the source PostgreSQL cluster"
+        )
+    source_security = restore_report.get("source_security_inventory_sha256")
+    restored_security = restore_report.get("restored_security_inventory_sha256")
+    if (
+        not isinstance(source_security, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", source_security)
+        or not isinstance(restored_security, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", restored_security)
+        or source_security != restored_security
+    ):
+        raise PostgresDurabilitySigningError(
+            "restored RLS and security-policy inventory is missing, invalid or mismatched"
+        )
 
     digest = restore_and_offsite_report.get("backup_sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -209,13 +237,17 @@ def sign_postgres_durability_manifest_with_kms(
     issued = current.isoformat()
     expires = (current + timedelta(days=validity_days)).isoformat()
     payload = {
-        "schema_version": 3,
+        "schema_version": 4,
         "provider": "POSTGRESQL",
         "database_host": parsed.hostname,
         "database_name": database,
         "restore_target_database": restore_report["restore_target_database"],
         "restore_target_host": restore_host,
         "restore_completed_at": restore_report["restore_completed_at"],
+        "source_system_identifier": str(int(source_cluster)),
+        "restore_system_identifier": str(int(restore_cluster)),
+        "source_security_inventory_sha256": source_security,
+        "restored_security_inventory_sha256": restored_security,
         "backup_sha256": digest,
         "backup_size": size,
         "offsite_object_ref": f"s3://{bucket}/{object_key}?versionId={version_id}",
