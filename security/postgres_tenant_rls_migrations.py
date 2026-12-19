@@ -970,5 +970,55 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 """,
             ),
         ),
-
+,
+        PostgresMigration(
+            version=22,
+            name="revoke_mutation_privileges_from_append_only_ledgers",
+            statements=(
+                """
+                DO $$
+                DECLARE
+                    target_schema TEXT := current_schema();
+                    table_name TEXT;
+                    runtime_roles TEXT[] := ARRAY[
+                        'controlador_app',
+                        'controlador_background_worker',
+                        'controlador_timeframe_worker_data',
+                        'controlador_calendar_ingester',
+                        'controlador_audit_reader',
+                        'controlador_identity_reader',
+                        'controlador_membership_admin',
+                        'controlador_tenant_provisioner',
+                        'controlador_rls_verifier',
+                        'controlador_identity_verifier'
+                    ];
+                    role_name TEXT;
+                BEGIN
+                    FOREACH table_name IN ARRAY ARRAY[
+                        'controlador_tenant_strategy_trials',
+                        'controlador_tenant_strategy_robustness_assessments',
+                        'controlador_tenant_operation_learning',
+                        'controlador_economic_calendar_observations'
+                    ] LOOP
+                        IF to_regclass(format('%I.%I', target_schema, table_name)) IS NULL THEN
+                            RAISE EXCEPTION 'append-only ledger table is missing: %.%', target_schema, table_name;
+                        END IF;
+                        EXECUTE format(
+                            'REVOKE TRUNCATE, UPDATE, DELETE ON TABLE %I.%I FROM PUBLIC',
+                            target_schema, table_name
+                        );
+                        FOREACH role_name IN ARRAY runtime_roles LOOP
+                            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+                                EXECUTE format(
+                                    'REVOKE TRUNCATE, UPDATE, DELETE ON TABLE %I.%I FROM %I',
+                                    target_schema, table_name, role_name
+                                );
+                            END IF;
+                        END LOOP;
+                    END LOOP;
+                END
+                $$
+                """,
+            ),
+        )
     )
