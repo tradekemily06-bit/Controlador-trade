@@ -332,3 +332,74 @@ def test_backup_worker_status_is_explicit_when_runtime_is_unavailable():
     assert status["backup_worker"]["adapter"] == "NOT_CONFIGURED"
     assert status["backup_worker"]["worker_supervised"] is False
     assert status["backup_worker"]["backup_readiness"] is False
+
+
+def test_backup_worker_status_accepts_only_verified_supervisor_evidence(monkeypatch, tmp_path):
+    from integration.postgres_backup_supervisor_readiness import (
+        PostgresBackupSupervisorReadinessAdapter,
+    )
+
+    def verified_report(self):
+        return {
+            "worker_supervised": True,
+            "supervision_verified": True,
+            "supervisor": "systemd",
+            "service_unit": "controlador-backup-worker.service",
+            "main_pid": 4321,
+            "restart_count": 1,
+            "report_age_seconds": 2.0,
+            "database_connection": "NOT_VERIFIED",
+            "persistence_ready": False,
+            "backup_restore_proven": False,
+            "backup_readiness": False,
+            "production_claim_trusted": False,
+        }
+
+    monkeypatch.setattr(PostgresBackupSupervisorReadinessAdapter, "readiness_report", verified_report)
+    runtime = SimpleNamespace(
+        runtime_dir=tmp_path,
+        backup_worker_readiness_adapter=PostgresBackupSupervisorReadinessAdapter(
+            report_file=tmp_path / "supervisor.json",
+            expected_owner_uid=0,
+            expected_unit="controlador-backup-worker.service",
+        ),
+    )
+
+    worker = standalone_storage_status(runtime)["backup_worker"]
+
+    assert worker["adapter"] == "EXTERNAL_SUPERVISION_VERIFIED"
+    assert worker["process_liveness"] == "VERIFIED_BY_EXTERNAL_SUPERVISOR_REPORT"
+    assert worker["worker_supervised"] is True
+    assert worker["supervision_evidence"]["service_unit"] == "controlador-backup-worker.service"
+    assert worker["database_connection"] == "NOT_VERIFIED"
+    assert worker["persistence_ready"] is False
+    assert worker["backup_restore_proven"] is False
+    assert worker["backup_readiness"] is False
+    assert worker["production_claim_trusted"] is False
+    assert "EXTERNAL_WORKER_SUPERVISION_NOT_PROVEN" not in worker["blockers"]
+
+
+def test_backup_worker_status_rejects_supervisor_report_without_verified_flags(monkeypatch, tmp_path):
+    from integration.postgres_backup_supervisor_readiness import (
+        PostgresBackupSupervisorReadinessAdapter,
+    )
+
+    monkeypatch.setattr(
+        PostgresBackupSupervisorReadinessAdapter,
+        "readiness_report",
+        lambda self: {"worker_supervised": True, "supervision_verified": False},
+    )
+    runtime = SimpleNamespace(
+        runtime_dir=tmp_path,
+        backup_worker_readiness_adapter=PostgresBackupSupervisorReadinessAdapter(
+            report_file=tmp_path / "supervisor.json",
+            expected_owner_uid=0,
+            expected_unit="controlador-backup-worker.service",
+        ),
+    )
+
+    worker = standalone_storage_status(runtime)["backup_worker"]
+
+    assert worker["adapter"] == "EXTERNAL_SUPERVISION_EVIDENCE_REJECTED"
+    assert worker["worker_supervised"] is False
+    assert worker["backup_readiness"] is False
