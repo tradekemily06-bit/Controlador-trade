@@ -49,6 +49,7 @@ def test_environment_factory_builds_read_only_adapter_from_complete_configuratio
     [
         ("CONTROLADOR_BACKUP_SUPERVISOR_OWNER_UID", "-1"),
         ("CONTROLADOR_BACKUP_SUPERVISOR_MAX_AGE_SECONDS", "0"),
+        ("CONTROLADOR_BACKUP_SUPERVISOR_MAX_AGE_SECONDS", "nan"),
         ("CONTROLADOR_BACKUP_SUPERVISOR_MAX_RESTARTS", "-1"),
     ],
 )
