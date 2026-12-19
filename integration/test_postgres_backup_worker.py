@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from integration.postgres_backup_worker import PostgresBackupWorker
+from integration.postgres_backup_worker import PostgresBackupWorker, PostgresBackupWorkerError
 
 
 class FakeCursor:
@@ -317,7 +317,7 @@ def test_worker_rejects_malformed_claim_fields_before_backup_execution(claim_ind
         FakeCompletionService(),
     )
 
-    with pytest.raises(Exception):
+    with pytest.raises(PostgresBackupWorkerError):
         worker.run_once()
     assert executed["value"] is False
     assert all(connection.closed for connection in factory.connections)
@@ -353,6 +353,6 @@ def test_worker_rejects_invalid_materialized_occurrence_count(materialized_count
         FakeCompletionService(),
     )
 
-    with pytest.raises(Exception):
+    with pytest.raises(PostgresBackupWorkerError):
         worker.run_once()
     assert all(connection.closed for connection in invalid_factory.connections)
