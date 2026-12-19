@@ -188,10 +188,13 @@ class PostgresBackupRestoreDrill:
                     SELECT n.nspname, c.relname, p.polname, p.polcmd,
                            p.polpermissive,
                            ARRAY(
-                               SELECT r.rolname
-                               FROM unnest(p.polroles) AS role_oid
-                               JOIN pg_catalog.pg_roles r ON r.oid = role_oid
-                               ORDER BY r.rolname
+                               SELECT CASE
+                                   WHEN role_entry.role_oid = 0 THEN 'PUBLIC'
+                                   ELSE r.rolname
+                               END
+                               FROM unnest(p.polroles) AS role_entry(role_oid)
+                               LEFT JOIN pg_catalog.pg_roles r ON r.oid = role_entry.role_oid
+                               ORDER BY 1
                            ),
                            pg_catalog.pg_get_expr(p.polqual, p.polrelid),
                            pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)
