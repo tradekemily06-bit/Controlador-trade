@@ -168,6 +168,45 @@ class PostgresBackupRestoreDrill:
                 """)
                 auxiliary_count = int(cursor.fetchone()[0])
                 object_count = relation_count + auxiliary_count
+                # Security-sensitive schema state must match after restore:
+                # RLS enable/force flags and every policy definition, role binding,
+                # command, permissive mode, USING and WITH CHECK expression.
+                cursor.execute("""
+                    SELECT n.nspname, c.relname, c.relrowsecurity, c.relforcerowsecurity
+                    FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND n.nspname NOT LIKE 'pg_toast%%'
+                      AND c.relkind IN ('r', 'p')
+                    ORDER BY n.nspname, c.relname
+                """)
+                rls_tables = [
+                    [schema_name, table_name, bool(rls_enabled), bool(rls_forced)]
+                    for schema_name, table_name, rls_enabled, rls_forced in cursor.fetchall()
+                ]
+                cursor.execute("""
+                    SELECT n.nspname, c.relname, p.polname, p.polcmd,
+                           p.polpermissive, p.polroles,
+                           pg_catalog.pg_get_expr(p.polqual, p.polrelid),
+                           pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)
+                    FROM pg_catalog.pg_policy p
+                    JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND n.nspname NOT LIKE 'pg_toast%%'
+                    ORDER BY n.nspname, c.relname, p.polname
+                """)
+                policies = [
+                    [
+                        schema_name, table_name, policy_name, command,
+                        bool(permissive), list(roles or []), using_expression,
+                        check_expression,
+                    ]
+                    for (
+                        schema_name, table_name, policy_name, command,
+                        permissive, roles, using_expression, check_expression,
+                    ) in cursor.fetchall()
+                ]
                 total_rows = 0
                 for schema_name, table_name in tables:
                     from psycopg import sql
@@ -181,8 +220,16 @@ class PostgresBackupRestoreDrill:
             inventory_sha256 = hashlib.sha256(
                 json.dumps(inventory, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             ).hexdigest()
+            security_inventory_sha256 = hashlib.sha256(
+                json.dumps(
+                    {"rls_tables": rls_tables, "policies": policies},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
             return {
                 "system_identifier": str(system_identifier),
+                "security_inventory_sha256": security_inventory_sha256,
                 "table_count": len(tables),
                 "object_count": object_count,
                 "row_count": total_rows,
@@ -280,6 +327,7 @@ class PostgresBackupRestoreDrill:
                 or source_state_after_dump.get("row_count") != source_state.get("row_count")
                 or source_state_after_dump.get("object_count") != source_state.get("object_count")
                 or source_state_after_dump.get("inventory_sha256") != source_state.get("inventory_sha256")
+                or source_state_after_dump.get("security_inventory_sha256") != source_state.get("security_inventory_sha256")
                 or require_system_identifier(source_state_after_dump, "source after dump")
                 != source_system_identifier
             ):
@@ -301,6 +349,7 @@ class PostgresBackupRestoreDrill:
                 or restored_state.get("row_count", -1) != source_state.get("row_count")
                 or restored_state.get("object_count") != source_state.get("object_count")
                 or restored_state.get("inventory_sha256") != source_state.get("inventory_sha256")
+                or restored_state.get("security_inventory_sha256") != source_state.get("security_inventory_sha256")
                 or require_system_identifier(restored_state, "restored database")
                 != restore_system_identifier
             ):
@@ -324,6 +373,8 @@ class PostgresBackupRestoreDrill:
                 "restored_row_count": restored_state["row_count"],
                 "source_inventory_sha256": source_state["inventory_sha256"],
                 "restored_inventory_sha256": restored_state["inventory_sha256"],
+                "source_security_inventory_sha256": source_state["security_inventory_sha256"],
+                "restored_security_inventory_sha256": restored_state["security_inventory_sha256"],
                 "restore_target_database": unquote(urlsplit(self.restore_dsn).path.lstrip("/")),
                 "restore_target_host": urlsplit(self.restore_dsn).hostname,
                 "restore_target_isolated": True,
