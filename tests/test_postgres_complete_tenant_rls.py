@@ -464,6 +464,35 @@ def test_runtime_schema_verification_rejects_unexpected_worker_claim_execute_gra
             )
 
 
+def test_runtime_schema_verification_rejects_unexpected_security_function_grant():
+    _prepare_schema()
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            "GRANT EXECUTE ON FUNCTION security.issue_worker_assertion(TEXT,TEXT,TEXT) "
+            "TO controlador_app"
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="security function ownership, SECURITY DEFINER or EXECUTE ACL is unsafe",
+        ):
+            PostgresTenantStorage(AppFactory()).verify_schema()
+    finally:
+        with psycopg.connect(OWNER_DSN) as owner:
+            owner.execute(
+                "REVOKE EXECUTE ON FUNCTION security.issue_worker_assertion(TEXT,TEXT,TEXT) "
+                "FROM controlador_app"
+            )
+
+
 def test_runtime_schema_verification_rejects_new_unclassified_tables():
     _prepare_schema()
 
