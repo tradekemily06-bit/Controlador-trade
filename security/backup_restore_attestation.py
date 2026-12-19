@@ -318,6 +318,8 @@ def verify_backup_restore_attestation(
         "attestation_id", "backup_id", "backup_object_version",
         "backup_sha256", "evidence_reference", "evidence_sha256",
         "restore_target_database_id", "schema_version", "source_database_id",
+        "source_system_identifier", "restore_system_identifier",
+        "security_inventory_sha256",
     )
     values = {field: _required_text(payload, field) for field in text_fields}
     for field in ("backup_sha256", "evidence_sha256"):
