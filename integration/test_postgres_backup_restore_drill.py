@@ -312,3 +312,28 @@ def test_restore_drill_fails_closed_when_security_inventory_is_missing(tmp_path)
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="RLS and security-policy inventory evidence"):
         drill.run(backup_id="missing-security-inventory")
+
+
+def test_restore_drill_rejects_different_application_role_membership_contract(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100", "security_inventory_sha256": "c" * 64},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64, "system_identifier": "200"},
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100", "security_inventory_sha256": "c" * 64},
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "200", "security_inventory_sha256": "d" * 64},
+    ])
+
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        command_runner=runner,
+        database_probe=_probe_from(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="RLS, or security-policy inventory"):
+        drill.run(backup_id="role-membership-mismatch")
