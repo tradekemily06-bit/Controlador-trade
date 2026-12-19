@@ -433,6 +433,37 @@ def test_runtime_schema_verification_is_read_only_and_requires_restricted_role()
         PostgresTenantStorage(_AttestedTestFactory()).verify_schema()
 
 
+def test_runtime_schema_verification_rejects_unexpected_worker_claim_execute_grant():
+    _prepare_schema()
+
+    class AppFactory:
+        shared_database = True
+        production_durable = False
+
+        def __call__(self):
+            return psycopg.connect(APP_DSN)
+
+    with psycopg.connect(OWNER_DSN) as owner:
+        owner.execute(
+            "GRANT EXECUTE ON FUNCTION "
+            "public.controlador_claim_tenant_connection_timeframe_work(INTEGER) "
+            "TO controlador_app"
+        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="worker claim function ownership or EXECUTE ACL is unsafe",
+        ):
+            PostgresTenantStorage(AppFactory()).verify_schema()
+    finally:
+        with psycopg.connect(OWNER_DSN) as owner:
+            owner.execute(
+                "REVOKE EXECUTE ON FUNCTION "
+                "public.controlador_claim_tenant_connection_timeframe_work(INTEGER) "
+                "FROM controlador_app"
+            )
+
+
 def test_runtime_schema_verification_rejects_new_unclassified_tables():
     _prepare_schema()
 
