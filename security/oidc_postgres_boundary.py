@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 
 _ALLOWED_ALGORITHMS = ("RS256", "ES256")
@@ -90,10 +91,37 @@ class OIDCPostgresTenantBoundary:
             (jwks_url, "jwks_url"),
             (tenant_claim, "tenant_claim"),
         ):
-            if not isinstance(value, str) or not value.strip():
-                raise OIDCPostgresBoundaryConfigurationError(f"OIDC {field} is required")
-        if not issuer.startswith("https://") or not jwks_url.startswith("https://"):
-            raise OIDCPostgresBoundaryConfigurationError("OIDC issuer and JWKS URL must use HTTPS")
+            if (
+                not isinstance(value, str)
+                or not value
+                or value != value.strip()
+            ):
+                raise OIDCPostgresBoundaryConfigurationError(f"OIDC {field} is required and must not contain surrounding whitespace")
+
+        def _validate_https_url(value: str, field: str, *, allow_path: bool) -> None:
+            try:
+                parsed = urlsplit(value)
+                port = parsed.port
+            except ValueError:
+                raise OIDCPostgresBoundaryConfigurationError(
+                    f"OIDC {field} has a malformed URL authority"
+                ) from None
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or (port is not None and not 1 <= port <= 65535)
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.query
+                or parsed.fragment
+                or (not allow_path and parsed.path not in ("", "/"))
+            ):
+                raise OIDCPostgresBoundaryConfigurationError(
+                    f"OIDC {field} must be HTTPS without credentials, query or fragment"
+                )
+
+        _validate_https_url(issuer, "issuer", allow_path=True)
+        _validate_https_url(jwks_url, "JWKS URL", allow_path=True)
         if not callable(getattr(membership_resolver, "is_active", None)):
             raise OIDCPostgresBoundaryConfigurationError("active tenant membership resolver is required")
         if not callable(getattr(assertion_signer, "issue", None)):
