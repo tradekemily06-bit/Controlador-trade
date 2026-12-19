@@ -397,10 +397,10 @@ def build_standalone_application(
                     raise ValueError("Study source records must be objects")
                 if (
                     str(source.get("status", "")).upper() == "VALIDATED"
-                    or source.get("content_verified") is True
-                    or source.get("security_checked") is True
-                    or source.get("knowledge_validated") is True
-                    or source.get("operation_eligible") is True
+                    or source.get("content_verified", False) is not False
+                    or source.get("security_checked", False) is not False
+                    or source.get("knowledge_validated", False) is not False
+                    or source.get("operation_eligible", False) is not False
                 ):
                     return {
                         "status": "TRUSTED_STUDY_ASSERTIONS_REJECTED",
@@ -411,7 +411,7 @@ def build_standalone_application(
             for observation in observations:
                 if not isinstance(observation, dict):
                     raise ValueError("Study observation records must be objects")
-                if observation.get("validated") is True:
+                if observation.get("validated", False) is not False:
                     return {
                         "status": "TRUSTED_STUDY_ASSERTIONS_REJECTED",
                         "reason": "observation validation requires server-side review",
