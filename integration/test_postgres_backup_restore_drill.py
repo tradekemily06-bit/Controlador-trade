@@ -452,3 +452,25 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         if "pg_default_acl" in query
     )
     assert "defaclnamespace" in default_acl_query
+    extension_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_extension" in query
+    )
+    assert "extversion" in extension_query
+    assert "extconfig" in extension_query
+    assert "extcondition" in extension_query
+    settings_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_db_role_setting" in query
+    )
+    assert "setconfig" in settings_query
+    placement_query = next(
+        query for query in connection.fake_cursor.queries
+        if "DATABASE_DEFAULT" in query
+    )
+    assert "dattablespace" in placement_query
+    assert "reltablespace" in placement_query
+    assert "extensions" in result
+    assert "role_settings_sha256" in result
+    assert "tablespace_placements" in result
+    assert all("setconfig" not in str(value) for value in result.values())
