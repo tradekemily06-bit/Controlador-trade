@@ -348,6 +348,82 @@ class PostgresBackupRestoreDrill:
                     [kind, identity, tablespace]
                     for kind, identity, tablespace in cursor.fetchall()
                 ]
+                # Logical replication definitions are part of recovery
+                # topology. Never select pg_subscription.subconninfo: it can
+                # contain plaintext credentials. Capture only safe metadata.
+                cursor.execute("""
+                    SELECT publication.pubname, owner_role.rolname,
+                           publication.puballtables, publication.pubinsert,
+                           publication.pubupdate, publication.pubdelete,
+                           publication.pubtruncate, publication.pubviaroot,
+                           COALESCE(
+                               (
+                                   SELECT jsonb_agg(
+                                       jsonb_build_array(
+                                           publication_table.schemaname,
+                                           publication_table.tablename,
+                                           publication_table.attnames,
+                                           publication_table.rowfilter
+                                       )
+                                       ORDER BY publication_table.schemaname,
+                                                publication_table.tablename
+                                   )
+                                   FROM pg_catalog.pg_publication_tables publication_table
+                                   WHERE publication_table.pubname = publication.pubname
+                               ),
+                               '[]'::jsonb
+                           )
+                    FROM pg_catalog.pg_publication publication
+                    JOIN pg_catalog.pg_roles owner_role
+                      ON owner_role.oid = publication.pubowner
+                    ORDER BY publication.pubname
+                """)
+                publications = [
+                    [
+                        name, owner, bool(all_tables), bool(insert_enabled),
+                        bool(update_enabled), bool(delete_enabled),
+                        bool(truncate_enabled), bool(via_root),
+                        table_config if table_config is not None else [],
+                    ]
+                    for name, owner, all_tables, insert_enabled, update_enabled,
+                        delete_enabled, truncate_enabled, via_root, table_config
+                    in cursor.fetchall()
+                ]
+                cursor.execute("""
+                    SELECT database.datname, subscription.subname,
+                           owner_role.rolname, subscription.subenabled,
+                           subscription.subslotname, subscription.subsynccommit,
+                           subscription.subpublications, subscription.suborigin,
+                           subscription.subbinary, subscription.substream,
+                           subscription.subtwophasestate, subscription.subdisableonerr,
+                           subscription.subpasswordrequired, subscription.subrunasowner,
+                           subscription.subskiplsn::text,
+                           CASE WHEN subscription.subserver = 0
+                                THEN 'DIRECT_CONNINFO' ELSE 'FOREIGN_SERVER' END
+                    FROM pg_catalog.pg_subscription subscription
+                    JOIN pg_catalog.pg_database database
+                      ON database.oid = subscription.subdbid
+                    JOIN pg_catalog.pg_roles owner_role
+                      ON owner_role.oid = subscription.subowner
+                    ORDER BY database.datname, subscription.subname
+                """)
+                subscriptions = [
+                    [
+                        database_name, name, owner, bool(enabled), slot_name,
+                        sync_commit, list(publication_names or []), origin,
+                        bool(binary), stream, two_phase_state, bool(disable_on_error),
+                        bool(password_required), bool(run_as_owner), skip_lsn,
+                        connection_mode,
+                    ]
+                    for database_name, name, owner, enabled, slot_name,
+                        sync_commit, publication_names, origin, binary, stream,
+                        two_phase_state, disable_on_error, password_required,
+                        run_as_owner, skip_lsn, connection_mode in cursor.fetchall()
+                ]
+                # Replication slot state, physical standbys, WAL/archive
+                # configuration and upstream credentials remain external
+                # recovery prerequisites; this database-local fingerprint
+                # must not claim to reconstruct them.
                 # Ownership and object ACLs are database-local, while role
                 # membership is cluster-global. Fingerprint normalized names,
                 # never OIDs, and include default privileges without exporting
@@ -598,6 +674,8 @@ class PostgresBackupRestoreDrill:
                         "extensions": extensions,
                         "role_settings_sha256": role_settings_sha256,
                         "tablespace_placements": tablespace_placements,
+                        "logical_publications": publications,
+                        "logical_subscriptions": subscriptions,
                     },
                     ensure_ascii=False,
                     separators=(",", ":"),
