@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from integration.postgres_backup_supervisor_healthcheck import (
-    BackupSupervisorEvidenceError,
     verify_backup_supervisor_evidence,
 )
 
