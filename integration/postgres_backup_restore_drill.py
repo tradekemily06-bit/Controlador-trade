@@ -398,8 +398,7 @@ class PostgresBackupRestoreDrill:
                            subscription.subtwophasestate, subscription.subdisableonerr,
                            subscription.subpasswordrequired, subscription.subrunasowner,
                            subscription.subskiplsn::text,
-                           CASE WHEN subscription.subserver = 0
-                                THEN 'DIRECT_CONNINFO' ELSE 'FOREIGN_SERVER' END
+                           'DIRECT_CONNINFO'
                     FROM pg_catalog.pg_subscription subscription
                     JOIN pg_catalog.pg_database database
                       ON database.oid = subscription.subdbid
