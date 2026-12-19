@@ -273,7 +273,7 @@ class TenantProviderConnectionService:
             # generic credential-ref path bind it as well can race the
             # cTrader token refresh/handshake and replace its adapter session.
             # The dedicated TenantCTraderAccountService performs this recovery.
-            if provider_id == "ctrader":
+            if provider_id in {"ctrader", "ctrader_open_api"}:
                 outcomes.append({
                     "connection_id": connection_id,
                     "provider_id": provider_id,
