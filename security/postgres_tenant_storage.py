@@ -1271,8 +1271,14 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 """
             )
             identity_role_memberships = cursor.fetchone()
+            expected_identity_role_memberships = (
+                (False, False, True)
+                if expected_role == "controlador_app"
+                else (True, False, False)
+            )
             if (
-                (directory_select, membership_select, membership_function_execute, verifier_role_usage)
+                identity_role_memberships != expected_identity_role_memberships
+                or (directory_select, membership_select, membership_function_execute, verifier_role_usage)
                 != expected_identity_privileges
                 or identity_verifier_flags != (False, False, False)
                 or identity_function_acl is None
