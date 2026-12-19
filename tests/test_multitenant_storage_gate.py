@@ -504,3 +504,21 @@ def test_multi_tenant_gate_rejects_provider_without_live_cluster_identity():
             required=True,
             configured_adapters=adapters,
         )
+
+def test_multi_tenant_gate_checks_each_distinct_login_cluster_even_for_same_host_database():
+    adapters = _fully_attested_adapters()
+    providers = []
+    for adapter in adapters.values():
+        for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
+            provider = getattr(adapter, attribute, None)
+            if provider is not None:
+                providers.append(provider)
+    providers[-1].get_database_system_identifier = lambda: "9999"
+    for provider in providers:
+        provider.backup_restore_attestation = adapters["tenant_fiscal_storage"]._connection_factory.backup_restore_attestation
+        provider.backup_restore_public_keys = adapters["tenant_fiscal_storage"]._connection_factory.backup_restore_public_keys
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
