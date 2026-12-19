@@ -11,7 +11,7 @@ from typing import Any, Callable, Mapping
 import secrets
 import threading
 from contextlib import contextmanager
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from execution.p128_ctrader_demo_auth import CTRADER_AUTHORIZATION_URL
 from security.tenant_context import TenantContext
@@ -46,8 +46,24 @@ class TenantCTraderOAuthService:
             raise ValueError("encrypted tenant OAuth token vault is required")
         if not isinstance(client_id, str) or not client_id.strip():
             raise ValueError("cTrader client_id is required")
-        if not isinstance(redirect_uri, str) or not redirect_uri.startswith("https://"):
-            raise ValueError("cTrader OAuth redirect_uri must use HTTPS")
+        if not isinstance(redirect_uri, str) or not redirect_uri or redirect_uri != redirect_uri.strip():
+            raise ValueError("cTrader OAuth redirect_uri is required without surrounding whitespace")
+        try:
+            parsed_redirect = urlsplit(redirect_uri)
+            redirect_port = parsed_redirect.port
+        except ValueError:
+            raise ValueError("cTrader OAuth redirect_uri has a malformed URL authority") from None
+        if (
+            parsed_redirect.scheme != "https"
+            or not parsed_redirect.hostname
+            or (redirect_port is not None and not 1 <= redirect_port <= 65535)
+            or parsed_redirect.username is not None
+            or parsed_redirect.password is not None
+            or parsed_redirect.query
+            or parsed_redirect.fragment
+            or any(ord(char) < 32 or ord(char) == 127 for char in redirect_uri)
+        ):
+            raise ValueError("cTrader OAuth redirect_uri must be a valid HTTPS URL without credentials, query or fragment")
         if not callable(exchange_code):
             raise ValueError("OAuth authorization-code exchange is not configured")
         if scope != "accounts":
