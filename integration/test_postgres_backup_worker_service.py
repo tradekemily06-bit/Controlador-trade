@@ -370,6 +370,7 @@ def test_foreground_service_stops_if_cycle_health_heartbeat_cannot_join():
     class FastWorker:
         def run_once(self):
             worker_calls["count"] += 1
+            assert entered_heartbeat_report.wait(timeout=2.0)
             return {"status": "COMPLETED"}
 
     def reporter(snapshot):
