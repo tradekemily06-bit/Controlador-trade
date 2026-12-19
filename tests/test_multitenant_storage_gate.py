@@ -136,6 +136,9 @@ class _SharedDurableProvider:
             "schema_version": "test-schema-v1",
             "signer_key_id": "test-backup-key",
             "source_database_id": f"{self.database_host}/{self.database_name}",
+            "source_system_identifier": "1001",
+            "restore_system_identifier": "2002",
+            "security_inventory_sha256": "c" * 64,
         }
         private_key = Ed25519PrivateKey.generate()
         signature = private_key.sign(canonical_attestation_bytes(payload))
