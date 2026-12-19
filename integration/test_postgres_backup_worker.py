@@ -290,3 +290,69 @@ def test_worker_rejects_unconfirmed_or_mismatched_completion_result(completion_r
     assert result["status"] == "RETRY"
     assert result["error_code"] == "BACKUP_PIPELINE_FAILED"
     assert result["run_id"] == str(claim[0])
+
+
+@pytest.mark.parametrize(
+    "claim_index,value",
+    [
+        (0, "not-a-uuid"),
+        (1, "not-a-uuid"),
+        (2, "not-a-timestamp"),
+        (3, True),
+        (3, 0),
+        (4, True),
+        (4, 0),
+        (5, b"short"),
+    ],
+)
+def test_worker_rejects_malformed_claim_fields_before_backup_execution(claim_index, value):
+    claim = list(claim_row())
+    claim[claim_index] = value
+    factory = FakeConnectionFactory(tuple(claim))
+    executed = {"value": False}
+
+    worker = PostgresBackupWorker(
+        factory,
+        lambda context, cancel: executed.__setitem__("value", True),
+        FakeCompletionService(),
+    )
+
+    with pytest.raises(Exception):
+        worker.run_once()
+    assert executed["value"] is False
+    assert all(connection.closed for connection in factory.connections)
+
+
+@pytest.mark.parametrize("materialized_count", [True, -1, 1.5, "2"])
+def test_worker_rejects_invalid_materialized_occurrence_count(materialized_count):
+    factory = FakeConnectionFactory(None)
+
+    class InvalidMaterializationConnection(FakeConnection):
+        def __init__(self, responses):
+            super().__init__(responses)
+            self._materialization_count = materialized_count
+
+        def fetchone(self):
+            if self.statement and "materialize_due_occurrences" in self.statement:
+                return (self._materialization_count,)
+            return super().fetchone()
+
+    class InvalidMaterializationFactory(FakeConnectionFactory):
+        def __call__(self):
+            self.calls += 1
+            connection = InvalidMaterializationConnection({
+                "claim_backup_run": None,
+            })
+            self.connections.append(connection)
+            return connection
+
+    invalid_factory = InvalidMaterializationFactory(None)
+    worker = PostgresBackupWorker(
+        invalid_factory,
+        lambda context, cancel: "unused",
+        FakeCompletionService(),
+    )
+
+    with pytest.raises(Exception):
+        worker.run_once()
+    assert all(connection.closed for connection in invalid_factory.connections)
