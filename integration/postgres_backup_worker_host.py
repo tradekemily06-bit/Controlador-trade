@@ -110,7 +110,7 @@ def _write_health(path: Path, snapshot: Mapping[str, Any]) -> None:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
                 json.dump(payload, stream, separators=(",", ":"), allow_nan=False)
-                stream.write("\\n")
+                stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
         except Exception:
