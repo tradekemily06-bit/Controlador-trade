@@ -154,6 +154,9 @@ class _SharedDurableProvider:
     def __call__(self):
         raise AssertionError("restore-attestation test provider must not open a database connection")
 
+    def get_database_system_identifier(self):
+        return "1001"
+
     def consume_backup_restore_attestation(self, verified):
         identity = (verified.attestation_id, verified.payload_sha256)
         if any(item[0] == verified.attestation_id for item in self._consumed_attestations):
@@ -479,3 +482,25 @@ def test_device_push_gate_accepts_only_durable_receipt_and_explicit_owner_callba
         receipt_context_validator=callback,
         allowed_origin="https://app.example.test",
     )
+
+def test_multi_tenant_gate_rejects_restore_proof_for_another_live_cluster():
+    adapters = _fully_attested_adapters()
+    adapters["news_evidence_storage"]._connection_factory.get_database_system_identifier = (
+        lambda: "9999"
+    )
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
+
+
+def test_multi_tenant_gate_rejects_provider_without_live_cluster_identity():
+    adapters = _fully_attested_adapters()
+    provider = adapters["news_evidence_storage"]._connection_factory
+    provider.get_database_system_identifier = None
+    with pytest.raises(RuntimeError, match="production-durability"):
+        validate_multi_tenant_storage_gate(
+            required=True,
+            configured_adapters=adapters,
+        )
