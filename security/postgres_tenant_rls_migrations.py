@@ -1019,18 +1019,4 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
             ),
-        ),
-        PostgresMigration(
-            version=32,
-            name="restrict_application_identity_reader_membership",
-            statements=(
-                """
-                REVOKE controlador_identity_reader FROM controlador_app
-                """,
-                """
-                GRANT controlador_identity_reader TO controlador_app
-                    WITH ADMIN FALSE, INHERIT FALSE, SET FALSE
-                """,
-            ),
-        )
     )
