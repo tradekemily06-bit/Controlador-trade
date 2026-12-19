@@ -1084,6 +1084,42 @@ class PostgresTenantStorage(TenantStorageBoundary):
 
             cursor.execute(
                 """
+                SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                       rolinherit, rolbypassrls
+                FROM pg_roles
+                WHERE rolname = ANY(%s)
+                ORDER BY rolname
+                """,
+                ([
+                    "controlador_app",
+                    "controlador_rls_verifier",
+                    "controlador_identity_reader",
+                    "controlador_membership_admin",
+                    "controlador_audit_reader",
+                    "controlador_calendar_ingester",
+                    "controlador_tenant_provisioner",
+                    "controlador_background_worker",
+                    "controlador_timeframe_worker_data",
+                    "controlador_identity_verifier",
+                ],),
+            )
+            runtime_role_attributes = cursor.fetchall()
+            unsafe_runtime_role_attributes = [
+                tuple(row) for row in runtime_role_attributes
+                if tuple(row[1:]) != (False, False, False, False, False, False)
+            ]
+            expected_runtime_role_count = 10
+            if (
+                len(runtime_role_attributes) != expected_runtime_role_count
+                or unsafe_runtime_role_attributes
+            ):
+                raise RuntimeError(
+                    "PostgreSQL runtime role attributes are missing or unsafe: "
+                    f"observed={runtime_role_attributes!r}, "
+                    f"unsafe={unsafe_runtime_role_attributes!r}"
+                )
+            cursor.execute(
+                """
                 SELECT
                     (SELECT rolsuper FROM pg_roles WHERE rolname=current_user),
                     (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user),
