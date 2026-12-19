@@ -27,7 +27,10 @@ from integration.tenant_market_data_sessions import TenantMarketDataSessionRegis
 from integration.tenant_connection_timeframe_monitor import TenantConnectionTimeframeMonitor
 from integration.deployment_topology_guard import validate_single_replica_sqlite_topology
 from integration.multitenant_storage_gate import validate_multi_tenant_storage_gate
-from integration.remote_runtime_storage_boundary import validate_remote_legacy_store_boundary
+from integration.remote_runtime_storage_boundary import (
+    REMOTE_LEGACY_STORE_BLOCKERS,
+    validate_remote_legacy_store_boundary,
+)
 from integration.tenant_provider_connection_service import TenantProviderConnectionService
 from integration.tenant_mt5_relay_registry import TenantMT5RelayRegistry
 from integration.tenant_mt5_relay_onboarding import TenantMT5RelayTokenVault, TenantMT5RelayOnboardingService
@@ -592,14 +595,15 @@ class StandaloneRuntime:
             in {"1", "true", "yes"}
             or remote_access_required
         )
-        # The tenant adapters below do not yet replace the runtime's legacy
-        # global fiscal/state/decision/notification stores. Reject remote
-        # startup before creating directories, locks, SQLite files or workers.
-        # Remote access is not evidence that process-global stores have
-        # actually been disabled. Until each store is replaced or isolated,
-        # keep the boundary fail-closed for every remote persistence mode.
+        # Remote composition below omits the three process-global legacy
+        # stores and explicitly disables their EcosystemService paths. Attest
+        # only those exact blockers here; the independent tenant-adapter and
+        # PostgreSQL backup/restore gates still fail closed before side effects.
         validate_remote_legacy_store_boundary(
             required=remote_persistence_required,
+            disabled_stores=(
+                REMOTE_LEGACY_STORE_BLOCKERS if remote_persistence_required else ()
+            ),
         )
         validate_multi_tenant_storage_gate(
             required=(
@@ -1051,16 +1055,17 @@ class StandaloneRuntime:
                 os.getenv("CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL", "")
                 .strip().lower() in {"1", "true", "yes"}
             )
-            remote_notification_runtime = os.getenv(
-                "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
-            ).strip().lower() in {"1", "true", "yes"}
+            # The multi-tenant persistence flag is also a remote composition
+            # mode: never let it instantiate legacy global learning/decision/
+            # notification stores merely because REMOTE_ACCESS_REQUIRED is unset.
+            remote_notification_runtime = remote_persistence_required
             self.tenant_notification_worker = _build_tenant_notification_worker(
                 outbox=self.tenant_notification_dispatcher.outbox,
                 sink=tenant_notification_sink,
                 owner_provider=tenant_notification_owner_provider,
                 owner_validator=tenant_notification_owner_validator,
                 owner_outbox_factory=tenant_notification_owner_outbox_factory,
-                remote_required=remote_notification_runtime,
+                remote_required=remote_persistence_required,
                 external=self.tenant_notification_worker_external,
             )
             self.tenant_push_receipt_maintenance_worker_external = (
@@ -1426,7 +1431,7 @@ class StandaloneRuntime:
                 tenant_learning_state_store=self.tenant_learning_state_store,
                 tenant_fiscal_store_factory=self.tenant_fiscal_store_factory,
                 tenant_ecosystem_state_store=self.tenant_state,
-                remote_access_required=remote_notification_runtime,
+                remote_access_required=remote_persistence_required,
             )
             if self.economic_calendar_worker is not None:
                 self.economic_calendar_worker.start()
