@@ -378,6 +378,15 @@ def test_append_only_ledgers_reject_runtime_mutation_privileges():
 
     # A different runtime role must not own an immutable ledger either.
     with psycopg.connect(OWNER_DSN) as owner:
+        original_owner = owner.execute(
+            """
+            SELECT pg_get_userbyid(c.relowner)
+            FROM pg_class AS c
+            JOIN pg_namespace AS n ON n.oid=c.relnamespace
+            WHERE n.nspname=current_schema() AND c.relname=%s
+            """,
+            (probe_table,),
+        ).fetchone()[0]
         owner.execute(
             f"ALTER TABLE public.{probe_table} OWNER TO controlador_background_worker"
         )
@@ -389,9 +398,11 @@ def test_append_only_ledgers_reject_runtime_mutation_privileges():
             PostgresTenantStorage(AppFactory()).verify_schema()
     finally:
         with psycopg.connect(OWNER_DSN) as owner:
-            owner.execute(
-                f"ALTER TABLE public.{probe_table} OWNER TO controlador_schema_owner"
-            )
+            restore_statement = owner.execute(
+                "SELECT format('ALTER TABLE %I.%I OWNER TO %I', 'public', %s, %s)",
+                (probe_table, original_owner),
+            ).fetchone()[0]
+            owner.execute(restore_statement)
 
 
 def test_runtime_schema_verification_is_read_only_and_requires_restricted_role():
