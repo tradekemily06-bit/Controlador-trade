@@ -151,7 +151,8 @@ def verify_backup_supervisor_evidence(
         raise BackupSupervisorEvidenceError("external watchdog is not confirmed active")
     if report.get("lease_monitor_active") is not True:
         raise BackupSupervisorEvidenceError("database lease/heartbeat monitor is not confirmed active")
-    if report.get("healthcheck_exit_code") != 0:
+    healthcheck_exit = report.get("healthcheck_exit_code")
+    if isinstance(healthcheck_exit, bool) or not isinstance(healthcheck_exit, int) or healthcheck_exit != 0:
         raise BackupSupervisorEvidenceError("external worker healthcheck did not pass")
 
     return {
