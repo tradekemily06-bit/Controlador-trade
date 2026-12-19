@@ -1222,26 +1222,36 @@ class PostgresTenantStorage(TenantStorageBoundary):
             cursor.execute(
                 """
                 SELECT
-                    p.proacl::text,
-                    (
-                        SELECT COALESCE(
-                            json_agg(
-                                json_build_object(
-                                    'grantee', CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
-                                                    ELSE pg_get_userbyid(acl.grantee) END,
-                                    'privilege', acl.privilege_type,
-                                    'grantable', acl.is_grantable
-                                )
-                                ORDER BY acl.grantee, acl.privilege_type
-                            ),
-                            '[]'::json
-                        )
+                    owner_role.rolname,
+                    EXISTS (
+                        SELECT 1
                         FROM aclexplode(
                             COALESCE(p.proacl, acldefault('f', p.proowner))
                         ) AS acl
+                        WHERE acl.grantee = 0
+                          AND acl.privilege_type = 'EXECUTE'
+                    ),
+                    ARRAY(
+                        SELECT CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                    ELSE pg_get_userbyid(acl.grantee) END
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.privilege_type = 'EXECUTE'
+                          AND acl.is_grantable = FALSE
+                        ORDER BY 1
+                    ),
+                    EXISTS (
+                        SELECT 1
+                        FROM aclexplode(
+                            COALESCE(p.proacl, acldefault('f', p.proowner))
+                        ) AS acl
+                        WHERE acl.privilege_type = 'EXECUTE'
+                          AND acl.is_grantable = TRUE
                     )
                 FROM pg_proc AS p
                 JOIN pg_namespace AS n ON n.oid=p.pronamespace
+                JOIN pg_roles AS owner_role ON owner_role.oid=p.proowner
                 WHERE n.nspname=current_schema()
                   AND p.proname='is_active_membership'
                   AND p.proargtypes = ARRAY[
@@ -1265,6 +1275,14 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 (directory_select, membership_select, membership_function_execute, verifier_role_usage)
                 != expected_identity_privileges
                 or identity_verifier_flags != (False, False, False)
+                or identity_function_acl is None
+                or identity_function_acl[0] != "controlador_identity_verifier"
+                or bool(identity_function_acl[1])
+                or sorted(identity_function_acl[2]) != [
+                    "controlador_identity_reader",
+                    "controlador_identity_verifier",
+                ]
+                or bool(identity_function_acl[3])
             ):
                 raise RuntimeError(
                     "PostgreSQL identity lookup role has unexpected table/function privileges: "
