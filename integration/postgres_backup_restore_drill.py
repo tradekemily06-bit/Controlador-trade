@@ -311,7 +311,7 @@ class PostgresBackupRestoreDrill:
                         JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = c.relowner
                         CROSS JOIN LATERAL aclexplode(
                             COALESCE(c.relacl, acldefault(
-                                CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END,
+                                CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END,
                                 c.relowner
                             ))
                         ) acl
