@@ -200,16 +200,18 @@ class TenantCTraderAccountService:
         if account_id <= 0:
             raise ValueError("referência salva da conta cTrader é inválida")
 
-        access_token = self._access_token(owner, connection_id)
-        transport = self.transport_factory(access_token)
-        if transport is None:
-            raise RuntimeError("factory cTrader não retornou transporte")
-        adapter = CTraderReadOnlyMarketDataAdapter(
-            transport,
-            account_id=account_id,
-            access_token_resolver=lambda: self._access_token(owner, connection_id),
-        )
+        transport = None
+        adapter = None
         try:
+            access_token = self._access_token(owner, connection_id)
+            transport = self.transport_factory(access_token)
+            if transport is None:
+                raise RuntimeError("factory cTrader não retornou transporte")
+            adapter = CTraderReadOnlyMarketDataAdapter(
+                transport,
+                account_id=account_id,
+                access_token_resolver=lambda: self._access_token(owner, connection_id),
+            )
             adapter.connect()
             handshake = adapter.handshake()
             if (
@@ -251,7 +253,14 @@ class TenantCTraderAccountService:
             except Exception:
                 pass
             try:
-                adapter.disconnect()
+                self.connections.mark_disconnected(owner, connection_id=connection_id)
+            except Exception:
+                pass
+            try:
+                if adapter is not None:
+                    adapter.disconnect()
+                elif transport is not None:
+                    transport.disconnect()
             except Exception:
                 pass
             raise
