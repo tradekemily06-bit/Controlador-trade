@@ -42,6 +42,7 @@ def report():
         "source_table_count": 3, "source_row_count": 25, "restored_table_count": 3, "restored_row_count": 25,
         "source_inventory_sha256": "b" * 64, "restored_inventory_sha256": "b" * 64,
         "restore_target_database": "restore_db", "restore_target_host": "restore.example.test",
+        "source_system_identifier": "100", "restore_system_identifier": "200",
         "restore_target_isolated": True,
         "restore_completed_at": "2026-12-17T00:00:00+00:00",
     }
@@ -96,4 +97,30 @@ def test_receipt_rejects_boolean_source_row_count():
         sign_restore_drill_receipt_with_kms(
             item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
         )
+    assert kms.sign_calls == 0
+
+
+def test_restore_receipt_rejects_same_cluster_identity_before_kms_signing():
+    kms = FakeKms()
+    item = report()
+    item["restore_system_identifier"] = item["source_system_identifier"]
+
+    with pytest.raises(PostgresRestoreAttestationError, match="source PostgreSQL cluster"):
+        sign_restore_drill_receipt_with_kms(
+            item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
+        )
+
+    assert kms.sign_calls == 0
+
+
+def test_restore_receipt_rejects_missing_cluster_identity_before_kms_signing():
+    kms = FakeKms()
+    item = report()
+    item.pop("restore_system_identifier")
+
+    with pytest.raises(PostgresRestoreAttestationError, match="cluster identity"):
+        sign_restore_drill_receipt_with_kms(
+            item, kms_client=kms, kms_key_id=ARN, expected_key_arn=ARN,
+        )
+
     assert kms.sign_calls == 0
