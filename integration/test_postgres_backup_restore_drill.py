@@ -266,7 +266,7 @@ def test_restore_drill_rejects_source_cluster_identity_change_during_dump(tmp_pa
         RESTORE_DSN,
         backup_directory=tmp_path,
         command_runner=runner,
-        database_probe=lambda _dsn: next(probes),
+        database_probe=_probe_from(probes),
     )
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="source database changed"):
@@ -278,6 +278,7 @@ def test_restore_drill_rejects_changed_rls_or_policy_inventory(tmp_path):
         {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100", "security_inventory_sha256": "c" * 64},
         {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64, "system_identifier": "200", "security_inventory_sha256": "d" * 64},
         {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100", "security_inventory_sha256": "c" * 64},
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "200", "security_inventory_sha256": "d" * 64},
     ])
 
     def runner(command, **kwargs):
