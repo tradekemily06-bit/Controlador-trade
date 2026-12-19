@@ -419,6 +419,29 @@ class PostgresBackupRestoreDrill:
                         two_phase_state, disable_on_error, password_required,
                         run_as_owner, skip_lsn, connection_mode in cursor.fetchall()
                 ]
+                cursor.execute("""
+                    SELECT database.datname, subscription.subname,
+                           namespace.nspname, relation.relname,
+                           subscription_relation.srsubstate
+                    FROM pg_catalog.pg_subscription_rel subscription_relation
+                    JOIN pg_catalog.pg_subscription subscription
+                      ON subscription.oid = subscription_relation.srsubid
+                    JOIN pg_catalog.pg_database database
+                      ON database.oid = subscription.subdbid
+                    JOIN pg_catalog.pg_class relation
+                      ON relation.oid = subscription_relation.srrelid
+                    JOIN pg_catalog.pg_namespace namespace
+                      ON namespace.oid = relation.relnamespace
+                    ORDER BY database.datname, subscription.subname,
+                             namespace.nspname, relation.relname
+                """)
+                subscription_relations = [
+                    [database_name, subscription_name, schema_name, relation_name, state]
+                    for database_name, subscription_name, schema_name, relation_name, state
+                    in cursor.fetchall()
+                ]
+                # Keep relation synchronization state, but not its moving LSN:
+                # the state code is the recovery-relevant readiness signal.
                 # Replication slot state, physical standbys, WAL/archive
                 # configuration and upstream credentials remain external
                 # recovery prerequisites; this database-local fingerprint
@@ -675,6 +698,7 @@ class PostgresBackupRestoreDrill:
                         "tablespace_placements": tablespace_placements,
                         "logical_publications": publications,
                         "logical_subscriptions": subscriptions,
+                        "logical_subscription_relations": subscription_relations,
                     },
                     ensure_ascii=False,
                     separators=(",", ":"),
