@@ -260,3 +260,43 @@ def test_callback_registers_trusted_owner_for_background_refresh_only_after_toke
     assert registrations == [owner]
     assert result["account_connected"] is False
     assert tokens.resolve(owner, account["connection_id"])["refresh_token"] == "refresh-token"
+
+
+
+@pytest.mark.parametrize(
+    "redirect_uri",
+    [
+        "http://app.example.com/oauth/callback",
+        "https://user:secret@app.example.com/oauth/callback",
+        "https://app.example.com/oauth/callback?next=https://evil.example",
+        "https://app.example.com/oauth/callback#fragment",
+        "https://app.example.com:99999/oauth/callback",
+        "https://app.example.com.evil.example/oauth/callback",
+        " https://app.example.com/oauth/callback",
+    ],
+)
+def test_oauth_service_rejects_ambiguous_or_unsafe_redirect_uris(tmp_path, redirect_uri):
+    owner, connections, _account, tokens, service = _setup(tmp_path)
+
+    with pytest.raises(ValueError):
+        TenantCTraderOAuthService(
+            connections,
+            service.state_vault,
+            tokens,
+            client_id="client-id",
+            redirect_uri=redirect_uri,
+            exchange_code=lambda code, redirect: {},
+        )
+
+
+def test_oauth_service_accepts_valid_https_redirect_uri_with_path(tmp_path):
+    owner, connections, _account, tokens, service = _setup(tmp_path)
+    configured = TenantCTraderOAuthService(
+        connections,
+        service.state_vault,
+        tokens,
+        client_id="client-id",
+        redirect_uri="https://app.example.com/oauth/ctrader/callback",
+        exchange_code=lambda code, redirect: {},
+    )
+    assert configured.redirect_uri == "https://app.example.com/oauth/ctrader/callback"
