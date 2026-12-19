@@ -333,3 +333,49 @@ def test_durability_verifier_requires_distinct_clusters_and_matching_security_di
             expected_database="controlador",
             expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
         )
+
+@pytest.mark.parametrize(("cluster_value", "expected"), [("123456789", "123456789"), (None, None)])
+def test_connection_factory_reads_live_cluster_identity_fail_closed(
+    monkeypatch, cluster_value, expected
+):
+    from security.postgres_connection_factory import (
+        EnvironmentPostgresConnectionFactory,
+        PostgresConnectionConfigurationError,
+    )
+
+    class Cursor:
+        def __init__(self):
+            self.query = None
+        def execute(self, query):
+            self.query = query
+        def fetchone(self):
+            return (cluster_value,)
+        def close(self):
+            pass
+
+    class Connection:
+        def __init__(self):
+            self.cursor_value = Cursor()
+            self.closed = False
+        def cursor(self):
+            return self.cursor_value
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    monkeypatch.setattr(
+        EnvironmentPostgresConnectionFactory,
+        "__call__",
+        lambda self: connection,
+    )
+    factory = EnvironmentPostgresConnectionFactory(
+        "postgresql://app:secret@db.example.test/controlador?sslmode=verify-full",
+        shared_database=True,
+    )
+    if expected is None:
+        with pytest.raises(PostgresConnectionConfigurationError, match="cluster system identifier"):
+            factory.get_database_system_identifier()
+    else:
+        assert factory.get_database_system_identifier() == expected
+        assert "pg_control_system" in connection.cursor_value.query
+    assert connection.closed
