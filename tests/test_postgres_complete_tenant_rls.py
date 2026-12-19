@@ -398,6 +398,7 @@ def test_runtime_schema_verification_is_read_only_and_requires_restricted_role()
     assert report["forced_rls_table_count"] == 35
     assert report["lease_tables_scoped_by_tenant_subject"] is True
     assert report["signing_keys_hidden_from_runtime_role"] is True
+    assert report["append_only_ledger_mutations_blocked"] is True
 
     # A superuser is not an acceptable runtime identity for this verifier.
     with pytest.raises(RuntimeError, match="PostgreSQL tenant RLS schema is incomplete or unsafe"):
