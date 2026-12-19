@@ -119,3 +119,17 @@ def test_supervisor_evidence_rejects_symlink_report(tmp_path):
 
     with pytest.raises(BackupSupervisorEvidenceError):
         _verify(path)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"schema": True},
+        {"healthcheck_exit_code": False},
+    ],
+)
+def test_supervisor_evidence_rejects_boolean_values_for_integer_attestations(tmp_path, overrides):
+    path = _report_file(tmp_path, **overrides)
+
+    with pytest.raises(BackupSupervisorEvidenceError):
+        _verify(path)
