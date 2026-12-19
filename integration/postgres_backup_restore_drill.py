@@ -264,7 +264,7 @@ class PostgresBackupRestoreDrill:
                            extension_entry.extrelocatable,
                            COALESCE(
                                array_agg(
-                                   format('%I.%I', data_namespace.nspname, data_relation_entry.relname)
+                                   format('%I.%I', data_namespace.nspname, data_relation.relname)
                                    ORDER BY config.ordinality
                                ) FILTER (WHERE config.relation_oid IS NOT NULL),
                                ARRAY[]::text[]
@@ -278,9 +278,9 @@ class PostgresBackupRestoreDrill:
                     LEFT JOIN LATERAL unnest(extension_entry.extconfig)
                       WITH ORDINALITY AS config(relation_oid, ordinality) ON true
                     LEFT JOIN pg_catalog.pg_class data_relation
-                      ON data_relation_entry.oid = config.relation_oid
+                      ON data_relation.oid = config.relation_oid
                     LEFT JOIN pg_catalog.pg_namespace data_namespace
-                      ON data_namespace.oid = data_relation_entry.relnamespace
+                      ON data_namespace.oid = data_relation.relnamespace
                     GROUP BY extension_entry.extname, extension_entry.extversion,
                              namespace.nspname, owner_role.rolname,
                              extension_entry.extrelocatable, extension_entry.extcondition
@@ -299,14 +299,14 @@ class PostgresBackupRestoreDrill:
                 # in the report, logs, or KMS receipt.
                 cursor.execute("""
                     SELECT CASE WHEN setting_entry.setrole = 0 THEN 'ALL_ROLES'
-                                ELSE role.rolname END,
+                                ELSE role_entry.rolname END,
                            CASE WHEN setting_entry.setdatabase = 0 THEN 'ALL_DATABASES'
-                                ELSE database.datname END,
+                                ELSE db_entry.datname END,
                            setting_entry.setconfig
                     FROM pg_catalog.pg_db_role_setting setting_entry
-                    LEFT JOIN pg_catalog.pg_roles role ON role.oid = setting_entry.setrole
-                    LEFT JOIN pg_catalog.pg_database database ON database.oid = setting_entry.setdatabase
-                    ORDER BY role.rolname NULLS FIRST, database.datname NULLS FIRST,
+                    LEFT JOIN pg_catalog.pg_roles role_entry ON role_entry.oid = setting_entry.setrole
+                    LEFT JOIN pg_catalog.pg_database db_entry ON db_entry.oid = setting_entry.setdatabase
+                    ORDER BY role_entry.rolname NULLS FIRST, db_entry.datname NULLS FIRST,
                              setting_entry.setconfig
                 """)
                 role_setting_rows = [
@@ -322,21 +322,21 @@ class PostgresBackupRestoreDrill:
                 # Tablespace placement can differ while object ACLs still match.
                 # Record the effective placement by stable tablespace name.
                 cursor.execute("""
-                    SELECT 'DATABASE_DEFAULT', database.datname,
+                    SELECT 'DATABASE_DEFAULT', db_entry.datname,
                            tablespace.spcname
-                    FROM pg_catalog.pg_database database
+                    FROM pg_catalog.pg_database db_entry
                     LEFT JOIN pg_catalog.pg_tablespace tablespace
-                      ON tablespace.oid = database.dattablespace
-                    WHERE database.datname = current_database()
+                      ON tablespace.oid = db_entry.dattablespace
+                    WHERE db_entry.datname = current_database()
                     UNION ALL
                     SELECT 'RELATION', namespace.nspname || '.' || relation_entry.relname,
                            CASE WHEN relation_entry.reltablespace = 0 THEN database_tablespace.spcname
                                 ELSE explicit_tablespace.spcname END
                     FROM pg_catalog.pg_class relation_entry
                     JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation_entry.relnamespace
-                    JOIN pg_catalog.pg_database database ON database.datname = current_database()
+                    JOIN pg_catalog.pg_database database ON db_entry.datname = current_database()
                     LEFT JOIN pg_catalog.pg_tablespace database_tablespace
-                      ON database_tablespace.oid = database.dattablespace
+                      ON database_tablespace.oid = db_entry.dattablespace
                     LEFT JOIN pg_catalog.pg_tablespace explicit_tablespace
                       ON explicit_tablespace.oid = relation_entry.reltablespace
                     WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -351,7 +351,7 @@ class PostgresBackupRestoreDrill:
                 # Ownership and object ACLs are database-local, while role
                 # membership is cluster-global. Fingerprint normalized names,
                 # never OIDs, and include default privileges without exporting
-                # password verifiers or arbitrary role settings.
+                # password verifiers; role settings are fingerprinted separately as a digest without disclosing their values.
                 cursor.execute("""
                     SELECT object_kind, object_identity, owner_name,
                            grantee_name, grantor_name, privilege_type,
