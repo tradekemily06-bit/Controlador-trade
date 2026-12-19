@@ -228,7 +228,7 @@ def test_restore_drill_rejects_dns_alias_to_same_postgresql_cluster(tmp_path):
         database_probe=_probe_from(probes),
     )
 
-    with pytest.raises(PostgresBackupRestoreDrillError, match="same source PostgreSQL cluster"):
+    with pytest.raises(PostgresBackupRestoreDrillError, match="source PostgreSQL cluster"):
         drill.run(backup_id="dns-alias-same-cluster")
 
 
@@ -246,3 +246,27 @@ def test_restore_drill_fails_closed_when_cluster_identity_is_missing(tmp_path):
 
     with pytest.raises(PostgresBackupRestoreDrillError, match="system identifier is unavailable"):
         drill.run(backup_id="missing-cluster-id")
+
+
+def test_restore_drill_rejects_source_cluster_identity_change_during_dump(tmp_path):
+    probes = iter([
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "100"},
+        {"table_count": 0, "object_count": 0, "row_count": 0, "inventory_sha256": "b" * 64, "system_identifier": "200"},
+        {"table_count": 1, "object_count": 2, "row_count": 1, "inventory_sha256": "a" * 64, "system_identifier": "101"},
+    ])
+
+    def runner(command, **kwargs):
+        if command[0] == "pg_dump":
+            Path(command[command.index("--file") + 1]).write_bytes(b"archive")
+        return SimpleNamespace(returncode=0)
+
+    drill = PostgresBackupRestoreDrill(
+        SOURCE_DSN,
+        RESTORE_DSN,
+        backup_directory=tmp_path,
+        command_runner=runner,
+        database_probe=lambda _dsn: next(probes),
+    )
+
+    with pytest.raises(PostgresBackupRestoreDrillError, match="source database changed"):
+        drill.run(backup_id="source-cluster-changed")
