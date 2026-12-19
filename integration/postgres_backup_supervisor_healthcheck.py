@@ -117,7 +117,7 @@ def verify_backup_supervisor_evidence(
         raise ValueError("expected_unit must be a non-empty service identity")
 
     report = _read_trusted_report(Path(report_file), expected_owner_uid)
-    if report.get("schema") != 1 or report.get("manager") != "systemd":
+    if type(report.get("schema")) is not int or report.get("schema") != 1 or report.get("manager") != "systemd":
         raise BackupSupervisorEvidenceError("unsupported supervisor report schema or manager")
     if report.get("unit") != expected_unit:
         raise BackupSupervisorEvidenceError("supervisor report belongs to a different service unit")
