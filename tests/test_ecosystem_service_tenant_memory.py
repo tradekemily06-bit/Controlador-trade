@@ -35,6 +35,8 @@ def test_ecosystem_service_tenant_analysis_and_outcome_are_context_scoped(tmp_pa
     )
 
     assert record.execution_allowed is False
+    assert record.signal == "AGUARDAR"
+    assert record.reason == "Filtros de segurança não aprovados."
     assert [item["decision_id"] for item in service.tenant_memory_view(owner_a)] == [
         record.decision_id
     ]
