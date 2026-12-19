@@ -78,6 +78,26 @@ def _attestation_provider_identity(provider: Any) -> tuple[str, ...]:
     return ("object", str(id(current)))
 
 
+def _provider_instance_key(provider: Any) -> int:
+    """Return the identity of the unwrapped factory, not merely its DSN label."""
+    current = provider
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        nested = next(
+            (
+                getattr(current, attribute, None)
+                for attribute in ("_connection_factory", "connection_factory", "_factory")
+                if getattr(current, attribute, None) is not None
+            ),
+            None,
+        )
+        if nested is None or id(nested) in visited:
+            break
+        current = nested
+    return id(current)
+
+
 def _provider_database_system_identifier(provider: Any) -> str | None:
     """Read the live cluster identity from the unwrapped PostgreSQL factory."""
     current = provider
@@ -199,7 +219,7 @@ def validate_multi_tenant_storage_gate(
     pending_consumptions: dict[
         tuple[str, ...], tuple[Any, Any, str]
     ] = {}
-    live_cluster_identities: dict[tuple[str, ...], str | None] = {}
+    live_cluster_identities: dict[int, str | None] = {}
     for name in REQUIRED_MULTI_TENANT_STORES:
         adapter = configured[name]
         providers = _attested_providers(name, adapter)
@@ -231,14 +251,15 @@ def validate_multi_tenant_storage_gate(
                         durable = False
                         break
                     provider_identity = _attestation_provider_identity(provider)
-                    if provider_identity not in live_cluster_identities:
-                        live_cluster_identities[provider_identity] = (
+                    provider_instance_key = _provider_instance_key(provider)
+                    if provider_instance_key not in live_cluster_identities:
+                        live_cluster_identities[provider_instance_key] = (
                             _provider_database_system_identifier(provider)
                         )
                     if (
-                        live_cluster_identities[provider_identity] is None
+                        live_cluster_identities[provider_instance_key] is None
                         or verified.source_system_identifier
-                        != live_cluster_identities[provider_identity]
+                        != live_cluster_identities[provider_instance_key]
                     ):
                         durable = False
                         break
