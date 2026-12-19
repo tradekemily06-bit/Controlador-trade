@@ -409,6 +409,9 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
                  "trade_slot", "remote_apply", ["trade_publication"], "any", False,
                  "t", "d", True, True, True, "0/0", "DIRECT_CONNINFO")
             ]
+            self.subscription_relation_rows = [
+                ("controlador", "trade_subscription", "public", "market_events", "r")
+            ]
 
         def __enter__(self):
             return self
@@ -430,6 +433,8 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
                 return self.setting_rows
             if "pg_publication" in self.query:
                 return self.publication_rows
+            if "pg_subscription_rel" in self.query:
+                return self.subscription_relation_rows
             if "pg_subscription" in self.query:
                 return self.subscription_rows
             return []
@@ -503,6 +508,16 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
         changed_stream_mode_result["security_inventory_sha256"]
         != changed_subscription_result["security_inventory_sha256"]
     )
+    connection.fake_cursor.subscription_relation_rows = [
+        ("controlador", "trade_subscription", "public", "market_events", "d")
+    ]
+    changed_relation_state_result = PostgresBackupRestoreDrill._probe_database(
+        "postgresql://probe:secret@db.example.test/controlador"
+    )
+    assert (
+        changed_relation_state_result["security_inventory_sha256"]
+        != changed_stream_mode_result["security_inventory_sha256"]
+    )
     assert "subconninfo" not in repr(connection.fake_cursor.queries).lower()
     acl_query = next(
         query for query in connection.fake_cursor.queries
@@ -549,6 +564,12 @@ def test_database_probe_queries_and_fingerprints_extended_acl_catalogs(monkeypat
     assert "subconninfo" not in subscription_query
     assert "subenabled" in subscription_query
     assert "subserver" not in subscription_query
+    subscription_relation_query = next(
+        query for query in connection.fake_cursor.queries
+        if "pg_subscription_rel" in query
+    )
+    assert "srsubstate" in subscription_relation_query
+    assert "srsublsn" not in subscription_relation_query
     assert "'DIRECT_CONNINFO'" in subscription_query
     placement_query = next(
         query for query in connection.fake_cursor.queries
