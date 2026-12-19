@@ -356,3 +356,53 @@ def test_foreground_service_serializes_heartbeat_and_cycle_completion_reports():
     )
     assert result["cycle_in_progress"] is False
     assert result["backup_readiness"] is False
+
+
+def test_foreground_service_stops_if_cycle_health_heartbeat_cannot_join():
+    import threading
+    import time
+
+    entered_heartbeat_report = threading.Event()
+    release_heartbeat_report = threading.Event()
+    worker_calls = {"count": 0}
+    heartbeat_reports = {"count": 0}
+
+    class FastWorker:
+        def run_once(self):
+            worker_calls["count"] += 1
+            return {"status": "COMPLETED"}
+
+    def reporter(snapshot):
+        if snapshot.get("cycle_in_progress") is True:
+            heartbeat_reports["count"] += 1
+            # First in-progress report is emitted by the main thread before
+            # the heartbeat thread starts. Block only the latter.
+            if threading.current_thread().name == "postgres-backup-health-heartbeat":
+                entered_heartbeat_report.set()
+                release_heartbeat_report.wait(timeout=3.0)
+
+    def release_after_timeout():
+        assert entered_heartbeat_report.wait(timeout=2.0)
+        # The service join timeout is 1 second at this poll interval.
+        time.sleep(1.2)
+        release_heartbeat_report.set()
+
+    releaser = threading.Thread(target=release_after_timeout, daemon=True)
+    releaser.start()
+    result = run_postgres_backup_worker_service(
+        FastWorker(),
+        idle_interval_seconds=0.1,
+        failure_backoff_max_seconds=1.0,
+        health_reporter=reporter,
+        health_poll_interval_seconds=0.5,
+        stop_requested=lambda: worker_calls["count"] >= 1,
+    )
+    releaser.join(timeout=1.0)
+
+    assert worker_calls["count"] == 1
+    assert heartbeat_reports["count"] >= 2
+    assert result["state"] == "STOPPED"
+    assert result["cycle_in_progress"] is False
+    assert result["consecutive_failures"] == 1
+    assert result["last_error_type"] == "RuntimeError"
+    assert result["backup_readiness"] is False
