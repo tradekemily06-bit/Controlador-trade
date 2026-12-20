@@ -48,14 +48,17 @@ def apply_postgres_migrations(
 ) -> int:
     """Apply checksum-verified PostgreSQL migrations under one transaction lock.
 
-    Each migration is a tuple of individual SQL statements. The runner does not
-    split arbitrary SQL scripts and keeps each migration plus its history row
-    in the same PostgreSQL transaction.
+    The factory must explicitly attest schema-migration authority as well as
+    shared-database identity and production durability. Ordinary runtime
+    factories are read-only and are rejected before opening a connection.
+    Each migration plus its history row remains in one PostgreSQL transaction.
     """
     if not callable(connection_factory):
         raise TypeError("connection_factory must be callable")
     if getattr(connection_factory, "shared_database", False) is not True:
         raise RuntimeError("shared PostgreSQL provider attestation is required")
+    if getattr(connection_factory, "schema_migrations_allowed", False) is not True:
+        raise RuntimeError("explicit PostgreSQL schema migration permission is required")
     if getattr(connection_factory, "production_durable", False) is not True:
         raise RuntimeError("production durability attestation is required")
     items = _validate(migrations)
