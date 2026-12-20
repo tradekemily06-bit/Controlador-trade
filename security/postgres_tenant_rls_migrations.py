@@ -981,7 +981,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             name="revoke_mutation_privileges_from_append_only_ledgers",
             statements=(
                 """
-                DO $
+                DO $$
                 DECLARE
                     target_schema TEXT := current_schema();
                     table_name TEXT;
@@ -1022,7 +1022,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         END LOOP;
                     END LOOP;
                 END
-                $
+                $$
                 """,
             ),
         ),
