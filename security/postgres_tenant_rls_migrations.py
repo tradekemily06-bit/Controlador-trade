@@ -1114,6 +1114,12 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
                         migration_owner, target_schema
                     );
+                    -- PostgreSQL grants EXECUTE to PUBLIC globally by default;
+                    -- a schema-scoped revoke alone cannot cancel that grant.
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+                        migration_owner
+                    );
                 END
                 $$
                 """
