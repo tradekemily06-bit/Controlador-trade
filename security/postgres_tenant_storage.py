@@ -1406,7 +1406,14 @@ class PostgresTenantStorage(TenantStorageBoundary):
                   AND p.proname = ANY(%s)
                   AND p.proargtypes = ARRAY['integer'::regtype::oid]::oidvector
                 ORDER BY p.proname
-                """
+                """,
+                (
+                    [
+                        "controlador_claim_market_timeframe_work",
+                        "controlador_claim_tenant_connection_timeframe_work",
+                        "controlador_claim_tenant_notification_owners",
+                    ],
+                ),
             )
             worker_claim_function_acls = cursor.fetchall()
             expected_worker_claim_function_names = [
