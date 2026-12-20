@@ -132,6 +132,7 @@ def test_service_rejects_trading_scope_for_read_only_application(tmp_path):
             tokens,
             client_id="client-id",
             redirect_uri="https://app.example.com/ctrader/callback",
+            allowed_redirect_hosts=("app.example.com",),
             exchange_code=lambda code, redirect: {},
             scope="trading",
         )
