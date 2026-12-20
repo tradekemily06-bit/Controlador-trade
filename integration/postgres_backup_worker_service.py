@@ -201,7 +201,7 @@ def run_postgres_backup_worker_service(
                         "consecutive_failures": 0,
                         "last_error_type": None,
                     })
-                    report(force=previous_state != "RUNNING" or previous_status != status)
+                    report(force=previous_state != "RUNNING")
                     delay = idle_interval if status == "IDLE" else 0.1
             except Exception as exc:
                 was_degraded = read_state("state") == "DEGRADED"
