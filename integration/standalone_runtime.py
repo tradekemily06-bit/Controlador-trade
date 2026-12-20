@@ -401,20 +401,36 @@ def _verify_remote_backup_worker_supervision(adapter: Any, *, required: bool) ->
 
 
 def _validate_backup_scheduler_mode(
-    backup_enabled: bool, *, shared_storage_required: bool
+    backup_enabled: bool,
+    *,
+    shared_storage_required: bool,
+    postgres_backup_worker_supervision: Mapping[str, Any] | None = None,
 ) -> None:
-    """Never run the legacy SQLite backup scheduler for shared PostgreSQL runtimes."""
+    """Require external PostgreSQL backup supervision; never start SQLite backups remotely."""
     if type(backup_enabled) is not bool or type(shared_storage_required) is not bool:
         raise TypeError("backup scheduler mode flags must be booleans")
-    if shared_storage_required:
-        if backup_enabled:
-            raise RuntimeError(
-                "shared-storage runtime cannot use the SQLite backup scheduler; "
-                "a PostgreSQL-native backup scheduler must be injected"
-            )
+    if not shared_storage_required:
+        return
+    if backup_enabled:
         raise RuntimeError(
-            "shared-storage runtime requires an integrated PostgreSQL-native "
-            "backup scheduler; remote startup is blocked until it is available"
+            "shared-storage runtime cannot use the SQLite backup scheduler; "
+            "the PostgreSQL backup worker must run as a separate supervised service"
+        )
+    report = postgres_backup_worker_supervision
+    if not isinstance(report, Mapping) or (
+        report.get("worker_supervised") is not True
+        or report.get("supervision_verified") is not True
+    ):
+        raise RuntimeError(
+            "shared-storage runtime requires independently verified PostgreSQL "
+            "backup worker supervision before startup"
+        )
+    if (
+        report.get("backup_readiness") is not False
+        or report.get("production_claim_trusted") is not False
+    ):
+        raise RuntimeError(
+            "PostgreSQL backup worker supervision must not be promoted into backup/restore readiness"
         )
 
 
@@ -699,15 +715,24 @@ class StandaloneRuntime:
             },
         )
 
-        # Preserve the specific remote storage boundary errors above, then
-        # reject unsupported shared-storage backup mode before any runtime
-        # directory, lock, SQLite file or worker is created. Never fall back
-        # to the process-local SQLite scheduler for remote deployments.
+        # The PostgreSQL backup worker is a separate Render/background service,
+        # not an in-process scheduler. Verify its independent signed supervision
+        # evidence before permitting remote runtime startup. Never fall back to
+        # the process-local SQLite scheduler for shared PostgreSQL deployments.
+        backup_worker_readiness_adapter = (
+            build_backup_supervisor_readiness_adapter_from_environment()
+        )
+        backup_worker_supervision_startup_report = _verify_remote_backup_worker_supervision(
+            backup_worker_readiness_adapter,
+            required=remote_persistence_required,
+        )
         backup_enabled = os.getenv(
             "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
         ).strip().lower() in {"1", "true", "yes"}
         _validate_backup_scheduler_mode(
-            backup_enabled, shared_storage_required=remote_persistence_required
+            backup_enabled,
+            shared_storage_required=remote_persistence_required,
+            postgres_backup_worker_supervision=backup_worker_supervision_startup_report,
         )
 
         _validate_push_delivery_gate(
@@ -744,15 +769,12 @@ class StandaloneRuntime:
             shared_storage_verified=remote_persistence_required,
         )
 
-        # Parse supervisor configuration before creating runtime directories or locks.
-        backup_worker_readiness_adapter = (
-            build_backup_supervisor_readiness_adapter_from_environment()
-        )
+        # The signed external supervisor report was validated before any
+        # runtime filesystem or worker side effects.
         self.remote_persistence_required = remote_persistence_required
         self.backup_worker_readiness_adapter = backup_worker_readiness_adapter
-        self.backup_worker_supervision_startup_report = _verify_remote_backup_worker_supervision(
-            backup_worker_readiness_adapter,
-            required=remote_persistence_required,
+        self.backup_worker_supervision_startup_report = dict(
+            backup_worker_supervision_startup_report
         )
         self.runtime_dir = Path(
             runtime_dir or os.getenv("CONTROLADOR_RUNTIME_DIR", ".runtime-standalone")
