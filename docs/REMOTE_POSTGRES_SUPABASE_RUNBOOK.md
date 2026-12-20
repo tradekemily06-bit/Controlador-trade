@@ -38,7 +38,7 @@ The normal runtime connection factory always sets `schema_migrations_allowed=Fal
 
 The remote runtime fails closed unless all classified tenant repositories are configured. It requires:
 
-- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1` and `CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED=1`.
+- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1` (this flag itself activates the complete multi-tenant storage gate); `CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED=1` may also be set to make that requirement explicit.
 - Shared PostgreSQL DSNs with `sslmode=verify-full`, `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`, and no SQLite fallback.
 - Dedicated identity DSN: `CONTROLADOR_POSTGRES_IDENTITY_DSN`.
 - Verified OIDC issuer, audience, and HTTPS JWKS URL: `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE`, `CONTROLADOR_OIDC_JWKS_URL`.
