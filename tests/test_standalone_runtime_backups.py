@@ -37,8 +37,17 @@ def test_runtime_refuses_automatic_backup_without_external_directory(tmp_path, m
 def test_shared_storage_rejects_legacy_sqlite_backup_scheduler():
     import pytest
 
-    with pytest.raises(RuntimeError, match="PostgreSQL-native backup scheduler"):
-        _validate_backup_scheduler_mode(True, shared_storage_required=True)
+    with pytest.raises(RuntimeError, match="PostgreSQL backup worker must run as a separate"):
+        _validate_backup_scheduler_mode(
+            True,
+            shared_storage_required=True,
+            postgres_backup_worker_supervision={
+                "worker_supervised": True,
+                "supervision_verified": True,
+                "backup_readiness": False,
+                "production_claim_trusted": False,
+            },
+        )
 
 
 def test_shared_storage_rejects_startup_without_external_worker_supervision():
@@ -85,6 +94,13 @@ def test_backup_scheduler_mode_requires_boolean_flags():
 
     with pytest.raises(TypeError, match="must be booleans"):
         _validate_backup_scheduler_mode(1, shared_storage_required=True)
+
+
+def test_local_runtime_keeps_existing_backup_scheduler_mode():
+    assert _validate_backup_scheduler_mode(
+        True,
+        shared_storage_required=False,
+    ) is None
 
 def test_shared_storage_backup_gate_runs_after_storage_boundaries_and_before_side_effects(
     tmp_path, monkeypatch
