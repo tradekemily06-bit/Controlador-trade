@@ -981,7 +981,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
             name="revoke_mutation_privileges_from_append_only_ledgers",
             statements=(
                 """
-                DO $$
+                DO $
                 DECLARE
                     target_schema TEXT := current_schema();
                     table_name TEXT;
@@ -1022,8 +1022,28 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         END LOOP;
                     END LOOP;
                 END
-                $$
+                $
                 """,
+            ),
+        ),
+        PostgresMigration(
+            version=32,
+            name="reassert_private_security_function_execute_acl",
+            statements=(
+                "SET LOCAL ROLE controlador_rls_verifier",
+                "REVOKE ALL ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) TO controlador_rls_verifier",
+                "REVOKE ALL ON FUNCTION security.current_tenant_claims() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_tenant_claims() TO controlador_rls_verifier",
+                "REVOKE ALL ON FUNCTION security.current_tenant_id() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_app, controlador_timeframe_worker_data",
+                "REVOKE ALL ON FUNCTION security.current_subject_id() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_app, controlador_timeframe_worker_data",
+                "REVOKE ALL ON FUNCTION security.current_issuer() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_app, controlador_timeframe_worker_data",
+                "REVOKE ALL ON FUNCTION security.issue_worker_assertion(TEXT, TEXT, TEXT) FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.issue_worker_assertion(TEXT, TEXT, TEXT) TO controlador_rls_verifier",
+                "RESET ROLE",
             ),
         ),
     )
