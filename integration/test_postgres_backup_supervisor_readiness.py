@@ -220,7 +220,7 @@ def test_render_supervisor_adapter_rejects_suspended_or_non_live_worker():
 
 def test_render_supervisor_environment_rejects_partial_or_mixed_modes(monkeypatch):
     from integration.postgres_backup_supervisor_readiness import (
-        PostgresBackupSupervisorReadinessAdapter,
+        build_backup_supervisor_readiness_adapter_from_environment,
     )
 
     keys = (
@@ -236,8 +236,8 @@ def test_render_supervisor_environment_rejects_partial_or_mixed_modes(monkeypatc
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CONTROLADOR_RENDER_BACKUP_WORKER_SERVICE_ID", "srv-controlador-backup")
     with pytest.raises(ValueError, match="incomplete"):
-        PostgresBackupSupervisorReadinessAdapter.from_environment()
+        build_backup_supervisor_readiness_adapter_from_environment()
 
     monkeypatch.setenv("CONTROLADOR_BACKUP_SUPERVISOR_REPORT_FILE", "/tmp/supervisor.json")
     with pytest.raises(ValueError, match="exactly one"):
-        PostgresBackupSupervisorReadinessAdapter.from_environment()
+        build_backup_supervisor_readiness_adapter_from_environment()
