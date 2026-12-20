@@ -81,3 +81,58 @@ def test_shared_storage_backup_gate_runs_after_storage_boundaries_and_before_sid
         StandaloneRuntime(runtime_dir)
 
     assert not runtime_dir.exists()
+
+def test_remote_backup_supervision_requires_valid_external_evidence():
+    import pytest
+    from integration.standalone_runtime import _verify_remote_backup_worker_supervision
+
+    with pytest.raises(RuntimeError, match="externally supervised"):
+        _verify_remote_backup_worker_supervision(None, required=True)
+
+    class Invalid:
+        def readiness_report(self):
+            return {"worker_supervised": False, "supervision_verified": False}
+
+    with pytest.raises(RuntimeError, match="not independently supervised"):
+        _verify_remote_backup_worker_supervision(Invalid(), required=True)
+
+
+def test_remote_backup_supervision_does_not_claim_durability():
+    import pytest
+    from integration.standalone_runtime import _verify_remote_backup_worker_supervision
+
+    class Supervised:
+        def readiness_report(self):
+            return {
+                "worker_supervised": True,
+                "supervision_verified": True,
+                "backup_readiness": False,
+                "production_claim_trusted": False,
+                "database_connection": "NOT_VERIFIED",
+            }
+
+    result = _verify_remote_backup_worker_supervision(Supervised(), required=True)
+    assert result["supervision_verified"] is True
+    assert result["backup_readiness"] is False
+    assert result["production_claim_trusted"] is False
+
+    class Overstated:
+        def readiness_report(self):
+            return {
+                "worker_supervised": True,
+                "supervision_verified": True,
+                "backup_readiness": True,
+                "production_claim_trusted": True,
+            }
+
+    with pytest.raises(RuntimeError, match="supervision-only"):
+        _verify_remote_backup_worker_supervision(Overstated(), required=True)
+
+
+def test_local_runtime_does_not_require_postgres_backup_supervisor():
+    from integration.standalone_runtime import _verify_remote_backup_worker_supervision
+
+    result = _verify_remote_backup_worker_supervision(None, required=False)
+    assert result["status"] == "NOT_REQUIRED_LOCAL_RUNTIME"
+    assert result["backup_readiness"] is False
+
