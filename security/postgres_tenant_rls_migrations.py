@@ -1059,33 +1059,81 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 DECLARE
                     target_schema TEXT := current_schema();
                     migration_owner TEXT := current_user;
+                    migration_owner_oid OID := current_user::regrole;
                     role_name TEXT;
+                    object_name TEXT;
                 BEGIN
                     IF target_schema IS NULL OR target_schema = '' THEN
                         RAISE EXCEPTION 'Controlador schema migration requires a current schema';
                     END IF;
 
-                    -- The Controlador runtime uses its own OIDC/RLS database roles,
-                    -- never Supabase's browser-facing Data API roles.
-                    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC', target_schema);
-                    EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM PUBLIC', target_schema);
+                    -- Restrict existing-object changes to Controlador-owned objects
+                    -- created by this migration owner. Never alter unrelated Supabase
+                    -- objects or objects owned by platform/security roles.
+                    FOR object_name IN
+                        SELECT c.relname
+                        FROM pg_class AS c
+                        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                        WHERE n.nspname = target_schema
+                          AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                          AND c.relowner = migration_owner_oid
+                          AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                    LOOP
+                        EXECUTE format(
+                            'REVOKE ALL ON TABLE %I.%I FROM PUBLIC',
+                            target_schema, object_name
+                        );
+                    END LOOP;
+
+                    FOR object_name IN
+                        SELECT c.relname
+                        FROM pg_class AS c
+                        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                        WHERE n.nspname = target_schema
+                          AND c.relkind = 'S'
+                          AND c.relowner = migration_owner_oid
+                          AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                    LOOP
+                        EXECUTE format(
+                            'REVOKE ALL ON SEQUENCE %I.%I FROM PUBLIC',
+                            target_schema, object_name
+                        );
+                    END LOOP;
 
                     FOREACH role_name IN ARRAY ARRAY[
                         'anon', 'authenticated', 'service_role'
                     ] LOOP
                         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
-                            EXECUTE format(
-                                'REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM %I',
-                                target_schema, role_name
-                            );
-                            EXECUTE format(
-                                'REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM %I',
-                                target_schema, role_name
-                            );
-                            EXECUTE format(
-                                'REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM %I',
-                                target_schema, role_name
-                            );
+                            FOR object_name IN
+                                SELECT c.relname
+                                FROM pg_class AS c
+                                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                                WHERE n.nspname = target_schema
+                                  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                                  AND c.relowner = migration_owner_oid
+                                  AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                            LOOP
+                                EXECUTE format(
+                                    'REVOKE ALL ON TABLE %I.%I FROM %I',
+                                    target_schema, object_name, role_name
+                                );
+                            END LOOP;
+
+                            FOR object_name IN
+                                SELECT c.relname
+                                FROM pg_class AS c
+                                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                                WHERE n.nspname = target_schema
+                                  AND c.relkind = 'S'
+                                  AND c.relowner = migration_owner_oid
+                                  AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                            LOOP
+                                EXECUTE format(
+                                    'REVOKE ALL ON SEQUENCE %I.%I FROM %I',
+                                    target_schema, object_name, role_name
+                                );
+                            END LOOP;
+
                             EXECUTE format(
                                 'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON TABLES FROM %I',
                                 migration_owner, target_schema, role_name
@@ -1099,6 +1147,23 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                                 migration_owner, target_schema, role_name
                             );
                         END IF;
+                    END LOOP;
+
+                    -- Functions owned by another role are handled by their owner-specific
+                    -- migrations. This loop never revokes from verifier-owned functions.
+                    FOR object_name IN
+                        SELECT p.proname
+                        FROM pg_proc AS p
+                        JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                        WHERE n.nspname = target_schema
+                          AND p.proowner = migration_owner_oid
+                          AND p.proname LIKE 'controlador\\_%' ESCAPE '\\'
+                    LOOP
+                        EXECUTE format(
+                            'REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC',
+                            target_schema
+                        );
+                        EXIT;
                     END LOOP;
 
                     EXECUTE format(
