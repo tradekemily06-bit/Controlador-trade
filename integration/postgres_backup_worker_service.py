@@ -163,7 +163,6 @@ def run_postgres_backup_worker_service(
                 if status not in {"IDLE", "COMPLETED", "LEASE_LOST", "RETRY", "FAILED"}:
                     raise RuntimeError("backup worker returned an unknown cycle status")
                 previous_state = read_state("state")
-                previous_status = read_state("last_cycle_status")
                 with state_lock:
                     last_cycle_monotonic = time.monotonic()
                 if status in {"RETRY", "FAILED", "LEASE_LOST"}:
