@@ -106,7 +106,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
             and isinstance(params, tuple)
             and len(params) == 3
         ]
-        self.assertEqual(applied_versions, list(range(1, 32)))
+        self.assertEqual(applied_versions, list(range(1, 33)))
         migration_21 = [
             params
             for sql, params in self.connection.statements
