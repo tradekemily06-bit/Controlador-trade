@@ -124,7 +124,7 @@ def test_shared_storage_backup_gate_runs_after_storage_boundaries_and_before_sid
 
     with pytest.raises(
         RuntimeError,
-        match="requires independently verified PostgreSQL",
+        match="externally supervised",
     ):
         StandaloneRuntime(runtime_dir)
 
