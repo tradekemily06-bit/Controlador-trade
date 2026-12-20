@@ -36,6 +36,12 @@ The connected project was inspected without changing it:
 
 The `public` schema has default ACLs for objects created by `postgres` that grant table, sequence, and function privileges to `anon`, `authenticated`, and `service_role`. PostgreSQL also grants function execution to `PUBLIC` by default. Supabase documents that these defaults apply to the role that creates the object and that revoking a schema-scoped function default does not remove the global `PUBLIC` function default.
 
+## Supabase Data API exposure behavior
+
+Supabase's current Data API behavior changed in 2026: newly created tables in the `public` schema are no longer automatically exposed to the Data API by default (enforced for all projects from 2026-10-30). This is separate from PostgreSQL grants and RLS. A table can exist and be correctly protected while remaining unavailable through PostgREST.
+
+The Controlador remote design uses a trusted backend PostgreSQL connection with verified OIDC tenant context; it must not depend on browser access to the Data API or on broad `anon`, `authenticated`, or `service_role` grants. Do not add grants merely to make a table appear in the REST API. If a future feature explicitly requires Data API access, review the exact table, role, RLS policies, ownership predicates, and required operations first; never expose a service-role credential to a browser.
+
 ## Migration ownership and version 33
 
 The Python migration sequence is contiguous through version 33. Version 33:
@@ -78,7 +84,8 @@ Render-specific supervision contract:
 
 - The current `systemd` report verifier is only for a host where the deployment controls systemd and can independently verify the worker PID/start-time identity. It is not a valid Render proof and must not be configured on a Render worker.
 - Render background workers run continuously but do not receive inbound traffic; Render's automatic HTTP/TCP health checks apply to web/private services, not background workers. A worker's process exit/lifecycle is platform-managed, but a live-yet-hung worker still needs an independent lease/heartbeat monitor.
-- Before using Render, implement a Render-native supervision adapter that obtains service/deploy lifecycle evidence from the Render API and separately verifies an independent lease monitor. It must distinguish platform process lifecycle from application progress, and must never convert either signal into backup/restore readiness.
+- The repository now contains a Render-native signed-evidence verifier. This closes the code-side adapter requirement only; it does not create or configure a Render service, monitor, evidence producer, or report store.
+- Deployment still requires an independently operated evidence producer that reads Render service/deploy lifecycle through a read-only API key and separately verifies PostgreSQL lease progress. It must distinguish platform process lifecycle from application progress, and must never convert either signal into backup/restore readiness.
 - Do not create a worker or deploy until that adapter, the concrete runtime factory, OIDC/secrets, and an explicit monthly spending cap are ready and approved.
 
 The code now includes a read-only `RenderBackupSupervisorReadinessAdapter`. It accepts evidence only through a separately configured `CONTROLADOR_RENDER_BACKUP_SUPERVISOR_EVIDENCE_FACTORY=module:function` and verifies an Ed25519-signed envelope against a pinned public key. The remaining Render-specific settings are:
