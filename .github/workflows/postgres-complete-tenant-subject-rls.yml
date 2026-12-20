@@ -93,6 +93,10 @@ jobs:
           -- Migration 20 also transfers functions in the dedicated security
           -- schema; pre-provision it and grant CREATE only for this test window.
           CREATE SCHEMA security AUTHORIZATION controlador_migration_login;
+          -- Supabase provides the extensions schema by default; mirror that
+          -- platform prerequisite in this isolated PostgreSQL CI database.
+          CREATE SCHEMA extensions AUTHORIZATION controlador_migration_login;
+          GRANT USAGE, CREATE ON SCHEMA extensions TO controlador_migration_login;
           GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier, controlador_identity_verifier;
           SQL
 
