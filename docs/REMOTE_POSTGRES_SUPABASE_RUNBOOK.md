@@ -6,6 +6,22 @@ This runbook documents the deployment contract. It does not apply migrations, cr
 
 The application remains in SIMULAÇÃO/read-only mode. Keep `execution_allowed=false`, `real_execution_allowed=false`, and `READ_ONLY_MISSION=True`. Do not initialize MT5, submit orders, or touch external DEMO positions.
 
+## Seven-area functional readiness (code-level, not deployment attestation)
+
+The seven visible areas and their handlers are registered in `build_standalone_application`. Registration is only a routing fact. `UnifiedEcosystemApplication.architecture()` deliberately reports every area's `functional_readiness` as `NOT_ATTESTED`; this is correct until live, tenant-scoped dependency checks and operational evidence exist. The following matrix describes the current code contract, not proof that a remote deployment is live:
+
+| Area | Implemented code path | Remaining proof or dependency |
+| --- | --- | --- |
+| Cabine de Comando | Local system/risk/operations/notification summary; remote tenant-scoped inbox can be read. | Remote operational telemetry, risk, and system status adapters are not connected. Inbox availability alone is partial readiness. |
+| Análise | Statistics, reports, market analysis, news, and calendar routing. | Remote statistics/reports need tenant-scoped decision storage; remote market/news providers need trusted tenant-aware adapters and fresh source evidence. A registered market analyzer is marked not tested. |
+| Estudo | Curriculum, learning views, replay, strategy trials, calibration, robustness, and research sizing. | Remote learning needs tenant-scoped learning state; remote trial and snapshot operations require shared durable PostgreSQL stores and signed durability evidence. Caller-supplied learning snapshots cannot self-validate. |
+| Memória | Local simulation view and tenant-scoped decision memory/outcome operations. | Remote history requires tenant memory storage. Tenant-scoped statistics and learning summaries remain explicitly adapter-required. |
+| Reserva Fiscal | Local reserve plus Brazil/domestic and foreign pending queues; remote tenant fiscal repositories. | Remote reserve and both queues require the tenant fiscal store factory and verified request context. No tax calculation or money movement is authorized. |
+| Assistente do Ecossistema | Local assistant and remote tenant assistant route. | Remote assistant requires a verified tenant context, tenant fiscal store factory, and a configured assistant. It is read-only and cannot authorize execution. |
+| Central | Local connection/SaaS/preferences/provider status; remote tenant preferences. | Remote connections and market-data providers remain disconnected; tenant preferences alone make the area partial, not ready. |
+
+Do not convert any of these code-level capabilities into an ONLINE or READY claim. The global runtime status must be based on live health/source freshness and the deployment's verified dependencies, not handler registration or a successful HTTP response. The current architecture response remains intentionally conservative until a separate readiness contract can prove each dependency in the authenticated request's tenant scope.
+
 ## Supabase project inspection (read-only)
 
 The connected project was inspected without changing it:
