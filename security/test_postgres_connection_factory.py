@@ -42,6 +42,7 @@ class EnvironmentPostgresConnectionFactoryTests(unittest.TestCase):
         }, clear=True):
             factory = EnvironmentPostgresConnectionFactory.from_environment()
             self.assertTrue(factory.shared_database)
+            self.assertFalse(factory.schema_migrations_allowed)
         with patch.dict("os.environ", {
             "CONTROLADOR_POSTGRES_DSN": "host=db.example dbname=controlador user=app sslmode=verify-full",
         }, clear=True):
