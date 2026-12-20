@@ -327,15 +327,16 @@ def test_worker_rejects_malformed_claim_fields_before_backup_execution(claim_ind
 def test_worker_rejects_invalid_materialized_occurrence_count(materialized_count):
     factory = FakeConnectionFactory(None)
 
+    class InvalidMaterializationCursor(FakeCursor):
+        def fetchone(self):
+            if self.statement and "materialize_due_occurrences" in self.statement:
+                return (materialized_count,)
+            return super().fetchone()
+
     class InvalidMaterializationConnection(FakeConnection):
         def __init__(self, responses):
             super().__init__(responses)
-            self._materialization_count = materialized_count
-
-        def fetchone(self):
-            if self.statement and "materialize_due_occurrences" in self.statement:
-                return (self._materialization_count,)
-            return super().fetchone()
+            self.cursor_instance = InvalidMaterializationCursor(responses)
 
     class InvalidMaterializationFactory(FakeConnectionFactory):
         def __call__(self):
