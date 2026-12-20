@@ -26,8 +26,12 @@ OBJECT_REF = "s3://private-backups/controlador/backup.dump?versionId=immutable-v
 def signed_manifest(private_key):
     now = datetime.now(timezone.utc)
     payload = {
-        "schema_version": 3,
+        "schema_version": 4,
         "provider": "POSTGRESQL",
+        "source_system_identifier": "1001",
+        "restore_system_identifier": "2002",
+        "source_security_inventory_sha256": "c" * 64,
+        "restored_security_inventory_sha256": "c" * 64,
         "database_host": HOST,
         "database_name": DATABASE,
         "restore_target_database": "controlador_restore",
