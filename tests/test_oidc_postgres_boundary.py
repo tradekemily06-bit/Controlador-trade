@@ -132,7 +132,7 @@ def test_boundary_injects_verified_issuer_and_clears_preseeded_identity(monkeypa
 
     response = boundary(environ, lambda status, headers: None)
 
-    assert response == [b"ok"]
+    assert list(response) == [b"ok"]
     assert captured == {
         "REMOTE_USER": "subject-1",
         "controlador.tenant_id": "tenant-1",
