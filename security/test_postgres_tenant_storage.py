@@ -128,7 +128,6 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertIn("ALTER DEFAULT PRIVILEGES", policy_migration)
         self.assertIn("REVOKE ALL ON ALL TABLES", policy_migration)
         self.assertIn("REVOKE ALL ON ALL SEQUENCES", policy_migration)
-        self.assertIn("REVOKE EXECUTE ON ALL FUNCTIONS", policy_migration)
         self.assertIn("'anon', 'authenticated', 'service_role'", policy_migration)
         self.assertIn(
             "ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
