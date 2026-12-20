@@ -74,6 +74,13 @@ The backup worker process, worker host, and readiness verifier exist in code, bu
 - An independently observable lease monitor. The worker's own heartbeat is not proof that leases are independently monitored.
 - A separate off-site backup/restore drill that produces the signed durability and backup/restore attestations.
 
+Render-specific supervision contract:
+
+- The current `systemd` report verifier is only for a host where the deployment controls systemd and can independently verify the worker PID/start-time identity. It is not a valid Render proof and must not be configured on a Render worker.
+- Render background workers run continuously but do not receive inbound traffic; Render's automatic HTTP/TCP health checks apply to web/private services, not background workers. A worker's process exit/lifecycle is platform-managed, but a live-yet-hung worker still needs an independent lease/heartbeat monitor.
+- Before using Render, implement a Render-native supervision adapter that obtains service/deploy lifecycle evidence from the Render API and separately verifies an independent lease monitor. It must distinguish platform process lifecycle from application progress, and must never convert either signal into backup/restore readiness.
+- Do not create a worker or deploy until that adapter, the concrete runtime factory, OIDC/secrets, and an explicit monthly spending cap are ready and approved.
+
 Supervisor readiness proves process supervision only. It must never be treated as backup readiness or restore proof. Supabase Cron is not enabled or configured; no schedule has been created.
 
 ## Deployment gates still open
