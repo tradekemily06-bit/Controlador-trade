@@ -81,6 +81,7 @@ def _signed_render_evidence(*, private_key=None, **overrides):
         "deploy_id": "dep-controlador-live",
         "deploy_status": "live",
         "restart_count": 1,
+        "restart_window_seconds": 3600,
         "observed_at_unix": now,
         "worker_health": {
             "state": "RUNNING",
@@ -188,6 +189,29 @@ def test_render_supervisor_adapter_fails_closed_without_independent_lease_monito
     )
 
     with pytest.raises(RenderBackupSupervisorEvidenceError, match="lease monitor is not active"):
+        adapter.readiness_report()
+
+
+def test_render_supervisor_adapter_requires_one_hour_restart_window():
+    from cryptography.hazmat.primitives import serialization
+    from integration.postgres_backup_supervisor_readiness import (
+        RenderBackupSupervisorEvidenceError,
+        RenderBackupSupervisorReadinessAdapter,
+    )
+
+    private_key, envelope = _signed_render_evidence(restart_window_seconds=300)
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    adapter = RenderBackupSupervisorReadinessAdapter(
+        evidence_provider=lambda: envelope,
+        expected_service_id="srv-controlador-backup",
+        signer_key_id="render-supervisor-key-v1",
+        public_key=public_key,
+    )
+
+    with pytest.raises(RenderBackupSupervisorEvidenceError, match="exact rolling one-hour"):
         adapter.readiness_report()
 
 
