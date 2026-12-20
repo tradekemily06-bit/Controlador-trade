@@ -176,6 +176,9 @@ class RenderBackupSupervisorReadinessAdapter:
             raise RenderBackupSupervisorEvidenceError("Render worker restart count is invalid")
         if restart_count > self.max_restarts:
             raise RenderBackupSupervisorEvidenceError("Render worker restart count exceeds the configured limit")
+        restart_window = payload.get("restart_window_seconds")
+        if isinstance(restart_window, bool) or restart_window != 3600:
+            raise RenderBackupSupervisorEvidenceError("Render restart count must cover the exact rolling one-hour window")
 
         now = time.time()
         observed = self._timestamp(payload.get("observed_at_unix"), "observed_at_unix")
@@ -220,6 +223,7 @@ class RenderBackupSupervisorReadinessAdapter:
             "service_type": "background_worker",
             "deploy_id": deploy_id,
             "restart_count": restart_count,
+            "restart_window_seconds": restart_window,
             "report_age_seconds": report_age,
             "worker_heartbeat_age_seconds": worker_age,
             "lease_monitor_active": True,
