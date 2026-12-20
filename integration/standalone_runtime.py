@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from analysis.decision_store import DecisionStore
 from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
@@ -565,6 +565,7 @@ class StandaloneRuntime:
         ctrader_oauth_refresh_tokens=None,
         ctrader_oauth_client_id: str | None = None,
         ctrader_oauth_redirect_uri: str | None = None,
+        ctrader_oauth_allowed_redirect_hosts: Sequence[str] | None = None,
         ctrader_refresh_lease_provider=None,
         ctrader_transport_factory=None,
         economic_calendar_worker=None,
@@ -862,6 +863,7 @@ class StandaloneRuntime:
                 ctrader_oauth_refresh_tokens is not None,
                 ctrader_oauth_client_id is not None,
                 ctrader_oauth_redirect_uri is not None,
+                ctrader_oauth_allowed_redirect_hosts is not None,
             ))
             self.tenant_ctrader_oauth_service = None
             self.tenant_ctrader_account_service = None
@@ -873,9 +875,10 @@ class StandaloneRuntime:
                     ctrader_oauth_cipher, ctrader_oauth_exchange_code,
                     ctrader_oauth_refresh_tokens, ctrader_oauth_client_id,
                     ctrader_oauth_redirect_uri,
+                    ctrader_oauth_allowed_redirect_hosts,
                 )):
                     raise RuntimeError(
-                        "cTrader OAuth exige cipher KMS, cliente de troca, client_id e redirect_uri"
+                        "cTrader OAuth exige cipher KMS, cliente de troca, client_id, redirect_uri e allowlist de hosts"
                     )
                 ctrader_state_vault = TenantOAuthStateVault(
                     None if tenant_oauth_state_storage is not None
@@ -897,6 +900,7 @@ class StandaloneRuntime:
                     ctrader_token_vault,
                     client_id=ctrader_oauth_client_id,
                     redirect_uri=ctrader_oauth_redirect_uri,
+                    allowed_redirect_hosts=ctrader_oauth_allowed_redirect_hosts,
                     exchange_code=ctrader_oauth_exchange_code,
                     refresh_tokens=ctrader_oauth_refresh_tokens,
                     refresh_lease_provider=ctrader_refresh_lease_provider,
