@@ -950,6 +950,17 @@ class StandaloneWSGIApplication:
                         "deployment_continuity": "PROCESS_LIFETIME_ONLY",
                     }
                 ),
+                "postgres_backup_worker_supervision": (
+                    self.runtime.backup_worker_supervision_status()
+                    if callable(getattr(self.runtime, "backup_worker_supervision_status", None))
+                    else {
+                        "worker_supervised": False,
+                        "supervision_verified": False,
+                        "status": "NOT_CONFIGURED",
+                        "backup_readiness": False,
+                        "production_claim_trusted": False,
+                    }
+                ),
                 "architecture": architecture.get("architecture", "UNKNOWN"),
                 "areas": len(architecture.get("application_areas", [])),
                 "mode": "SIMULAÇÃO",
