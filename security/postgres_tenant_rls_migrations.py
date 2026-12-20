@@ -1062,14 +1062,15 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     migration_owner_oid OID := current_user::regrole;
                     role_name TEXT;
                     object_name TEXT;
+                    function_signature TEXT;
                 BEGIN
                     IF target_schema IS NULL OR target_schema = '' THEN
                         RAISE EXCEPTION 'Controlador schema migration requires a current schema';
                     END IF;
 
-                    -- Restrict existing-object changes to Controlador-owned objects
-                    -- created by this migration owner. Never alter unrelated Supabase
-                    -- objects or objects owned by platform/security roles.
+                    -- Revoke existing grants only from Controlador objects owned by
+                    -- this migration role. Never modify unrelated Supabase objects or
+                    -- objects owned by platform/security roles.
                     FOR object_name IN
                         SELECT c.relname
                         FROM pg_class AS c
@@ -1077,7 +1078,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         WHERE n.nspname = target_schema
                           AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                           AND c.relowner = migration_owner_oid
-                          AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                          AND c.relname LIKE 'controlador!_%' ESCAPE '!'
                     LOOP
                         EXECUTE format(
                             'REVOKE ALL ON TABLE %I.%I FROM PUBLIC',
@@ -1092,7 +1093,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         WHERE n.nspname = target_schema
                           AND c.relkind = 'S'
                           AND c.relowner = migration_owner_oid
-                          AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                          AND c.relname LIKE 'controlador!_%' ESCAPE '!'
                     LOOP
                         EXECUTE format(
                             'REVOKE ALL ON SEQUENCE %I.%I FROM PUBLIC',
@@ -1111,7 +1112,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                                 WHERE n.nspname = target_schema
                                   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                                   AND c.relowner = migration_owner_oid
-                                  AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                                  AND c.relname LIKE 'controlador!_%' ESCAPE '!'
                             LOOP
                                 EXECUTE format(
                                     'REVOKE ALL ON TABLE %I.%I FROM %I',
@@ -1126,11 +1127,30 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                                 WHERE n.nspname = target_schema
                                   AND c.relkind = 'S'
                                   AND c.relowner = migration_owner_oid
-                                  AND c.relname LIKE 'controlador\\_%' ESCAPE '\\'
+                                  AND c.relname LIKE 'controlador!_%' ESCAPE '!'
                             LOOP
                                 EXECUTE format(
                                     'REVOKE ALL ON SEQUENCE %I.%I FROM %I',
                                     target_schema, object_name, role_name
+                                );
+                            END LOOP;
+
+                            FOR function_signature IN
+                                SELECT format(
+                                    '%I.%I(%s)',
+                                    n.nspname,
+                                    p.proname,
+                                    pg_get_function_identity_arguments(p.oid)
+                                )
+                                FROM pg_proc AS p
+                                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                                WHERE n.nspname = target_schema
+                                  AND p.proowner = migration_owner_oid
+                                  AND p.proname LIKE 'controlador!_%' ESCAPE '!'
+                            LOOP
+                                EXECUTE format(
+                                    'REVOKE EXECUTE ON FUNCTION %s FROM %I',
+                                    function_signature, role_name
                                 );
                             END LOOP;
 
@@ -1149,21 +1169,23 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         END IF;
                     END LOOP;
 
-                    -- Functions owned by another role are handled by their owner-specific
-                    -- migrations. This loop never revokes from verifier-owned functions.
-                    FOR object_name IN
-                        SELECT p.proname
+                    FOR function_signature IN
+                        SELECT format(
+                            '%I.%I(%s)',
+                            n.nspname,
+                            p.proname,
+                            pg_get_function_identity_arguments(p.oid)
+                        )
                         FROM pg_proc AS p
                         JOIN pg_namespace AS n ON n.oid = p.pronamespace
                         WHERE n.nspname = target_schema
                           AND p.proowner = migration_owner_oid
-                          AND p.proname LIKE 'controlador\\_%' ESCAPE '\\'
+                          AND p.proname LIKE 'controlador!_%' ESCAPE '!'
                     LOOP
                         EXECUTE format(
-                            'REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC',
-                            target_schema
+                            'REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC',
+                            function_signature
                         );
-                        EXIT;
                     END LOOP;
 
                     EXECUTE format(
