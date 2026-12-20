@@ -56,6 +56,8 @@ Important: PostgreSQL default privileges are owner-specific. The migration must 
 
 The normal runtime connection factory always sets `schema_migrations_allowed=False`. Runtime startup is read-only with respect to schema and must only verify the already-deployed schema. The migration runner independently rejects any connection factory that does not explicitly set `schema_migrations_allowed=True`, before opening a database connection; the existing shared-database and production-durability attestations remain additional gates. Schema changes belong to a separately controlled migration process using a dedicated, reviewed migration identity. No production migration has been run.
 
+Important security qualification: `schema_migrations_allowed=True` is currently a code-level fail-closed switch, not a cryptographically authenticated operator approval or a complete migration authorization workflow. A Python callable in trusted process memory can set ordinary attributes; therefore this boolean must not be treated as a security boundary against arbitrary code execution. The repository does not yet contain a production-ready dedicated migration factory that binds a short-lived approval to the exact database identity, schema owner, migration checksum set, and operator/audit record. Until that workflow exists and is reviewed, keep all production migration paths disabled; do not construct a factory with migration permission for the live Supabase project.
+
 ## Required remote runtime configuration
 
 The remote runtime fails closed unless all classified tenant repositories are configured. It requires:
