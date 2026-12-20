@@ -318,12 +318,12 @@ def backup_control_operation_migrations() -> tuple[BackupControlMigration, ...]:
                         RAISE EXCEPTION 'backup policy is not configured';
                     END IF;
                     WITH exhausted AS (
-                        SELECT run_id
-                        FROM backup_control.backup_runs
-                        WHERE status = 'RUNNING'
-                          AND lease_expires_at <= clock_timestamp()
-                          AND attempt_count >= v_policy.max_attempts
-                        ORDER BY lease_expires_at, run_id
+                        SELECT expired.run_id
+                        FROM backup_control.backup_runs AS expired
+                        WHERE expired.status = 'RUNNING'
+                          AND expired.lease_expires_at <= clock_timestamp()
+                          AND expired.attempt_count >= v_policy.max_attempts
+                        ORDER BY expired.lease_expires_at, expired.run_id
                         LIMIT v_policy.max_materialize_batch
                         FOR UPDATE SKIP LOCKED
                     )
