@@ -19,7 +19,7 @@ class _AssertionSigner:
     audience = "controlador-postgres-rls"
 
     def issue(self, **kwargs):
-        return "signed-assertion"
+        return "signed.payload"
 
 
 class _JwksClient:
