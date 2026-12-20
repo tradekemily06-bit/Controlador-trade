@@ -72,6 +72,8 @@ The remote runtime fails closed unless all classified tenant repositories are co
 
 The runtime rejects partial storage rollouts. Enabling remote access selects every classified store and fails startup if any adapter, trusted OIDC boundary, or signed restore proof is missing.
 
+The runtime's backup-mode gate now distinguishes the local SQLite scheduler from the separately hosted PostgreSQL backup worker. Shared-PostgreSQL startup rejects `CONTROLADOR_AUTOMATIC_BACKUP_ENABLED=1` and requires fresh, signed, independently verified Render/systemd worker-supervision evidence before creating runtime directories or locks. The evidence is supervision-only; signed durability and isolated restore remain separate required gates. This removes the unconditional code-path rejection of all remote startup, but does not mean the runtime can start today: the external monitor, concrete runtime factory, OIDC configuration, secrets, tenant adapters, and restore evidence are still absent.
+
 ## Backup worker and deployment continuity
 
 The backup worker process, worker host, and readiness verifier exist in code, but a real deployment still needs independently operated host components:
