@@ -1,0 +1,93 @@
+# Remote PostgreSQL and Supabase Deployment Runbook
+
+## Status and safety boundary
+
+This runbook documents the deployment contract. It does not apply migrations, create Supabase objects, provision infrastructure, create secrets, start workers, deploy the application, or enable REAL execution.
+
+The application remains in SIMULAÇÃO/read-only mode. Keep `execution_allowed=false`, `real_execution_allowed=false`, and `READ_ONLY_MISSION=True`. Do not initialize MT5, submit orders, or touch external DEMO positions.
+
+## Supabase project inspection (read-only)
+
+The connected project was inspected without changing it:
+
+- Project: `controlador-trade`, region `sa-east-1` (São Paulo), Free plan.
+- PostgreSQL 17.12.
+- `pgcrypto` is already installed in `extensions`.
+- No Controlador application tables, RLS policies, or `controlador_*` roles exist yet.
+- No Supabase migration history entries were returned.
+- No `pg_cron` or `pg_net` extension is installed.
+- Security, performance, and health advisor queries returned no lints.
+
+The `public` schema has default ACLs for objects created by `postgres` that grant table, sequence, and function privileges to `anon`, `authenticated`, and `service_role`. PostgreSQL also grants function execution to `PUBLIC` by default. Supabase documents that these defaults apply to the role that creates the object and that revoking a schema-scoped function default does not remove the global `PUBLIC` function default.
+
+## Migration ownership and version 33
+
+The Python migration sequence is contiguous through version 33. Version 33:
+
+- Revokes existing privileges only on `controlador_*` objects owned by the role executing the migration.
+- Removes default table/sequence/function grants to Supabase Data API roles for that same owner.
+- Removes the global default function EXECUTE grant to `PUBLIC` for that owner.
+- Does not attempt to alter `supabase_admin` defaults or objects owned by Supabase/security roles.
+- Does not grant new privileges to runtime roles.
+
+Important: PostgreSQL default privileges are owner-specific. The migration must run under the same database role that owns/creates the Controlador schema objects. If the deployment uses a dedicated schema owner, its own defaults must be controlled; changing another role's defaults requires PostgreSQL role membership. Do not assume that changing the migration login also changes defaults belonging to a different owner.
+
+The normal runtime connection factory always sets `schema_migrations_allowed=False`. Runtime startup is read-only with respect to schema and must only verify the already-deployed schema. Schema changes belong to a separately controlled migration process. No production migration has been run.
+
+## Required remote runtime configuration
+
+The remote runtime fails closed unless all classified tenant repositories are configured. It requires:
+
+- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1` and `CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED=1`.
+- Shared PostgreSQL DSNs with `sslmode=verify-full`, `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`, and no SQLite fallback.
+- Dedicated identity DSN: `CONTROLADOR_POSTGRES_IDENTITY_DSN`.
+- Verified OIDC issuer, audience, and HTTPS JWKS URL: `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE`, `CONTROLADOR_OIDC_JWKS_URL`.
+- A host-owned `CONTROLADOR_STANDALONE_RUNTIME_FACTORY=module:function` that injects the trusted secret resolver, provider adapter factories, PostgreSQL tenant-assertion signer, and required owner-scoped notification/push dependencies.
+- Signed, fresh durability and isolated backup/restore attestations bound to the exact database host/name and live PostgreSQL cluster identity.
+- All required stores: fiscal reserve, assistant conversations, market snapshots, strategy trials, operation learning, account and generic timeframes, economic calendar, tenant state, provider connections, decision memory, timeframe cycles, news evidence, notifications, OAuth state/tokens, MT5 relay tokens, TradingView webhooks/alerts, signal evidence, and tenant membership.
+
+The runtime rejects partial storage rollouts. Enabling remote access selects every classified store and fails startup if any adapter, trusted OIDC boundary, or signed restore proof is missing.
+
+## Backup worker and deployment continuity
+
+The backup worker process, worker host, and readiness verifier exist in code, but a real deployment still needs independently operated host components:
+
+- A deployment-owned `CONTROLADOR_POSTGRES_BACKUP_WORKER_HOST_FACTORY`.
+- A systemd unit with restart policy, watchdog, and a trustworthy health report.
+- A separate report producer configured through `CONTROLADOR_BACKUP_SUPERVISOR_REPORT_FILE`, `CONTROLADOR_BACKUP_SUPERVISOR_OWNER_UID`, and `CONTROLADOR_BACKUP_SUPERVISOR_SYSTEMD_UNIT`.
+- An independently observable lease monitor. The worker's own heartbeat is not proof that leases are independently monitored.
+- A separate off-site backup/restore drill that produces the signed durability and backup/restore attestations.
+
+Supervisor readiness proves process supervision only. It must never be treated as backup readiness or restore proof. Supabase Cron is not enabled or configured; no schedule has been created.
+
+## Deployment gates still open
+
+1. Choose the hosting provider, region, and monthly cost cap.
+2. Establish the schema-owner migration identity and a reviewed migration application process.
+3. Configure OIDC issuer/audience/JWKS and the deployment secret manager.
+4. Implement the host-owned runtime dependency factory and trusted provider adapters.
+5. Install and independently supervise the backup worker and lease monitor.
+6. Complete a real isolated backup/restore drill and publish signed evidence to the runtime host.
+7. Deploy one remote replica and verify HTTPS health, RLS isolation, persistence, recovery, and worker continuity.
+8. Validate the existing PWA on real Android/iOS devices and perform the device-off persistence test.
+
+The current topology guard allows only one remote replica. Multi-replica/high-availability claims remain blocked until a separate distributed worker/lease and failover design is validated.
+
+## Safe rollout sequence
+
+1. Review the exact migration diff and CI results.
+2. Confirm the schema-owner role and its default ACLs in a non-production database.
+3. Apply migrations only through the separately approved migration identity and process.
+4. Run read-only schema, role, ACL, RLS, and tenant/subject isolation verification.
+5. Complete signed off-site backup/restore evidence before enabling the multi-tenant runtime gate.
+6. Deploy only after provider, region, budget cap, secrets, and user approval are explicit.
+
+Never run migrations from application startup. Never use a service-role key in the browser. Never treat local/synthetic CI as proof of remote 24/7 availability.
+
+## Official references
+
+- Supabase API security and default privileges: https://supabase.com/docs/guides/api/securing-your-api
+- Supabase database functions and function EXECUTE privileges: https://supabase.com/docs/guides/database/functions
+- Supabase migration workflow and branching: https://supabase.com/docs/guides/deployment/branching/working-with-branches
+- Supabase database backups: https://supabase.com/docs/guides/platform/backups
+- Supabase Cron: https://supabase.com/docs/guides/cron
