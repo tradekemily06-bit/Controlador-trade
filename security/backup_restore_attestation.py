@@ -322,8 +322,10 @@ def verify_backup_restore_attestation(
         "security_inventory_sha256",
     )
     values = {field: _required_text(payload, field) for field in text_fields}
-    for field in ("backup_sha256", "evidence_sha256"):
+    for field in ("backup_sha256", "evidence_sha256", "security_inventory_sha256"):
         if not _SHA256_RE.fullmatch(values[field]):
+            if field == "security_inventory_sha256":
+                raise BackupRestoreAttestationError("security inventory digest is invalid")
             raise BackupRestoreAttestationError(f"{field} must be a lowercase SHA-256 digest")
     if values["source_database_id"] == values["restore_target_database_id"]:
         raise BackupRestoreAttestationError("restore target must be isolated from the source database")
