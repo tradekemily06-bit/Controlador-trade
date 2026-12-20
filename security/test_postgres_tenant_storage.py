@@ -97,7 +97,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertEqual(self.connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in self.connection.statements))
 
-    def test_composed_postgres_migration_history_is_contiguous_through_version_29(self):
+    def test_composed_postgres_migration_history_is_contiguous_through_version_31(self):
         self.storage.initialize_schema()
         applied_versions = [
             params[0]
@@ -106,7 +106,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
             and isinstance(params, tuple)
             and len(params) == 3
         ]
-        self.assertEqual(applied_versions, list(range(1, 30)))
+        self.assertEqual(applied_versions, list(range(1, 32)))
         migration_21 = [
             params
             for sql, params in self.connection.statements
@@ -117,6 +117,20 @@ class PostgresTenantStorageTests(unittest.TestCase):
         ]
         self.assertEqual(len(migration_21), 1)
         self.assertEqual(migration_21[0][1], "narrow_identity_membership_lookup")
+
+    def test_pgcrypto_migration_uses_supabase_extensions_schema(self):
+        self.storage.initialize_schema()
+        statements = [sql for sql, _ in self.connection.statements]
+        self.assertTrue(any(
+            "CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions" in sql
+            for sql in statements
+        ))
+        self.assertTrue(any(
+            "extension_schema IS DISTINCT FROM 'extensions'" in sql
+            for sql in statements
+        ))
+        self.assertTrue(any("extensions.hmac(" in sql for sql in statements))
+        self.assertFalse(any("security.hmac(" in sql for sql in statements))
 
     def test_notification_migration_renames_provider_acceptance_state(self):
         self.storage.initialize_schema()
