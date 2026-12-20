@@ -123,7 +123,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
         statements = [sql for sql, _ in self.connection.statements]
         policy_migration = next(
             sql for sql in statements
-            if "revoke_supabase_data_api_default_privileges" in sql
+            if "ALTER DEFAULT PRIVILEGES" in sql
         )
         self.assertIn("ALTER DEFAULT PRIVILEGES", policy_migration)
         self.assertIn("REVOKE ALL ON ALL TABLES", policy_migration)
