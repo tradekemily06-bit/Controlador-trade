@@ -83,7 +83,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA security
+                CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions
                 """,
                 """
                 DO $$
@@ -93,8 +93,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     FROM pg_extension AS extension
                     JOIN pg_namespace AS namespace ON namespace.oid = extension.extnamespace
                     WHERE extension.extname = 'pgcrypto';
-                    IF extension_schema IS DISTINCT FROM 'security' THEN
-                        RAISE EXCEPTION 'pgcrypto must be installed in the locked security schema';
+                    IF extension_schema IS DISTINCT FROM 'extensions' THEN
+                        RAISE EXCEPTION 'pgcrypto must be installed in the Supabase-compatible extensions schema';
                     END IF;
                 END
                 $$
@@ -193,7 +193,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     IF signing_secret IS NULL THEN
                         RETURN NULL;
                     END IF;
-                    expected_signature := security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
+                    expected_signature := extensions.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
                     supplied_signature := decode(signature_part, 'hex');
                     IF NOT security.bytea_equal_full_scan(expected_signature, supplied_signature) THEN
                         RETURN NULL;
@@ -334,7 +334,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         '='
                     );
                     signature_part := encode(
-                        security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256'),
+                        extensions.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256'),
                         'hex'
                     );
                     RETURN payload_part || '.' || signature_part;
