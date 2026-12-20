@@ -126,7 +126,7 @@ class PostgresTenantStorageTests(unittest.TestCase):
             if "ALTER DEFAULT PRIVILEGES" in sql
         )
         self.assertIn("ALTER DEFAULT PRIVILEGES", policy_migration)
-        self.assertIn("REVOKE ALL ON ALL TABLES", policy_migration)
+        self.assertIn("REVOKE ALL ON TABLE", policy_migration)
         self.assertIn("relowner = migration_owner_oid", policy_migration)
         self.assertIn("relname LIKE 'controlador", policy_migration)
         self.assertNotIn("REVOKE ALL ON ALL TABLES IN SCHEMA", policy_migration)
