@@ -81,6 +81,17 @@ Render-specific supervision contract:
 - Before using Render, implement a Render-native supervision adapter that obtains service/deploy lifecycle evidence from the Render API and separately verifies an independent lease monitor. It must distinguish platform process lifecycle from application progress, and must never convert either signal into backup/restore readiness.
 - Do not create a worker or deploy until that adapter, the concrete runtime factory, OIDC/secrets, and an explicit monthly spending cap are ready and approved.
 
+The code now includes a read-only `RenderBackupSupervisorReadinessAdapter`. It accepts evidence only through a separately configured `CONTROLADOR_RENDER_BACKUP_SUPERVISOR_EVIDENCE_FACTORY=module:function` and verifies an Ed25519-signed envelope against a pinned public key. The remaining Render-specific settings are:
+
+- `CONTROLADOR_RENDER_BACKUP_WORKER_SERVICE_ID`: exact Render background-worker service ID.
+- `CONTROLADOR_RENDER_BACKUP_SUPERVISOR_KEY_ID` and `CONTROLADOR_RENDER_BACKUP_SUPERVISOR_PUBLIC_KEY_B64`: pinned monitor signing identity; only the public key belongs in the application runtime.
+- `CONTROLADOR_RENDER_BACKUP_SUPERVISOR_MAX_AGE_SECONDS` and `CONTROLADOR_RENDER_BACKUP_SUPERVISOR_MAX_RESTARTS`: bounded freshness and restart limits.
+
+The signed payload contract requires the monitor to normalize Render's service suspension field to `service_suspended=false`, confirm service type `background_worker`, confirm a current deploy with status `live`, and count `server_restarted` events for the exact rolling 3600-second window. It must also include a fresh worker health heartbeat and a separately observed PostgreSQL lease monitor with `worker_progress_verified=true`. The runtime verifies the signature, exact service ID, freshness, one-hour restart window, worker heartbeat, and lease-monitor timestamps. Unknown, stale, unsigned, suspended, non-live, or unmonitored states fail closed.
+
+The evidence factory must read Render state using a Render API key restricted to read-only service access; it must never receive deploy, restart, suspend, or configuration-write permissions. Its monitoring process must be independent of the backup worker. Do not put the Render API key or signing private key in the web application, the backup worker, source control, or the runtime's public-key configuration. The evidence provider's transport and storage are still deployment work; no Render API key, signer, monitor service, or report store has been configured or created.
+
+
 Supervisor readiness proves process supervision only. It must never be treated as backup readiness or restore proof. Supabase Cron is not enabled or configured; no schedule has been created.
 
 ## Deployment gates still open
