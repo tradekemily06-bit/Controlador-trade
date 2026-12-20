@@ -89,12 +89,17 @@ def test_multi_tenant_gate_consumes_once_across_distinct_logins_to_same_database
 
 def test_multi_tenant_gate_rejects_conflicting_restore_proofs_for_same_database() -> None:
     adapters = _fully_attested_adapters()
+    conflicting_proof = _SharedDurableProvider()
     for adapter in adapters.values():
         for attribute in ("_connection_factory", "_read_connection_factory", "_ingest_connection_factory"):
             provider = getattr(adapter, attribute, None)
             if provider is not None:
                 provider.database_host = "shared-postgres.test"
                 provider.database_name = "controlador-test"
+    # One login presents a different signed proof for the same physical DB.
+    conflicting_provider = adapters["news_evidence_storage"]._connection_factory
+    conflicting_provider.backup_restore_attestation = conflicting_proof.backup_restore_attestation
+    conflicting_provider.backup_restore_public_keys = conflicting_proof.backup_restore_public_keys
     with pytest.raises(RuntimeError, match="production-durability"):
         validate_multi_tenant_storage_gate(
             required=True,
@@ -189,7 +194,7 @@ def test_multi_tenant_gate_accepts_bound_service_news_provider_restore_attestati
     provider.backup_restore_public_keys = canonical.backup_restore_public_keys
     adapters["news_evidence_storage"] = NewsEvidenceAdapter()
     validate_multi_tenant_storage_gate(required=True, configured_adapters=adapters)
-    assert len(provider._consumed_attestations) == 1
+    assert len(adapters["tenant_fiscal_storage"]._connection_factory._consumed_attestations) == 1
 
 
 class _AttestedAdapter:
