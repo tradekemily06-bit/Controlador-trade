@@ -136,10 +136,9 @@ def run_postgres_backup_worker_service(
                             return
     
                 update_state(cycle_in_progress=True, cycle_started_at_unix=time.time())
-                # Respect the report throttle for repeated identical RUNNING
-                # snapshots. The heartbeat thread publishes during long cycles,
-                # while state transitions are still forced below.
-                report()
+                # Publish the in-progress transition immediately; the
+                # heartbeat thread keeps it fresh throughout long-running cycles.
+                report(force=True)
                 heartbeat_thread = threading.Thread(
                     target=publish_cycle_heartbeat,
                     name="postgres-backup-health-heartbeat",
