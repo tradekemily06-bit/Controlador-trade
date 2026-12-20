@@ -58,6 +58,12 @@ class BackupArtifact:
 
 
 @dataclass(frozen=True)
+class DatabaseSecurityEvidence:
+    system_identifier: str
+    security_inventory_sha256: str
+
+
+@dataclass(frozen=True)
 class StoredBackupEvidence:
     object_ref: str
     kms_key_ref: str
@@ -94,13 +100,15 @@ class ImmutableObjectStoreAdapter(Protocol):
 
 
 class IsolatedRestoreAdapter(Protocol):
+    def capture_source_evidence(self, source: DatabaseIdentity) -> DatabaseSecurityEvidence: ...
+
     def restore_and_verify(
         self,
         object_ref: str,
         target: DatabaseIdentity,
         expected_sha256: str,
         *,
-        source: DatabaseIdentity,
+        source_evidence: DatabaseSecurityEvidence,
     ) -> IsolatedRestoreEvidence: ...
 
 
@@ -225,6 +233,19 @@ def run_postgres_backup_restore_drill(
 
     read_clock = clock or (lambda: datetime.now(timezone.utc))
     started_at = _utc(read_clock(), "orchestration clock")
+    try:
+        source_evidence = restore_adapter.capture_source_evidence(source)
+    except Exception as exc:
+        raise BackupRestoreOrchestrationError("source PostgreSQL security inventory could not be captured before backup") from exc
+    if (
+        not isinstance(source_evidence, DatabaseSecurityEvidence)
+        or not isinstance(source_evidence.system_identifier, str)
+        or not source_evidence.system_identifier.isdigit()
+        or int(source_evidence.system_identifier) <= 0
+        or not isinstance(source_evidence.security_inventory_sha256, str)
+        or not _SHA256.fullmatch(source_evidence.security_inventory_sha256)
+    ):
+        raise BackupRestoreOrchestrationError("source PostgreSQL cluster/security inventory evidence is invalid")
     retain_until = started_at + timedelta(days=retention_days)
     destination = Path(manifest_path)
 
@@ -261,7 +282,10 @@ def run_postgres_backup_restore_drill(
             )
 
         restored = restore_adapter.restore_and_verify(
-            stored.object_ref, restore_target, checksum, source=source
+            stored.object_ref,
+            restore_target,
+            checksum,
+            source_evidence=source_evidence,
         )
         restored.target.validate("restored target")
         if restored.target != restore_target:
