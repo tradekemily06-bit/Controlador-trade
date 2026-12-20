@@ -1069,7 +1069,6 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     -- never Supabase's browser-facing Data API roles.
                     EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC', target_schema);
                     EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM PUBLIC', target_schema);
-                    EXECUTE format('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC', target_schema);
 
                     FOREACH role_name IN ARRAY ARRAY[
                         'anon', 'authenticated', 'service_role'
