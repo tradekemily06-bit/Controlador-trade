@@ -69,8 +69,8 @@ The runtime rejects partial storage rollouts. Enabling remote access selects eve
 The backup worker process, worker host, and readiness verifier exist in code, but a real deployment still needs independently operated host components:
 
 - A deployment-owned `CONTROLADOR_POSTGRES_BACKUP_WORKER_HOST_FACTORY`.
-- A systemd unit with restart policy, watchdog, and a trustworthy health report.
-- A separate report producer configured through `CONTROLADOR_BACKUP_SUPERVISOR_REPORT_FILE`, `CONTROLADOR_BACKUP_SUPERVISOR_OWNER_UID`, and `CONTROLADOR_BACKUP_SUPERVISOR_SYSTEMD_UNIT`.
+- If self-hosting on a Linux VM only: a systemd unit with restart policy, watchdog, and a trustworthy health report.
+- If self-hosting on a Linux VM only: a separate report producer configured through `CONTROLADOR_BACKUP_SUPERVISOR_REPORT_FILE`, `CONTROLADOR_BACKUP_SUPERVISOR_OWNER_UID`, and `CONTROLADOR_BACKUP_SUPERVISOR_SYSTEMD_UNIT`.
 - An independently observable lease monitor. The worker's own heartbeat is not proof that leases are independently monitored.
 - A separate off-site backup/restore drill that produces the signed durability and backup/restore attestations.
 
