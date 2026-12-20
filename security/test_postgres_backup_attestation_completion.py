@@ -143,7 +143,7 @@ class FakeS3Reader:
             "ServerSideEncryption": "aws:kms",
             "SSEKMSKeyId": "arn:aws:kms:sa-east-1:111122223333:key/data-key",
             "ObjectLockMode": self.object_lock_mode,
-            "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=7),
+            "ObjectLockRetainUntilDate": self.retention_until,
             "Metadata": {"sha256": "a" * 64},
         }
 
