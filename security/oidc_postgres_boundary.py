@@ -195,6 +195,18 @@ class OIDCPostgresTenantBoundary:
             return None
 
     def __call__(self, environ: dict[str, Any], start_response: Callable) -> Iterable[bytes]:
+        # Never trust identity values that may have been pre-seeded by an
+        # upstream WSGI layer or test harness. This boundary is the sole issuer
+        # of the trusted identity namespace, including on self-authenticated
+        # route exceptions.
+        for identity_key in (
+            "REMOTE_USER",
+            "controlador.tenant_id",
+            "controlador.identity_verified",
+            "controlador.identity_issuer",
+        ):
+            environ.pop(identity_key, None)
+
         method = str(environ.get("REQUEST_METHOD", "GET")).upper()
         path = str(environ.get("PATH_INFO", "/"))
         if method == "OPTIONS":
@@ -230,6 +242,7 @@ class OIDCPostgresTenantBoundary:
         environ["REMOTE_USER"] = subject_id
         environ["controlador.tenant_id"] = tenant_id
         environ["controlador.identity_verified"] = True
+        environ["controlador.identity_issuer"] = self.issuer
 
         # Cover eager DB work performed while the WSGI app is called.
         from security.postgres_tenant_context import postgres_tenant_assertion_scope
