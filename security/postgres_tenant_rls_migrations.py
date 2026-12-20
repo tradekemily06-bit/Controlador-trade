@@ -1049,4 +1049,74 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 "RESET ROLE",
             ),
         ),
+
+        PostgresMigration(
+            version=33,
+            name="revoke_supabase_data_api_default_privileges",
+            statements=(
+                """
+                DO $$
+                DECLARE
+                    target_schema TEXT := current_schema();
+                    migration_owner TEXT := current_user;
+                    role_name TEXT;
+                BEGIN
+                    IF target_schema IS NULL OR target_schema = '' THEN
+                        RAISE EXCEPTION 'Controlador schema migration requires a current schema';
+                    END IF;
+
+                    -- The Controlador runtime uses its own OIDC/RLS database roles,
+                    -- never Supabase's browser-facing Data API roles.
+                    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+                    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
+                    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+
+                    FOREACH role_name IN ARRAY ARRAY[
+                        'anon', 'authenticated', 'service_role'
+                    ] LOOP
+                        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+                            EXECUTE format(
+                                'REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM %I',
+                                target_schema, role_name
+                            );
+                            EXECUTE format(
+                                'REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM %I',
+                                target_schema, role_name
+                            );
+                            EXECUTE format(
+                                'REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM %I',
+                                target_schema, role_name
+                            );
+                            EXECUTE format(
+                                'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON TABLES FROM %I',
+                                migration_owner, target_schema, role_name
+                            );
+                            EXECUTE format(
+                                'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON SEQUENCES FROM %I',
+                                migration_owner, target_schema, role_name
+                            );
+                            EXECUTE format(
+                                'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE EXECUTE ON FUNCTIONS FROM %I',
+                                migration_owner, target_schema, role_name
+                            );
+                        END IF;
+                    END LOOP;
+
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON TABLES FROM PUBLIC',
+                        migration_owner, target_schema
+                    );
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON SEQUENCES FROM PUBLIC',
+                        migration_owner, target_schema
+                    );
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+                        migration_owner, target_schema
+                    );
+                END
+                $$
+                """
+            ),
+        ),
     )
