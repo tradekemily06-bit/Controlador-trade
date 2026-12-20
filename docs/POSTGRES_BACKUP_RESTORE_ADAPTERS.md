@@ -5,7 +5,7 @@ Concrete adapters live in \`security/postgres_backup_restore_adapters.py\`:
 
 - \`SubprocessPostgreSQLDumpAdapter\`: runs \`pg_dump --format=custom\`, with credentials supplied through an injected libpq environment resolver. It requires \`sslmode=verify-full\`, a trusted root certificate and a restricted \`PGPASSFILE\`; on Windows it additionally requires a host-injected ACL verifier that proves only the approved service identity can read the file; credentials are never command-line arguments. On Windows, unit tests simulate the platform boundary and prove that missing, broad, or unverifiable ACL evidence blocks pg_dump/pg_restore; the deployment must still supply a real ACL verifier.
 - \`S3ObjectLockKMSAdapter\`: requires an enabled versioned bucket with Object Lock, rejects a bucket in the same region as the source database using the `x-amz-bucket-region` response header from `HeadBucket`, uploads using SSE-KMS and COMPLIANCE retention, then reads back the exact version, metadata, retention and complete object bytes before returning evidence.
-- \`S3IsolatedPostgreSQLRestoreAdapter\`: downloads the exact S3 version, verifies SHA-256, runs \`pg_restore\` against the explicitly supplied target, connects to that target over verified TLS and requires deployment-supplied integrity and schema-version callbacks.
+- \`S3IsolatedPostgreSQLRestoreAdapter\`: captures source cluster identity and RLS/security inventory before \`pg_dump\`, downloads the exact S3 version, verifies SHA-256, runs \`pg_restore\` against the explicitly supplied target, connects to that target over verified TLS and requires deployment-supplied integrity, schema-version, and live database-evidence callbacks. The restored cluster ID must differ from the source, and the restored security-inventory digest must match the pre-dump source digest.
 - \`AWSKMSManifestSigner\`: signs canonical manifest bytes using an asymmetric Ed25519 KMS key (\`ECC_NIST_EDWARDS25519\`) and \`ED25519_SHA_512\` with \`MessageType=RAW\`. The KMS private key is never exported.
 
 ## Composition contract
@@ -17,6 +17,7 @@ The deployment must inject:
 - a source region distinct from the S3 bucket region; the symmetric SSE-KMS encryption key ARN must be in the bucket region (the Ed25519 manifest-signing key is a separate asymmetric key);
 - an isolated restore target with a different host and database from the source;
 - application-specific integrity and schema-version callbacks for the restored database;
+- a `database_evidence_provider(DatabaseIdentity)` callback that opens the named database over verified TLS and returns its live `system_identifier` plus a SHA-256 fingerprint of RLS/security catalog state (policies, roles, memberships, ownership, ACLs and default privileges). The coordinator captures source evidence before `pg_dump`, then captures restored-target evidence after `pg_restore`; missing, malformed, changed, or same-cluster evidence blocks the manifest;
 - trusted Ed25519 public keys for manifest verification.
 
 Example (credentials, clients, identities and callbacks intentionally supplied by the host):
@@ -45,6 +46,7 @@ restore = S3IsolatedPostgreSQLRestoreAdapter(
     pg_environment_for,
     integrity_verifier=verify_application_data,
     schema_version_provider=read_schema_version,
+    database_evidence_provider=read_live_cluster_and_security_inventory,
     passfile_acl_verifier=verify_restrictive_pgpass_acl,  # mandatory on Windows
 )
 signer = AWSKMSManifestSigner(kms_client, key_arn=manifest_signing_key_arn)
