@@ -1067,9 +1067,9 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
 
                     -- The Controlador runtime uses its own OIDC/RLS database roles,
                     -- never Supabase's browser-facing Data API roles.
-                    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
-                    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
-                    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+                    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC', target_schema);
+                    EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM PUBLIC', target_schema);
+                    EXECUTE format('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC', target_schema);
 
                     FOREACH role_name IN ARRAY ARRAY[
                         'anon', 'authenticated', 'service_role'
