@@ -431,6 +431,7 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                 "entry_price": 1.1,
                 "stop_price": 1.095,
                 "available_margin": 10000.0,
+                "existing_open_risk_account_currency": 0.0,
                 "round_trip_cost_per_lot_account_currency": 2.0,
                 "cost_source_id": "caller-broker-costs",
                 "cost_observed_at": datetime.now(timezone.utc).isoformat(),
