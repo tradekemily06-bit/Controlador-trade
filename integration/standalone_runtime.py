@@ -373,7 +373,7 @@ def _verify_remote_backup_worker_supervision(adapter: Any, *, required: bool) ->
         }
     if adapter is None or not callable(getattr(adapter, "readiness_report", None)):
         raise RuntimeError(
-            "remote startup requires a configured, externally supervised PostgreSQL backup worker"
+            "remote startup requires an externally supervised PostgreSQL backup worker with independently verified evidence"
         )
     try:
         report = adapter.readiness_report()
