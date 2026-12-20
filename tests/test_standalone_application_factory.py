@@ -873,7 +873,7 @@ def test_remote_study_snapshot_write_uses_verified_tenant_storage_end_to_end():
             "sources": {
                 "source-1": {
                     "source_id": "source-1", "source_type": "LINK",
-                    "uri": "https://example.com/study", "status": "PENDING",
+                    "uri": "https://example.com/study", "status": "QUARANTINED",
                     "content_verified": False, "security_checked": False,
                     "knowledge_validated": False,
                 }
