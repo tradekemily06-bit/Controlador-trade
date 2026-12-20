@@ -48,7 +48,7 @@ The Python migration sequence is contiguous through version 33. Version 33:
 
 Important: PostgreSQL default privileges are owner-specific. The migration must run under the same database role that owns/creates the Controlador schema objects. If the deployment uses a dedicated schema owner, its own defaults must be controlled; changing another role's defaults requires PostgreSQL role membership. Do not assume that changing the migration login also changes defaults belonging to a different owner.
 
-The normal runtime connection factory always sets `schema_migrations_allowed=False`. Runtime startup is read-only with respect to schema and must only verify the already-deployed schema. Schema changes belong to a separately controlled migration process. No production migration has been run.
+The normal runtime connection factory always sets `schema_migrations_allowed=False`. Runtime startup is read-only with respect to schema and must only verify the already-deployed schema. The migration runner independently rejects any connection factory that does not explicitly set `schema_migrations_allowed=True`, before opening a database connection; the existing shared-database and production-durability attestations remain additional gates. Schema changes belong to a separately controlled migration process using a dedicated, reviewed migration identity. No production migration has been run.
 
 ## Required remote runtime configuration
 
