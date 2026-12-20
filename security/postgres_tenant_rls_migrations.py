@@ -86,6 +86,12 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions
                 """,
                 """
+                GRANT USAGE ON SCHEMA extensions TO controlador_rls_verifier
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION extensions.hmac(BYTEA, BYTEA, TEXT) TO controlador_rls_verifier
+                """,
+                """
                 DO $$
                 DECLARE extension_schema TEXT;
                 BEGIN
