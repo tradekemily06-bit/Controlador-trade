@@ -41,11 +41,43 @@ def test_shared_storage_rejects_legacy_sqlite_backup_scheduler():
         _validate_backup_scheduler_mode(True, shared_storage_required=True)
 
 
-def test_shared_storage_rejects_startup_without_native_backup_scheduler():
+def test_shared_storage_rejects_startup_without_external_worker_supervision():
     import pytest
 
-    with pytest.raises(RuntimeError, match="requires an integrated PostgreSQL-native backup scheduler"):
+    with pytest.raises(RuntimeError, match="requires independently verified PostgreSQL"):
         _validate_backup_scheduler_mode(False, shared_storage_required=True)
+
+
+def test_shared_storage_accepts_separately_supervised_postgres_worker():
+    report = {
+        "worker_supervised": True,
+        "supervision_verified": True,
+        "backup_readiness": False,
+        "production_claim_trusted": False,
+    }
+
+    assert _validate_backup_scheduler_mode(
+        False,
+        shared_storage_required=True,
+        postgres_backup_worker_supervision=report,
+    ) is None
+
+
+def test_shared_storage_rejects_supervisor_claiming_backup_readiness():
+    import pytest
+
+    report = {
+        "worker_supervised": True,
+        "supervision_verified": True,
+        "backup_readiness": True,
+        "production_claim_trusted": True,
+    }
+    with pytest.raises(RuntimeError, match="must not be promoted"):
+        _validate_backup_scheduler_mode(
+            False,
+            shared_storage_required=True,
+            postgres_backup_worker_supervision=report,
+        )
 
 
 def test_backup_scheduler_mode_requires_boolean_flags():
@@ -76,7 +108,7 @@ def test_shared_storage_backup_gate_runs_after_storage_boundaries_and_before_sid
 
     with pytest.raises(
         RuntimeError,
-        match="requires an integrated PostgreSQL-native backup scheduler",
+        match="requires independently verified PostgreSQL",
     ):
         StandaloneRuntime(runtime_dir)
 
