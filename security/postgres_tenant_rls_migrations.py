@@ -1019,4 +1019,5 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
             ),
+        ),
     )
