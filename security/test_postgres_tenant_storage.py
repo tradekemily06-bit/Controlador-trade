@@ -131,6 +131,9 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertIn("relname LIKE 'controlador", policy_migration)
         self.assertNotIn("REVOKE ALL ON ALL TABLES IN SCHEMA", policy_migration)
         self.assertNotIn("REVOKE ALL ON ALL SEQUENCES IN SCHEMA", policy_migration)
+        self.assertIn("p.proowner = migration_owner_oid", policy_migration)
+        self.assertIn("ESCAPE '!'", policy_migration)
+        self.assertNotIn("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA", policy_migration)
         self.assertIn("'anon', 'authenticated', 'service_role'", policy_migration)
         self.assertIn(
             "ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
