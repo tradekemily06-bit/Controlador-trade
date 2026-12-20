@@ -184,6 +184,9 @@ def test_multi_tenant_gate_accepts_bound_service_news_provider_restore_attestati
     class NewsEvidenceAdapter:
         connection_factory = bound
 
+    canonical = adapters["tenant_fiscal_storage"]._connection_factory
+    provider.backup_restore_attestation = canonical.backup_restore_attestation
+    provider.backup_restore_public_keys = canonical.backup_restore_public_keys
     adapters["news_evidence_storage"] = NewsEvidenceAdapter()
     validate_multi_tenant_storage_gate(required=True, configured_adapters=adapters)
     assert len(provider._consumed_attestations) == 1
@@ -213,6 +216,22 @@ def _fully_attested_adapters():
     adapters["economic_calendar_store"] = _AttestedCalendarAdapter()
     adapters["tenant_connection_timeframe_storage"] = _ReadyWorkerAdapter()
     adapters["tenant_membership_resolver"] = _TrustedMembershipAdapter()
+    providers = []
+    for adapter in adapters.values():
+        for attribute in (
+            "_connection_factory",
+            "_read_connection_factory",
+            "_ingest_connection_factory",
+        ):
+            provider = getattr(adapter, attribute, None)
+            if provider is not None:
+                providers.append(provider)
+    # Every login to the same physical database must present the same signed
+    # restore proof; independently minted proofs are intentionally rejected.
+    canonical = providers[0]
+    for provider in providers[1:]:
+        provider.backup_restore_attestation = canonical.backup_restore_attestation
+        provider.backup_restore_public_keys = canonical.backup_restore_public_keys
     return adapters
 
 
