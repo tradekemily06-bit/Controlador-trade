@@ -355,6 +355,51 @@ def _cleanup_failed_startup(process_lock: Any, workers: tuple[tuple[Any, str], .
     return still_running
 
 
+def _verify_remote_backup_worker_supervision(adapter: Any, *, required: bool) -> Mapping[str, Any]:
+    """Require independently supervised PostgreSQL backup worker before remote startup.
+
+    This proves only process supervision. Database durability and restore evidence
+    remain independently enforced by the multi-tenant storage attestation gate.
+    """
+    if type(required) is not bool:
+        raise TypeError("required must be a boolean")
+    if not required:
+        return {
+            "worker_supervised": False,
+            "supervision_verified": False,
+            "status": "NOT_REQUIRED_LOCAL_RUNTIME",
+            "backup_readiness": False,
+            "production_claim_trusted": False,
+        }
+    if adapter is None or not callable(getattr(adapter, "readiness_report", None)):
+        raise RuntimeError(
+            "remote startup requires a configured, externally supervised PostgreSQL backup worker"
+        )
+    try:
+        report = adapter.readiness_report()
+    except Exception as exc:
+        raise RuntimeError(
+            "remote startup blocked: PostgreSQL backup worker supervision evidence is missing or invalid"
+        ) from exc
+    if not isinstance(report, Mapping) or (
+        report.get("worker_supervised") is not True
+        or report.get("supervision_verified") is not True
+    ):
+        raise RuntimeError(
+            "remote startup blocked: PostgreSQL backup worker is not independently supervised"
+        )
+    # Do not promote supervision into backup/restore proof. The verifier
+    # deliberately reports these fields as false until separate attestations pass.
+    if (
+        report.get("backup_readiness") is not False
+        or report.get("production_claim_trusted") is not False
+    ):
+        raise RuntimeError(
+            "backup supervisor report violates the supervision-only evidence contract"
+        )
+    return dict(report)
+
+
 def _validate_backup_scheduler_mode(
     backup_enabled: bool, *, shared_storage_required: bool
 ) -> None:
@@ -703,13 +748,18 @@ class StandaloneRuntime:
         backup_worker_readiness_adapter = (
             build_backup_supervisor_readiness_adapter_from_environment()
         )
+        self.remote_persistence_required = remote_persistence_required
+        self.backup_worker_readiness_adapter = backup_worker_readiness_adapter
+        self.backup_worker_supervision_startup_report = _verify_remote_backup_worker_supervision(
+            backup_worker_readiness_adapter,
+            required=remote_persistence_required,
+        )
         self.runtime_dir = Path(
             runtime_dir or os.getenv("CONTROLADOR_RUNTIME_DIR", ".runtime-standalone")
         ).resolve()
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         # This adapter only verifies a separately produced supervisor report.
         # It never starts a worker and cannot prove database or restore readiness.
-        self.backup_worker_readiness_adapter = backup_worker_readiness_adapter
         self.process_lock = RuntimeProcessLock(self.runtime_dir / "standalone-app.lock")
         self.process_lock.acquire()
         self.closed = False
@@ -1824,6 +1874,23 @@ class StandaloneRuntime:
                     kwargs, generic_tenant_storage, selected
                 )
         return cls(**kwargs)
+
+    def backup_worker_supervision_status(self) -> Mapping[str, Any]:
+        """Return fresh supervision evidence without overstating backup readiness."""
+        try:
+            return _verify_remote_backup_worker_supervision(
+                self.backup_worker_readiness_adapter,
+                required=self.remote_persistence_required,
+            )
+        except Exception as exc:
+            return {
+                "worker_supervised": False,
+                "supervision_verified": False,
+                "status": "UNVERIFIED",
+                "error_type": type(exc).__name__,
+                "backup_readiness": False,
+                "production_claim_trusted": False,
+            }
 
     def close(self) -> None:
         if self.closed:
