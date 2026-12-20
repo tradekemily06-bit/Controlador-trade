@@ -11,6 +11,7 @@ from security.backup_restore_attestation import verify_backup_restore_attestatio
 from security.postgres_backup_restore_orchestrator import (
     BackupRestoreOrchestrationError,
     DatabaseIdentity,
+    DatabaseSecurityEvidence,
     IsolatedRestoreEvidence,
     StoredBackupEvidence,
     run_postgres_backup_restore_drill,
@@ -45,7 +46,14 @@ class FakeRestore:
     def __init__(self, completed_at: datetime) -> None:
         self.completed_at = completed_at
 
-    def restore_and_verify(self, object_ref, target, expected_sha256):
+    def capture_source_evidence(self, source):
+        assert source.host == "primary.db.internal"
+        return DatabaseSecurityEvidence(
+            system_identifier="1001",
+            security_inventory_sha256="c" * 64,
+        )
+
+    def restore_and_verify(self, object_ref, target, expected_sha256, *, source_evidence):
         assert object_ref.endswith("versionId=version-0001")
         assert len(expected_sha256) == 64
         return IsolatedRestoreEvidence(
@@ -55,6 +63,10 @@ class FakeRestore:
             integrity_verified=True,
             isolated_restore_verified=True,
             schema_version="26",
+            source_system_identifier=source_evidence.system_identifier,
+            restore_system_identifier="2002",
+            source_security_inventory_sha256=source_evidence.security_inventory_sha256,
+            restored_security_inventory_sha256="c" * 64,
         )
 
 
@@ -216,5 +228,5 @@ def test_orchestrator_emits_runtime_signed_attestation_after_restore(tmp_path):
     )
     assert verified.source_database_id == "primary.db.internal/controlador"
     assert verified.restore_target_database_id == "isolated-restore.internal/controlador_restore"
-    assert verified.schema_version == "3"  # durability manifest schema version, not DB migration version
+    assert verified.schema_version == "4"  # durability manifest schema version, not DB migration version
 
