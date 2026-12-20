@@ -50,6 +50,7 @@ class Connection:
 
 class Factory:
     shared_database = True
+    schema_migrations_allowed = True
     production_durable = True
 
     def __init__(self, connection):
@@ -124,6 +125,19 @@ class PostgresSchemaMigrationTests(unittest.TestCase):
         with self.assertRaises(PostgresMigrationError):
             apply_postgres_migrations(Factory(connection), (self.migrations[1],))
         self.assertEqual(connection.statements, [])
+
+    def test_rejects_factory_without_explicit_schema_migration_permission_before_connecting(self):
+        connection = Connection()
+
+        class ReadOnlyFactory(Factory):
+            schema_migrations_allowed = False
+
+        with self.assertRaisesRegex(RuntimeError, "explicit PostgreSQL schema migration permission"):
+            apply_postgres_migrations(ReadOnlyFactory(connection), self.migrations)
+        self.assertEqual(connection.statements, [])
+        self.assertEqual(connection.commits, 0)
+        self.assertEqual(connection.rollbacks, 0)
+        self.assertFalse(connection.closed)
 
     def test_rejects_unattested_provider(self):
         def factory():
