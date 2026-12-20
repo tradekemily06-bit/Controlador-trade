@@ -130,6 +130,10 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertIn("REVOKE ALL ON ALL SEQUENCES", policy_migration)
         self.assertIn("REVOKE EXECUTE ON ALL FUNCTIONS", policy_migration)
         self.assertIn("'anon', 'authenticated', 'service_role'", policy_migration)
+        self.assertIn(
+            "ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
+            policy_migration,
+        )
 
     def test_pgcrypto_migration_uses_supabase_extensions_schema(self):
         self.storage.initialize_schema()
