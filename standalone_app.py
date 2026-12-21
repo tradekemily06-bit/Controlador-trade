@@ -2682,6 +2682,26 @@ def _runtime_from_environment() -> StandaloneRuntime:
     return runtime
 
 
+def _configured_bind_port() -> int:
+    """Prefer the platform-provided PORT while retaining the local override.
+
+    An explicitly present but malformed PORT is an error; do not silently
+    bind to a different port than the hosting platform routes to.
+    """
+    raw = (
+        os.environ["PORT"]
+        if "PORT" in os.environ
+        else os.getenv("CONTROLADOR_BIND_PORT", "8765")
+    )
+    try:
+        port = int(raw, 10)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("PORT/CONTROLADOR_BIND_PORT deve ser um inteiro válido") from exc
+    if not 1 <= port <= 65535:
+        raise RuntimeError("PORT/CONTROLADOR_BIND_PORT deve estar entre 1 e 65535")
+    return port
+
+
 def main() -> None:
     host = os.getenv("CONTROLADOR_BIND_HOST", "127.0.0.1")
     _validate_bind_security(host)
@@ -2692,7 +2712,7 @@ def main() -> None:
         # + PostgreSQL assertion boundary for remote access. Do not verify the
         # same bearer token again in a second, weaker middleware layer.
         application = create_application(runtime)
-        port = int(os.getenv("CONTROLADOR_BIND_PORT", "8765"))
+        port = _configured_bind_port()
         server = make_server(host, port, application, server_class=ThreadingWSGIServer)
         server.serve_forever()
     finally:
