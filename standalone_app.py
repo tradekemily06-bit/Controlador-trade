@@ -2575,7 +2575,7 @@ class StandaloneWSGIApplication:
 
 
 def create_application(runtime: StandaloneRuntime | None = None):
-    owned_runtime = runtime or StandaloneRuntime.from_environment()
+    owned_runtime = runtime if runtime is not None else _runtime_from_environment()
     application = StandaloneWSGIApplication(owned_runtime)
     remote_required = os.getenv(
         "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
