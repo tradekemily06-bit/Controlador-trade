@@ -1618,7 +1618,6 @@ class StandaloneRuntime:
         remote_required = enabled("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         multi_tenant_storage_required = enabled("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED")
         storage_flags = {
-            "tenant_timeframe_cycle_storage": "CONTROLADOR_TIMEFRAME_CYCLES_POSTGRES_ENABLED",
             "tenant_fiscal_storage": "CONTROLADOR_TENANT_FISCAL_POSTGRES_ENABLED",
             "assistant_conversation_storage": "CONTROLADOR_ASSISTANT_CONVERSATIONS_POSTGRES_ENABLED",
             "tenant_market_snapshot_storage": "CONTROLADOR_MARKET_SNAPSHOT_POSTGRES_ENABLED",
