@@ -71,6 +71,20 @@ The remote runtime fails closed unless all classified tenant repositories are co
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=1` (this flag itself activates the complete multi-tenant storage gate); `CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED=1` may also be set to make that requirement explicit.
 - Shared PostgreSQL DSNs with `sslmode=verify-full`, `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`, and no SQLite fallback.
 - Dedicated identity DSN: `CONTROLADOR_POSTGRES_IDENTITY_DSN`.
+
+### PostgreSQL login-role mapping (must be provisioned before runtime)
+
+The migration-created `controlador_*` roles are deliberately `NOLOGIN` group roles. They are not credentials and must not be used directly as DSN usernames. The live runtime schema verifier checks the effective login's role memberships and rejects extra memberships:
+
+- `CONTROLADOR_POSTGRES_DSN`: use a dedicated login role that is a member of `controlador_app` only. It must not be a member of `controlador_identity_reader`, `controlador_rls_verifier`, worker, provisioner, audit, calendar, or membership-administration roles.
+- `CONTROLADOR_POSTGRES_IDENTITY_DSN`: use a different dedicated login role that is a member of `controlador_identity_reader` only. It must not inherit application or administrative privileges.
+- Both login roles must be non-superuser, non-createdb, non-createrole, and must not have `BYPASSRLS`. Use separate generated credentials and store them only in the hosting platform's secret manager; never commit DSNs or passwords.
+- Do not grant `service_role`, `postgres`, or `supabase_admin` to either runtime login. Do not reuse the project owner credential as an application or identity credential.
+- Other restricted roles (background worker, timeframe worker, calendar ingester, audit reader, membership administrator, tenant provisioner, and RLS verifier) require their own explicitly scoped connection identities if/when their corresponding hosted processes are enabled. Do not attach these memberships to the web application's login.
+
+This mapping is enforced by `PostgresTenantStorage.verify_schema()` using PostgreSQL role attributes and `pg_has_role(...)` checks. Merely creating the group roles in a migration is insufficient: the login roles and memberships must be provisioned separately and verified using the exact DSNs that Render will receive. The current Supabase project has no `controlador_*` roles or application migrations, so this prerequisite is not yet satisfied. No role, membership, password, grant, or migration has been created in the live project.
+
+The application and identity DSNs are separate even though they target the same database. This separation is a security boundary, not an optional deployment convenience. Keep the runtime fail-closed if either credential is missing or the catalog verifier reports unexpected membership.
 - Verified OIDC issuer, audience, and HTTPS JWKS URL: `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE`, `CONTROLADOR_OIDC_JWKS_URL`.
 - For a Render web service, bind `CONTROLADOR_BIND_HOST=0.0.0.0`; the server now prefers Render's platform-provided `PORT` and falls back to `CONTROLADOR_BIND_PORT` (default `8765`) only when `PORT` is absent. An explicitly malformed or out-of-range `PORT` blocks startup. Public binding still requires remote access and all OIDC settings above.
 - A host-owned `CONTROLADOR_STANDALONE_RUNTIME_FACTORY=module:function` that injects the trusted secret resolver, provider adapter factories, PostgreSQL tenant-assertion signer, and required owner-scoped notification/push dependencies.
