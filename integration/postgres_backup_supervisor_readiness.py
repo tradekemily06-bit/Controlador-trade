@@ -215,6 +215,19 @@ class RenderBackupSupervisorReadinessAdapter:
         if lease_heartbeat_age < -5.0 or lease_heartbeat_age > self.max_report_age_seconds:
             raise RenderBackupSupervisorEvidenceError("backup worker lease heartbeat is stale or from the future")
 
+        # A fresh signed envelope must not combine a monitor snapshot with
+        # heartbeat timestamps that occur after that snapshot. Otherwise an
+        # independently operated monitor could accidentally attest to progress
+        # it had not observed yet.
+        if worker_observed > observed + 5.0 or lease_observed > observed + 5.0:
+            raise RenderBackupSupervisorEvidenceError(
+                "worker or lease evidence is newer than the signed supervisor snapshot"
+            )
+        if lease_heartbeat > lease_observed + 5.0:
+            raise RenderBackupSupervisorEvidenceError(
+                "worker lease heartbeat is newer than the independent lease-monitor snapshot"
+            )
+
         return {
             "worker_supervised": True,
             "supervision_verified": True,
