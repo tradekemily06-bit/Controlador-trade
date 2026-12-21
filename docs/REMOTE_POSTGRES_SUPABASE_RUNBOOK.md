@@ -66,6 +66,7 @@ The remote runtime fails closed unless all classified tenant repositories are co
 - Shared PostgreSQL DSNs with `sslmode=verify-full`, `CONTROLADOR_POSTGRES_SHARED_DATABASE=1`, and no SQLite fallback.
 - Dedicated identity DSN: `CONTROLADOR_POSTGRES_IDENTITY_DSN`.
 - Verified OIDC issuer, audience, and HTTPS JWKS URL: `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE`, `CONTROLADOR_OIDC_JWKS_URL`.
+- For a Render web service, bind `CONTROLADOR_BIND_HOST=0.0.0.0`; the server now prefers Render's platform-provided `PORT` and falls back to `CONTROLADOR_BIND_PORT` (default `8765`) only when `PORT` is absent. An explicitly malformed or out-of-range `PORT` blocks startup. Public binding still requires remote access and all OIDC settings above.
 - A host-owned `CONTROLADOR_STANDALONE_RUNTIME_FACTORY=module:function` that injects the trusted secret resolver, provider adapter factories, PostgreSQL tenant-assertion signer, and required owner-scoped notification/push dependencies.
 - Signed, fresh durability and isolated backup/restore attestations bound to the exact database host/name and live PostgreSQL cluster identity.
 - All required stores: fiscal reserve, assistant conversations, market snapshots, strategy trials, operation learning, account and generic timeframes, economic calendar, tenant state, provider connections, decision memory, timeframe cycles, news evidence, notifications, OAuth state/tokens, MT5 relay tokens, TradingView webhooks/alerts, signal evidence, and tenant membership.
