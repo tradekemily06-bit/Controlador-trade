@@ -424,16 +424,17 @@ class StandaloneApplicationFactoryTests(unittest.TestCase):
                     "margin_required_per_lot_account_currency": 1000.0,
                     "account_currency": "USD",
                     "source_id": "caller-broker-spec",
-                    "observed_at": "2026-11-28T12:00:00Z",
+                    "observed_at": datetime.now(timezone.utc).isoformat(),
                 },
                 "account_equity": 10000.0,
                 "risk_percent": 1.0,
                 "entry_price": 1.1,
                 "stop_price": 1.095,
                 "available_margin": 10000.0,
+                "existing_open_risk_account_currency": 0.0,
                 "round_trip_cost_per_lot_account_currency": 2.0,
                 "cost_source_id": "caller-broker-costs",
-                "cost_observed_at": "2026-11-28T12:00:00Z",
+                "cost_observed_at": datetime.now(timezone.utc).isoformat(),
                 "adverse_slippage_ticks": 2.0,
                 "gap_buffer_ticks": 3.0,
             },
@@ -872,9 +873,9 @@ def test_remote_study_snapshot_write_uses_verified_tenant_storage_end_to_end():
             "sources": {
                 "source-1": {
                     "source_id": "source-1", "source_type": "LINK",
-                    "uri": "https://example.com/study", "status": "VALIDATED",
-                    "content_verified": True, "security_checked": True,
-                    "knowledge_validated": True,
+                    "uri": "https://example.com/study", "status": "QUARANTINED",
+                    "content_verified": False, "security_checked": False,
+                    "knowledge_validated": False,
                 }
             },
             "resources": {

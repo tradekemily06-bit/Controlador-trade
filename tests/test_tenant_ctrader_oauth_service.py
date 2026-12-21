@@ -39,6 +39,7 @@ def _setup(tmp_path, exchange=None, refresh=None, on_tokens_stored=None):
     service = TenantCTraderOAuthService(
         connections, state, tokens, client_id="client-id",
         redirect_uri="https://app.example.com/oauth/ctrader/callback",
+        allowed_redirect_hosts=("app.example.com",),
         exchange_code=exchange or (lambda code, redirect: {
             "accessToken": "access-token", "refreshToken": "refresh-token", "expiresIn": 3600
         }),
@@ -131,6 +132,7 @@ def test_service_rejects_trading_scope_for_read_only_application(tmp_path):
             tokens,
             client_id="client-id",
             redirect_uri="https://app.example.com/ctrader/callback",
+            allowed_redirect_hosts=("app.example.com",),
             exchange_code=lambda code, redirect: {},
             scope="trading",
         )
@@ -285,6 +287,7 @@ def test_oauth_service_rejects_ambiguous_or_unsafe_redirect_uris(tmp_path, redir
             tokens,
             client_id="client-id",
             redirect_uri=redirect_uri,
+            allowed_redirect_hosts=("app.example.com",),
             exchange_code=lambda code, redirect: {},
         )
 
@@ -297,6 +300,7 @@ def test_oauth_service_accepts_valid_https_redirect_uri_with_path(tmp_path):
         tokens,
         client_id="client-id",
         redirect_uri="https://app.example.com/oauth/ctrader/callback",
+        allowed_redirect_hosts=("app.example.com",),
         exchange_code=lambda code, redirect: {},
     )
     assert configured.redirect_uri == "https://app.example.com/oauth/ctrader/callback"
@@ -314,6 +318,7 @@ def test_shared_durable_token_storage_requires_distributed_refresh_lease(tmp_pat
             tokens,
             client_id="client-id",
             redirect_uri="https://app.example.com/oauth/ctrader/callback",
+            allowed_redirect_hosts=("app.example.com",),
             exchange_code=lambda code, redirect: {},
             refresh_tokens=lambda old: {},
         )
@@ -334,6 +339,7 @@ def test_shared_durable_token_storage_accepts_distributed_refresh_lease(tmp_path
         tokens,
         client_id="client-id",
         redirect_uri="https://app.example.com/oauth/ctrader/callback",
+        allowed_redirect_hosts=("app.example.com",),
         exchange_code=lambda code, redirect: {},
         refresh_tokens=lambda old: {},
         refresh_lease_provider=SharedLeaseProvider(),

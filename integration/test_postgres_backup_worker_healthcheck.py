@@ -134,8 +134,10 @@ def test_health_probe_rejects_symlinked_health_file(tmp_path):
 
 def test_health_probe_accepts_exact_atomic_report_written_by_worker_host(tmp_path):
     from integration.postgres_backup_worker_host import _write_health
+    import time
 
     health_file = tmp_path / "worker-health.json"
+    now = time.time()
     _write_health(
         health_file,
         {
@@ -145,7 +147,7 @@ def test_health_probe_accepts_exact_atomic_report_written_by_worker_host(tmp_pat
             "last_cycle_status": "COMPLETED",
             "last_cycle_age_seconds": 4.0,
             "cycle_in_progress": True,
-            "cycle_started_at_unix": 995.0,
+            "cycle_started_at_unix": now - 5.0,
             "consecutive_failures": 0,
             "last_error_type": None,
         },
@@ -153,7 +155,7 @@ def test_health_probe_accepts_exact_atomic_report_written_by_worker_host(tmp_pat
 
     result = verify_backup_worker_health(
         health_file,
-        now_unix=1000.0,
+        now_unix=now,
         process_probe=lambda pid: pid > 0,
         # _write_health reports this test process; the default /proc probe
         # independently checks its actual start identity.

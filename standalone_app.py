@@ -950,6 +950,17 @@ class StandaloneWSGIApplication:
                         "deployment_continuity": "PROCESS_LIFETIME_ONLY",
                     }
                 ),
+                "postgres_backup_worker_supervision": (
+                    self.runtime.backup_worker_supervision_status()
+                    if callable(getattr(self.runtime, "backup_worker_supervision_status", None))
+                    else {
+                        "worker_supervised": False,
+                        "supervision_verified": False,
+                        "status": "NOT_CONFIGURED",
+                        "backup_readiness": False,
+                        "production_claim_trusted": False,
+                    }
+                ),
                 "architecture": architecture.get("architecture", "UNKNOWN"),
                 "areas": len(architecture.get("application_areas", [])),
                 "mode": "SIMULAÇÃO",
@@ -2564,42 +2575,53 @@ class StandaloneWSGIApplication:
 
 
 def create_application(runtime: StandaloneRuntime | None = None):
-    owned_runtime = runtime or StandaloneRuntime.from_environment()
-    application = StandaloneWSGIApplication(owned_runtime)
-    remote_required = os.getenv(
-        "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
-    ).strip().lower() in {"1", "true", "yes"}
-    if remote_required:
-        from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
+    owns_runtime = runtime is None
+    owned_runtime = runtime if runtime is not None else _runtime_from_environment()
+    try:
+        application = StandaloneWSGIApplication(owned_runtime)
+        remote_required = os.getenv(
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        if remote_required:
+            from security.oidc_postgres_boundary import OIDCPostgresTenantBoundary
 
-        resolver = getattr(owned_runtime, "tenant_membership_resolver", None)
-        issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
-        signer_factory = getattr(owned_runtime, "postgres_assertion_signer_factory", None)
-        if not issuer or not callable(signer_factory):
-            raise RuntimeError(
-                "remote OIDC requires CONTROLADOR_OIDC_ISSUER and a host-injected "
-                "PostgreSQL assertion signer factory backed by the deployment secret manager"
+            resolver = getattr(owned_runtime, "tenant_membership_resolver", None)
+            issuer = os.getenv("CONTROLADOR_OIDC_ISSUER", "").strip()
+            signer_factory = getattr(owned_runtime, "postgres_assertion_signer_factory", None)
+            if not issuer or not callable(signer_factory):
+                raise RuntimeError(
+                    "remote OIDC requires CONTROLADOR_OIDC_ISSUER and a host-injected "
+                    "PostgreSQL assertion signer factory backed by the deployment secret manager"
+                )
+            try:
+                assertion_signer = signer_factory()
+            except Exception as exc:
+                raise RuntimeError("host-managed PostgreSQL assertion signer is unavailable") from exc
+            if (
+                not callable(getattr(assertion_signer, "issue", None))
+                or getattr(assertion_signer, "issuer", None) != issuer
+                or getattr(assertion_signer, "audience", None) != "controlador-postgres-rls"
+            ):
+                raise RuntimeError("host-managed PostgreSQL assertion signer has an invalid trust contract")
+            return OIDCPostgresTenantBoundary(
+                application,
+                issuer=issuer,
+                audience=os.getenv("CONTROLADOR_OIDC_AUDIENCE", "").strip(),
+                jwks_url=os.getenv("CONTROLADOR_OIDC_JWKS_URL", "").strip(),
+                tenant_claim=os.getenv("CONTROLADOR_OIDC_TENANT_CLAIM", "tenant_id").strip(),
+                membership_resolver=resolver,
+                assertion_signer=assertion_signer,
             )
-        try:
-            assertion_signer = signer_factory()
-        except Exception as exc:
-            raise RuntimeError("host-managed PostgreSQL assertion signer is unavailable") from exc
-        if (
-            not callable(getattr(assertion_signer, "issue", None))
-            or getattr(assertion_signer, "issuer", None) != issuer
-            or getattr(assertion_signer, "audience", None) != "controlador-postgres-rls"
-        ):
-            raise RuntimeError("host-managed PostgreSQL assertion signer has an invalid trust contract")
-        return OIDCPostgresTenantBoundary(
-            application,
-            issuer=issuer,
-            audience=os.getenv("CONTROLADOR_OIDC_AUDIENCE", "").strip(),
-            jwks_url=os.getenv("CONTROLADOR_OIDC_JWKS_URL", "").strip(),
-            tenant_claim=os.getenv("CONTROLADOR_OIDC_TENANT_CLAIM", "tenant_id").strip(),
-            membership_resolver=resolver,
-            assertion_signer=assertion_signer,
-        )
-    return application
+        return application
+    except Exception:
+        # A runtime created implicitly belongs to this factory. If WSGI/OIDC
+        # composition fails, release its workers and process lock immediately.
+        # Explicitly supplied runtimes remain owned by their caller.
+        if owns_runtime:
+            close = getattr(owned_runtime, "close", None)
+            if callable(close):
+                close()
+        raise
 
 
 def _validate_bind_security(host: str) -> None:
@@ -2671,6 +2693,26 @@ def _runtime_from_environment() -> StandaloneRuntime:
     return runtime
 
 
+def _configured_bind_port() -> int:
+    """Prefer the platform-provided PORT while retaining the local override.
+
+    An explicitly present but malformed PORT is an error; do not silently
+    bind to a different port than the hosting platform routes to.
+    """
+    raw = (
+        os.environ["PORT"]
+        if "PORT" in os.environ
+        else os.getenv("CONTROLADOR_BIND_PORT", "8765")
+    )
+    try:
+        port = int(raw, 10)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("PORT/CONTROLADOR_BIND_PORT deve ser um inteiro válido") from exc
+    if not 1 <= port <= 65535:
+        raise RuntimeError("PORT/CONTROLADOR_BIND_PORT deve estar entre 1 e 65535")
+    return port
+
+
 def main() -> None:
     host = os.getenv("CONTROLADOR_BIND_HOST", "127.0.0.1")
     _validate_bind_security(host)
@@ -2681,7 +2723,7 @@ def main() -> None:
         # + PostgreSQL assertion boundary for remote access. Do not verify the
         # same bearer token again in a second, weaker middleware layer.
         application = create_application(runtime)
-        port = int(os.getenv("CONTROLADOR_BIND_PORT", "8765"))
+        port = _configured_bind_port()
         server = make_server(host, port, application, server_class=ThreadingWSGIServer)
         server.serve_forever()
     finally:

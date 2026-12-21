@@ -32,8 +32,9 @@ class FakeS3:
     def get_object_lock_configuration(self, **kwargs):
         return {"ObjectLockConfiguration": {"ObjectLockEnabled": self.object_lock}}
 
-    def upload_file(self, filename, bucket, key, ExtraArgs):
-        self.upload = (filename, bucket, key, ExtraArgs)
+    def upload_fileobj(self, fileobj, bucket, key, ExtraArgs):
+        uploaded = fileobj.read()
+        self.upload = (uploaded, bucket, key, ExtraArgs)
 
     def get_object(self, **kwargs):
         assert kwargs["VersionId"] == "version-123"

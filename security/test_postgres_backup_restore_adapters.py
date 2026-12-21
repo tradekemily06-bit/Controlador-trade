@@ -274,16 +274,23 @@ def test_restore_adapter_downloads_exact_version_and_verifies_restored_database(
         },
         integrity_verifier=lambda connection, expected: expected == digest,
         schema_version_provider=lambda connection: "26",
+        database_evidence_provider=lambda identity: {
+            "system_identifier": "1001" if identity.host == "source.internal" else "2002",
+            "security_inventory_sha256": "c" * 64,
+        },
         runner=runner,
         clock=lambda: datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc),
         passfile_acl_verifier=lambda path: True,
     )
     target = DatabaseIdentity("restore.internal", "controlador_restore")
+    source = DatabaseIdentity("source.internal", "controlador")
+    source_evidence = adapter.capture_source_evidence(source)
 
     evidence = adapter.restore_and_verify(
         "s3://private-backups/controlador/db.dump?versionId=v-123",
         target,
         digest,
+        source_evidence=source_evidence,
     )
 
     assert evidence.target == target
@@ -318,6 +325,10 @@ def test_restore_adapter_rejects_checksum_mismatch_before_pg_restore(tmp_path):
         },
         integrity_verifier=lambda connection, expected: True,
         schema_version_provider=lambda connection: "26",
+        database_evidence_provider=lambda identity: {
+            "system_identifier": "1001" if identity.host == "source.internal" else "2002",
+            "security_inventory_sha256": "c" * 64,
+        },
         runner=lambda *args, **kwargs: pytest.fail("pg_restore must not run after a checksum mismatch"),
         passfile_acl_verifier=lambda path: True,
     )
@@ -326,6 +337,9 @@ def test_restore_adapter_rejects_checksum_mismatch_before_pg_restore(tmp_path):
             "s3://private-backups/controlador/db.dump?versionId=v-123",
             DatabaseIdentity("restore.internal", "controlador_restore"),
             "0" * 64,
+            source_evidence=adapter.capture_source_evidence(
+                DatabaseIdentity("source.internal", "controlador")
+            ),
         )
 
 
@@ -463,10 +477,17 @@ def test_windows_restore_requires_host_acl_verifier_before_s3_access(tmp_path, m
         },
         integrity_verifier=lambda connection, expected: True,
         schema_version_provider=lambda connection: "26",
+        database_evidence_provider=lambda identity: {
+            "system_identifier": "1001" if identity.host == "source.internal" else "2002",
+            "security_inventory_sha256": "c" * 64,
+        },
     )
     with pytest.raises(BackupRestoreOrchestrationError, match="host-provided restrictive ACL verifier"):
         adapter.restore_and_verify(
             "s3://private-backups/controlador/db.dump?versionId=v-123",
             DatabaseIdentity("restore.internal", "controlador_restore"),
             "0" * 64,
+            source_evidence=adapter.capture_source_evidence(
+                DatabaseIdentity("source.internal", "controlador")
+            ),
         )

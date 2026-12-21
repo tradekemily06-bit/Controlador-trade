@@ -7,7 +7,7 @@ selection and authenticated market-data handshake are still required.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 import secrets
 import threading
 from contextlib import contextmanager
@@ -32,6 +32,7 @@ class TenantCTraderOAuthService:
         *,
         client_id: str,
         redirect_uri: str,
+        allowed_redirect_hosts: Sequence[str] | None = None,
         exchange_code: Callable[[str, str], Mapping[str, Any]],
         refresh_tokens: Callable[[str], Mapping[str, Any]] | None = None,
         refresh_lease_provider: Any | None = None,
@@ -64,6 +65,23 @@ class TenantCTraderOAuthService:
             or any(ord(char) < 32 or ord(char) == 127 for char in redirect_uri)
         ):
             raise ValueError("cTrader OAuth redirect_uri must be a valid HTTPS URL without credentials, query or fragment")
+        if (
+            not isinstance(allowed_redirect_hosts, (tuple, list, set, frozenset))
+            or not allowed_redirect_hosts
+        ):
+            raise ValueError("an explicit cTrader OAuth redirect-host allowlist is required")
+        normalized_redirect_hosts = set()
+        for allowed_host in allowed_redirect_hosts:
+            if (
+                not isinstance(allowed_host, str)
+                or not allowed_host
+                or allowed_host != allowed_host.strip()
+                or any(char in allowed_host for char in "/:@?#")
+            ):
+                raise ValueError("cTrader OAuth redirect-host allowlist contains an invalid host")
+            normalized_redirect_hosts.add(allowed_host.rstrip(".").lower())
+        if parsed_redirect.hostname.rstrip(".").lower() not in normalized_redirect_hosts:
+            raise ValueError("cTrader OAuth redirect_uri host is not allowlisted")
         if not callable(exchange_code):
             raise ValueError("OAuth authorization-code exchange is not configured")
         if scope != "accounts":
@@ -73,6 +91,7 @@ class TenantCTraderOAuthService:
         self.token_vault = token_vault
         self.client_id = client_id.strip()
         self.redirect_uri = redirect_uri
+        self.allowed_redirect_hosts = frozenset(normalized_redirect_hosts)
         self.exchange_code = exchange_code
         if refresh_tokens is not None and not callable(refresh_tokens):
             raise ValueError("OAuth token refresh client is invalid")

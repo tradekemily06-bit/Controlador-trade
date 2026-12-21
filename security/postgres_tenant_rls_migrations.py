@@ -83,7 +83,16 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
                 """
-                CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA security
+                CREATE SCHEMA IF NOT EXISTS extensions
+                """,
+                """
+                CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions
+                """,
+                """
+                GRANT USAGE ON SCHEMA extensions TO controlador_rls_verifier
+                """,
+                """
+                GRANT EXECUTE ON FUNCTION extensions.hmac(BYTEA, BYTEA, TEXT) TO controlador_rls_verifier
                 """,
                 """
                 DO $$
@@ -93,8 +102,8 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     FROM pg_extension AS extension
                     JOIN pg_namespace AS namespace ON namespace.oid = extension.extnamespace
                     WHERE extension.extname = 'pgcrypto';
-                    IF extension_schema IS DISTINCT FROM 'security' THEN
-                        RAISE EXCEPTION 'pgcrypto must be installed in the locked security schema';
+                    IF extension_schema IS DISTINCT FROM 'extensions' THEN
+                        RAISE EXCEPTION 'pgcrypto must be installed in the Supabase-compatible extensions schema';
                     END IF;
                 END
                 $$
@@ -193,7 +202,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                     IF signing_secret IS NULL THEN
                         RETURN NULL;
                     END IF;
-                    expected_signature := security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
+                    expected_signature := extensions.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256');
                     supplied_signature := decode(signature_part, 'hex');
                     IF NOT security.bytea_equal_full_scan(expected_signature, supplied_signature) THEN
                         RETURN NULL;
@@ -334,7 +343,7 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                         '='
                     );
                     signature_part := encode(
-                        security.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256'),
+                        extensions.hmac(convert_to(payload_part, 'UTF8'), signing_secret, 'sha256'),
                         'hex'
                     );
                     RETURN payload_part || '.' || signature_part;
@@ -1019,4 +1028,187 @@ def postgres_tenant_rls_migrations() -> tuple[PostgresMigration, ...]:
                 $$
                 """,
             ),
+        ),
+        PostgresMigration(
+            version=32,
+            name="reassert_private_security_function_execute_acl",
+            statements=(
+                "SET LOCAL ROLE controlador_rls_verifier",
+                "REVOKE ALL ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.bytea_equal_full_scan(BYTEA, BYTEA) TO controlador_rls_verifier",
+                "REVOKE ALL ON FUNCTION security.current_tenant_claims() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_tenant_claims() TO controlador_rls_verifier",
+                "REVOKE ALL ON FUNCTION security.current_tenant_id() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_tenant_id() TO controlador_app, controlador_timeframe_worker_data",
+                "REVOKE ALL ON FUNCTION security.current_subject_id() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_subject_id() TO controlador_app, controlador_timeframe_worker_data",
+                "REVOKE ALL ON FUNCTION security.current_issuer() FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.current_issuer() TO controlador_app, controlador_timeframe_worker_data",
+                "REVOKE ALL ON FUNCTION security.issue_worker_assertion(TEXT, TEXT, TEXT) FROM PUBLIC, controlador_app, controlador_timeframe_worker_data",
+                "GRANT EXECUTE ON FUNCTION security.issue_worker_assertion(TEXT, TEXT, TEXT) TO controlador_rls_verifier",
+                "RESET ROLE",
+            ),
+        ),
+
+        PostgresMigration(
+            version=33,
+            name="revoke_supabase_data_api_default_privileges",
+            statements=(
+                """
+                DO $$
+                DECLARE
+                    target_schema TEXT := current_schema();
+                    migration_owner TEXT := current_user;
+                    migration_owner_oid OID := current_user::regrole;
+                    role_name TEXT;
+                    object_name TEXT;
+                    function_signature TEXT;
+                BEGIN
+                    IF target_schema IS NULL OR target_schema = '' THEN
+                        RAISE EXCEPTION 'Controlador schema migration requires a current schema';
+                    END IF;
+
+                    -- Revoke existing grants only from Controlador objects owned by
+                    -- this migration role. Never modify unrelated Supabase objects or
+                    -- objects owned by platform/security roles.
+                    FOR object_name IN
+                        SELECT c.relname
+                        FROM pg_class AS c
+                        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                        WHERE n.nspname = target_schema
+                          AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                          AND c.relowner = migration_owner_oid
+                          AND c.relname LIKE 'controlador!_%' ESCAPE '!'
+                    LOOP
+                        EXECUTE format(
+                            'REVOKE ALL ON TABLE %I.%I FROM PUBLIC',
+                            target_schema, object_name
+                        );
+                    END LOOP;
+
+                    FOR object_name IN
+                        SELECT c.relname
+                        FROM pg_class AS c
+                        JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                        WHERE n.nspname = target_schema
+                          AND c.relkind = 'S'
+                          AND c.relowner = migration_owner_oid
+                          AND c.relname LIKE 'controlador!_%' ESCAPE '!'
+                    LOOP
+                        EXECUTE format(
+                            'REVOKE ALL ON SEQUENCE %I.%I FROM PUBLIC',
+                            target_schema, object_name
+                        );
+                    END LOOP;
+
+                    FOREACH role_name IN ARRAY ARRAY[
+                        'anon', 'authenticated', 'service_role'
+                    ] LOOP
+                        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+                            FOR object_name IN
+                                SELECT c.relname
+                                FROM pg_class AS c
+                                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                                WHERE n.nspname = target_schema
+                                  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                                  AND c.relowner = migration_owner_oid
+                                  AND c.relname LIKE 'controlador!_%' ESCAPE '!'
+                            LOOP
+                                EXECUTE format(
+                                    'REVOKE ALL ON TABLE %I.%I FROM %I',
+                                    target_schema, object_name, role_name
+                                );
+                            END LOOP;
+
+                            FOR object_name IN
+                                SELECT c.relname
+                                FROM pg_class AS c
+                                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                                WHERE n.nspname = target_schema
+                                  AND c.relkind = 'S'
+                                  AND c.relowner = migration_owner_oid
+                                  AND c.relname LIKE 'controlador!_%' ESCAPE '!'
+                            LOOP
+                                EXECUTE format(
+                                    'REVOKE ALL ON SEQUENCE %I.%I FROM %I',
+                                    target_schema, object_name, role_name
+                                );
+                            END LOOP;
+
+                            FOR function_signature IN
+                                SELECT format(
+                                    '%I.%I(%s)',
+                                    n.nspname,
+                                    p.proname,
+                                    pg_get_function_identity_arguments(p.oid)
+                                )
+                                FROM pg_proc AS p
+                                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                                WHERE n.nspname = target_schema
+                                  AND p.proowner = migration_owner_oid
+                                  AND p.proname LIKE 'controlador!_%' ESCAPE '!'
+                            LOOP
+                                EXECUTE format(
+                                    'REVOKE EXECUTE ON FUNCTION %s FROM %I',
+                                    function_signature, role_name
+                                );
+                            END LOOP;
+
+                            EXECUTE format(
+                                'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON TABLES FROM %I',
+                                migration_owner, target_schema, role_name
+                            );
+                            EXECUTE format(
+                                'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON SEQUENCES FROM %I',
+                                migration_owner, target_schema, role_name
+                            );
+                            EXECUTE format(
+                                'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE EXECUTE ON FUNCTIONS FROM %I',
+                                migration_owner, target_schema, role_name
+                            );
+                        END IF;
+                    END LOOP;
+
+                    FOR function_signature IN
+                        SELECT format(
+                            '%I.%I(%s)',
+                            n.nspname,
+                            p.proname,
+                            pg_get_function_identity_arguments(p.oid)
+                        )
+                        FROM pg_proc AS p
+                        JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                        WHERE n.nspname = target_schema
+                          AND p.proowner = migration_owner_oid
+                          AND p.proname LIKE 'controlador!_%' ESCAPE '!'
+                    LOOP
+                        EXECUTE format(
+                            'REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC',
+                            function_signature
+                        );
+                    END LOOP;
+
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON TABLES FROM PUBLIC',
+                        migration_owner, target_schema
+                    );
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE ALL ON SEQUENCES FROM PUBLIC',
+                        migration_owner, target_schema
+                    );
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+                        migration_owner, target_schema
+                    );
+                    -- PostgreSQL grants EXECUTE to PUBLIC globally by default;
+                    -- a schema-scoped revoke alone cannot cancel that grant.
+                    EXECUTE format(
+                        'ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+                        migration_owner
+                    );
+                END
+                $$
+                """,
+            ),
+        ),
     )

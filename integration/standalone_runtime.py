@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from analysis.decision_store import DecisionStore
 from analysis.tenant_signal_evidence_store import TenantSignalEvidenceStore
@@ -355,21 +355,82 @@ def _cleanup_failed_startup(process_lock: Any, workers: tuple[tuple[Any, str], .
     return still_running
 
 
+def _verify_remote_backup_worker_supervision(adapter: Any, *, required: bool) -> Mapping[str, Any]:
+    """Require independently supervised PostgreSQL backup worker before remote startup.
+
+    This proves only process supervision. Database durability and restore evidence
+    remain independently enforced by the multi-tenant storage attestation gate.
+    """
+    if type(required) is not bool:
+        raise TypeError("required must be a boolean")
+    if not required:
+        return {
+            "worker_supervised": False,
+            "supervision_verified": False,
+            "status": "NOT_REQUIRED_LOCAL_RUNTIME",
+            "backup_readiness": False,
+            "production_claim_trusted": False,
+        }
+    if adapter is None or not callable(getattr(adapter, "readiness_report", None)):
+        raise RuntimeError(
+            "remote startup requires an externally supervised PostgreSQL backup worker with independently verified evidence"
+        )
+    try:
+        report = adapter.readiness_report()
+    except Exception as exc:
+        raise RuntimeError(
+            "remote startup blocked: PostgreSQL backup worker supervision evidence is missing or invalid"
+        ) from exc
+    if not isinstance(report, Mapping) or (
+        report.get("worker_supervised") is not True
+        or report.get("supervision_verified") is not True
+    ):
+        raise RuntimeError(
+            "remote startup blocked: PostgreSQL backup worker is not independently supervised"
+        )
+    # Do not promote supervision into backup/restore proof. The verifier
+    # deliberately reports these fields as false until separate attestations pass.
+    if (
+        report.get("backup_readiness") is not False
+        or report.get("production_claim_trusted") is not False
+    ):
+        raise RuntimeError(
+            "backup supervisor report violates the supervision-only evidence contract"
+        )
+    return dict(report)
+
+
 def _validate_backup_scheduler_mode(
-    backup_enabled: bool, *, shared_storage_required: bool
+    backup_enabled: bool,
+    *,
+    shared_storage_required: bool,
+    postgres_backup_worker_supervision: Mapping[str, Any] | None = None,
 ) -> None:
-    """Never run the legacy SQLite backup scheduler for shared PostgreSQL runtimes."""
+    """Require external PostgreSQL backup supervision; never start SQLite backups remotely."""
     if type(backup_enabled) is not bool or type(shared_storage_required) is not bool:
         raise TypeError("backup scheduler mode flags must be booleans")
-    if shared_storage_required:
-        if backup_enabled:
-            raise RuntimeError(
-                "shared-storage runtime cannot use the SQLite backup scheduler; "
-                "a PostgreSQL-native backup scheduler must be injected"
-            )
+    if not shared_storage_required:
+        return
+    if backup_enabled:
         raise RuntimeError(
-            "shared-storage runtime requires an integrated PostgreSQL-native "
-            "backup scheduler; remote startup is blocked until it is available"
+            "shared-storage runtime cannot use the SQLite backup scheduler; "
+            "the PostgreSQL backup worker must run as a separate supervised service"
+        )
+    report = postgres_backup_worker_supervision
+    if not isinstance(report, Mapping) or (
+        report.get("worker_supervised") is not True
+        or report.get("supervision_verified") is not True
+    ):
+        raise RuntimeError(
+            "shared-storage runtime requires independently verified PostgreSQL "
+            "backup worker supervision before startup"
+        )
+    if (
+        report.get("backup_readiness") is not False
+        or report.get("production_claim_trusted") is not False
+    ):
+        raise RuntimeError(
+            "PostgreSQL backup worker supervision must not be promoted into backup/restore readiness"
         )
 
 
@@ -565,6 +626,7 @@ class StandaloneRuntime:
         ctrader_oauth_refresh_tokens=None,
         ctrader_oauth_client_id: str | None = None,
         ctrader_oauth_redirect_uri: str | None = None,
+        ctrader_oauth_allowed_redirect_hosts: Sequence[str] | None = None,
         ctrader_refresh_lease_provider=None,
         ctrader_transport_factory=None,
         economic_calendar_worker=None,
@@ -653,15 +715,24 @@ class StandaloneRuntime:
             },
         )
 
-        # Preserve the specific remote storage boundary errors above, then
-        # reject unsupported shared-storage backup mode before any runtime
-        # directory, lock, SQLite file or worker is created. Never fall back
-        # to the process-local SQLite scheduler for remote deployments.
+        # The PostgreSQL backup worker is a separate Render/background service,
+        # not an in-process scheduler. Verify its independent signed supervision
+        # evidence before permitting remote runtime startup. Never fall back to
+        # the process-local SQLite scheduler for shared PostgreSQL deployments.
+        backup_worker_readiness_adapter = (
+            build_backup_supervisor_readiness_adapter_from_environment()
+        )
+        backup_worker_supervision_startup_report = _verify_remote_backup_worker_supervision(
+            backup_worker_readiness_adapter,
+            required=remote_persistence_required,
+        )
         backup_enabled = os.getenv(
             "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
         ).strip().lower() in {"1", "true", "yes"}
         _validate_backup_scheduler_mode(
-            backup_enabled, shared_storage_required=remote_persistence_required
+            backup_enabled,
+            shared_storage_required=remote_persistence_required,
+            postgres_backup_worker_supervision=backup_worker_supervision_startup_report,
         )
 
         _validate_push_delivery_gate(
@@ -698,9 +769,12 @@ class StandaloneRuntime:
             shared_storage_verified=remote_persistence_required,
         )
 
-        # Parse supervisor configuration before creating runtime directories or locks.
-        backup_worker_readiness_adapter = (
-            build_backup_supervisor_readiness_adapter_from_environment()
+        # The signed external supervisor report was validated before any
+        # runtime filesystem or worker side effects.
+        self.remote_persistence_required = remote_persistence_required
+        self.backup_worker_readiness_adapter = backup_worker_readiness_adapter
+        self.backup_worker_supervision_startup_report = dict(
+            backup_worker_supervision_startup_report
         )
         self.runtime_dir = Path(
             runtime_dir or os.getenv("CONTROLADOR_RUNTIME_DIR", ".runtime-standalone")
@@ -708,7 +782,6 @@ class StandaloneRuntime:
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         # This adapter only verifies a separately produced supervisor report.
         # It never starts a worker and cannot prove database or restore readiness.
-        self.backup_worker_readiness_adapter = backup_worker_readiness_adapter
         self.process_lock = RuntimeProcessLock(self.runtime_dir / "standalone-app.lock")
         self.process_lock.acquire()
         self.closed = False
@@ -862,6 +935,7 @@ class StandaloneRuntime:
                 ctrader_oauth_refresh_tokens is not None,
                 ctrader_oauth_client_id is not None,
                 ctrader_oauth_redirect_uri is not None,
+                ctrader_oauth_allowed_redirect_hosts is not None,
             ))
             self.tenant_ctrader_oauth_service = None
             self.tenant_ctrader_account_service = None
@@ -873,9 +947,10 @@ class StandaloneRuntime:
                     ctrader_oauth_cipher, ctrader_oauth_exchange_code,
                     ctrader_oauth_refresh_tokens, ctrader_oauth_client_id,
                     ctrader_oauth_redirect_uri,
+                    ctrader_oauth_allowed_redirect_hosts,
                 )):
                     raise RuntimeError(
-                        "cTrader OAuth exige cipher KMS, cliente de troca, client_id e redirect_uri"
+                        "cTrader OAuth exige cipher KMS, cliente de troca, client_id, redirect_uri e allowlist de hosts"
                     )
                 ctrader_state_vault = TenantOAuthStateVault(
                     None if tenant_oauth_state_storage is not None
@@ -897,6 +972,7 @@ class StandaloneRuntime:
                     ctrader_token_vault,
                     client_id=ctrader_oauth_client_id,
                     redirect_uri=ctrader_oauth_redirect_uri,
+                    allowed_redirect_hosts=ctrader_oauth_allowed_redirect_hosts,
                     exchange_code=ctrader_oauth_exchange_code,
                     refresh_tokens=ctrader_oauth_refresh_tokens,
                     refresh_lease_provider=ctrader_refresh_lease_provider,
@@ -1820,6 +1896,23 @@ class StandaloneRuntime:
                     kwargs, generic_tenant_storage, selected
                 )
         return cls(**kwargs)
+
+    def backup_worker_supervision_status(self) -> Mapping[str, Any]:
+        """Return fresh supervision evidence without overstating backup readiness."""
+        try:
+            return _verify_remote_backup_worker_supervision(
+                self.backup_worker_readiness_adapter,
+                required=self.remote_persistence_required,
+            )
+        except Exception as exc:
+            return {
+                "worker_supervised": False,
+                "supervision_verified": False,
+                "status": "UNVERIFIED",
+                "error_type": type(exc).__name__,
+                "backup_readiness": False,
+                "production_claim_trusted": False,
+            }
 
     def close(self) -> None:
         if self.closed:

@@ -374,7 +374,7 @@ class PostgresBackupControlSchemaVerifier:
 
             cursor.execute(
                 """
-                SELECT p.proname, pg_get_function_identity_arguments(p.oid),
+                SELECT p.proname, oidvectortypes(p.proargtypes),
                        owner.rolname, p.prosecdef, p.proconfig
                 FROM pg_proc AS p
                 JOIN pg_namespace AS nsp ON nsp.oid = p.pronamespace
@@ -431,7 +431,8 @@ class PostgresBackupControlSchemaVerifier:
                     and expected_signatures.get(name) != str(arguments)
                 ):
                     raise PostgresBackupControlSchemaVerificationError(
-                        f"backup-control function signature is invalid: {name}"
+                        f"backup-control function signature is invalid: {name}; "
+                        f"expected={expected_signatures.get(name)!r}; actual={arguments!r}"
                     )
                 if owner != OWNER_ROLE or security_definer is not True or not config or not any(
                     str(item).replace(" ", "") == "search_path=pg_catalog,backup_control"

@@ -304,7 +304,7 @@ def test_durability_manifest_requires_distinct_clusters_and_matching_security_in
     ("overrides", "message"),
     [
         ({"source_system_identifier": "0"}, "cluster identity evidence is invalid"),
-        ({"security_inventory_sha256": "d" * 64}, "security inventory digest is invalid"),
+        ({"security_inventory_sha256": "not-a-sha256-digest"}, "security inventory digest is invalid"),
     ],
 )
 def test_runtime_attestation_rejects_invalid_cluster_and_security_claims(overrides, message):

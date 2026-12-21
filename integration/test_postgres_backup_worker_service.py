@@ -177,7 +177,7 @@ def test_foreground_service_throttles_repeated_same_status_health_snapshots():
         stop_requested=stop_requested,
     )
 
-    running_reports = [item for item in reports if item["state"] == "RUNNING"]
+    running_reports = [item for item in reports if item["state"] == "RUNNING" and item["cycle_in_progress"] is False]
     assert worker.calls == 2
     assert len(running_reports) == 1
     assert result["state"] == "STOPPED"

@@ -115,8 +115,10 @@ def _read_trusted_report(path: Path, expected_owner_uid: int) -> Mapping[str, An
     except BackupSupervisorEvidenceError:
         raise
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            raise BackupSupervisorEvidenceError("supervisor report path must not contain symlink components") from exc
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise BackupSupervisorEvidenceError(
+                "supervisor report path must not contain symlink components or non-directory components"
+            ) from exc
         raise BackupSupervisorEvidenceError("supervisor report is unavailable") from exc
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise BackupSupervisorEvidenceError("supervisor report is not valid UTF-8 JSON") from exc

@@ -193,6 +193,7 @@ def verify_postgres_durability_attestation(
         "database_host": expected_host,
         "database_name": expected_database,
         "backup_sha256": manifest["backup_sha256"],
+        "backup_size": manifest["backup_size"],
         "source_system_identifier": str(int(source_cluster)),
         "restore_system_identifier": str(int(restore_cluster)),
         "security_inventory_sha256": source_security,

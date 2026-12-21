@@ -58,6 +58,12 @@ class BackupArtifact:
 
 
 @dataclass(frozen=True)
+class DatabaseSecurityEvidence:
+    system_identifier: str
+    security_inventory_sha256: str
+
+
+@dataclass(frozen=True)
 class StoredBackupEvidence:
     object_ref: str
     kms_key_ref: str
@@ -77,6 +83,10 @@ class IsolatedRestoreEvidence:
     integrity_verified: bool
     isolated_restore_verified: bool
     schema_version: str
+    source_system_identifier: str
+    restore_system_identifier: str
+    source_security_inventory_sha256: str
+    restored_security_inventory_sha256: str
 
 
 class PostgreSQLDumpAdapter(Protocol):
@@ -90,8 +100,15 @@ class ImmutableObjectStoreAdapter(Protocol):
 
 
 class IsolatedRestoreAdapter(Protocol):
+    def capture_source_evidence(self, source: DatabaseIdentity) -> DatabaseSecurityEvidence: ...
+
     def restore_and_verify(
-        self, object_ref: str, target: DatabaseIdentity, expected_sha256: str
+        self,
+        object_ref: str,
+        target: DatabaseIdentity,
+        expected_sha256: str,
+        *,
+        source_evidence: DatabaseSecurityEvidence,
     ) -> IsolatedRestoreEvidence: ...
 
 
@@ -216,6 +233,19 @@ def run_postgres_backup_restore_drill(
 
     read_clock = clock or (lambda: datetime.now(timezone.utc))
     started_at = _utc(read_clock(), "orchestration clock")
+    try:
+        source_evidence = restore_adapter.capture_source_evidence(source)
+    except Exception as exc:
+        raise BackupRestoreOrchestrationError("source PostgreSQL security inventory could not be captured before backup") from exc
+    if (
+        not isinstance(source_evidence, DatabaseSecurityEvidence)
+        or not isinstance(source_evidence.system_identifier, str)
+        or not source_evidence.system_identifier.isdigit()
+        or int(source_evidence.system_identifier) <= 0
+        or not isinstance(source_evidence.security_inventory_sha256, str)
+        or not _SHA256.fullmatch(source_evidence.security_inventory_sha256)
+    ):
+        raise BackupRestoreOrchestrationError("source PostgreSQL cluster/security inventory evidence is invalid")
     retain_until = started_at + timedelta(days=retention_days)
     destination = Path(manifest_path)
 
@@ -252,7 +282,10 @@ def run_postgres_backup_restore_drill(
             )
 
         restored = restore_adapter.restore_and_verify(
-            stored.object_ref, restore_target, checksum
+            stored.object_ref,
+            restore_target,
+            checksum,
+            source_evidence=source_evidence,
         )
         restored.target.validate("restored target")
         if restored.target != restore_target:
@@ -272,9 +305,25 @@ def run_postgres_backup_restore_drill(
             raise BackupRestoreOrchestrationError(
                 "isolated restore adapter did not prove restore and integrity checks"
             )
+        for field in ("source_system_identifier", "restore_system_identifier"):
+            value = getattr(restored, field, None)
+            if (
+                not isinstance(value, str)
+                or not value.isdigit()
+                or int(value) <= 0
+            ):
+                raise BackupRestoreOrchestrationError("source/restore PostgreSQL cluster identity evidence is missing or invalid")
+        if restored.source_system_identifier == restored.restore_system_identifier:
+            raise BackupRestoreOrchestrationError("isolated restore belongs to the source PostgreSQL cluster")
+        for field in ("source_security_inventory_sha256", "restored_security_inventory_sha256"):
+            value = getattr(restored, field, None)
+            if not isinstance(value, str) or not _SHA256.fullmatch(value):
+                raise BackupRestoreOrchestrationError("source/restore RLS security inventory digest is missing or invalid")
+        if restored.source_security_inventory_sha256 != restored.restored_security_inventory_sha256:
+            raise BackupRestoreOrchestrationError("restored RLS/security-policy inventory differs from source")
 
         payload: dict[str, object] = {
-            "schema_version": 3,
+            "schema_version": 4,
             "provider": "POSTGRESQL",
             "signing_key_ref": signing_key_ref,
             "database_host": source.host,
@@ -293,6 +342,10 @@ def run_postgres_backup_restore_drill(
             "kms_key_ref": kms_key_ref,
             "backup_size": size,
             "backup_sha256": checksum,
+            "source_system_identifier": restored.source_system_identifier,
+            "restore_system_identifier": restored.restore_system_identifier,
+            "source_security_inventory_sha256": restored.source_security_inventory_sha256,
+            "restored_security_inventory_sha256": restored.restored_security_inventory_sha256,
             "issued_at": issued_at.isoformat(),
             "expires_at": expires_at.isoformat(),
         }

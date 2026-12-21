@@ -3320,3 +3320,47 @@ def test_remote_study_write_uses_verified_request_owner_not_runtime_default():
     assert body["result"]["strategy_trial"]["subject_id"] == "alice"
     assert body["execution_authorized"] is False
     assert body["promotion_allowed"] is False
+
+def test_create_application_without_runtime_uses_deployment_factory():
+    runtime = FakeRuntime()
+    with patch("standalone_app._runtime_from_environment", return_value=runtime) as factory:
+        application = create_application()
+    factory.assert_called_once_with()
+    assert application.runtime is runtime
+
+
+def test_create_application_closes_implicitly_owned_runtime_when_remote_wiring_fails():
+    closed = []
+    runtime = types.SimpleNamespace(
+        closed=False,
+        close=lambda: closed.append(True),
+        tenant_membership_resolver=object(),
+        postgres_assertion_signer_factory=None,
+    )
+    with patch.dict("os.environ", {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_OIDC_ISSUER": "https://identity.example",
+    }, clear=False):
+        with patch("standalone_app._runtime_from_environment", return_value=runtime):
+            with patch("standalone_app.StandaloneWSGIApplication", return_value=object()):
+                with pytest.raises(RuntimeError, match="host-injected"):
+                    create_application()
+    assert closed == [True]
+
+
+def test_create_application_does_not_close_caller_owned_runtime_when_wiring_fails():
+    closed = []
+    runtime = types.SimpleNamespace(
+        closed=False,
+        close=lambda: closed.append(True),
+        tenant_membership_resolver=object(),
+        postgres_assertion_signer_factory=None,
+    )
+    with patch.dict("os.environ", {
+        "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "1",
+        "CONTROLADOR_OIDC_ISSUER": "https://identity.example",
+    }, clear=False):
+        with patch("standalone_app.StandaloneWSGIApplication", return_value=object()):
+            with pytest.raises(RuntimeError, match="host-injected"):
+                create_application(runtime)
+    assert closed == []

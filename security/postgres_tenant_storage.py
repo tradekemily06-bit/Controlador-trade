@@ -1352,13 +1352,13 @@ class PostgresTenantStorage(TenantStorageBoundary):
                 ("bytea_equal_full_scan", "controlador_rls_verifier", False, False,
                  ["controlador_rls_verifier"], False),
                 ("current_issuer", "controlador_rls_verifier", True, False,
-                 ["controlador_app", "controlador_rls_verifier"], False),
+                 ["controlador_app", "controlador_rls_verifier", "controlador_timeframe_worker_data"], False),
                 ("current_subject_id", "controlador_rls_verifier", True, False,
-                 ["controlador_app", "controlador_rls_verifier"], False),
+                 ["controlador_app", "controlador_rls_verifier", "controlador_timeframe_worker_data"], False),
                 ("current_tenant_claims", "controlador_rls_verifier", True, False,
                  ["controlador_rls_verifier"], False),
                 ("current_tenant_id", "controlador_rls_verifier", True, False,
-                 ["controlador_app", "controlador_rls_verifier"], False),
+                 ["controlador_app", "controlador_rls_verifier", "controlador_timeframe_worker_data"], False),
                 ("issue_worker_assertion", "controlador_rls_verifier", True, False,
                  ["controlador_rls_verifier"], False),
             ]
@@ -1406,7 +1406,14 @@ class PostgresTenantStorage(TenantStorageBoundary):
                   AND p.proname = ANY(%s)
                   AND p.proargtypes = ARRAY['integer'::regtype::oid]::oidvector
                 ORDER BY p.proname
-                """
+                """,
+                (
+                    [
+                        "controlador_claim_market_timeframe_work",
+                        "controlador_claim_tenant_connection_timeframe_work",
+                        "controlador_claim_tenant_notification_owners",
+                    ],
+                ),
             )
             worker_claim_function_acls = cursor.fetchall()
             expected_worker_claim_function_names = [

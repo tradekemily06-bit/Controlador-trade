@@ -26,7 +26,7 @@ jobs:
           --health-retries 20
     env:
       CONTROLADOR_TEST_POSTGRES_DSN: postgresql://postgres:postgres@localhost:5432/controlador_rls_test
-      CONTROLADOR_TEST_APP_DSN: postgresql://controlador_app:app-test-password@localhost:5432/controlador_rls_test
+      CONTROLADOR_TEST_APP_DSN: postgresql://controlador_app_login:app-test-password@localhost:5432/controlador_rls_test?options=-c%20role%3Dcontrolador_app
       CONTROLADOR_TEST_IDENTITY_DSN: postgresql://controlador_identity_login:identity-test-password@localhost:5432/controlador_rls_test
       CONTROLADOR_TEST_WORKER_DSN: postgresql://controlador_worker_login:worker-test-password@localhost:5432/controlador_rls_test
       CONTROLADOR_TEST_WORKER_DATA_DSN: postgresql://controlador_worker_data_login:worker-data-test-password@localhost:5432/controlador_rls_test
@@ -50,9 +50,11 @@ jobs:
       - name: Create restricted application login
         run: |
           psql "$CONTROLADOR_TEST_POSTGRES_DSN" -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE ROLE controlador_app LOGIN PASSWORD 'app-test-password'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-          GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_app;
+          CREATE ROLE controlador_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE controlador_app_login LOGIN PASSWORD 'app-test-password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+          GRANT controlador_app TO controlador_app_login;
+          GRANT CONNECT ON DATABASE controlador_rls_test TO controlador_app_login;
           GRANT USAGE ON SCHEMA public TO controlador_app;
           CREATE ROLE controlador_identity_login LOGIN PASSWORD 'identity-test-password'
             NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
@@ -93,6 +95,10 @@ jobs:
           -- Migration 20 also transfers functions in the dedicated security
           -- schema; pre-provision it and grant CREATE only for this test window.
           CREATE SCHEMA security AUTHORIZATION controlador_migration_login;
+          -- Supabase provides the extensions schema by default; mirror that
+          -- platform prerequisite in this isolated PostgreSQL CI database.
+          CREATE SCHEMA extensions AUTHORIZATION controlador_migration_login;
+          GRANT USAGE, CREATE ON SCHEMA extensions TO controlador_migration_login;
           GRANT USAGE, CREATE ON SCHEMA security TO controlador_rls_verifier, controlador_identity_verifier;
           SQL
 

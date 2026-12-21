@@ -113,19 +113,37 @@ class S3PostgresBackupPublisher:
             if lock_config.get("ObjectLockEnabled") != "Enabled":
                 raise PostgresOffsiteBackupError("S3 Object Lock is not enabled on the bucket")
 
-            self.s3.upload_fileobj(
-                stream,
-                self.bucket,
-                object_key,
-                ExtraArgs={
-                    "ServerSideEncryption": "aws:kms",
-                    "SSEKMSKeyId": self.kms_key_arn,
-                    "ObjectLockMode": "COMPLIANCE",
-                    "ObjectLockRetainUntilDate": retain_until,
-                    "ChecksumAlgorithm": "SHA256",
-                    "Metadata": {"sha256": checksum_hex, "backup-id": backup_id},
-                },
+            upload_fd = os.open(
+                path,
+                os.O_RDONLY | nofollow | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0),
             )
+            try:
+                upload_stat = os.fstat(upload_fd)
+                if (
+                    not __import__("stat").S_ISREG(upload_stat.st_mode)
+                    or upload_stat.st_dev != archive_stat.st_dev
+                    or upload_stat.st_ino != archive_stat.st_ino
+                    or upload_stat.st_size != archive_size
+                ):
+                    raise PostgresOffsiteBackupError("backup archive changed after checksum verification")
+                with os.fdopen(upload_fd, "rb") as upload_stream:
+                    upload_fd = -1
+                    self.s3.upload_fileobj(
+                        upload_stream,
+                        self.bucket,
+                        object_key,
+                        ExtraArgs={
+                            "ServerSideEncryption": "aws:kms",
+                            "SSEKMSKeyId": self.kms_key_arn,
+                            "ObjectLockMode": "COMPLIANCE",
+                            "ObjectLockRetainUntilDate": retain_until,
+                            "ChecksumAlgorithm": "SHA256",
+                            "Metadata": {"sha256": checksum_hex, "backup-id": backup_id},
+                        },
+                    )
+            finally:
+                if upload_fd >= 0:
+                    os.close(upload_fd)
             head = self.s3.head_object(
                 Bucket=self.bucket,
                 Key=object_key,

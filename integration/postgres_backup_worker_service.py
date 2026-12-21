@@ -136,8 +136,8 @@ def run_postgres_backup_worker_service(
                             return
     
                 update_state(cycle_in_progress=True, cycle_started_at_unix=time.time())
-                # Publish the transition immediately; the periodic heartbeat then
-                # keeps the health file fresh throughout a long-running cycle.
+                # Publish the in-progress transition immediately; the
+                # heartbeat thread keeps it fresh throughout long-running cycles.
                 report(force=True)
                 heartbeat_thread = threading.Thread(
                     target=publish_cycle_heartbeat,
@@ -162,7 +162,6 @@ def run_postgres_backup_worker_service(
                 if status not in {"IDLE", "COMPLETED", "LEASE_LOST", "RETRY", "FAILED"}:
                     raise RuntimeError("backup worker returned an unknown cycle status")
                 previous_state = read_state("state")
-                previous_status = read_state("last_cycle_status")
                 with state_lock:
                     last_cycle_monotonic = time.monotonic()
                 if status in {"RETRY", "FAILED", "LEASE_LOST"}:
@@ -200,7 +199,7 @@ def run_postgres_backup_worker_service(
                         "consecutive_failures": 0,
                         "last_error_type": None,
                     })
-                    report(force=previous_state != "RUNNING" or previous_status != status)
+                    report(force=previous_state != "RUNNING")
                     delay = idle_interval if status == "IDLE" else 0.1
             except Exception as exc:
                 was_degraded = read_state("state") == "DEGRADED"

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ from security.postgres_backup_restore_orchestrator import (
     BackupArtifact,
     BackupRestoreOrchestrationError,
     DatabaseIdentity,
+    DatabaseSecurityEvidence,
     IsolatedRestoreEvidence,
     StoredBackupEvidence,
 )
@@ -279,6 +281,7 @@ class S3IsolatedPostgreSQLRestoreAdapter:
         *,
         integrity_verifier: Callable[[Any, str], bool],
         schema_version_provider: Callable[[Any], str],
+        database_evidence_provider: Callable[[DatabaseIdentity], Mapping[str, str]],
         executable: str = "pg_restore",
         timeout_seconds: int = 7200,
         runner: Callable[..., Any] = subprocess.run,
@@ -289,23 +292,50 @@ class S3IsolatedPostgreSQLRestoreAdapter:
             raise ValueError("PostgreSQL environment resolver is required")
         if not callable(integrity_verifier) or not callable(schema_version_provider):
             raise ValueError("database integrity and schema-version verifiers are mandatory")
+        if not callable(database_evidence_provider):
+            raise ValueError("live PostgreSQL cluster and security-inventory evidence provider is mandatory")
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or timeout_seconds < 1:
             raise ValueError("timeout_seconds must be a positive integer")
         self.client = s3_client
         self.environment_resolver = environment_resolver
         self.integrity_verifier = integrity_verifier
         self.schema_version_provider = schema_version_provider
+        self.database_evidence_provider = database_evidence_provider
         self.executable = shutil.which(executable) or executable
         self.timeout_seconds = timeout_seconds
         self.runner = runner
         self.clock = clock or (lambda: datetime.now().astimezone())
         self.passfile_acl_verifier = passfile_acl_verifier
 
+    def capture_source_evidence(self, source: DatabaseIdentity) -> DatabaseSecurityEvidence:
+        """Capture source cluster identity and RLS/security inventory before pg_dump."""
+        source.validate("source")
+        evidence = self.database_evidence_provider(source)
+        if not isinstance(evidence, Mapping):
+            raise BackupRestoreOrchestrationError("source database evidence provider returned an invalid result")
+        system_identifier = evidence.get("system_identifier")
+        inventory_digest = evidence.get("security_inventory_sha256")
+        if (
+            isinstance(system_identifier, bool)
+            or not isinstance(system_identifier, (str, int))
+            or not str(system_identifier).isdigit()
+            or int(system_identifier) <= 0
+            or not isinstance(inventory_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", inventory_digest)
+        ):
+            raise BackupRestoreOrchestrationError("source database cluster/security inventory evidence is invalid")
+        return DatabaseSecurityEvidence(
+            system_identifier=str(int(system_identifier)),
+            security_inventory_sha256=inventory_digest,
+        )
+
     def restore_and_verify(
         self,
         object_ref: str,
         target: DatabaseIdentity,
         expected_sha256: str,
+        *,
+        source_evidence: DatabaseSecurityEvidence,
     ) -> IsolatedRestoreEvidence:
         parsed = urlsplit(object_ref)
         versions = parse_qs(parsed.query, keep_blank_values=True).get("versionId", [])
@@ -362,6 +392,27 @@ class S3IsolatedPostgreSQLRestoreAdapter:
             completed = self.clock()
             if completed.tzinfo is None or completed.utcoffset() is None:
                 raise BackupRestoreOrchestrationError("restore clock must be timezone-aware")
+            restored_evidence = self.database_evidence_provider(target)
+            if not isinstance(restored_evidence, Mapping):
+                raise BackupRestoreOrchestrationError("restored database evidence provider returned an invalid result")
+            restore_system_identifier = restored_evidence.get("system_identifier")
+            restored_inventory_digest = restored_evidence.get("security_inventory_sha256")
+            if (
+                isinstance(restore_system_identifier, bool)
+                or not isinstance(restore_system_identifier, (str, int))
+                or not str(restore_system_identifier).isdigit()
+                or int(restore_system_identifier) <= 0
+                or not isinstance(restored_inventory_digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", restored_inventory_digest)
+            ):
+                raise BackupRestoreOrchestrationError("restored database cluster/security inventory evidence is invalid")
+            if (
+                not isinstance(source_evidence, DatabaseSecurityEvidence)
+                or not source_evidence.system_identifier.isdigit()
+                or int(source_evidence.system_identifier) <= 0
+                or not re.fullmatch(r"[0-9a-f]{64}", source_evidence.security_inventory_sha256)
+            ):
+                raise BackupRestoreOrchestrationError("source database security evidence is invalid")
             return IsolatedRestoreEvidence(
                 target=target,
                 completed_at=completed,
@@ -369,6 +420,10 @@ class S3IsolatedPostgreSQLRestoreAdapter:
                 integrity_verified=True,
                 isolated_restore_verified=True,
                 schema_version=schema_version,
+                source_system_identifier=source_evidence.system_identifier,
+                restore_system_identifier=str(int(restore_system_identifier)),
+                source_security_inventory_sha256=source_evidence.security_inventory_sha256,
+                restored_security_inventory_sha256=restored_inventory_digest,
             )
         finally:
             close = getattr(body, "close", None)

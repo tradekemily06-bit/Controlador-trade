@@ -11,6 +11,7 @@ permissions:
 jobs:
   CI:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -43,7 +44,7 @@ jobs:
         run: python -m pytest -q core/test_strategy_robustness.py
 
       - name: Run full test suite
-        run: python -m pytest -q
+        run: python -m pytest -q --import-mode=importlib
 
       - name: Run live PostgreSQL integration tests
         run: |
