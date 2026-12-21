@@ -4,7 +4,7 @@
 
 The selected remote stack for this project is **Render for application/worker compute + the existing Supabase project for managed PostgreSQL**. Do not introduce a third hosting/database provider or a self-hosted systemd path as part of this rollout unless a documented technical blocker is raised and the user approves the change. The Supabase project is already provisioned in São Paulo; no application tables or migrations have been applied. Render is connected, but no services or Render Postgres instances have been created.
 
-The remaining hosting decision is limited to the Render service region (choose the closest supported region compatible with the Supabase deployment) and an explicit monthly spend cap. Until those are approved, do not create services, databases, workers, or paid resources. Provider selection itself is no longer an open decision.
+The remaining hosting decision is limited to the Render service region and an explicit monthly spend cap. **Render currently does not list a São Paulo region**: its documented service regions are Oregon, Ohio, Virginia, Frankfurt, and Singapore, while this Supabase database is in São Paulo (`sa-east-1`). Therefore, the selected providers cannot be co-located in the same region. Before creating any Render service, measure candidate-region latency to the Supabase database, assess the cross-region data path and data-residency implications, and approve the selected region. Render says a service's region cannot be changed after creation, so this choice must not be guessed. Until region and spend are approved, do not create services, databases, workers, or paid resources. Provider selection itself is no longer an open decision.
 
 ## Status and safety boundary
 
@@ -113,7 +113,7 @@ Supervisor readiness proves process supervision only. It must never be treated a
 
 ## Deployment gates still open
 
-1. Confirm the Render service region compatible with the existing Supabase São Paulo database, and approve an explicit monthly cost cap. The provider pair is already selected: Render + Supabase.
+1. Measure and approve a Render region despite the lack of a São Paulo region, accounting for cross-region latency to the existing Supabase `sa-east-1` database; also approve an explicit monthly cost cap. The provider pair is already selected: Render + Supabase.
 2. Establish the schema-owner migration identity and a reviewed migration application process.
 3. Configure OIDC issuer/audience/JWKS and the deployment secret manager.
 4. Implement the host-owned runtime dependency factory and trusted provider adapters.
