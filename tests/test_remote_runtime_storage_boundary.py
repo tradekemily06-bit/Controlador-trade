@@ -112,9 +112,12 @@ def test_remote_boundary_rejects_unknown_or_duplicate_disabled_store_names() -> 
 
 
 def test_shared_storage_never_falls_back_to_sqlite_backup_scheduler() -> None:
-    for backup_enabled in (False, True):
-        with pytest.raises(RuntimeError, match="PostgreSQL-native"):
-            _validate_backup_scheduler_mode(
-                backup_enabled, shared_storage_required=True
-            )
+    # Remote deployments cannot use the in-process SQLite scheduler, even
+    # when a separately supervised PostgreSQL backup worker exists.
+    with pytest.raises(RuntimeError, match="PostgreSQL backup worker must run as a separate"):
+        _validate_backup_scheduler_mode(True, shared_storage_required=True)
 
+    # Disabling the local scheduler is necessary but not sufficient: startup
+    # still requires independent evidence that the PostgreSQL worker is supervised.
+    with pytest.raises(RuntimeError, match="requires independently verified PostgreSQL"):
+        _validate_backup_scheduler_mode(False, shared_storage_required=True)
