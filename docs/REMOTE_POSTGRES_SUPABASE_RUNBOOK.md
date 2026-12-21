@@ -139,6 +139,15 @@ The evidence factory must read Render state using a Render API key restricted to
 
 Supervisor readiness proves process supervision only. It must never be treated as backup readiness or restore proof. Supabase Cron is not enabled or configured; no schedule has been created.
 
+## Migration approval workflow: verified implementation gap
+
+The current implementation has two separate safeguards, but not a complete operator-approval workflow:
+
+- `EnvironmentPostgresConnectionFactory` always sets `schema_migrations_allowed = False`; its environment constructor does not provide a supported switch to turn this on. This correctly keeps ordinary runtime credentials away from DDL.
+- `apply_postgres_migrations()` checks the callable factory's `shared_database`, `schema_migrations_allowed`, and `production_durable` attributes before opening a connection, then applies the supplied migration list under a PostgreSQL advisory transaction lock with checksum/history validation.
+
+What is still missing is the dedicated migration-only path: a cryptographically signed approval bound to the exact database host/name, schema owner/role, ordered migration version/name/checksum set, expiry, and unique approval ID; an independently authenticated operator identity; and atomic anti-replay consumption recorded in the same database transaction as the migration. The current callable-attribute gate is a useful fail-closed boundary for runtime connections, but it is not proof of who approved a specific DDL change and does not prevent reuse of a copied approval artifact. Do not add an environment boolean to solve this. The migration workflow must use a distinct restricted migration identity, verify the signed approval before connecting, lock and consume the approval atomically, re-check exact target and checksums, and commit approval consumption together with the migrations. Ordinary application startup must remain read-only and must never run migrations.
+
 ## Deployment gates still open
 
 1. Measure and approve a Render region despite the lack of a São Paulo region, accounting for cross-region latency to the existing Supabase `sa-east-1` database; also approve an explicit monthly cost cap. The provider pair is already selected: Render + Supabase.
