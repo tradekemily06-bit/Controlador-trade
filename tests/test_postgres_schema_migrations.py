@@ -29,6 +29,17 @@ def test_validate_rejects_duplicate_migration_versions() -> None:
         _validate((_migration(1), _migration(2), _migration(2)))
 
 
+def test_validate_rejects_duplicate_migration_names_even_with_different_versions() -> None:
+    duplicate_name = PostgresMigration(
+        version=2,
+        name=" MIGRATION_1 ",
+        statements=("SELECT 2",),
+    )
+
+    with pytest.raises(PostgresMigrationError, match="migration names must be unique"):
+        _validate((_migration(1), duplicate_name))
+
+
 def test_validate_rejects_migration_version_gaps() -> None:
     with pytest.raises(PostgresMigrationError, match="unique and complete"):
         _validate((_migration(1), _migration(3)))
