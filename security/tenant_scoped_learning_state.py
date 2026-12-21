@@ -54,78 +54,68 @@ class TenantScopedLearningStateStore:
         raise ValueError("learning records must be dataclasses or mappings")
 
     def save(
-        self,
-        context: TenantContext,
-        *,
-        sources: Mapping[str, Any],
-        resources: Mapping[str, Any],
-        observations: list[Any],
-        activities: Mapping[str, Any],
-        attempts: list[Any],
+        self, context: TenantContext, *, sources: Mapping[str, Any],
+        resources: Mapping[str, Any], observations: list[Any],
+        activities: Mapping[str, Any], attempts: list[Any],
     ) -> None:
         trusted = self._context(context)
-        collections = {
-            "sources": sources,
-            "resources": resources,
-            "observations": observations,
-            "activities": activities,
-            "attempts": attempts,
-        }
-        if any(not isinstance(collection, (Mapping, list)) for collection in collections.values()):
+        collections = {"sources": sources, "resources": resources, "observations": observations,
+                       "activities": activities, "attempts": attempts}
+        if any(not isinstance(value, (Mapping, list)) for value in collections.values()):
             raise ValueError("learning collections have an invalid shape")
+        for name in ("sources", "resources", "activities"):
+            if not isinstance(collections[name], Mapping):
+                raise ValueError(f"{name} must be a mapping")
+        for name in ("observations", "attempts"):
+            if not isinstance(collections[name], list):
+                raise ValueError(f"{name} must be a list")
 
-        # Validate the complete event batch before writing any other collection.
-        for collection_name in ("observations", "attempts"):
-            event_ids: dict[str, str] = {}
-            for value in collections[collection_name]:
-                item = self._mapping(value)
-                event_id = item.get("event_id")
-                if not isinstance(event_id, str) or not event_id.strip():
-                    raise ValueError(f"{collection_name} require a stable source event_id")
-                normalized = json.dumps(
-                    item, ensure_ascii=False, sort_keys=True,
-                    separators=(",", ":"), allow_nan=False,
-                )
-                previous = event_ids.get(event_id)
-                if previous is not None and previous != normalized:
-                    raise ValueError("event_id reused with different content in one batch")
-                event_ids[event_id] = normalized
-
-        for collection_name in ("sources", "resources", "activities"):
-            collection = collections[collection_name]
-            if not isinstance(collection, Mapping):
-                raise ValueError(f"{collection_name} must be a mapping")
-            identity_field = {
-                "sources": "source_id",
-                "resources": "resource_id",
-                "activities": "activity_id",
-            }[collection_name]
-            key = self._KEYS[collection_name]
-            for record_key, value in collection.items():
+        operations: list[dict[str, Any]] = []
+        prepared = {"sources": {}, "resources": {}, "activities": {}}
+        for name, identity_field in (("sources", "source_id"), ("resources", "resource_id"),
+                                     ("activities", "activity_id")):
+            for record_key, value in collections[name].items():
                 item = self._mapping(value)
                 identity = item.get(identity_field, record_key)
                 if not isinstance(identity, str) or not identity.strip():
                     raise ValueError(f"{identity_field} is required")
                 item[identity_field] = identity
-                self.storage.upsert_unique_list_item(
-                    trusted, key, item, unique_fields=(identity_field,),
-                    limit=self._INDEX_LIMIT,
-                )
+                json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                prepared[name][identity] = item
+                operations.append({"key": self._KEYS[name], "mode": "upsert", "item": item,
+                                   "unique_fields": (identity_field,), "limit": self._INDEX_LIMIT})
 
-        for collection_name in ("observations", "attempts"):
-            collection = collections[collection_name]
-            if not isinstance(collection, list):
-                raise ValueError(f"{collection_name} must be a list")
-            key = self._KEYS[collection_name]
-            for value in collection:
+        for name in ("observations", "attempts"):
+            seen: dict[str, str] = {}
+            for value in collections[name]:
                 item = self._mapping(value)
                 event_id = item.get("event_id")
                 if not isinstance(event_id, str) or not event_id.strip():
-                    raise ValueError(f"{collection_name} require a stable source event_id")
-                self.storage.append_idempotent_list_item(
-                    trusted, key, item, unique_field="event_id",
-                    limit=self._EVENT_LIMIT,
-                )
+                    raise ValueError(f"{name} require a stable source event_id")
+                normalized = json.dumps(item, ensure_ascii=False, sort_keys=True,
+                                        separators=(",", ":"), allow_nan=False)
+                if event_id in seen and seen[event_id] != normalized:
+                    raise ValueError("event_id reused with different content in one batch")
+                seen[event_id] = normalized
+                operations.append({"key": self._KEYS[name], "mode": "append_idempotent",
+                                   "item": item, "unique_field": "event_id", "limit": self._EVENT_LIMIT})
+
+        # Reference checks run inside the same transaction as all writes, avoiding
+        # cross-key read races when concurrent snapshots are saved.
+        resource_ids = sorted({str(self._mapping(value).get("resource_id", "")) for value in collections["observations"]})
+        activity_ids = sorted({str(self._mapping(value).get("activity_id", "")) for value in collections["attempts"]})
+        if resource_ids:
+            operations.append({"key": self._KEYS["resources"], "mode": "require_ids",
+                               "field": "resource_id", "ids": resource_ids})
+        if activity_ids:
+            operations.append({"key": self._KEYS["activities"], "mode": "require_ids",
+                               "field": "activity_id", "ids": activity_ids})
+
+        if operations:
+            apply_batch = getattr(self.storage, "apply_list_batch", None)
+            if not callable(apply_batch):
+                raise RuntimeError("tenant storage does not support atomic learning batches")
+            apply_batch(trusted, operations)
 
     def load(self, context: TenantContext) -> dict[str, Any]:
         trusted = self._context(context)

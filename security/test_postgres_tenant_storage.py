@@ -97,6 +97,27 @@ class PostgresTenantStorageTests(unittest.TestCase):
         self.assertEqual(self.connection.commits, 1)
         self.assertTrue(any("JSONB" in sql for sql, _ in self.connection.statements))
 
+    def test_composed_postgres_migration_history_is_contiguous_through_version_29(self):
+        self.storage.initialize_schema()
+        applied_versions = [
+            params[0]
+            for sql, params in self.connection.statements
+            if "INSERT INTO controlador_schema_migrations" in sql
+            and isinstance(params, tuple)
+            and len(params) == 3
+        ]
+        self.assertEqual(applied_versions, list(range(1, 30)))
+        migration_21 = [
+            params
+            for sql, params in self.connection.statements
+            if "INSERT INTO controlador_schema_migrations" in sql
+            and isinstance(params, tuple)
+            and len(params) == 3
+            and params[0] == 21
+        ]
+        self.assertEqual(len(migration_21), 1)
+        self.assertEqual(migration_21[0][1], "narrow_identity_membership_lookup")
+
     def test_notification_migration_renames_provider_acceptance_state(self):
         self.storage.initialize_schema()
         statements = [sql for sql, _ in self.connection.statements]

@@ -30,6 +30,7 @@ class S3PostgresBackupPublisher:
         bucket: str,
         kms_key_arn: str,
         retention_days: int,
+        source_region: str,
         s3_client: Any | None = None,
         now: datetime | None = None,
     ) -> None:
@@ -39,6 +40,8 @@ class S3PostgresBackupPublisher:
             raise ValueError("a full AWS KMS key ARN is required")
         if isinstance(retention_days, bool) or not isinstance(retention_days, int) or not 1 <= retention_days <= 3650:
             raise ValueError("retention_days must be between 1 and 3650")
+        if not isinstance(source_region, str) or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d+", source_region.strip()):
+            raise ValueError("a valid PostgreSQL source AWS region is required")
         if s3_client is None:
             try:
                 import boto3
@@ -48,6 +51,7 @@ class S3PostgresBackupPublisher:
         self.bucket = bucket
         self.kms_key_arn = kms_key_arn
         self.retention_days = retention_days
+        self.source_region = source_region.strip().lower()
         self.s3 = s3_client
         self.now = now or datetime.now(timezone.utc)
 
@@ -63,10 +67,26 @@ class S3PostgresBackupPublisher:
             while chunk := stream.read(8 * 1024 * 1024):
                 digest.update(chunk)
         checksum_hex = digest.hexdigest()
-        object_key = f"postgresql/{backup_id}/{path.name}"
+        # Content-addressed keys prevent two different artifacts using the same
+        # backup_id/name from racing on one mutable S3 key. Identical bytes may
+        # create multiple versions, but every version at this key has this digest.
+        object_key = f"postgresql/{backup_id}/{checksum_hex}/{path.name}"
         retain_until = self.now.astimezone(timezone.utc) + timedelta(days=self.retention_days)
 
         try:
+            location = self.s3.get_bucket_location(Bucket=self.bucket)
+            bucket_region = location.get("LocationConstraint") or "us-east-1"
+            if bucket_region == "EU":
+                bucket_region = "eu-west-1"
+            if not isinstance(bucket_region, str) or not bucket_region.strip():
+                raise PostgresOffsiteBackupError("S3 bucket region could not be verified")
+            bucket_region = bucket_region.strip().lower()
+            if bucket_region == self.source_region:
+                raise PostgresOffsiteBackupError("S3 backup bucket must be in a different region from the PostgreSQL source")
+            kms_region = self.kms_key_arn.split(":")[3] if len(self.kms_key_arn.split(":")) > 3 else ""
+            if kms_region.lower() != bucket_region:
+                raise PostgresOffsiteBackupError("SSE-KMS key must be in the same region as the S3 bucket")
+
             versioning = self.s3.get_bucket_versioning(Bucket=self.bucket)
             if versioning.get("Status") != "Enabled":
                 raise PostgresOffsiteBackupError("S3 bucket versioning is not enabled")
@@ -145,6 +165,8 @@ class S3PostgresBackupPublisher:
             "bucket": self.bucket,
             "object_key": object_key,
             "version_id": version_id,
+            "source_region": self.source_region,
+            "bucket_region": bucket_region,
             "object_ref": f"s3://{self.bucket}/{object_key}?versionId={version_id}",
             "backup_sha256": checksum_hex,
             "backup_size": path.stat().st_size,

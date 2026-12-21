@@ -45,7 +45,7 @@ class UnifiedIntelligenceTests(unittest.TestCase):
         result = app.handle(area=ApplicationArea.TAX_RESERVE, task="consultar fila Brasil")
         self.assertEqual(result["status"], "NOT_CONNECTED")
         self.assertFalse(result["execution_authorized"])
-        self.assertFalse(app.architecture()["all_area_handlers_connected"])
+        self.assertFalse(app.architecture()["all_area_handlers_registered"])
 
     def test_handler_cannot_submit_orders_or_claim_execution_authority(self):
         app = UnifiedEcosystemApplication()

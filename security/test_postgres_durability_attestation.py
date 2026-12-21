@@ -17,12 +17,13 @@ from security.postgres_durability_attestation import (
 def _signed_manifest(private_key, **overrides):
     now = datetime.now(timezone.utc)
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "provider": "POSTGRESQL",
         "database_host": "db.example.test",
         "database_name": "controlador",
         "restore_target_database": "controlador_restore_drill_20261201",
         "restore_target_host": "restore.db.example.test",
+        "restore_completed_at": (now - timedelta(minutes=2)).isoformat(),
         "pg_dump_verified": True,
         "pg_restore_verified": True,
         "integrity_verified": True,
@@ -93,6 +94,38 @@ def test_incomplete_or_mismatched_evidence_is_rejected(tmp_path, overrides, mess
         verify_postgres_durability_attestation(
             path,
             _public_key(private_key),
+            expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+        )
+
+
+@pytest.mark.parametrize("verification_clock", [datetime(2026, 12, 17, 12, 0), "not-a-datetime"])
+def test_verifier_rejects_naive_or_invalid_verification_clock(tmp_path, verification_clock):
+    private_key = Ed25519PrivateKey.generate()
+    manifest = _signed_manifest(private_key)
+    path = tmp_path / "durability.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(PostgresDurabilityAttestationError, match="verification clock must be timezone-aware"):
+        verify_postgres_durability_attestation(
+            path,
+            _public_key(private_key),
+            expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+            now=verification_clock,
+        )
+
+
+def test_verifier_rejects_manifest_larger_than_size_limit(tmp_path):
+    path = tmp_path / "oversized-durability.json"
+    path.write_bytes(b" " * (64 * 1024 + 1))
+
+    with pytest.raises(PostgresDurabilityAttestationError, match="file size is invalid"):
+        verify_postgres_durability_attestation(
+            path,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
             expected_host="db.example.test",
             expected_database="controlador",
             expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
@@ -227,8 +260,47 @@ def test_environment_factory_rechecks_expiration_after_startup(tmp_path, monkeyp
     expired = _signed_manifest(
         private_key,
         issued_at=(issued - timedelta(days=2)).isoformat(),
+        restore_completed_at=(issued - timedelta(days=2, minutes=5)).isoformat(),
         expires_at=(issued - timedelta(days=1)).isoformat(),
     )
     path.write_text(json.dumps(expired), encoding="utf-8")
     assert factory.production_durable is False
     assert factory.durability_attestation is None
+
+def test_verifier_bounds_read_if_manifest_grows_after_stat(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+
+    path = tmp_path / "growing-durability.json"
+    path.write_bytes(b" " * (64 * 1024 + 1))
+
+    original_stat = Path.stat
+    stat_calls = 0
+
+    def report_small_size_after_file_check(self, *args, **kwargs):
+        nonlocal stat_calls
+        result = original_stat(self, *args, **kwargs)
+        if self == path:
+            stat_calls += 1
+            # Path.is_file() performs the first stat. Make the explicit
+            # pre-read size check observe a small file, simulating growth
+            # between the metadata check and the bounded read.
+            if stat_calls >= 2:
+                fields = list(result)
+                fields[6] = 1
+                return os.stat_result(fields)
+        return result
+
+    monkeypatch.setattr(Path, "stat", report_small_size_after_file_check)
+
+    with pytest.raises(PostgresDurabilityAttestationError, match="file size is invalid"):
+        verify_postgres_durability_attestation(
+            path,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            expected_host="db.example.test",
+            expected_database="controlador",
+            expected_signing_key_ref="arn:aws:kms:sa-east-1:111122223333:key/signing-key",
+        )
+
+    assert stat_calls >= 2
+

@@ -58,7 +58,7 @@ def _verify(envelope):
 
 def _signed_durability_manifest(**overrides):
     manifest = {
-        "schema_version": 2,
+        "schema_version": 3,
         "provider": "POSTGRESQL",
         "signing_key_ref": "arn:aws:kms:us-east-1:123456789012:key/manifest-signing",
         "database_host": "source.postgres.internal",

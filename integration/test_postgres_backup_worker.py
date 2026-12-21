@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import threading
+import time
+from types import SimpleNamespace
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from integration.postgres_backup_worker import PostgresBackupWorker
+
+
+class FakeCursor:
+    def __init__(self, responses):
+        self.responses = responses
+        self.statement = None
+        self.parameters = None
+        self.closed = False
+
+    def execute(self, statement, parameters=None):
+        self.statement = statement
+        self.parameters = parameters
+
+    def fetchone(self):
+        if self.statement is None:
+            return None
+        for marker, response in self.responses.items():
+            if marker in self.statement:
+                return response
+        return None
+
+    def close(self):
+        self.closed = True
+
+
+class FakeConnection:
+    def __init__(self, responses):
+        self.cursor_instance = FakeCursor(responses)
+        self.committed = False
+        self.rolled_back = False
+        self.closed = False
+
+    def cursor(self):
+        return self.cursor_instance
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+    def close(self):
+        self.closed = True
+
+
+class FakeConnectionFactory:
+    shared_database = True
+    backup_control_worker_allowed = True
+
+    def __init__(self, claim, *, lease_seconds=30.0, renew_result=True, failure_status="RETRY"):
+        self.claim = claim
+        self.lease_seconds = lease_seconds
+        self.renew_result = renew_result
+        self.failure_status = failure_status
+        self.connections = []
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        responses = {
+            "materialize_due_occurrences": (0,),
+            "claim_backup_run": self.claim,
+            "GREATEST(0, EXTRACT": (self.lease_seconds,),
+            "renew_backup_run_lease": (self.renew_result,),
+            "fail_backup_run": (self.failure_status,),
+        }
+        connection = FakeConnection(responses)
+        self.connections.append(connection)
+        return connection
+
+
+class FakeCompletionService:
+    def __init__(self):
+        self.calls = []
+
+    def verify_and_complete(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"status": "COMPLETED"}
+
+
+def claim_row():
+    return (
+        uuid4(),
+        uuid4(),
+        datetime.now(timezone.utc),
+        1,
+        7,
+        b"l" * 32,
+        datetime.now(timezone.utc),
+    )
+
+
+def test_worker_materializes_claims_and_completes_without_exposing_lease_token():
+    claim = claim_row()
+    factory = FakeConnectionFactory(claim)
+    completion = FakeCompletionService()
+    seen = {}
+
+    def execute_backup(context, cancellation_event):
+        seen.update(context)
+        assert not cancellation_event.is_set()
+        return "signed-manifest.json"
+
+    worker = PostgresBackupWorker(factory, execute_backup, completion)
+    result = worker.run_once()
+
+    assert result["status"] == "COMPLETED"
+    assert result["run_id"] == str(claim[0])
+    assert "lease_token" not in seen
+    assert "lease_expires_at" not in seen
+    assert seen["fencing_token"] == 7
+    assert len(completion.calls) == 1
+    assert completion.calls[0]["lease_token"] == b"l" * 32
+    assert completion.calls[0]["fencing_token"] == 7
+    assert all(connection.closed for connection in factory.connections)
+
+
+def test_worker_passes_exact_manifest_version_to_independent_verifier():
+    claim = claim_row()
+    factory = FakeConnectionFactory(claim)
+    completion = FakeCompletionService()
+    manifest = SimpleNamespace(
+        manifest_path="signed-manifest.json",
+        attestation_ref=f"s3://private-backups/attestations/{claim[0]}/" + "a" * 64 + ".json",
+        s3_version_id="immutable-manifest-v7",
+    )
+
+    worker = PostgresBackupWorker(
+        factory,
+        lambda context, cancel: manifest,
+        completion,
+    )
+    result = worker.run_once()
+
+    assert result["status"] == "COMPLETED"
+    assert completion.calls[0]["attestation_object_version"] == "immutable-manifest-v7"
+
+
+def test_worker_returns_idle_when_no_run_is_claimed():
+    factory = FakeConnectionFactory(None)
+    worker = PostgresBackupWorker(
+        factory,
+        lambda context, cancel: "unused",
+        FakeCompletionService(),
+    )
+
+    result = worker.run_once()
+
+    assert result == {"status": "IDLE", "materialized_occurrences": 0}
+    assert len(factory.connections) == 1
+    assert factory.connections[0].committed is True
+
+
+def test_worker_records_pipeline_failure_using_fixed_error_code():
+    claim = claim_row()
+    factory = FakeConnectionFactory(claim, failure_status="RETRY")
+    worker = PostgresBackupWorker(
+        factory,
+        lambda context, cancel: (_ for _ in ()).throw(RuntimeError("pipeline unavailable")),
+        FakeCompletionService(),
+    )
+
+    result = worker.run_once()
+
+    assert result["status"] == "RETRY"
+    assert result["error_code"] == "BACKUP_PIPELINE_FAILED"
+    failure_connection = factory.connections[-1]
+    assert "fail_backup_run" in failure_connection.cursor_instance.statement
+    assert failure_connection.cursor_instance.parameters[3] == "BACKUP_PIPELINE_FAILED"
+    assert all(connection.closed for connection in factory.connections)
+
+
+def test_worker_stops_processing_when_heartbeat_loses_lease():
+    claim = claim_row()
+    factory = FakeConnectionFactory(claim, lease_seconds=0.15, renew_result=False)
+    completion = FakeCompletionService()
+
+    def execute_backup(context, cancellation_event):
+        assert cancellation_event.wait(timeout=2.0)
+        return "signed-manifest.json"
+
+    worker = PostgresBackupWorker(factory, execute_backup, completion)
+    result = worker.run_once()
+
+    assert result["status"] == "LEASE_LOST"
+    assert completion.calls == []
+    assert len(factory.connections) >= 2
+    assert all(connection.closed for connection in factory.connections)

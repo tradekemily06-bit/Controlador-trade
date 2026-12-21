@@ -121,6 +121,30 @@ def _market_data_provenance_for_provider(provider_id: str | None) -> str | None:
     )
 
 
+def _select_local_fiscal_repositories(
+    runtime_dir: str | Path,
+    *,
+    shared_storage_required: bool,
+) -> tuple[str | None, FiscalReserve | None, FiscalPendingQueue | None, FiscalDomesticPendingQueue | None]:
+    """Create legacy fiscal SQLite repositories only for local single-user mode."""
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if shared_storage_required:
+        # Remote fiscal requests resolve their repositories from the verified
+        # TenantContext through TenantFiscalStoreFactory. A process-global
+        # fiscal database must never be created as a hidden remote fallback.
+        return None, None, None, None
+
+    fiscal_database = Path(runtime_dir) / "fiscal-reserve.sqlite3"
+    owner_id = migrate_fiscal_schema(str(fiscal_database))
+    return (
+        owner_id,
+        FiscalReserve(str(fiscal_database)),
+        FiscalPendingQueue(str(fiscal_database)),
+        FiscalDomesticPendingQueue(str(fiscal_database)),
+    )
+
+
 def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: str) -> None:
     """Keep SQLite evidence stores inside the directory covered by local backups."""
     if store is None:
@@ -141,8 +165,17 @@ def _validate_runtime_store_location(store: Any, runtime_dir: Path, filename: st
 
 
 def _select_tenant_state_storage(default_storage: Any, injected_storage: Any = None) -> Any:
-    """Select only the ecosystem-state store; other tenant repositories remain unchanged."""
-    return default_storage if injected_storage is None else injected_storage
+    """Select only a store with the atomic operations required by tenant consumers."""
+    selected = default_storage if injected_storage is None else injected_storage
+    if selected is None:
+        raise TypeError("tenant ecosystem state storage is required; SQLite fallback is forbidden")
+    if not isinstance(selected, TenantStorageBoundary):
+        raise TypeError("tenant ecosystem state storage must implement TenantStorageBoundary")
+    if not isinstance(selected, TenantAtomicListStorage):
+        raise TypeError(
+            "tenant ecosystem state storage must implement all TenantAtomicListStorage operations"
+        )
+    return selected
 
 
 def _select_provider_connection_storage(default_storage: Any, injected_storage: Any = None) -> Any:
@@ -272,6 +305,72 @@ def _cleanup_failed_startup(process_lock: Any, workers: tuple[tuple[Any, str], .
     else:
         process_lock.release()
     return still_running
+
+
+def _validate_backup_scheduler_mode(
+    backup_enabled: bool, *, shared_storage_required: bool
+) -> None:
+    """Never run the legacy SQLite backup scheduler for shared PostgreSQL runtimes."""
+    if type(backup_enabled) is not bool or type(shared_storage_required) is not bool:
+        raise TypeError("backup scheduler mode flags must be booleans")
+    if shared_storage_required:
+        if backup_enabled:
+            raise RuntimeError(
+                "shared-storage runtime cannot use the SQLite backup scheduler; "
+                "a PostgreSQL-native backup scheduler must be injected"
+            )
+        raise RuntimeError(
+            "shared-storage runtime requires an integrated PostgreSQL-native "
+            "backup scheduler; remote startup is blocked until it is available"
+        )
+
+
+def _select_ecosystem_state_store(
+    runtime_dir: str | Path, *, shared_storage_required: bool
+):
+    """Keep the legacy process-global SQLite state store local-only."""
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if shared_storage_required:
+        return None
+    return EcosystemStateStore(Path(runtime_dir) / "ecosystem-state.sqlite3")
+
+
+def _select_assistant_conversation_store(
+    runtime_dir: str | Path,
+    storage,
+    *,
+    shared_storage_required: bool,
+):
+    """Select tenant-scoped shared history or local-only SQLite, never silently fall back."""
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if storage is None:
+        if shared_storage_required:
+            raise RuntimeError(
+                "shared assistant conversation storage is required; SQLite fallback is forbidden"
+            )
+        return AssistantConversationStore(Path(runtime_dir) / "assistant-conversations.sqlite3")
+    if not all(
+        callable(getattr(storage, name, None))
+        for name in ("initialize_schema", "list", "history", "append", "delete")
+    ):
+        raise TypeError("assistant conversation storage adapter is incomplete")
+    storage.initialize_schema()
+    if shared_storage_required and getattr(storage, "ready_for_production", False) is not True:
+        raise RuntimeError(
+            "shared assistant conversation storage must attest production durability"
+        )
+    return storage
+
+
+def _build_legacy_notification_outbox(runtime_dir: str | Path, *, shared_storage_required: bool):
+    """Keep the process-global SQLite outbox out of shared-storage runtimes."""
+    if type(shared_storage_required) is not bool:
+        raise TypeError("shared_storage_required must be a boolean")
+    if shared_storage_required:
+        return None
+    return PersistentNotificationOutbox(Path(runtime_dir) / "notification-outbox.sqlite3")
 
 
 def _build_tenant_notification_worker(
@@ -455,16 +554,29 @@ class StandaloneRuntime:
             if economic_calendar_store is not None
             else getattr(getattr(economic_calendar_worker, "service", None), "store", None)
         )
+        remote_access_required = (
+            os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
+            in {"1", "true", "yes"}
+        )
         remote_persistence_required = (
             os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
             in {"1", "true", "yes"}
-            or os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower()
-            in {"1", "true", "yes"}
+            or remote_access_required
         )
         # The tenant adapters below do not yet replace the runtime's legacy
         # global fiscal/state/decision/notification stores. Reject remote
         # startup before creating directories, locks, SQLite files or workers.
-        validate_remote_legacy_store_boundary(required=remote_persistence_required)
+        validate_remote_legacy_store_boundary(
+            required=remote_persistence_required,
+            disabled_stores=(
+                (
+                    "legacy_global_learning_state",
+                    "legacy_decision_history",
+                    "legacy_notification_outbox",
+                )
+                if remote_access_required else ()
+            ),
+        )
         validate_multi_tenant_storage_gate(
             required=(
                 os.getenv("CONTROLADOR_MULTI_TENANT_STORAGE_REQUIRED", "").strip().lower()
@@ -497,6 +609,17 @@ class StandaloneRuntime:
             },
         )
 
+        # Preserve the specific remote storage boundary errors above, then
+        # reject unsupported shared-storage backup mode before any runtime
+        # directory, lock, SQLite file or worker is created. Never fall back
+        # to the process-local SQLite scheduler for remote deployments.
+        backup_enabled = os.getenv(
+            "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
+        ).strip().lower() in {"1", "true", "yes"}
+        _validate_backup_scheduler_mode(
+            backup_enabled, shared_storage_required=remote_persistence_required
+        )
+
         _validate_push_delivery_gate(
             required=(
                 os.getenv("CONTROLADOR_PUSH_DELIVERY_REQUIRED", "").strip().lower()
@@ -520,10 +643,16 @@ class StandaloneRuntime:
         if not configured_identity:
             raise RuntimeError("CONTROLADOR_SINGLE_USER_IDENTITY precisa estar configurada")
 
-        # The current runtime uses local SQLite and process-local adapters.
-        # Fail closed when the deployment declares multiple replicas; readiness
-        # must not rely on operators remembering an undocumented topology limit.
-        self.deployment_topology = validate_single_replica_sqlite_topology()
+        # The topology guard runs only after the complete multi-tenant adapter
+        # and signed backup/restore gate above. It permits one shared-PostgreSQL
+        # remote replica only; HA and multi-replica worker failover remain blocked.
+        # Local SIMULAÇÃO continues to use the existing single-host SQLite mode.
+        self.deployment_topology = validate_single_replica_sqlite_topology(
+            remote_access_required=remote_persistence_required,
+            # The complete multi-tenant adapter and signed backup/restore gate
+            # above must succeed before PostgreSQL topology can be accepted.
+            shared_storage_verified=remote_persistence_required,
+        )
 
         self.runtime_dir = Path(
             runtime_dir or os.getenv("CONTROLADOR_RUNTIME_DIR", ".runtime-standalone")
@@ -614,27 +743,33 @@ class StandaloneRuntime:
             _validate_runtime_store_location(
                 self.economic_calendar_store, self.runtime_dir, "economic-calendar.sqlite3"
             )
-            fiscal_database = self.runtime_dir / "fiscal-reserve.sqlite3"
-
-            # The process lock must be held before migrations or repositories
-            # touch the shared SQLite runtime.
-            self.fiscal_owner_id = migrate_fiscal_schema(str(fiscal_database))
-            self.fiscal_reserve = FiscalReserve(str(fiscal_database))
-            self.foreign_pending = FiscalPendingQueue(str(fiscal_database))
-            self.domestic_pending = FiscalDomesticPendingQueue(str(fiscal_database))
-
-            ecosystem_state_store = EcosystemStateStore(
-                self.runtime_dir / "ecosystem-state.sqlite3"
+            # The process lock must be held before local migrations or
+            # repositories touch the SQLite runtime. Remote fiscal requests
+            # resolve only through the verified tenant-scoped shared adapter.
+            (
+                self.fiscal_owner_id,
+                self.fiscal_reserve,
+                self.foreign_pending,
+                self.domestic_pending,
+            ) = _select_local_fiscal_repositories(
+                self.runtime_dir,
+                shared_storage_required=remote_persistence_required,
             )
-            tenant_storage = SQLiteTenantStorage(
-                self.runtime_dir / "tenant-state.sqlite3"
+
+            ecosystem_state_store = _select_ecosystem_state_store(
+                self.runtime_dir,
+                shared_storage_required=remote_persistence_required,
+            )
+            tenant_storage = (
+                None
+                if remote_persistence_required
+                else SQLiteTenantStorage(self.runtime_dir / "tenant-state.sqlite3")
             )
             # This storage backs tenant preferences/notifications and the
-            # request-scoped Study read adapter. The legacy LearningStateStore
-            # still reads/writes the global learning_state document in
-            # ecosystem_state; remote startup remains blocked until legacy data
-            # has an audited ownership migration and Study writes are integrated.
-            # Provider connections and every other repository remain on SQLite.
+            # request-scoped Study adapter. Remote mode routes Study state,
+            # decision history and notifications through tenant-scoped stores;
+            # legacy global documents are not loaded or written.
+            # Other local repositories remain subject to the remote storage gate.
             selected_tenant_state_storage = _select_tenant_state_storage(
                 tenant_storage, tenant_state_storage
             )
@@ -644,7 +779,15 @@ class StandaloneRuntime:
             self.tenant_learning_state_store = TenantScopedLearningStateStore(
                 selected_tenant_state_storage
             )
-            cycle_storage = (tenant_timeframe_cycle_storage if tenant_timeframe_cycle_storage is not None else tenant_storage)
+            cycle_storage = (
+                tenant_timeframe_cycle_storage
+                if remote_persistence_required
+                else (tenant_timeframe_cycle_storage or tenant_storage)
+            )
+            if cycle_storage is None:
+                raise TypeError(
+                    "tenant timeframe-cycle storage is required; SQLite fallback is forbidden"
+                )
             self.timeframe_cycle_store = TenantTimeframeCycleStore(cycle_storage)
             selected_provider_connection_storage = _select_provider_connection_storage(
                 tenant_storage, tenant_provider_connection_storage
@@ -848,7 +991,9 @@ class StandaloneRuntime:
             # internal primitive; remote HTTP requests remain fail-closed until
             # trusted identity, durable storage and recovery are production-ready.
             self.tenant_fiscal_store_factory = TenantFiscalStoreFactory(
-                self.runtime_dir, storage=tenant_fiscal_storage
+                self.runtime_dir,
+                storage=tenant_fiscal_storage,
+                require_shared_storage=remote_persistence_required,
             )
             if tenant_membership_resolver is not None:
                 if not callable(getattr(tenant_membership_resolver, "is_active", None)):
@@ -878,8 +1023,9 @@ class StandaloneRuntime:
                 self.tenant_state,
                 outbox=tenant_notification_outbox,
             )
-            self.notification_outbox = PersistentNotificationOutbox(
-                self.runtime_dir / "notification-outbox.sqlite3"
+            self.notification_outbox = _build_legacy_notification_outbox(
+                self.runtime_dir,
+                shared_storage_required=remote_persistence_required,
             )
             self.tenant_notification_worker_external = (
                 os.getenv("CONTROLADOR_TENANT_NOTIFICATION_WORKER_EXTERNAL", "")
@@ -920,9 +1066,6 @@ class StandaloneRuntime:
                 else "NOT_CONFIGURED"
             )
             self.backup_scheduler = None
-            backup_enabled = os.getenv(
-                "CONTROLADOR_AUTOMATIC_BACKUP_ENABLED", ""
-            ).strip().lower() in {"1", "true", "yes"}
             offsite_backup_enabled = os.getenv(
                 "CONTROLADOR_OFFSITE_BACKUP_ENABLED", ""
             ).strip().lower() in {"1", "true", "yes"}
@@ -1004,10 +1147,26 @@ class StandaloneRuntime:
                     evidence_store, self.runtime_dir, "news-evidence.sqlite3"
                 )
             self.ecosystem_service = EcosystemService(
-                decision_store=DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3")),
-                learning_state_store=LearningStateStore(ecosystem_state_store),
-                notification_state_store=ecosystem_state_store,
-                notification_outbox=self.notification_outbox,
+                # Remote mode must not even load global decision or Study history.
+                decision_store=(
+                    None if remote_notification_runtime
+                    else DecisionStore(str(self.runtime_dir / "decision-memory.sqlite3"))
+                ),
+                learning_state_store=(
+                    None if remote_notification_runtime
+                    else LearningStateStore(ecosystem_state_store)
+                ),
+                legacy_learning_disabled=remote_notification_runtime,
+                legacy_decision_history_disabled=remote_notification_runtime,
+                # The tenant dispatcher owns remote notification reads/writes;
+                # never hydrate or enqueue the legacy process-global inbox.
+                notification_state_store=(
+                    None if remote_notification_runtime else ecosystem_state_store
+                ),
+                notification_outbox=(
+                    None if remote_notification_runtime else self.notification_outbox
+                ),
+                legacy_notifications_disabled=remote_notification_runtime,
                 news_provider=RSSNewsProvider.from_environment(),
                 news_evidence_correlator=news_evidence_correlator,
                 tenant_decision_memory=self.tenant_decision_memory,
@@ -1214,16 +1373,11 @@ class StandaloneRuntime:
                 self.tenant_market_monitor.start()
                 self.timeframe_worker_status["account"] = "RUNNING"
 
-            if assistant_conversation_storage is None:
-                self.conversation_store = AssistantConversationStore(
-                    self.runtime_dir / "assistant-conversations.sqlite3"
-                )
-            else:
-                if not all(callable(getattr(assistant_conversation_storage, name, None))
-                           for name in ("initialize_schema", "list", "history", "append", "delete")):
-                    raise TypeError("assistant conversation storage adapter is incomplete")
-                assistant_conversation_storage.initialize_schema()
-                self.conversation_store = assistant_conversation_storage
+            self.conversation_store = _select_assistant_conversation_store(
+                self.runtime_dir,
+                assistant_conversation_storage,
+                shared_storage_required=remote_persistence_required,
+            )
             self.assistant = EcosystemAssistant(
                 store=self.conversation_store,
                 service=self.ecosystem_service,
@@ -1251,7 +1405,8 @@ class StandaloneRuntime:
                 operation_learning_store=self.operation_learning_store,
                 tenant_learning_state_store=self.tenant_learning_state_store,
                 tenant_fiscal_store_factory=self.tenant_fiscal_store_factory,
-                remote_access_required=os.getenv("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"},
+                tenant_ecosystem_state_store=self.tenant_state,
+                remote_access_required=remote_notification_runtime,
             )
             if self.economic_calendar_worker is not None:
                 self.economic_calendar_worker.start()
