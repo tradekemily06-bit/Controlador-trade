@@ -1,5 +1,11 @@
 # Remote PostgreSQL and Supabase Deployment Runbook
 
+## Selected hosting topology
+
+The selected remote stack for this project is **Render for application/worker compute + the existing Supabase project for managed PostgreSQL**. Do not introduce a third hosting/database provider or a self-hosted systemd path as part of this rollout unless a documented technical blocker is raised and the user approves the change. The Supabase project is already provisioned in São Paulo; no application tables or migrations have been applied. Render is connected, but no services or Render Postgres instances have been created.
+
+The remaining hosting decision is limited to the Render service region (choose the closest supported region compatible with the Supabase deployment) and an explicit monthly spend cap. Until those are approved, do not create services, databases, workers, or paid resources. Provider selection itself is no longer an open decision.
+
 ## Status and safety boundary
 
 This runbook documents the deployment contract. It does not apply migrations, create Supabase objects, provision infrastructure, create secrets, start workers, deploy the application, or enable REAL execution.
@@ -80,8 +86,7 @@ The runtime's backup-mode gate now distinguishes the local SQLite scheduler from
 The backup worker process, worker host, and readiness verifier exist in code, but a real deployment still needs independently operated host components:
 
 - A deployment-owned `CONTROLADOR_POSTGRES_BACKUP_WORKER_HOST_FACTORY`.
-- If self-hosting on a Linux VM only: a systemd unit with restart policy, watchdog, and a trustworthy health report.
-- If self-hosting on a Linux VM only: a separate report producer configured through `CONTROLADOR_BACKUP_SUPERVISOR_REPORT_FILE`, `CONTROLADOR_BACKUP_SUPERVISOR_OWNER_UID`, and `CONTROLADOR_BACKUP_SUPERVISOR_SYSTEMD_UNIT`.
+- The systemd supervisor is retained only as a reusable adapter for a future self-hosted deployment; it is not part of the selected Render + Supabase topology.
 - An independently observable lease monitor. The worker's own heartbeat is not proof that leases are independently monitored.
 - A separate off-site backup/restore drill that produces the signed durability and backup/restore attestations.
 
@@ -108,7 +113,7 @@ Supervisor readiness proves process supervision only. It must never be treated a
 
 ## Deployment gates still open
 
-1. Choose the hosting provider, region, and monthly cost cap.
+1. Confirm the Render service region compatible with the existing Supabase São Paulo database, and approve an explicit monthly cost cap. The provider pair is already selected: Render + Supabase.
 2. Establish the schema-owner migration identity and a reviewed migration application process.
 3. Configure OIDC issuer/audience/JWKS and the deployment secret manager.
 4. Implement the host-owned runtime dependency factory and trusted provider adapters.
