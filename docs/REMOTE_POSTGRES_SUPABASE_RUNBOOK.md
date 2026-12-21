@@ -135,6 +135,19 @@ The current topology guard allows only one remote replica. Multi-replica/high-av
 
 Never run migrations from application startup. Never use a service-role key in the browser. Never treat local/synthetic CI as proof of remote 24/7 availability.
 
+## Backup design constraint: keep the selected two-provider topology
+
+The selected infrastructure boundary is Render + the existing Supabase project. The current repository also contains S3/KMS backup adapters; those adapters are reusable code, but enabling them would introduce AWS as a third provider. **Do not configure or activate the S3/KMS path for this rollout unless the user explicitly changes the two-provider decision.**
+
+The connected Supabase project is currently on the Free plan. Supabase's current plan documentation says Free projects do not receive automatic database backups; automatic daily backups begin on Pro and above. Free projects can be exported manually with the Supabase CLI, but manual exports are not a 24/7 recovery control. Supabase also states that Free projects can pause after a week of inactivity. This means the current Free plan cannot support a truthful production durability or continuous-availability claim.
+
+Two-provider-compatible paths that still need a deliberate decision and verification:
+
+- **Supabase-managed backups:** upgrade the existing project to Pro (or higher) only after explicit budget approval. Pro includes daily backups retained for 7 days; PITR is a separate paid add-on. A dashboard restore is a provider-managed recovery path, but the application must still run an isolated restore/integrity drill before claiming the complete recovery objective.
+- **Render-hosted backup artifact:** a dedicated Render background worker could write encrypted logical exports to a Render persistent disk. Render documents automatic daily disk snapshots retained for 7 days, in the same region as the service. Persistent disks are paid and have single-service/runtime limitations. This is not yet an approved or implemented backup design; it still needs an isolated PostgreSQL restore target, integrity/RLS inventory comparison, retention/deletion controls, and signed evidence. A disk snapshot alone is not a verified database restore.
+
+Do not silently select either path, enable a paid plan, create a persistent disk, or turn on S3/KMS. Until a two-provider-compatible backup path is selected, implemented, and restore-tested, keep `backup_readiness=false`, `production_claim_trusted=false`, and the remote production gate closed. The existing worker/supervisor code proves neither backup durability nor 24/7 recovery.
+
 ## Official references
 
 - Supabase API security and default privileges: https://supabase.com/docs/guides/api/securing-your-api
