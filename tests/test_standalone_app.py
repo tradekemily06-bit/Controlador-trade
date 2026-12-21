@@ -3320,3 +3320,10 @@ def test_remote_study_write_uses_verified_request_owner_not_runtime_default():
     assert body["result"]["strategy_trial"]["subject_id"] == "alice"
     assert body["execution_authorized"] is False
     assert body["promotion_allowed"] is False
+
+    def test_create_application_without_runtime_uses_deployment_factory(self):
+        runtime = FakeRuntime()
+        with patch("standalone_app._runtime_from_environment", return_value=runtime) as factory:
+            application = create_application()
+        factory.assert_called_once_with()
+        self.assertIs(application.runtime, runtime)
