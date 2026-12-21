@@ -265,3 +265,36 @@ def test_render_supervisor_environment_rejects_partial_or_mixed_modes(monkeypatc
     monkeypatch.setenv("CONTROLADOR_BACKUP_SUPERVISOR_REPORT_FILE", "/tmp/supervisor.json")
     with pytest.raises(ValueError, match="exactly one"):
         build_backup_supervisor_readiness_adapter_from_environment()
+
+
+def test_render_supervisor_rejects_heartbeat_newer_than_monitor_snapshot():
+    import time
+
+    from cryptography.hazmat.primitives import serialization
+    from integration.postgres_backup_supervisor_readiness import (
+        RenderBackupSupervisorEvidenceError,
+        RenderBackupSupervisorReadinessAdapter,
+    )
+
+    now = time.time()
+    private_key, envelope = _signed_render_evidence(
+        lease_monitor={
+            "active": True,
+            "worker_progress_verified": True,
+            "observed_at_unix": now - 20.0,
+            "last_lease_heartbeat_at_unix": now - 10.0,
+        }
+    )
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    adapter = RenderBackupSupervisorReadinessAdapter(
+        evidence_provider=lambda: envelope,
+        expected_service_id="srv-controlador-backup",
+        signer_key_id="render-supervisor-key-v1",
+        public_key=public_key,
+    )
+
+    with pytest.raises(RenderBackupSupervisorEvidenceError, match="newer than the independent lease-monitor"):
+        adapter.readiness_report()
