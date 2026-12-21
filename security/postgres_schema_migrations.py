@@ -39,6 +39,9 @@ def _validate(migrations: Iterable[PostgresMigration]) -> tuple[PostgresMigratio
     versions = [item.version for item in items]
     if len(versions) != len(set(versions)) or versions != list(range(1, len(versions) + 1)):
         raise PostgresMigrationError("migration versions must be unique and complete from version 1")
+    names = [item.name.strip().casefold() for item in items]
+    if len(names) != len(set(names)):
+        raise PostgresMigrationError("migration names must be unique")
     return items
 
 
