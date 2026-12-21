@@ -81,6 +81,34 @@ The runtime rejects partial storage rollouts. Enabling remote access selects eve
 
 The runtime's backup-mode gate now distinguishes the local SQLite scheduler from the separately hosted PostgreSQL backup worker. Shared-PostgreSQL startup rejects `CONTROLADOR_AUTOMATIC_BACKUP_ENABLED=1` and requires fresh, signed, independently verified Render/systemd worker-supervision evidence before creating runtime directories or locks. The evidence is supervision-only; signed durability and isolated restore remain separate required gates. This removes the unconditional code-path rejection of all remote startup, but does not mean the runtime can start today: the external monitor, concrete runtime factory, OIDC configuration, secrets, tenant adapters, and restore evidence are still absent.
 
+## Concrete host-owned runtime factory contract
+
+`CONTROLADOR_STANDALONE_RUNTIME_FACTORY=module:function` is only a loader hook. It is not itself a working deployment adapter and must not be pointed at a placeholder. The factory must return an active `StandaloneRuntime` and call `StandaloneRuntime.from_environment(...)` with host-owned dependencies. It must not read signing private keys from ordinary environment variables, expose provider secrets to browser code, or substitute in-memory/SQLite implementations for remote stores.
+
+The current code contract requires these injected capabilities when remote access is enabled:
+
+1. **Provider credentials and adapters**
+   - `provider_secret_resolver` with a callable `resolve` method, backed by the deployment's secret manager.
+   - A non-empty `provider_adapter_factories` mapping containing trusted adapter factories. Each adapter must be read-only for market data unless a separate, explicit, reviewed capability is later approved.
+2. **PostgreSQL tenant assertion signing**
+   - `postgres_assertion_signer_factory`, a host-owned callable that returns a signer with `issue(tenant_id, subject_id)`, the exact configured OIDC issuer, and audience `controlador-postgres-rls`.
+   - The signing private key remains in the secret-management boundary. The app receives only the signer interface; public verification material and database assertions must not be confused with user access tokens.
+3. **Owner-scoped notification delivery**
+   - `tenant_notification_sink` (callable or object with `send`), `tenant_notification_owner_provider`, `tenant_notification_owner_validator`, and `tenant_notification_owner_outbox_factory`.
+   - The notification worker is external to the web process for remote operation. It must resolve a verified tenant/owner for each delivery and must not use the local single-user outbox.
+4. **Push subscription and receipt security**
+   - `tenant_push_subscription_registry` whose `production_durable` property is exactly true.
+   - `tenant_push_public_key_provider`, `tenant_push_receipt_context_provider`, and `tenant_push_receipt_context_validator` callables.
+   - `tenant_push_receipt_service.verify_readiness()` must attest both `backend_durable=true` and `encryption_key_available=true`.
+   - `tenant_push_allowed_origin` must be a valid HTTPS origin with no path, query, fragment, username, or password.
+5. **External backup worker**
+   - The backup worker host is a separate deployment-owned component, configured through `CONTROLADOR_POSTGRES_BACKUP_WORKER_HOST_FACTORY`; the web runtime must not start a local SQLite backup scheduler for shared PostgreSQL.
+   - The independently operated Render evidence producer, pinned Ed25519 public key, worker service ID, signed fresh supervision report, and separate signed backup/restore proof remain independent requirements.
+
+The current `from_environment` implementation creates the PostgreSQL tenant adapters and requires all classified stores when remote mode is enabled. It also requires the dedicated identity DSN, the calendar-ingester DSN, dedicated system tenant/subject and source policies for shared news evidence, and the full OIDC issuer/audience/JWKS configuration. The runtime's exact startup gates—not the presence of environment variable names—are authoritative.
+
+**Important distinction:** supplying these dependencies only makes the runtime composition eligible for its existing checks. It does not waive the signed backup/restore attestation, active membership, RLS isolation, external worker supervision, region/cost approval, or real deployment tests. Do not create a fake factory merely to make the service start.
+
 ## Backup worker and deployment continuity
 
 The backup worker process, worker host, and readiness verifier exist in code, but a real deployment still needs independently operated host components:
