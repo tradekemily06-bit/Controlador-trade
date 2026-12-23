@@ -33,6 +33,14 @@ Operational memory, safety state, execution ledger, lifecycle, checkpoints, auto
 
 The tenant-aware production storage interface is currently a contract/policy, not a verified Supabase adapter. The request boundary must derive subject and tenant from verified identity claims; it must not trust a tenant ID supplied by the browser. PostgreSQL RLS must independently enforce access using a least-privilege runtime role.
 
+### 6. Read APIs are not protected by the mutation identity gate
+
+The application-level identity check runs for `POST` requests (except the separately guarded internal update route). The inspected `GET` routes for `/api/memory`, `/api/statistics`, `/api/learning`, `/api/learning/resources`, `/api/learning/sources`, `/api/learning/observations`, and `/api/learning/activities` return data without an equivalent subject/tenant authorization check in this router. Before public or multi-user hosting, these reads must be authenticated and scoped to the verified subject/tenant; hiding links in the UI is not access control. Do not expose this branch as a public multi-user API until this is fixed and tested.
+
+### 7. Learning records are process-memory only
+
+`EcosystemService` initializes learning sources, resources, observations, activities, and attempts as Python dictionaries/lists. The inspected learning POST routes update those collections directly; no durable repository is wired for them. A process restart or container replacement loses those records. This is a separate gap from the decision SQLite store and the operational JSON files; all learning collections need a tenant-scoped durable adapter and restart tests before the learning area can be called persistent.
+
 ## Regression test added on the preparation branch
 
 `tests/test_real_close_fails_closed.py` asserts that `close_and_reconcile` raises `PermissionError` before touching runtime state or any broker registry/adapter. The test constructs the controller without dependencies, so it cannot initialize or call a broker. The test is committed but has **not yet been executed by CI**; no workflow run is claimed.
