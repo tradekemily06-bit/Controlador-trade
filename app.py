@@ -158,7 +158,7 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
 def _authorize_remote_read(environ) -> tuple[bool, str]:
     """Keep private API reads local until remote JWT/OIDC verification is implemented."""
     client = str(environ.get("REMOTE_ADDR") or "").strip()
-    if not client or client in {"127.0.0.1", "::1"}:
+    if client in {"127.0.0.1", "::1"}:
         return True, "local"
     return False, "remote cryptographic identity verification is not configured"
 
