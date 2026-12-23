@@ -13,7 +13,7 @@ A reverse proxy can be a trusted identity boundary only if it strips client-supp
 
 ### 2. REAL close route does not visibly repeat the safety/admission gate
 
-`app.py` exposes REAL status, prepare, confirm, reconcile, and close routes. The prepare path checks authorization, safety readiness, and admission; the confirm path passes those current reports into `RealManualConfirmationGate`, which rechecks the gateway contract before dispatch. However, `RealRuntimeController.close_and_reconcile` directly calls the registered adapter's `close_position` after checking only that the request and external IDs match the ledger. It does not call `_dependencies()` or require a fresh human confirmation. The `/api/runtime/real/close` route calls this method. This is a critical code-review finding: the close path does not visibly inherit the prepare/confirm safeguards and must remain inaccessible until fixed and tested.
+`app.py` exposes REAL status, prepare, confirm, reconcile, and close routes. The prepare path checks authorization, safety readiness, and admission; the confirm path passes those current reports into `RealManualConfirmationGate`, which rechecks the gateway contract before dispatch. However, `RealRuntimeController.close_and_reconcile` previously called the registered adapter's `close_position` after checking only that the request and external IDs matched the ledger. It did not call `_dependencies()` or require a fresh human confirmation. The `/api/runtime/real/close` route calls this method. **A fail-closed guard has now been added on this branch:** the method raises `PermissionError` and does not access the ledger or broker adapter. The route therefore cannot close a REAL position through this controller. This is a temporary safety block, not a completed close workflow; a dedicated authorization/admission and human-confirmation flow plus tests are still required.
 
 There are also separate `/api/runtime/close` and `/api/runtime/reconcile` routes delegated to the ecosystem service. They may act on the MT5 integration and are distinct from the REAL controller routes. They were not invoked. Do not use these endpoints for health checks or validation, and do not test them against the user's 26 external DEMO positions.
 
@@ -36,11 +36,11 @@ The tenant-aware production storage interface is currently a contract/policy, no
 - Missing, malformed, expired, wrong-issuer, wrong-audience, and wrong-signature tokens are rejected.
 - A valid user cannot read or write another tenant's records, even by changing request payloads.
 - A forged identity header supplied directly by a client is ignored/rejected.
-- REAL prepare, confirm, close, and reconcile paths are denied when REAL is disabled, even if the UI is modified; specifically prove that the close route cannot call `close_position` without a fresh authorization/admission check and a distinct human confirmation.
+- REAL prepare, confirm, close, and reconcile paths are denied when REAL is disabled, even if the UI is modified. The REAL close method now fails closed in this branch; automated tests must prove that it never accesses the broker adapter.
 - No MT5 initialization, broker dispatch, or external position mutation occurs during startup, health checks, tests, migration, or recovery. Keep all `/api/runtime/close`, `/api/runtime/real/close`, and reconcile mutation routes out of validation.
 - Storage initialization/write failure makes production health unhealthy and rejects mutations; no memory/SQLite/JSON fallback is silently accepted.
 - Restart and multi-instance tests prove ledger idempotency, recovery, and consistent state.
 
 ## Current disposition
 
-**Not production-ready.** Keep this branch as a preparation branch. Do not configure a public Render service, connect live broker credentials, enable REAL environment variables, or migrate user data until the blockers above are implemented, reviewed, and tested.
+**Not production-ready.** The REAL close bypass is blocked in this branch, but automated tests and the remaining identity, persistence, and route-boundary work are still outstanding. Keep this branch as a preparation branch. Do not configure a public Render service, connect live broker credentials, enable REAL environment variables, or migrate user data until the blockers above are implemented, reviewed, and tested.
