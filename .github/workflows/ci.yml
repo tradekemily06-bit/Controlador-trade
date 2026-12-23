@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/hospedagem-persistencia-segura-20261223]
   pull_request:
 
 permissions:
