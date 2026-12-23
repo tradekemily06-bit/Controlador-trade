@@ -33,9 +33,13 @@ Operational memory, safety state, execution ledger, lifecycle, checkpoints, auto
 
 The tenant-aware production storage interface is currently a contract/policy, not a verified Supabase adapter. The request boundary must derive subject and tenant from verified identity claims; it must not trust a tenant ID supplied by the browser. PostgreSQL RLS must independently enforce access using a least-privilege runtime role.
 
-### 10. Lovable broker-memory UI and PTAX path still cross JavaScript Number
+### 6. Read APIs are not protected by the mutation identity gate
 
-A read-only review of the published Lovable source confirms the exact-decimal issue reaches the UI and the FX bridge, not only the ingestion schema. `AutomaticMemory` currently declares monetary values as `number`, formats them with `toLocaleString`, and compares `net_profit` against numeric zero. `broker-ingestion.server.ts` parses the signed raw body with `JSON.parse`, reads PTAX through `response.json()`, types `cotacaoVenda` as `number`, and sends `p_rate` as a number to the current RPC. These paths must change together with the versioned report/ingestion RPCs; changing only the batch schema would leave precision loss in FX and rendering. The draft plan identifies these locations, but it remains unimplemented while the Lovable workspace is out of credits. Published code was not modified.
+The application-level identity check runs for `POST` requests (except the separately guarded internal update route). The inspected `GET` routes for `/api/memory`, `/api/statistics`, `/api/learning`, `/api/learning/resources`, `/api/learning/sources`, `/api/learning/observations`, and `/api/learning/activities` return data without an equivalent subject/tenant authorization check in this router. Before public or multi-user hosting, these reads must be authenticated and scoped to the verified subject/tenant; hiding links in the UI is not access control. Do not expose this branch as a public multi-user API until this is fixed and tested.
+
+### 7. Learning records are process-memory only
+
+`EcosystemService` initializes learning sources, resources, observations, activities, and attempts as Python dictionaries/lists. The inspected learning POST routes update those collections directly; no durable repository is wired for them. A process restart or container replacement loses those records. This is a separate gap from the decision SQLite store and the operational JSON files; all learning collections need a tenant-scoped durable adapter and restart tests before the learning area can be called persistent.
 
 ### 8. A non-empty identity header is not verified identity
 
@@ -45,13 +49,17 @@ A read-only review of the published Lovable source confirms the exact-decimal is
 
 `analysis/decision_store.py` catches SQLite initialization, save, and load errors. Initialization failure clears `database_path`; subsequent saves become no-ops and loads return an empty list. Save errors are swallowed. This behavior is acceptable only as an explicitly documented local/demo fallback; it is unsafe for authoritative hosted memory. Production startup must fail closed when the configured durable store is unavailable, and health/readiness must report persistence failure rather than returning success with lost writes. A future remote adapter should have integration tests for write/read across process restart, unavailable database, permission denial, and tenant isolation.
 
-### 6. Read APIs are not protected by the mutation identity gate
+### 10. Lovable broker-memory UI and PTAX path still cross JavaScript Number
 
-The application-level identity check runs for `POST` requests (except the separately guarded internal update route). The inspected `GET` routes for `/api/memory`, `/api/statistics`, `/api/learning`, `/api/learning/resources`, `/api/learning/sources`, `/api/learning/observations`, and `/api/learning/activities` return data without an equivalent subject/tenant authorization check in this router. Before public or multi-user hosting, these reads must be authenticated and scoped to the verified subject/tenant; hiding links in the UI is not access control. Do not expose this branch as a public multi-user API until this is fixed and tested.
+A read-only review of the published Lovable source confirms the exact-decimal issue reaches the UI and the FX bridge, not only the ingestion schema. `AutomaticMemory` currently declares monetary values as `number`, formats them with `toLocaleString`, and compares `net_profit` against numeric zero. `broker-ingestion.server.ts` parses the signed raw body with `JSON.parse`, reads PTAX through `response.json()`, types `cotacaoVenda` as `number`, and sends `p_rate` as a number to the current RPC. These paths must change together with the versioned report/ingestion RPCs; changing only the batch schema would leave precision loss in FX and rendering. The draft plan identifies these locations, but it remains unimplemented while the Lovable workspace is out of credits. Published code was not modified.
 
-### 7. Learning records are process-memory only
+### 11. Broker sync cursor can move backwards
 
-`EcosystemService` initializes learning sources, resources, observations, activities, and attempts as Python dictionaries/lists. The inspected learning POST routes update those collections directly; no durable repository is wired for them. A process restart or container replacement loses those records. This is a separate gap from the decision SQLite store and the operational JSON files; all learning collections need a tenant-scoped durable adapter and restart tests before the learning area can be called persistent.
+In published migration `drizzle/migrations/0005_automatic_trade_memory.sql`, the `broker_sync_states` upsert always replaces `cursor` with `EXCLUDED.cursor`, even though `last_source_at` uses `greatest(...)`. A delayed or replayed older batch can therefore preserve the newest timestamp while replacing the cursor with an older pagination position. This can cause repeated history scans or gaps depending on the provider's cursor semantics. Cursor advancement needs an explicit monotonicity/ordering contract (or provider-specific cursor comparison) and regression tests for out-of-order batches; do not assume opaque cursors are lexically sortable.
+
+### 12. Broker HMAC permits short-window replay
+
+In published `src/lib/broker-ingestion.server.ts`, `verifyBrokerSignature` authenticates `timestamp + newline + raw body` and accepts timestamps within a five-minute window. The handler has no durable nonce or request-receipt table that rejects a previously accepted signed request. Thus, a captured valid request can be replayed within that window. Operation upserts reduce duplicate operation rows, but they do not make the entire request one-time: sync-state updates and cursor replacement still run. Add durable request-level idempotency (for example, a unique receipt keyed by connection and signed-request digest/nonce) inside the same database transaction as ingestion, with replay tests. Do not rely on the five-minute timestamp window alone.
 
 ## Regression test added on the preparation branch
 
@@ -67,7 +75,9 @@ The application-level identity check runs for `POST` requests (except the separa
 - No MT5 initialization, broker dispatch, or external position mutation occurs during startup, health checks, tests, migration, or recovery. Keep all mutation routes out of ordinary health validation.
 - Storage initialization/write failure makes production health unhealthy and rejects mutations; no memory/SQLite/JSON fallback is silently accepted.
 - Restart and multi-instance tests prove ledger idempotency, recovery, and consistent state.
+- Replayed signed broker-ingestion requests are rejected durably, including retries after process restart.
+- Out-of-order broker batches cannot regress the provider sync cursor or silently skip historical pages.
 
 ## Current disposition
 
-**Not production-ready.** The REAL close bypass is blocked in this branch, but automated tests and the remaining identity, persistence, and route-boundary work are still outstanding. Keep this branch as a preparation branch. Do not configure a public Render service, connect live broker credentials, enable REAL environment variables, or migrate user data until the blockers above are implemented, reviewed, and tested.
+**Not production-ready.** The REAL close bypass is blocked in this branch, but automated tests and the remaining identity, persistence, ingestion-idempotency, cursor, and route-boundary work are still outstanding. Keep this branch as a preparation branch. Do not configure a public Render service, connect live broker credentials, enable REAL environment variables, or migrate user data until the blockers above are implemented, reviewed, and tested.
