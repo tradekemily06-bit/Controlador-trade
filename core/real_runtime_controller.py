@@ -227,25 +227,17 @@ class RealRuntimeController:
         )
 
     def close_and_reconcile(self, *, request_id: str, external_id: str):
-        record = self.runtime.execution_ledger.record_for(request_id)
-        if record is None:
-            raise ValueError("request_id REAL não encontrado no ledger.")
-        if record.external_id != external_id.strip():
-            raise ValueError("external_id não corresponde à identidade persistida do request REAL.")
-        adapter = self.registry.get(self.broker_id)
-        close = adapter.close_position(external_id.strip())
-        if not close.accepted:
-            return close
-        self.runtime.execution_ledger.reconcile(request_id, executed=True)
-        self.runtime.execution_lifecycle.put(
-            ExecutionLifecycleRecord(
-                request_id,
-                ExecutionLifecycleState.ACCEPTED,
-                datetime.now(timezone.utc),
-                close.message,
-            )
+        """Fail closed: REAL close is disabled until a dedicated confirmation flow exists.
+
+        The former implementation called the broker adapter directly after only
+        matching ledger identifiers. It did not repeat authorization/admission
+        checks or require a distinct human confirmation for the close action.
+        Do not replace this guard with a UI-only restriction.
+        """
+        raise PermissionError(
+            "Fechamento REAL bloqueado: fluxo de autorização e confirmação "
+            "humana específico para fechamento ainda não foi validado."
         )
-        return close
 
     def reconcile(self, *, request_id: str, executed: bool) -> None:
         self.gateway.reconcile_unknown(request_id, executed=bool(executed))
