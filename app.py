@@ -129,12 +129,15 @@ def _blocked_cycle_payload(orchestration, reason: str) -> dict:
     }
 
 
-def _authorize_remote_mutation(environ) -> tuple[bool, str]:
-    """Authorize local explicitly enabled mutations or verified remote OIDC identities."""
+def _is_allowed_local_request(environ) -> bool:
     client = str(environ.get("REMOTE_ADDR") or "").strip()
-    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
-
-    local_mutations_allowed = os.environ.get("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", "").strip().lower() in {"1", "true", "yes"}
+    if client not in {"127.0.0.1", "::1"}:
+        return False
+    raw_host = str(environ.get("HTTP_HOST") or "").strip().lower()
+    if raw_host.startswith("["):
+        host = raw_host.split("]", 1)[0] + "]"
+    else:
+        host = raw_host.split(":", 1)[0]
     local_hosts = {
         item.strip().lower()
         for item in os.environ.get(
@@ -143,14 +146,17 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
         ).split(",")
         if item.strip()
     }
-    host = str(environ.get("HTTP_HOST") or "").split(":", 1)[0].strip().lower()
-    is_loopback = client in {"127.0.0.1", "::1"}
-    if local_mutations_allowed and is_loopback and (not host or host in local_hosts):
-        return True, "local"
+    return bool(host and host in local_hosts)
 
+
+def _authorize_remote_mutation(environ) -> tuple[bool, str]:
+    """Authorize local explicitly enabled mutations or verified remote OIDC identities."""
+    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+    local_mutations_allowed = os.environ.get("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", "").strip().lower() in {"1", "true", "yes"}
+    if local_mutations_allowed and _is_allowed_local_request(environ):
+        return True, "local"
     if not remote_access_required:
         return False, "remote access is not explicitly enabled"
-
     identity, reason = verify_bearer_identity(environ)
     if identity is None:
         return False, reason
@@ -159,9 +165,8 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
 
 
 def _authorize_remote_read(environ) -> tuple[bool, str]:
-    """Authorize private remote reads only with a verified OIDC identity."""
-    client = str(environ.get("REMOTE_ADDR") or "").strip()
-    if client in {"127.0.0.1", "::1"}:
+    """Authorize private reads locally only for an explicitly allowed loopback host."""
+    if _is_allowed_local_request(environ):
         return True, "local"
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
     if not remote_access_required:
