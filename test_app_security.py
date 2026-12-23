@@ -131,8 +131,10 @@ class AppSecurityTests(unittest.TestCase):
     def test_remote_private_api_reads_fail_closed_but_loopback_reads_work(self):
         from app import _authorize_remote_read
         remote_allowed, reason = _authorize_remote_read({"REMOTE_ADDR": "10.0.0.25"})
+        missing_address_allowed, _ = _authorize_remote_read({})
         local_allowed, _ = _authorize_remote_read({"REMOTE_ADDR": "127.0.0.1"})
         self.assertFalse(remote_allowed)
+        self.assertFalse(missing_address_allowed)
         self.assertIn("cryptographic", reason)
         self.assertTrue(local_allowed)
 
