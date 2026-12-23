@@ -191,5 +191,37 @@ class AppSecurityTests(unittest.TestCase):
             else:
                 os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
+    def test_verified_remote_identity_stays_blocked_until_tenant_storage_is_wired(self):
+        from app import _authorize_remote_mutation, _authorize_remote_read
+
+        old_remote = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        old_local = os.environ.get("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED")
+        os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+        os.environ["CONTROLADOR_LOCAL_MUTATIONS_ALLOWED"] = "false"
+        identity = SimpleNamespace(subject="user-123", tenant_id="tenant-abc")
+        try:
+            with patch("app.verify_bearer_identity", return_value=(identity, "verified")):
+                environ = {
+                    "REMOTE_ADDR": "10.0.0.25",
+                    "HTTP_HOST": "controlador.example.com",
+                    "HTTP_AUTHORIZATION": "Bearer valid-test-token",
+                }
+                read_allowed, read_reason = _authorize_remote_read(dict(environ))
+                mutation_allowed, mutation_reason = _authorize_remote_mutation(dict(environ))
+            self.assertFalse(read_allowed)
+            self.assertFalse(mutation_allowed)
+            self.assertIn("tenant-scoped storage", read_reason)
+            self.assertIn("tenant-scoped storage", mutation_reason)
+        finally:
+            if old_remote is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old_remote
+            if old_local is None:
+                os.environ.pop("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", None)
+            else:
+                os.environ["CONTROLADOR_LOCAL_MUTATIONS_ALLOWED"] = old_local
+
+
 if __name__ == "__main__":
     unittest.main()
