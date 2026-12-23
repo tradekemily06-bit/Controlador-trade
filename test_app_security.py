@@ -31,7 +31,7 @@ class AppSecurityTests(unittest.TestCase):
         return captured["status"], captured["headers"], response
 
     def test_security_headers_and_request_id_are_returned(self):
-        status, headers, _ = self.request("/api/health")
+        status, headers, _ = self.request("/api/health", remote="127.0.0.1")
         self.assertEqual(status, "200 OK")
         self.assertTrue(headers["X-Request-ID"])
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
@@ -62,9 +62,9 @@ class AppSecurityTests(unittest.TestCase):
         old_limit = SECURITY.limit
         try:
             SECURITY.limit = 1
-            first, _, _ = self.request("/api/health", remote="client-a")
+            first, _, _ = self.request("/api/health/live", remote="client-a")
             blocked, _, _ = self.request("/api/health", remote="client-a")
-            other, _, _ = self.request("/api/health", remote="client-b")
+            other, _, _ = self.request("/api/health/live", remote="client-b")
             self.assertEqual(first, "200 OK")
             self.assertEqual(blocked, "429 Too Many Requests")
             self.assertEqual(other, "200 OK")
@@ -112,10 +112,11 @@ class AppSecurityTests(unittest.TestCase):
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
             os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = "X-Authenticated-User"
-            allowed, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1", "HTTP_X_AUTHENTICATED_USER": "user@example.com"})
-            denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1"})
-            self.assertTrue(allowed)
-            self.assertFalse(denied)
+            forged_header_denied, reason = _authorize_remote_mutation({"REMOTE_ADDR": "10.0.0.25", "HTTP_X_AUTHENTICATED_USER": "user@example.com"})
+            missing_identity_denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "10.0.0.25"})
+            self.assertFalse(forged_header_denied)
+            self.assertFalse(missing_identity_denied)
+            self.assertIn("cryptographic", reason)
         finally:
             if old_required is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
@@ -126,6 +127,27 @@ class AppSecurityTests(unittest.TestCase):
             else:
                 os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = old_header
 
+
+    def test_remote_private_api_reads_fail_closed_but_loopback_reads_work(self):
+        from app import _authorize_remote_read
+        remote_allowed, reason = _authorize_remote_read({"REMOTE_ADDR": "10.0.0.25"})
+        local_allowed, _ = _authorize_remote_read({"REMOTE_ADDR": "127.0.0.1"})
+        self.assertFalse(remote_allowed)
+        self.assertIn("cryptographic", reason)
+        self.assertTrue(local_allowed)
+
+    def test_remote_private_api_route_is_denied(self):
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            status, _, body = self.request("/api/preferences", remote="10.0.0.25")
+            self.assertEqual(status, "503 Service Unavailable")
+            self.assertIn(b"cryptographic identity", body)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
 if __name__ == "__main__":
     unittest.main()
