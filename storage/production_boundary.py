@@ -65,3 +65,24 @@ class UnconfiguredProductionStore:
 
     def list(self, *, tenant_id: str, limit: int = 100) -> list[dict[str, Any]]:
         raise RuntimeError("production storage provider is not configured")
+
+
+
+class ProductionStorageNotReady(RuntimeError):
+    """Raised when production would otherwise start without durable tenant storage."""
+
+
+def require_production_storage_ready(policy: ProductionStoragePolicy) -> dict[str, object]:
+    """Fail closed unless the configured production storage is durable and tenant-scoped.
+
+    This is a preflight guard only. It does not create a provider, validate a
+    database connection, or replace authentication/RLS checks.
+    """
+    status = policy.status()
+    if policy.required and status["state"] != "READY":
+        raise ProductionStorageNotReady(
+            "Armazenamento de produção indisponível: "
+            f"state={status['state']}; configure um provedor remoto durável "
+            "com isolamento por tenant antes de iniciar em produção."
+        )
+    return status
