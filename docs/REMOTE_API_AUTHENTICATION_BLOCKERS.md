@@ -1,7 +1,5 @@
 # Remote API authentication review — blocking findings (2026-12-23)
 
-# Remote API authentication review — blocking findings (2026-12-23)
-
 ## Implementation status update
 
 The feature branch now contains a first cryptographic Supabase/OIDC verifier in `security/oidc_auth.py`. Remote private API reads and writes require `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true` and a Bearer token whose signature, issuer, audience, expiry, issued-at time, subject, algorithm (ES256 or RS256), Supabase user role (`authenticated`), and server-managed `app_metadata.tenant_id` claim validate. Issuer and JWKS endpoints must use HTTPS. The verified subject and tenant are attached to the WSGI request environment as `controlador.verified_identity`.
