@@ -31,6 +31,10 @@ Operational memory, safety state, execution ledger, lifecycle, checkpoints, auto
 
 The tenant-aware production storage interface is currently a contract/policy, not a verified Supabase adapter. The request boundary must derive subject and tenant from verified identity claims; it must not trust a tenant ID supplied by the browser. PostgreSQL RLS must independently enforce access using a least-privilege runtime role.
 
+## Regression test added on the preparation branch
+
+`tests/test_real_close_fails_closed.py` now asserts that `close_and_reconcile` raises `PermissionError` before touching runtime state or any broker registry/adapter. The test constructs the controller without dependencies, so it cannot initialize or call a broker. The test is committed but has **not yet been executed by CI**; no workflow run is claimed.
+
 ## Required security acceptance tests
 
 - Missing, malformed, expired, wrong-issuer, wrong-audience, and wrong-signature tokens are rejected.
