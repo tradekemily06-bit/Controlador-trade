@@ -161,7 +161,7 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     if identity is None:
         return False, reason
     environ["controlador.verified_identity"] = identity
-    return True, "verified"
+    return False, "remote tenant-scoped storage and authorization are not yet wired"
 
 
 def _authorize_remote_read(environ) -> tuple[bool, str]:
@@ -175,7 +175,7 @@ def _authorize_remote_read(environ) -> tuple[bool, str]:
     if identity is None:
         return False, reason
     environ["controlador.verified_identity"] = identity
-    return True, "verified"
+    return False, "remote tenant-scoped storage and authorization are not yet wired"
 
 
 def _authorize_internal_update(environ) -> tuple[bool, str]:
