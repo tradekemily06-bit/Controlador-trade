@@ -11,11 +11,13 @@ In `app.py`, `_authorize_remote_mutation` reads the configured `CONTROLADOR_TRUS
 
 A reverse proxy can be a trusted identity boundary only if it strips client-supplied copies and injects a cryptographically verified identity after authentication. The current application code does not establish or verify those guarantees. Do not expose write endpoints publicly until this trust boundary is implemented and tested.
 
-### 2. REAL execution is gated, but routes and mutation methods exist
+### 2. REAL close route does not visibly repeat the safety/admission gate
 
-`app.py` exposes REAL runtime status, prepare, and confirm routes. `RealRuntimeController` requires explicit environment authorization, safety readiness, admission, and a short-lived human confirmation before dispatch. Those gates are meaningful defense-in-depth, but deployment must still ensure the corresponding environment variables remain unset/false and that the broker adapter cannot become available unintentionally.
+`app.py` exposes REAL status, prepare, confirm, reconcile, and close routes. The prepare path checks authorization, safety readiness, and admission; the confirm path passes those current reports into `RealManualConfirmationGate`, which rechecks the gateway contract before dispatch. However, `RealRuntimeController.close_and_reconcile` directly calls the registered adapter's `close_position` after checking only that the request and external IDs match the ledger. It does not call `_dependencies()` or require a fresh human confirmation. The `/api/runtime/real/close` route calls this method. This is a critical code-review finding: the close path does not visibly inherit the prepare/confirm safeguards and must remain inaccessible until fixed and tested.
 
-The controller also contains `close_and_reconcile`, which calls a broker adapter's `close_position`. This is a real mutation capability. It was not invoked during this review. Production validation must test that all REAL mutation routes and methods are unreachable/denied while REAL is disabled, including close and reconciliation flows.
+There are also separate `/api/runtime/close` and `/api/runtime/reconcile` routes delegated to the ecosystem service. They may act on the MT5 integration and are distinct from the REAL controller routes. They were not invoked. Do not use these endpoints for health checks or validation, and do not test them against the user's 26 external DEMO positions.
+
+The controller's REAL adapter and its mutation methods were not invoked during this review. Production validation must prove that every REAL and MT5 mutation route is denied when execution is disabled, including close and reconciliation flows.
 
 ### 3. DecisionStore silently degrades to memory
 
@@ -34,8 +36,8 @@ The tenant-aware production storage interface is currently a contract/policy, no
 - Missing, malformed, expired, wrong-issuer, wrong-audience, and wrong-signature tokens are rejected.
 - A valid user cannot read or write another tenant's records, even by changing request payloads.
 - A forged identity header supplied directly by a client is ignored/rejected.
-- REAL prepare, confirm, close, and reconcile paths are denied when REAL is disabled, even if the UI is modified.
-- No MT5 initialization, broker dispatch, or external position mutation occurs during startup, health checks, tests, migration, or recovery.
+- REAL prepare, confirm, close, and reconcile paths are denied when REAL is disabled, even if the UI is modified; specifically prove that the close route cannot call `close_position` without a fresh authorization/admission check and a distinct human confirmation.
+- No MT5 initialization, broker dispatch, or external position mutation occurs during startup, health checks, tests, migration, or recovery. Keep all `/api/runtime/close`, `/api/runtime/real/close`, and reconcile mutation routes out of validation.
 - Storage initialization/write failure makes production health unhealthy and rejects mutations; no memory/SQLite/JSON fallback is silently accepted.
 - Restart and multi-instance tests prove ledger idempotency, recovery, and consistent state.
 
