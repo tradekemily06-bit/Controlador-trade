@@ -12,22 +12,32 @@ from analysis.decision_record import DecisionRecord
 class DecisionStore:
     """Optional SQLite persistence for the learning/decision memory.
 
-    The store is enabled only when CONTROLADOR_DECISION_DB is configured.
-    Without it, the application keeps its existing in-memory behavior.
-    Persistence failures are fail-soft: the caller can continue using the
-    in-memory memory without turning a storage problem into an outage.
+    Local mode remains fail-soft for backward compatibility. Deployments can
+    opt into fail-closed behavior with CONTROLADOR_DECISION_STORE_FAIL_CLOSED=1
+    so storage errors are surfaced instead of silently losing decisions.
+    This SQLite store is not a substitute for the planned remote PostgreSQL
+    persistence adapter.
     """
 
     _COLUMNS = tuple(field.name for field in fields(DecisionRecord))
 
-    def __init__(self, database_path: str | None = None) -> None:
+    def __init__(self, database_path: str | None = None, *, fail_on_error: bool | None = None) -> None:
         self.database_path = database_path if database_path is not None else os.environ.get("CONTROLADOR_DECISION_DB")
+        if fail_on_error is None:
+            fail_on_error = os.environ.get("CONTROLADOR_DECISION_STORE_FAIL_CLOSED", "").strip().lower() in {"1", "true", "yes"}
+        self.fail_on_error = fail_on_error
         self._lock = Lock()
+        if not self.database_path and self.fail_on_error:
+            raise RuntimeError("DecisionStore exige CONTROLADOR_DECISION_DB no modo fail-closed")
         if self.database_path:
             self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database_path or ":memory:", timeout=5)
+
+    def _storage_error(self, operation: str, exc: Exception) -> None:
+        if self.fail_on_error:
+            raise RuntimeError(f"Falha de persistência no DecisionStore durante {operation}") from exc
 
     def _initialize(self) -> None:
         try:
@@ -46,7 +56,9 @@ class DecisionStore:
                 if "outcome_source" not in columns_existing:
                     connection.execute("ALTER TABLE decisions ADD COLUMN outcome_source TEXT NOT NULL DEFAULT 'MANUAL_STUDY'")
                 connection.execute("CREATE INDEX IF NOT EXISTS idx_decisions_created_at ON decisions(created_at)")
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as exc:
+            if self.fail_on_error:
+                self._storage_error("inicialização", exc)
             self.database_path = None
 
     def save(self, record: DecisionRecord) -> None:
@@ -58,8 +70,8 @@ class DecisionStore:
         try:
             with self._lock, self._connect() as connection:
                 connection.execute(f"INSERT OR REPLACE INTO decisions ({columns}) VALUES ({placeholders})", values)
-        except sqlite3.Error:
-            pass
+        except sqlite3.Error as exc:
+            self._storage_error("gravação", exc)
 
     def load(self) -> list[DecisionRecord]:
         if not self.database_path:
@@ -73,5 +85,6 @@ class DecisionStore:
                 signal=row[4], score=float(row[5]), confirmed=bool(row[6]), reason=row[7],
                 execution_allowed=bool(row[8]), outcome=row[9], outcome_source=row[10] if len(row) > 10 else "MANUAL_STUDY",
             ) for row in rows]
-        except (sqlite3.Error, ValueError, TypeError):
+        except (sqlite3.Error, ValueError, TypeError) as exc:
+            self._storage_error("leitura", exc)
             return []
