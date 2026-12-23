@@ -17,7 +17,9 @@ A reverse proxy can be a trusted identity boundary only if it strips client-supp
 
 There are also separate `/api/runtime/close` and `/api/runtime/reconcile` routes delegated to the ecosystem service. They may act on the MT5 integration and are distinct from the REAL controller routes. They were not invoked. Do not use these endpoints for health checks or validation, and do not test them against the user's 26 external DEMO positions.
 
-The controller's REAL adapter and its mutation methods were not invoked during this review. Production validation must prove that every REAL and MT5 mutation route is denied when execution is disabled, including close and reconciliation flows.
+**Additional route found during follow-up review:** `POST /api/runtime/cycle` calls `SERVICE.run_mt5_cycle(...)` whenever the selected mode and leverage checks do not trigger the blocked-analysis branch. The service call can enter the configured execution-provider path; its actual behavior depends on runtime configuration. This route was not invoked, and no claim is made that it sent an order. Before any remote exposure, inspect and test this entire path with a strictly isolated fake/paper adapter, and prove that the production configuration cannot dispatch orders unexpectedly. Do not use this route as a health check or run it against the user's external DEMO positions.
+
+The controller's REAL adapter and its mutation methods were not invoked during this review. Production validation must prove that every REAL and MT5 mutation route is denied when execution is disabled, including cycle, close, and reconciliation flows.
 
 ### 3. DecisionStore silently degrades to memory
 
@@ -33,7 +35,7 @@ The tenant-aware production storage interface is currently a contract/policy, no
 
 ## Regression test added on the preparation branch
 
-`tests/test_real_close_fails_closed.py` now asserts that `close_and_reconcile` raises `PermissionError` before touching runtime state or any broker registry/adapter. The test constructs the controller without dependencies, so it cannot initialize or call a broker. The test is committed but has **not yet been executed by CI**; no workflow run is claimed.
+`tests/test_real_close_fails_closed.py` asserts that `close_and_reconcile` raises `PermissionError` before touching runtime state or any broker registry/adapter. The test constructs the controller without dependencies, so it cannot initialize or call a broker. The test is committed but has **not yet been executed by CI**; no workflow run is claimed.
 
 ## Required security acceptance tests
 
@@ -41,7 +43,8 @@ The tenant-aware production storage interface is currently a contract/policy, no
 - A valid user cannot read or write another tenant's records, even by changing request payloads.
 - A forged identity header supplied directly by a client is ignored/rejected.
 - REAL prepare, confirm, close, and reconcile paths are denied when REAL is disabled, even if the UI is modified. The REAL close method now fails closed in this branch; automated tests must prove that it never accesses the broker adapter.
-- No MT5 initialization, broker dispatch, or external position mutation occurs during startup, health checks, tests, migration, or recovery. Keep all `/api/runtime/close`, `/api/runtime/real/close`, and reconcile mutation routes out of validation.
+- `/api/runtime/cycle`, `/api/runtime/close`, `/api/runtime/reconcile`, and their REAL counterparts are never invoked against a live or external DEMO account during validation; use isolated fakes and prove no dispatch when execution is disabled.
+- No MT5 initialization, broker dispatch, or external position mutation occurs during startup, health checks, tests, migration, or recovery. Keep all mutation routes out of ordinary health validation.
 - Storage initialization/write failure makes production health unhealthy and rejects mutations; no memory/SQLite/JSON fallback is silently accepted.
 - Restart and multi-instance tests prove ledger idempotency, recovery, and consistent state.
 
