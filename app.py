@@ -19,6 +19,7 @@ from core.runtime_process_lock import RuntimeProcessLock
 from integration.ecosystem_configuration_runtime import ConfiguredEcosystemService
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
+from security.oidc_auth import verify_bearer_identity
 from security_audit import AUDIT
 
 ROOT = Path(__file__).resolve().parent
@@ -129,7 +130,7 @@ def _blocked_cycle_payload(orchestration, reason: str) -> dict:
 
 
 def _authorize_remote_mutation(environ) -> tuple[bool, str]:
-    """Fail closed for remote mutations until cryptographic identity verification exists."""
+    """Authorize local explicitly enabled mutations or verified remote OIDC identities."""
     client = str(environ.get("REMOTE_ADDR") or "").strip()
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
 
@@ -150,17 +151,26 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     if not remote_access_required:
         return False, "remote access is not explicitly enabled"
 
-    # A caller-controlled HTTP header is not proof of identity. Do not trust
-    # CONTROLADOR_TRUSTED_IDENTITY_HEADER until a JWT/OIDC verifier is wired.
-    return False, "remote cryptographic identity verification is not configured"
+    identity, reason = verify_bearer_identity(environ)
+    if identity is None:
+        return False, reason
+    environ["controlador.verified_identity"] = identity
+    return True, "verified"
 
 
 def _authorize_remote_read(environ) -> tuple[bool, str]:
-    """Keep private API reads local until remote JWT/OIDC verification is implemented."""
+    """Authorize private remote reads only with a verified OIDC identity."""
     client = str(environ.get("REMOTE_ADDR") or "").strip()
     if client in {"127.0.0.1", "::1"}:
         return True, "local"
-    return False, "remote cryptographic identity verification is not configured"
+    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+    if not remote_access_required:
+        return False, "remote access is not explicitly enabled"
+    identity, reason = verify_bearer_identity(environ)
+    if identity is None:
+        return False, reason
+    environ["controlador.verified_identity"] = identity
+    return True, "verified"
 
 
 def _authorize_internal_update(environ) -> tuple[bool, str]:
@@ -216,6 +226,17 @@ def application(environ, start_response):
 
     if method == "GET" and path.startswith("/api/") and path != "/api/health/live":
         authorized, reason = _authorize_remote_read(environ)
+        if not authorized:
+            return _json_response(
+                start_response,
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": reason, "request_id": request_id},
+                request_id,
+                environ,
+            )
+
+    if path.startswith("/api/") and path != "/api/health/live" and method not in {"GET", "POST"}:
+        authorized, reason = _authorize_remote_mutation(environ)
         if not authorized:
             return _json_response(
                 start_response,
