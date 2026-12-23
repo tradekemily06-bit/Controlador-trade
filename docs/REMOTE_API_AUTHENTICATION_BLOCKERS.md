@@ -1,5 +1,22 @@
 # Remote API authentication review — blocking findings (2026-12-23)
 
+# Remote API authentication review — blocking findings (2026-12-23)
+
+## Implementation status update
+
+The feature branch now contains a first cryptographic Supabase/OIDC verifier in `security/oidc_auth.py`. Remote private API reads and writes require `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true` and a Bearer token whose signature, issuer, audience, expiry, issued-at time, subject, algorithm (ES256 or RS256), Supabase user role (`authenticated`), and server-managed `app_metadata.tenant_id` claim validate. Issuer and JWKS endpoints must use HTTPS. The verified subject and tenant are attached to the WSGI request environment as `controlador.verified_identity`.
+
+Required deployment settings:
+- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
+- `CONTROLADOR_OIDC_ISSUER=https://<project-ref>.supabase.co/auth/v1`
+- `CONTROLADOR_OIDC_AUDIENCE=authenticated`
+- `CONTROLADOR_OIDC_JWKS_URL=https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`
+
+The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled identity header. Local bypasses require both loopback address and an allowlisted local Host; local mutation additionally requires `CONTROLADOR_LOCAL_MUTATIONS_ALLOWED=true`.
+
+**Not yet production-ready:** the verified tenant identity is not yet wired into the data repositories; tenant-scoped Supabase persistence, end-to-end tests against a real Supabase-issued token, CI confirmation, and deployment configuration are still outstanding. No deployment settings or secrets have been changed.
+
+
 ## Scope
 
 Read-only review of `app.py` on `feat/supabase-tenant-decision-storage-contract`. No endpoint was invoked and no production data was accessed.
