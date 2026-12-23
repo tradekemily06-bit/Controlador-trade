@@ -10,9 +10,13 @@ This branch is a preparation branch only. It is not a production deployment.
 
 ## Latest CI evidence
 
-Commit: `bdb20c832f761edb5b08d6a358743e167436d44b`
+Latest validated commit: `3a79b8576199d9fe0d73eb63957248cdd5d1582a`
 
-GitHub Actions run: [CI #11218](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/51450833232)
+GitHub Actions run: [CI #11224](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/51451790160)
+
+The run completed successfully. The full suite reported 1,435 passed tests; robustness tests, dependency security audit, Python compilation, production container build, production container health smoke test, and Windows PowerShell validation also passed.
+
+The preceding commit `6bf31027daeaced16779916a79ec72041ff66743` deliberately changed remote mutation authorization to fail closed: a caller-supplied identity header is no longer accepted as proof of authentication. A verified OIDC/JWT verifier is not implemented yet, so remote mutations remain disabled.
 
 The run completed successfully, including:
 - P1.9 robustness tests;
