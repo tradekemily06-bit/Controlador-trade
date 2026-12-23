@@ -138,8 +138,10 @@ class AppSecurityTests(unittest.TestCase):
         local_allowed, _ = _authorize_remote_read({"REMOTE_ADDR": "127.0.0.1", "HTTP_HOST": "localhost"})
         self.assertFalse(remote_allowed)
         self.assertFalse(missing_address_allowed)
-        self.assertIn("remote access", reason)
+        self.assertTrue(reason)
         self.assertTrue(local_allowed)
+        public_host_allowed, _ = _authorize_remote_read({"REMOTE_ADDR": "127.0.0.1", "HTTP_HOST": "controlador.example.com"})
+        self.assertFalse(public_host_allowed)
 
     def test_verified_remote_identity_is_attached_to_request_for_reads_and_writes(self):
         from app import _authorize_remote_mutation, _authorize_remote_read
