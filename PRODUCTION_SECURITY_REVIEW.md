@@ -33,6 +33,14 @@ Operational memory, safety state, execution ledger, lifecycle, checkpoints, auto
 
 The tenant-aware production storage interface is currently a contract/policy, not a verified Supabase adapter. The request boundary must derive subject and tenant from verified identity claims; it must not trust a tenant ID supplied by the browser. PostgreSQL RLS must independently enforce access using a least-privilege runtime role.
 
+### 8. A non-empty identity header is not verified identity
+
+`_authorize_remote_mutation` currently accepts any non-empty value in the configured `CONTROLADOR_TRUSTED_IDENTITY_HEADER` when remote access is required. It does not verify a JWT signature, issuer, audience, expiry, subject, or tenant claim, and it does not establish that the request came from a trusted proxy that strips client-supplied copies of that header. A client able to reach the app directly may be able to supply the same header. Therefore this setting alone is not authentication and must not be treated as an OIDC/JWT boundary. Before remote multi-user use, place the app behind an explicitly trusted identity-aware proxy that strips incoming identity headers and injects verified claims, or implement cryptographic token verification in the app. The verified subject and tenant must be bound to every data operation. Add negative tests for missing, forged, expired, wrong-issuer, wrong-audience, and cross-tenant identities. Do not enable public remote mutations based only on a header's presence.
+
+### 9. Decision memory can silently lose data on persistence errors
+
+`analysis/decision_store.py` catches SQLite initialization, save, and load errors. Initialization failure clears `database_path`; subsequent saves become no-ops and loads return an empty list. Save errors are swallowed. This behavior is acceptable only as an explicitly documented local/demo fallback; it is unsafe for authoritative hosted memory. Production startup must fail closed when the configured durable store is unavailable, and health/readiness must report persistence failure rather than returning success with lost writes. A future remote adapter should have integration tests for write/read across process restart, unavailable database, permission denial, and tenant isolation.
+
 ### 6. Read APIs are not protected by the mutation identity gate
 
 The application-level identity check runs for `POST` requests (except the separately guarded internal update route). The inspected `GET` routes for `/api/memory`, `/api/statistics`, `/api/learning`, `/api/learning/resources`, `/api/learning/sources`, `/api/learning/observations`, and `/api/learning/activities` return data without an equivalent subject/tenant authorization check in this router. Before public or multi-user hosting, these reads must be authenticated and scoped to the verified subject/tenant; hiding links in the UI is not access control. Do not expose this branch as a public multi-user API until this is fixed and tested.
