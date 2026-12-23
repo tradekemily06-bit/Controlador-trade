@@ -30,6 +30,13 @@ The run completed successfully, including:
 
 This is branch-level code/build validation only. It is not evidence of remote persistence, production deployment, or a 24/7 service.
 
+## Latest remote identity hardening
+
+- Latest validated branch commit: `3a79b8576199d9fe0d73eb63957248cdd5d1582a`.
+- [CI #11224](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/51451790160) completed successfully: 1,435 tests passed, robustness tests passed, dependency audit passed, Python compilation passed, production container build and health smoke test passed, and Windows PowerShell validation passed.
+- Remote mutation authorization now rejects all remote mutations until a real OIDC/JWT verifier is implemented. A client-supplied identity header is not trusted.
+- This is a temporary fail-closed safety state, not completed remote authentication. Remote read endpoints still require a separate authorization review.
+
 ## Verified blockers before production hosting
 
 - The runtime composes JSON files and SQLite databases beneath `CONTROLADOR_RUNTIME_DIR`.
