@@ -129,13 +129,9 @@ def _blocked_cycle_payload(orchestration, reason: str) -> dict:
 
 
 def _authorize_remote_mutation(environ) -> tuple[bool, str]:
-    """Authorize remote mutations through the deployment's trusted identity boundary."""
-    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
-    identity_header = os.environ.get("CONTROLADOR_TRUSTED_IDENTITY_HEADER", "").strip()
+    """Fail closed for remote mutations until cryptographic identity verification exists."""
     client = str(environ.get("REMOTE_ADDR") or "").strip()
-
-    if not remote_access_required and (not client or client in {"127.0.0.1", "::1"}):
-        return True, "local"
+    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
 
     local_mutations_allowed = os.environ.get("CONTROLADOR_LOCAL_MUTATIONS_ALLOWED", "").strip().lower() in {"1", "true", "yes"}
     local_hosts = {
@@ -152,16 +148,19 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
         return True, "local"
 
     if not remote_access_required:
-        return False, "trusted remote identity provider is not configured"
+        return False, "remote access is not explicitly enabled"
 
-    if not identity_header:
-        return False, "trusted identity header is not configured"
+    # A caller-controlled HTTP header is not proof of identity. Do not trust
+    # CONTROLADOR_TRUSTED_IDENTITY_HEADER until a JWT/OIDC verifier is wired.
+    return False, "remote cryptographic identity verification is not configured"
 
-    identity = str(environ.get("HTTP_" + identity_header.upper().replace("-", "_")) or "").strip()
-    if not identity:
-        return False, "trusted identity is required"
 
-    return True, "trusted"
+def _authorize_remote_read(environ) -> tuple[bool, str]:
+    """Keep private API reads local until remote JWT/OIDC verification is implemented."""
+    client = str(environ.get("REMOTE_ADDR") or "").strip()
+    if not client or client in {"127.0.0.1", "::1"}:
+        return True, "local"
+    return False, "remote cryptographic identity verification is not configured"
 
 
 def _authorize_internal_update(environ) -> tuple[bool, str]:
@@ -214,6 +213,17 @@ def application(environ, start_response):
     )
     if not is_local_health_probe and not SECURITY.allow(environ):
         return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Limite de requisições excedido", "request_id": request_id}, request_id, environ)
+
+    if method == "GET" and path.startswith("/api/") and path != "/api/health/live":
+        authorized, reason = _authorize_remote_read(environ)
+        if not authorized:
+            return _json_response(
+                start_response,
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": reason, "request_id": request_id},
+                request_id,
+                environ,
+            )
 
     if method == "POST" and path != "/api/updates":
         raw_length = environ.get("CONTENT_LENGTH")
