@@ -10,6 +10,8 @@ COPY . .
 
 ENV PYTHONUNBUFFERED=1
 ENV PORT=7860
+# Containers must listen on all interfaces; local runs still default to loopback.
+ENV CONTROLADOR_BIND_HOST=0.0.0.0
 
 RUN addgroup --system app && adduser --system --ingroup app app \
     && chown -R app:app /app
