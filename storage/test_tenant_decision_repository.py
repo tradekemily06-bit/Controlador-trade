@@ -59,6 +59,18 @@ class TenantDecisionRepositoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.repository.load(" ", tenant_id="tenant-a")
 
+    def test_load_preserves_outcome_source(self) -> None:
+        payload = sample_record("source-1").to_dict()
+        payload["outcome"] = "WIN"
+        payload["outcome_source"] = "BROKER_RECONCILIATION"
+        self.store.save(payload, tenant_id="tenant-a")
+
+        loaded = self.repository.load("source-1", tenant_id="tenant-a")
+
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.outcome, "WIN")
+        self.assertEqual(loaded.outcome_source, "BROKER_RECONCILIATION")
+
     def test_limit_is_validated(self) -> None:
         with self.assertRaises(ValueError):
             self.repository.list(tenant_id="tenant-a", limit=0)
