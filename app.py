@@ -167,6 +167,28 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     return False, "remote mutations disabled: verified OIDC/JWT identity provider is not configured"
 
 
+def _authorize_remote_read(environ, path: str) -> tuple[bool, str]:
+    """Keep private API reads local until verified remote identity is available."""
+    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+    if not remote_access_required:
+        return True, "remote access policy not enabled"
+    if path == "/api/health/live":
+        return True, "liveness probe"
+    client = str(environ.get("REMOTE_ADDR") or "").strip()
+    local_hosts = {
+        item.strip().lower()
+        for item in os.environ.get(
+            "CONTROLADOR_LOCAL_MUTATION_HOSTS",
+            "localhost,127.0.0.1,[::1]",
+        ).split(",")
+        if item.strip()
+    }
+    host = str(environ.get("HTTP_HOST") or "").split(":", 1)[0].strip().lower()
+    if client in {"127.0.0.1", "::1"} and (not host or host in local_hosts):
+        return True, "local"
+    return False, "remote API reads disabled: verified OIDC/JWT identity provider is not configured"
+
+
 def _authorize_internal_update(environ) -> tuple[bool, str]:
     expected = os.environ.get("CONTROLADOR_UPDATE_TOKEN", "").strip()
     if not expected:
@@ -217,6 +239,17 @@ def application(environ, start_response):
     )
     if not is_local_health_probe and not SECURITY.allow(environ):
         return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Limite de requisições excedido", "request_id": request_id}, request_id, environ)
+
+    if method == "GET" and path.startswith("/api/"):
+        authorized, reason = _authorize_remote_read(environ, path)
+        if not authorized:
+            return _json_response(
+                start_response,
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": reason, "request_id": request_id},
+                request_id,
+                environ,
+            )
 
     if method == "POST" and path != "/api/updates":
         raw_length = environ.get("CONTENT_LENGTH")
