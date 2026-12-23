@@ -2,6 +2,8 @@ import io
 import json
 import os
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from app import application
 from security_guard import MAX_BODY_BYTES
@@ -116,7 +118,7 @@ class AppSecurityTests(unittest.TestCase):
             missing_identity_denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "10.0.0.25"})
             self.assertFalse(forged_header_denied)
             self.assertFalse(missing_identity_denied)
-            self.assertIn("cryptographic", reason)
+            self.assertIn("bearer access token", reason)
         finally:
             if old_required is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
@@ -138,13 +140,48 @@ class AppSecurityTests(unittest.TestCase):
         self.assertIn("cryptographic", reason)
         self.assertTrue(local_allowed)
 
+    def test_verified_remote_identity_is_attached_to_request_for_reads_and_writes(self):
+        from app import _authorize_remote_mutation, _authorize_remote_read
+        identity = SimpleNamespace(subject="user-123", tenant_id="tenant-abc")
+        environ = {"REMOTE_ADDR": "10.0.0.25", "HTTP_AUTHORIZATION": "Bearer signed-token"}
+        old_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            with patch("app.verify_bearer_identity", return_value=(identity, "verified")):
+                read_allowed, _ = _authorize_remote_read(environ)
+                self.assertTrue(read_allowed)
+                self.assertIs(environ["controlador.verified_identity"], identity)
+
+                write_environ = dict(environ)
+                write_allowed, _ = _authorize_remote_mutation(write_environ)
+                self.assertTrue(write_allowed)
+                self.assertEqual(write_environ["controlador.verified_identity"].tenant_id, "tenant-abc")
+        finally:
+            if old_required is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old_required
+
+    def test_remote_non_get_post_api_methods_are_fail_closed(self):
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            status, _, body = self.request("/api/preferences", method="DELETE", remote="10.0.0.25")
+            self.assertEqual(status, "503 Service Unavailable")
+            self.assertIn(b"bearer access token", body)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
     def test_remote_private_api_route_is_denied(self):
         old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
             status, _, body = self.request("/api/preferences", remote="10.0.0.25")
             self.assertEqual(status, "503 Service Unavailable")
-            self.assertIn(b"cryptographic identity", body)
+            self.assertIn(b"bearer access token", body)
         finally:
             if old is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
