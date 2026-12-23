@@ -88,3 +88,11 @@ def test_fail_closed_surfaces_runtime_storage_failure(tmp_path, monkeypatch, ope
             store.save(make_record())
         else:
             store.load()
+
+
+def test_fail_closed_environment_flag_is_honored(monkeypatch):
+    monkeypatch.delenv("CONTROLADOR_DECISION_DB", raising=False)
+    monkeypatch.setenv("CONTROLADOR_DECISION_STORE_FAIL_CLOSED", "1")
+
+    with pytest.raises(RuntimeError, match="exige CONTROLADOR_DECISION_DB"):
+        DecisionStore()
