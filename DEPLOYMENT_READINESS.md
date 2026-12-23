@@ -67,3 +67,13 @@ This is branch-level code/build validation only. It is not evidence of remote pe
 ## Validation still required
 
 CI passing validates the code and container build on this preparation branch. It does not validate the hosted database, identity provider, RLS policies, backup/restore, remote restart recovery, multi-device persistence, or 7-day operation with the user's PC turned off. Those require a separately approved infrastructure implementation and live verification.
+
+## Follow-up validation — CI #11225
+
+Latest documented validation update: commit `10440d1`.
+
+GitHub Actions run: [CI #11225](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/51452074893)
+
+The run completed successfully. The CI and Windows PowerShell validation jobs passed. The CI job completed the robustness suite, full test suite, dependency security audit, Python compilation, production container build, and production container health smoke test. The protected-branch compatibility check and required commit-status publication also passed.
+
+This follow-up updates the evidence record only. It does not change the remote-hosting blockers above: no independent Supabase application tables, no Render service or managed PostgreSQL, no verified OIDC/JWT provider, and no production persistence adapter have been established. The Lovable application remains a separate project and is not connected to this preparation branch.
