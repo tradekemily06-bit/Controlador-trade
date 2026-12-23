@@ -20,6 +20,13 @@ from integration.ecosystem_configuration_runtime import ConfiguredEcosystemServi
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
 from security_audit import AUDIT
+from storage.production_boundary import ProductionStoragePolicy, require_production_storage_ready
+
+# Remote access must never silently run on local JSON/SQLite stores. Until a
+# verified remote PostgreSQL adapter exists, refuse remote-mode startup.
+_REMOTE_ACCESS_REQUIRED = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+if _REMOTE_ACCESS_REQUIRED:
+    require_production_storage_ready(ProductionStoragePolicy(required=True))
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
