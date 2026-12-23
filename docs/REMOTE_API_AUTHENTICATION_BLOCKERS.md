@@ -2,9 +2,9 @@
 
 ## Implementation status update
 
-The feature branch now contains a first cryptographic Supabase/OIDC verifier in `security/oidc_auth.py`. Remote private API reads and writes require `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true` and a Bearer token whose signature, issuer, audience, expiry, issued-at time, subject, algorithm (ES256 or RS256), Supabase user role (`authenticated`), and server-managed `app_metadata.tenant_id` claim validate. Issuer and JWKS endpoints must use HTTPS. The verified subject and tenant are attached to the WSGI request environment as `controlador.verified_identity`.
+The feature branch now contains a first cryptographic Supabase/OIDC verifier in `security/oidc_auth.py`. It validates a Bearer token's signature, issuer, audience, expiry, issued-at time, subject, algorithm (ES256 or RS256), Supabase user role (`authenticated`), and server-managed `app_metadata.tenant_id` claim. Issuer and JWKS endpoints must use HTTPS. The verified subject and tenant are attached to the WSGI request environment as `controlador.verified_identity`. **Important: the application deliberately continues to deny all remote private reads and writes after successful token verification**, because tenant-scoped data access is not yet wired. This prevents a valid login from exposing data across tenants.
 
-Required deployment settings:
+Expected settings after tenant isolation and end-to-end validation are complete (do not configure to enable access yet):
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
 - `CONTROLADOR_OIDC_ISSUER=https://<project-ref>.supabase.co/auth/v1`
 - `CONTROLADOR_OIDC_AUDIENCE=authenticated`
