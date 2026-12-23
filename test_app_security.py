@@ -25,6 +25,7 @@ class AppSecurityTests(unittest.TestCase):
             "CONTENT_TYPE": "application/json" if payload is not None else "",
             "CONTENT_LENGTH": str(len(body)),
             "REMOTE_ADDR": remote,
+            "HTTP_HOST": "localhost",
             "wsgi.input": io.BytesIO(body),
         }
         for key, value in (headers or {}).items():
@@ -134,10 +135,10 @@ class AppSecurityTests(unittest.TestCase):
         from app import _authorize_remote_read
         remote_allowed, reason = _authorize_remote_read({"REMOTE_ADDR": "10.0.0.25"})
         missing_address_allowed, _ = _authorize_remote_read({})
-        local_allowed, _ = _authorize_remote_read({"REMOTE_ADDR": "127.0.0.1"})
+        local_allowed, _ = _authorize_remote_read({"REMOTE_ADDR": "127.0.0.1", "HTTP_HOST": "localhost"})
         self.assertFalse(remote_allowed)
         self.assertFalse(missing_address_allowed)
-        self.assertIn("cryptographic", reason)
+        self.assertIn("remote access", reason)
         self.assertTrue(local_allowed)
 
     def test_verified_remote_identity_is_attached_to_request_for_reads_and_writes(self):
