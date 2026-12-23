@@ -6,15 +6,34 @@ This branch is a preparation branch only. It is not a production deployment.
 
 - The container image sets `CONTROLADOR_BIND_HOST=0.0.0.0`, so the WSGI server can listen on the container network interface.
 - Running `python app.py` directly on a workstation still defaults to loopback (`127.0.0.1`) unless explicitly configured.
+- `DecisionStore` supports opt-in fail-closed handling through `CONTROLADOR_DECISION_STORE_FAIL_CLOSED=1`. This surfaces SQLite errors but does not make SQLite remote, durable, multi-instance, or tenant-safe.
+
+## Latest CI evidence
+
+Commit: `bdb20c832f761edb5b08d6a358743e167436d44b`
+
+GitHub Actions run: [CI #11218](https://github.com/tradekemily06-bit/Controlador-trade/actions/runs/51450833232)
+
+The run completed successfully, including:
+- P1.9 robustness tests;
+- full test suite;
+- dependency security audit;
+- Python compilation;
+- production container build;
+- production container health smoke test;
+- Windows PowerShell validation;
+- protected-branch compatibility check.
+
+This is branch-level code/build validation only. It is not evidence of remote persistence, production deployment, or a 24/7 service.
 
 ## Verified blockers before production hosting
 
 - The runtime composes JSON files and SQLite databases beneath `CONTROLADOR_RUNTIME_DIR`.
 - The Docker build context excludes `.runtime`; container-local files are not a durable backup or a multi-instance data store.
-- `DecisionStore` now supports opt-in fail-closed handling through `CONTROLADOR_DECISION_STORE_FAIL_CLOSED=1`; this surfaces SQLite errors but does not make SQLite remote, durable, multi-instance, or tenant-safe.
 - The current application does not yet have a verified, production-ready Supabase/PostgreSQL persistence adapter for the operational runtime, decision store, execution ledger, lifecycle, checkpoints, and user/tenant isolation.
-- The separately managed Supabase project was inspected and had no public application tables or migrations at the time of review.
-- The Render workspace was inspected and had no web services or managed PostgreSQL instances at the time of review.
+- The independent Supabase project `jpdaafkopztuelbpihaq` is healthy (PostgreSQL 17), but its `public` schema currently has no application tables. Security and performance advisor queries returned no lints; with no application tables, that is not evidence that the future schema or policies are secure.
+- The Render workspace currently has no web services and no managed PostgreSQL instances.
+- The Lovable-managed backend and the independent Supabase project are separate systems; they must not be treated as already connected.
 
 ## Deployment must remain blocked until
 
@@ -24,6 +43,7 @@ This branch is a preparation branch only. It is not a production deployment.
 4. No fallback silently writes production data to SQLite or container-local files.
 5. Backup, restore, health checks, restart recovery, and multi-device persistence are tested.
 6. DEMO-only operation and the REAL execution safety boundary are independently verified in the hosted environment.
+7. The service's free-tier limits, sleep behavior, and any billing exposure are checked before service creation or deployment.
 
 ## Safety
 
@@ -35,4 +55,4 @@ This branch is a preparation branch only. It is not a production deployment.
 
 ## Validation still required
 
-The branch must pass the repository's CI and application tests. A successful container bind configuration alone does not prove production readiness. The fail-closed DecisionStore mode must also be exercised in CI; it is only a guard against silent local SQLite loss, not evidence of hosted persistence.
+CI passing validates the code and container build on this preparation branch. It does not validate the hosted database, identity provider, RLS policies, backup/restore, remote restart recovery, multi-device persistence, or 7-day operation with the user's PC turned off. Those require a separately approved infrastructure implementation and live verification.
