@@ -105,6 +105,23 @@ class AppSecurityTests(unittest.TestCase):
                 else:
                     os.environ[name] = value
 
+    def test_remote_api_reads_are_blocked_until_verified_identity_is_configured(self):
+        old_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            remote_status, _, body = self.request("/api/preferences", remote="203.0.113.10", headers={"HTTP_HOST": "controlador.example.com"})
+            local_status, _, _ = self.request("/api/preferences", remote="127.0.0.1", headers={"HTTP_HOST": "localhost:8000"})
+            liveness_status, _, _ = self.request("/api/health/live", remote="203.0.113.10", headers={"HTTP_HOST": "controlador.example.com"})
+            self.assertEqual(remote_status, "503 Service Unavailable")
+            self.assertIn(b"OIDC/JWT", body)
+            self.assertEqual(local_status, "200 OK")
+            self.assertEqual(liveness_status, "200 OK")
+        finally:
+            if old_required is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old_required
+
     def test_remote_access_requires_trusted_identity_when_enabled(self):
         from app import _authorize_remote_mutation
         old_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
