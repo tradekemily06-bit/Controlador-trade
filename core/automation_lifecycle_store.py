@@ -20,14 +20,14 @@ class AutomationLifecycleStore:
             return {}
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
-            items = payload.get("cycles", {}) if isinstance(payload, dict) else {}
-            if not isinstance(items, dict):
-                return {}
-        except (OSError, json.JSONDecodeError):
-            return {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("ciclo de automação persistido ilegível; recuperação manual necessária.") from exc
+
+        if not isinstance(payload, dict) or not isinstance(payload.get("cycles"), dict):
+            raise ValueError("estrutura do ciclo de automação persistido inválida.")
 
         result: dict[str, AutomationLifecycle] = {}
-        for cycle_id, state in items.items():
+        for cycle_id, state in payload["cycles"].items():
             try:
                 cid = str(cycle_id).strip()
                 lifecycle_state = AutomationLifecycleState(str(state))
