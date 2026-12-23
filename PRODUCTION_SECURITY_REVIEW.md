@@ -81,3 +81,8 @@ In published `src/lib/broker-ingestion.server.ts`, `verifyBrokerSignature` authe
 ## Current disposition
 
 **Not production-ready.** The REAL close bypass is blocked in this branch, but automated tests and the remaining identity, persistence, ingestion-idempotency, cursor, and route-boundary work are still outstanding. Keep this branch as a preparation branch. Do not configure a public Render service, connect live broker credentials, enable REAL environment variables, or migrate user data until the blockers above are implemented, reviewed, and tested.
+
+
+### 13. DecisionStore now has an opt-in fail-closed mode, but remains local SQLite
+
+The branch adds `CONTROLADOR_DECISION_STORE_FAIL_CLOSED=1`. When enabled, initialization, save, and load failures raise a `RuntimeError` instead of silently degrading to an empty in-memory result. The default remains fail-soft for local/test compatibility. Regression tests cover missing database configuration, initialization failure, and runtime read/write failures. This is a meaningful guard against silent data loss, but the application still uses SQLite under `CONTROLADOR_RUNTIME_DIR`; it is not a remote PostgreSQL adapter and does not establish durable hosted persistence, multi-instance consistency, or tenant isolation. Do not treat this change as production readiness.
