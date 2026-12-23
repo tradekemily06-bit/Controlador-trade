@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
+from urllib.parse import urlparse
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ def verify_bearer_identity(environ: dict[str, Any]) -> tuple[VerifiedIdentity | 
     jwks_url = os.environ.get("CONTROLADOR_OIDC_JWKS_URL", "").strip()
     if not issuer or not audience or not jwks_url:
         return None, "remote OIDC issuer, audience, and JWKS URL are not configured"
+    if urlparse(issuer).scheme != "https" or urlparse(jwks_url).scheme != "https":
+        return None, "remote OIDC issuer and JWKS URL must use HTTPS"
 
     authorization = str(environ.get("HTTP_AUTHORIZATION", "")).strip()
     if not authorization.startswith("Bearer "):
@@ -62,6 +65,8 @@ def verify_bearer_identity(environ: dict[str, Any]) -> tuple[VerifiedIdentity | 
     subject = claims.get("sub")
     app_metadata = claims.get("app_metadata")
     tenant_id = app_metadata.get("tenant_id") if isinstance(app_metadata, dict) else None
+    if claims.get("role") != "authenticated":
+        return None, "verified token does not have the authenticated user role"
     if not isinstance(subject, str) or not subject.strip():
         return None, "verified token is missing subject"
     if not isinstance(tenant_id, str) or not tenant_id.strip():
