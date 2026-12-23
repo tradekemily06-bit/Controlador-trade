@@ -11,6 +11,7 @@ This branch is a preparation branch only. It is not a production deployment.
 
 - The runtime composes JSON files and SQLite databases beneath `CONTROLADOR_RUNTIME_DIR`.
 - The Docker build context excludes `.runtime`; container-local files are not a durable backup or a multi-instance data store.
+- `DecisionStore` now supports opt-in fail-closed handling through `CONTROLADOR_DECISION_STORE_FAIL_CLOSED=1`; this surfaces SQLite errors but does not make SQLite remote, durable, multi-instance, or tenant-safe.
 - The current application does not yet have a verified, production-ready Supabase/PostgreSQL persistence adapter for the operational runtime, decision store, execution ledger, lifecycle, checkpoints, and user/tenant isolation.
 - The separately managed Supabase project was inspected and had no public application tables or migrations at the time of review.
 - The Render workspace was inspected and had no web services or managed PostgreSQL instances at the time of review.
@@ -34,4 +35,4 @@ This branch is a preparation branch only. It is not a production deployment.
 
 ## Validation still required
 
-The branch must pass the repository's CI and application tests. A successful container bind configuration alone does not prove production readiness.
+The branch must pass the repository's CI and application tests. A successful container bind configuration alone does not prove production readiness. The fail-closed DecisionStore mode must also be exercised in CI; it is only a guard against silent local SQLite loss, not evidence of hosted persistence.
