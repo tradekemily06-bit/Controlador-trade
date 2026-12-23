@@ -161,14 +161,10 @@ def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     if not remote_access_required:
         return False, "trusted remote identity provider is not configured"
 
-    if not identity_header:
-        return False, "trusted identity header is not configured"
-
-    identity = str(environ.get("HTTP_" + identity_header.upper().replace("-", "_")) or "").strip()
-    if not identity:
-        return False, "trusted identity is required"
-
-    return True, "trusted"
+    # A caller-supplied header is not proof of authentication: without a
+    # verified proxy/JWT boundary, any remote client could forge it.
+    # Keep remote mutations disabled until a real OIDC/JWT verifier is wired.
+    return False, "remote mutations disabled: verified OIDC/JWT identity provider is not configured"
 
 
 def _authorize_internal_update(environ) -> tuple[bool, str]:
