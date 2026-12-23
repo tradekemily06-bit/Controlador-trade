@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Record the current read-only evidence before choosing the authoritative database for Controlador-trade. This is a decision gate, not authorization to change production infrastructure.
+Record the current read-only evidence and the selected authoritative database for Controlador-trade. This decision does not authorize production schema or infrastructure changes.
 
 ## Verified evidence
 
@@ -16,15 +16,15 @@ Record the current read-only evidence before choosing the authoritative database
 - The application repository still contains local SQLite/JSON persistence paths. The production tenant repository/preflight contract is not yet wired as the app's authoritative runtime store.
 - Remote OIDC/JWT issuer, audience, JWKS and tenant-claim verification are not proven configured end-to-end.
 
-## Required decision
+## Selected database
 
-Choose exactly one authoritative Postgres database before implementing persistence adapters:
-1. Keep the Lovable-managed Supabase database as canonical; or
-2. Adopt the separately owned Supabase project as canonical and plan a controlled schema/data migration.
+**Decision recorded on 2026-12-23 from the user's explicit confirmation: keep the Supabase database already managed/connected by the Lovable project as the canonical database for the current implementation phase.**
 
-Do not dual-write or silently fall back between databases. Do not apply the tenant decision-record migration until the canonical database, verified JWT tenant claim issuance, grants, backup/recovery, and deployment configuration are reviewed.
+The separately owned Supabase project (`controlador-comércio`) remains unused and must not receive mirrored writes or migrations. Reconsider migration only if later evidence shows a concrete continuity, ownership, or cost advantage that justifies the migration risk.
 
-## Next implementation gates
+This selection identifies the target database; it is **not** approval to apply SQL, alter production tables or policies, change secrets, connect a second database, or deploy.
+
+## Required implementation gates
 
 1. Inventory the existing schema and ownership model without reading credential values.
 2. Verify the JWT issuer, audience, signature/JWKS, expiry, subject, and trusted tenant claim.
@@ -35,7 +35,7 @@ Do not dual-write or silently fall back between databases. Do not apply the tena
 
 ## Safety and change boundary
 
-This record and the companion SQL migration are on an isolated feature branch. Nothing here applies a database migration, changes secrets, creates cloud resources, merges code, or deploys the app. Broker order execution remains out of scope; analysis/history persistence must never authorize orders.
+This record is on an isolated feature branch. The companion SQL migration remains prepared but unapplied. Nothing here changes the production database, secrets, cloud resources, merges code, or deploys the app. Broker order execution remains out of scope; analysis/history persistence must never authorize orders.
 
 ## References
 
