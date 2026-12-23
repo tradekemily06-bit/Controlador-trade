@@ -112,10 +112,11 @@ class AppSecurityTests(unittest.TestCase):
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
             os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = "X-Authenticated-User"
-            allowed, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1", "HTTP_X_AUTHENTICATED_USER": "user@example.com"})
-            denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1"})
-            self.assertTrue(allowed)
-            self.assertFalse(denied)
+            forged_header_denied, reason = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1", "HTTP_X_AUTHENTICATED_USER": "user@example.com"})
+            missing_header_denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "127.0.0.1"})
+            self.assertFalse(forged_header_denied)
+            self.assertFalse(missing_header_denied)
+            self.assertIn("OIDC/JWT", reason)
         finally:
             if old_required is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
