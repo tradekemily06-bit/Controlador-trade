@@ -145,5 +145,34 @@ class AppSecurityTests(unittest.TestCase):
                 os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = old_header
 
 
+    def test_remote_mutation_api_rejects_forged_identity_header(self):
+        old_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        old_header = os.environ.get("CONTROLADOR_TRUSTED_IDENTITY_HEADER")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = "X-Authenticated-User"
+            status, _, body = self.request(
+                "/api/preferences",
+                method="POST",
+                payload={"selected_mode": "DEMO"},
+                remote="203.0.113.25",
+                headers={
+                    "HTTP_HOST": "controlador.example.com",
+                    "HTTP_X_AUTHENTICATED_USER": "forged@example.com",
+                },
+            )
+            self.assertEqual(status, "503 Service Unavailable")
+            self.assertIn(b"verified OIDC/JWT", body)
+        finally:
+            if old_required is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old_required
+            if old_header is None:
+                os.environ.pop("CONTROLADOR_TRUSTED_IDENTITY_HEADER", None)
+            else:
+                os.environ["CONTROLADOR_TRUSTED_IDENTITY_HEADER"] = old_header
+
+
 if __name__ == "__main__":
     unittest.main()
