@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import hashlib
 import json
 import os
 from dataclasses import asdict
@@ -283,9 +284,6 @@ def application(environ, start_response):
     # O supervisor local precisa consultar o health com frequência. Esse probe é
     # somente leitura e só pode ser isento do rate limit quando vem do loopback.
     # O limite continua valendo para health remoto e para toda a API restante.
-    if method == "POST" and path == "/api/auth/login" and not AUTH_LOGIN_SECURITY.allow(environ):
-        return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Muitas tentativas de login. Aguarde alguns minutos.", "request_id": request_id}, request_id, environ)
-
     is_local_health_probe = (
         method == "GET"
         and path in {"/api/health", "/api/health/live"}
@@ -357,6 +355,13 @@ def application(environ, start_response):
             data = _read_json(environ)
             if not _remote_auth_enabled():
                 raise SupabaseAuthError("Autenticação remota não está habilitada.")
+            email_key = hashlib.sha256(
+                f"{SECURITY.client_key(environ)}|{str(data.get('email', '')).strip().lower()}".encode("utf-8")
+            ).hexdigest()
+            auth_rate_key = dict(environ)
+            auth_rate_key["REMOTE_ADDR"] = email_key
+            if not AUTH_LOGIN_SECURITY.allow(auth_rate_key):
+                return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Muitas tentativas de login para esta conta. Aguarde alguns minutos.", "request_id": request_id}, request_id, environ)
             session = sign_in_with_password(data.get("email", ""), data.get("password", ""))
             return _json_response(start_response, HTTPStatus.OK, {"session": session, "execution_allowed": False}, request_id, environ)
         if path == "/api/auth/refresh" and method == "POST":
