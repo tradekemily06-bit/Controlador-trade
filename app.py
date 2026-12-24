@@ -277,9 +277,11 @@ def application(environ, start_response):
         authorize = _authorize_tenant_request if path in TENANT_API_PATHS else _authorize_remote_read
         authorized, reason = authorize(environ)
         if not authorized:
+            auth_failure = path in TENANT_API_PATHS and reason.startswith("bearer access token")
+            status_code = HTTPStatus.UNAUTHORIZED if auth_failure else HTTPStatus.SERVICE_UNAVAILABLE
             return _json_response(
                 start_response,
-                HTTPStatus.SERVICE_UNAVAILABLE,
+                status_code,
                 {"error": reason, "request_id": request_id},
                 request_id,
                 environ,
@@ -309,9 +311,11 @@ def application(environ, start_response):
             authorize = _authorize_tenant_request if path in TENANT_API_PATHS else _authorize_remote_mutation
             authorized, reason = authorize(environ)
             if not authorized:
+                auth_failure = path in TENANT_API_PATHS and reason.startswith("bearer access token")
+                status_code = HTTPStatus.UNAUTHORIZED if auth_failure else HTTPStatus.SERVICE_UNAVAILABLE
                 return _json_response(
                     start_response,
-                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    status_code,
                     {"error": reason, "request_id": request_id},
                     request_id,
                     environ,
