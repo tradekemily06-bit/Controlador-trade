@@ -132,10 +132,17 @@ function remoteSessionSet(session){
 }
 function remoteSessionClear(message){
  remoteTenantSession=null;
+ $('remoteSessionUser').textContent='';
  $('remoteLoginForm').classList.remove('hidden');
  $('remoteSessionInfo').classList.add('hidden');
  $('remoteAuthStatus').textContent=message||'Entre para acessar seu histórico privado.';
  $('remoteAuthStatus').className='remote-auth-status';
+ // Never leave one account's private data visible after expiry, logout, or account change.
+ $('memory').innerHTML='<div class="muted">Entre para consultar o histórico privado.</div>';
+ $('outcomeResult').innerHTML='<div class="muted">Nenhuma decisão disponível.</div>';
+ $('total').textContent='0';$('actionable').textContent='0';$('winrate').textContent='—';
+ $('dailyCount').textContent='—';$('weeklyCount').textContent='—';$('monthlyCount').textContent='—';
+ $('dailyRate').textContent='—';$('weeklyRate').textContent='—';$('monthlyRate').textContent='—';
 }
 async function remoteAuthPost(path,payload){
  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})});
@@ -162,6 +169,9 @@ async function remoteApi(path,options){
  const send=()=>fetch(path,{...options,headers:{...(options?.headers||{}),'Authorization':'Bearer '+remoteTenantSession.access_token}});
  let response=await send();
  if(response.status===401&&remoteTenantSession?.refresh_token){await remoteRefreshSession();response=await send()}
+ if(response.status===401){
+  remoteSessionClear('A sessão não é mais válida. Entre novamente para continuar.');
+ }
  let data={};try{data=await response.json()}catch(_){}
  if(!response.ok)throw Error(data.error||'Falha na API remota.');
  return data;
