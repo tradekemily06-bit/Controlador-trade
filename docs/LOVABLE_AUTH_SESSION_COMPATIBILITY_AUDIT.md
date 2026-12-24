@@ -35,6 +35,19 @@
 
 Se a sessão Supabase atual persistir no browser, isso deve ser tratado como uma decisão explícita de arquitetura e ameaça, não mascarado como memory-only. Uma alternativa BFF com cookies HttpOnly/SameSite exige implementação server-side e revisão de CSRF; não deve ser improvisada nesta branch.
 
+## Resultado adicional da verificação do projeto publicado (24/12/2026)
+
+Foi consultado o projeto Lovable `5ac29040-3697-4216-aa0a-f1e924942a7d`: status `ready`, publicado, banco Supabase habilitado. A leitura da implementação publicada confirmou os fluxos de senha/cadastro e Google OAuth e a configuração `persistSession: true`, `autoRefreshToken: true` com `brokeredPreviewStorage()`.
+
+O verificador Python do backend exige explicitamente:
+- `CONTROLADOR_OIDC_ISSUER`, `CONTROLADOR_OIDC_AUDIENCE` e `CONTROLADOR_OIDC_JWKS_URL`, todos definidos e HTTPS;
+- assinatura validada via JWKS e claims issuer/audience;
+- `role=authenticated`, `sub` não vazio e `app_metadata.tenant_id` presente.
+
+A implementação do cliente Supabase confirma que o app usa uma chave pública/publishable, mas isso não prova as claims emitidas pelo access token. O padrão de issuer/JWKS de Supabase pode ser previsto a partir do projeto, porém a compatibilidade do audience e principalmente a existência do tenant claim não pode ser presumida. Não foi solicitado nem extraído token de usuário. Não foi feita consulta a dados pessoais em `auth.users`.
+
+**Conclusão:** o bloqueio de integração continua sendo real: o projeto está publicado e seu Supabase está habilitado, mas não há evidência de que o JWT atual contenha o claim tenant esperado nem de que o backend esteja configurado com issuer/audience/JWKS correspondentes. Nenhuma variável de ambiente ou claim foi alterada.
+
 ## Próximas provas necessárias
 
 - Obter claims decodificados de um JWT de teste sem registrar ou publicar o token completo nem dados pessoais.
