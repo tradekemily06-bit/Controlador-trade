@@ -73,3 +73,14 @@ Allow the Controlador-trade to monitor MT5, TradingView, and IQ Option as distin
 - The current connection form can create connection metadata and toggle a requested state; that is not proof of a live provider session.
 - The roadmap still lists MT5 bridge integration and real TradingView alert validation as pending.
 - This contract is not wired into the app's routing/selection logic and does not change execution permissions.
+
+
+## User-confirmed MT5 DEMO target
+
+The user's previously supplied account details identify the MT5 broker entity as Raw Trading Ltd (IC Markets) and the exact DEMO server as `ICMarketsSC-Demo`. Do not copy account login identifiers or credentials into source code, tests, logs, or documentation.
+
+A read-only first-probe implementation now exists at:
+- `execution/icmarkets_mt5_readonly.py`
+- `tests/test_icmarkets_mt5_readonly.py`
+
+It checks terminal connectivity, exact server, DEMO trade mode, account currency/balance/equity, and a fresh EURUSD bid/ask. It does not call order_check, order_send, positions_get, or any position mutation method. It is not wired to the app or remote runtime yet. A passing unit test with a fake MT5 module is not proof of a real broker connection.
