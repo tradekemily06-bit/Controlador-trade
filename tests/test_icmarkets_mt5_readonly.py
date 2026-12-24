@@ -20,8 +20,9 @@ class FakeMT5:
         self.calls = []
         self.closed = 0
 
-    def initialize(self):
-        self.calls.append("initialize")
+    def initialize(self, path=None):
+        self.calls.append(("initialize", path))
+        self.initialized_path = path
         return True
 
     def terminal_info(self):
@@ -76,3 +77,14 @@ def test_probe_fails_closed_for_wrong_environment_or_stale_data(kwargs):
         ICMarketsMT5ReadOnlyProbe(mt5_module=fake).read_snapshot()
     assert fake.closed == 1
     assert not any(call in fake.calls for call in ("order_check", "order_send", "positions_get"))
+
+
+def test_probe_uses_explicit_terminal_path_when_configured():
+    fake = FakeMT5()
+    config = __import__(
+        "execution.icmarkets_mt5_readonly", fromlist=["ICMarketsReadOnlyConfig"]
+    ).ICMarketsReadOnlyConfig(terminal_path=r"C:\\ICMarkets\\terminal64.exe")
+    result = ICMarketsMT5ReadOnlyProbe(config=config, mt5_module=fake).read_snapshot()
+    assert result.demo is True
+    assert fake.initialized_path == r"C:\\ICMarkets\\terminal64.exe"
+    assert fake.closed == 1
