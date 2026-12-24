@@ -228,7 +228,7 @@ async function bootstrapRemoteTenant(){
  };
  $('analyze').onclick=remoteAnalyze;
  if(!status.supabase_auth_configured||!status.tenant_api_available){
-  $('remoteAuthStatus').textContent='A autenticação remota ainda não está configurada no servidor. O painel permanece bloqueado até a configuração aprovada do Supabase.';
+  $('remoteAuthStatus').textContent='O acesso remoto permanece bloqueado até Supabase, OIDC, migração e isolamento por tenant estarem configurados e verificados.';
   $('remoteAuthStatus').className='remote-auth-status error';$('remoteLoginButton').disabled=true;
  }else{
   remoteSessionClear('Entre para acessar seu histórico privado.');
