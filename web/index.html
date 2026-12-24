@@ -145,8 +145,13 @@ async function remoteAuthPost(path,payload){
 }
 async function remoteRefreshSession(){
  if(!remoteTenantSession?.refresh_token)throw Error('Sessão expirada. Entre novamente.');
- const data=await remoteAuthPost('/api/auth/refresh',{refresh_token:remoteTenantSession.refresh_token});
- remoteSessionSet(data.session);
+ try{
+  const data=await remoteAuthPost('/api/auth/refresh',{refresh_token:remoteTenantSession.refresh_token});
+  remoteSessionSet(data.session);
+ }catch(error){
+  remoteSessionClear('Sua sessão expirou. Entre novamente para continuar.');
+  throw error;
+ }
 }
 async function remoteEnsureSession(){
  if(!remoteTenantSession)throw Error('Entre na sua conta para continuar.');
