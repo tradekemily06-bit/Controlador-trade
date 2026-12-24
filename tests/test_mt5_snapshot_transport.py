@@ -28,13 +28,13 @@ class NonceStore:
 def make_request(*, overrides=None, nonce="nonce_for_test_0001", timestamp=str(NOW)):
     payload = {
         "provider": "mt5",
-        "broker_server": "ICMarketsSC-Demo",
+        "brokerServer": "ICMarketsSC-Demo",
         "connected": True,
         "demo": True,
         "symbol": "EURUSD",
         "bid": 1.1,
         "ask": 1.1002,
-        "quote_time_utc": datetime.fromtimestamp(NOW - 5, timezone.utc).isoformat(),
+        "quoteTimeUtc": datetime.fromtimestamp(NOW - 5, timezone.utc).isoformat(),
     }
     payload.update(overrides or {})
     raw = json.dumps(payload, separators=(",", ":")).encode()
@@ -76,11 +76,11 @@ def test_rejects_replayed_nonce():
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"broker_server": "ICMarketsSC-Live"},
+        {"brokerServer": "ICMarketsSC-Live"},
         {"demo": False},
         {"connected": False},
         {"ask": 1.0},
-        {"quote_time_utc": datetime.fromtimestamp(NOW - 90, timezone.utc).isoformat()},
+        {"quoteTimeUtc": datetime.fromtimestamp(NOW - 90, timezone.utc).isoformat()},
         {"account_login": "must-not-be-accepted"},
     ],
 )
