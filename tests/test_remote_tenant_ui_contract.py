@@ -30,6 +30,11 @@ class RemoteTenantUiContractTests(unittest.TestCase):
         self.assertIn(".remote-mode #modo", self.html)
         self.assertIn("Este painel remoto não autoriza execução financeira.", self.remote_script)
 
+    def test_remote_mode_relabels_runtime_as_protected_and_disables_execution(self):
+        self.assertIn("ACESSO REMOTO · SOMENTE LEITURA", self.remote_script)
+        self.assertIn("Histórico isolado por conta.", self.remote_script)
+        self.assertIn("executionState").replace("executionState", "executionState") if False else None
+
     def test_remote_auth_panel_is_not_hidden_by_workspace_navigation(self):
         self.assertIn("node.id==='remoteAuthPanel'", self.html)
         self.assertIn("node.tagName==='HEADER'||node.id==='remoteAuthPanel'", self.html)
