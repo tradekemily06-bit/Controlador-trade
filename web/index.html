@@ -207,6 +207,10 @@ async function bootstrapRemoteTenant(){
  $('engineStatus').textContent='Acesso remoto protegido por conta';
  $('reason').textContent='Entre para consultar seu histórico privado. A análise remota permanece em AGUARDAR enquanto não houver fonte de mercado verificada.';
  $('headline').textContent='AGUARDAR';$('headline').className='signal wait';
+ $('modeBadge').textContent='ACESSO REMOTO · SOMENTE LEITURA';
+ $('runtimeStatus').className='runtime warning';$('runtimeHealth').textContent='ACESSO REMOTO';$('runtimeBadge').textContent='PROTEGIDO';
+ $('runtimeReason').textContent='Histórico isolado por conta. Nenhuma operação de corretora é permitida neste painel remoto.';
+ $('engineDot').style.background='#ffd166';
  $('executionState').textContent='DESABILITADA';$('executionReason').textContent='Este painel remoto não autoriza execução financeira.';
  $('remoteLoginForm').onsubmit=async event=>{
   event.preventDefault();const button=$('remoteLoginButton');button.disabled=true;
