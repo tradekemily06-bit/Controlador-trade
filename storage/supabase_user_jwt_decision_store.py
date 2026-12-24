@@ -33,6 +33,22 @@ class SupabaseUserJwtDecisionStore:
             raise ValueError("SUPABASE_URL HTTPS is required")
         if not public_key:
             raise ValueError("SUPABASE_ANON_KEY is required")
+        # Supabase legacy JWT keys expose their role in the payload. Refuse a
+        # service-role secret even if it was accidentally placed in the anon slot.
+        # New publishable keys (sb_publishable_...) are non-JWT and remain valid.
+        if public_key.startswith("sb_secret_"):
+            raise ValueError("SUPABASE_ANON_KEY must never contain a secret key")
+        if public_key.count(".") == 2:
+            import base64
+
+            try:
+                payload_part = public_key.split(".")[1]
+                payload_part += "=" * (-len(payload_part) % 4)
+                key_claims = json.loads(base64.urlsafe_b64decode(payload_part).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                raise ValueError("SUPABASE_ANON_KEY is not a valid public key") from None
+            if not isinstance(key_claims, dict) or key_claims.get("role") != "anon":
+                raise ValueError("SUPABASE_ANON_KEY must be an anon/public key, never service_role")
         if not access_token or not access_token.strip():
             raise ValueError("verified user access token is required")
         if not isinstance(identity, VerifiedIdentity) or not identity.subject or not identity.tenant_id:
