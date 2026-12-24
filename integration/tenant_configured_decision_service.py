@@ -27,12 +27,16 @@ class TenantConfiguredDecisionService:
         senior_context: SeniorContextOrchestrator,
         operational_risk_bridge: OperationalRiskBridge,
         senior_analysis_gate: SeniorAnalysisGate,
+        market_data_verified: bool = False,
     ) -> None:
         self.repository = repository
         self.engine = engine
         self.senior_context = senior_context
         self.operational_risk_bridge = operational_risk_bridge
         self.senior_analysis_gate = senior_analysis_gate
+        # Client-supplied candles/score are not an authenticated market-data feed.
+        # Keep the signal non-actionable until a server-side provider verifies it.
+        self.market_data_verified = bool(market_data_verified)
 
     @staticmethod
     def _tenant(context: ProductionRequestContext) -> str:
@@ -67,8 +71,8 @@ class TenantConfiguredDecisionService:
         senior = self.senior_context.assess(context_input)
         candidate = self.engine.evaluate(
             score=payload.get("score", 50),
-            confirmed=payload.get("confirmed", False),
-            filters_ok=payload.get("filters_ok", True),
+            confirmed=bool(payload.get("confirmed", False)) and self.market_data_verified,
+            filters_ok=bool(payload.get("filters_ok", True)) and self.market_data_verified,
             symbol=payload.get("symbol"),
             timeframe=payload.get("timeframe"),
         )
