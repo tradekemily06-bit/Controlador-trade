@@ -15,6 +15,7 @@ These are the only remote private routes allowed by the new tenant gate. Existin
 
 Required settings, only after explicit review and authorization:
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
+- `CONTROLADOR_TENANT_STORAGE_READY=true` (only after the migration, RLS policies, and tenant claim have been verified)
 - `CONTROLADOR_OIDC_ISSUER=https://<project-ref>.supabase.co/auth/v1`
 - `CONTROLADOR_OIDC_AUDIENCE=authenticated`
 - `CONTROLADOR_OIDC_JWKS_URL=https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`
@@ -30,7 +31,9 @@ The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled
 - Every tenant service and Supabase store is created inside the request; the access token is not cached globally.
 - The Supabase adapter uses the user's JWT and public anon key. RLS is expected to enforce the same tenant claim at the database.
 - All legacy private routes remain denied remotely. This includes preferences, notifications, memory, status, market/runtime, replay, learning, and broker operation routes.
-- The public liveness endpoint remains the only API route exempt from private authentication.
+- Public endpoints are limited to liveness, a non-secret auth readiness status, and narrowly scoped login/refresh/logout proxy routes. Password login has a separate five-attempt per-client throttle over five minutes; the proxy forwards credentials only to the configured HTTPS Supabase Auth endpoint and does not log them.
+- The hosted UI now has a same-origin Supabase login flow. Access and refresh tokens stay in JavaScript memory only (not localStorage or sessionStorage); reloading the page requires signing in again. The browser attaches the access token only to the tenant decision routes.
+- When remote mode is active, the UI hides legacy runtime, broker, REAL, replay, preferences, and other unsupported modules. The remote view exposes only private decision history, safe non-actionable analysis, and manual study outcomes.
 - The decision record is analysis/learning history only; it never authorizes or submits a broker order.
 
 ## Remaining gates before enabling or exposing the hosted API
@@ -40,7 +43,7 @@ The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled
 3. Configure the OIDC issuer, audience, JWKS URL, Supabase URL, and anon/public key only after the database and claim setup are approved. Never use `service_role` in the user-JWT adapter.
 4. Add real integration coverage using a Supabase-issued JWT and two tenants, proving that cross-tenant read, update, and outcome attempts are rejected by RLS.
 5. Run the complete repository test suite and CI on the intended branch. No workflow run is currently recorded for the latest commits.
-6. Wire the hosted UI's login/session token to these new endpoints; the current existing UI routes still use legacy endpoints and are not thereby made remotely accessible.
+6. Verify the browser login, token refresh, logout, and Content Security Policy in a real hosted HTTPS environment; the source-level UI contract tests have been added but not run.
 7. Only after those checks, separately review deployment and a safe remote smoke test. No Render service has been created and no deployment has been performed.
 
 ## Explicitly not done
