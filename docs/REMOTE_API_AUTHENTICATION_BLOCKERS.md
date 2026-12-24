@@ -9,6 +9,12 @@ A first request-scoped tenant decision API is now wired in `app.py`:
 - `POST /api/tenant/analyze` — applies the existing senior-context, signal, operational-risk, and senior-analysis gates, then persists through the JWT-bound Supabase adapter. Because no server-side market-data provider is yet bound to this request path, client-supplied candles, score, and confirmation are treated as unverified; the signal engine is forced to WAIT/non-actionable until a trusted provider is integrated. Invalid or non-finite scores in the safe fallback path are normalized to `0`, preventing invalid JSON numeric values from reaching Postgres.
 - `POST /api/tenant/outcome` — records a manual learning outcome only for a decision in the authenticated tenant.
 
+A same-origin Supabase Auth proxy and restricted remote UI have also been added:
+- `GET /api/auth/status` reports only non-secret readiness flags.
+- `POST /api/auth/login`, `/api/auth/refresh`, and `/api/auth/logout` proxy to the configured HTTPS Supabase Auth service. Login attempts have a separate five-per-client-per-five-minute throttle; provider error bodies are never relayed.
+- The browser holds access and refresh tokens in JavaScript memory only, never localStorage or sessionStorage. A page reload requires a new login. The remote UI calls only tenant-scoped decision routes and hides legacy runtime/REAL/broker controls.
+- `CONTROLADOR_TENANT_STORAGE_READY=true` is an additional fail-closed switch. It must remain unset until the migration, tenant claim, and RLS behavior have been reviewed and verified.
+
 These are the only remote private routes allowed by the new tenant gate. Existing legacy routes (including `/api/preferences`, `/api/memory`, `/api/runtime/*`, and all broker/runtime mutation routes) remain blocked remotely. Tenant service instances and user JWT-bound stores are created per request, not cached globally. The adapter uses the user's access token and Supabase anon/public key so Postgres RLS remains in force; it does not use `service_role`.
 
 **Not yet production-ready:** the SQL migration creating `public.decision_records` is prepared but not applied; the required server-managed tenant claim and Supabase/JWT environment settings have not been configured; the real Supabase end-to-end path and CI tests have not been run; deployment settings have not been changed. If the table or configuration is missing, the new API must fail closed with service unavailable. Do not enable public exposure yet.
@@ -43,7 +49,7 @@ The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled
 3. Configure the OIDC issuer, audience, JWKS URL, Supabase URL, and anon/public key only after the database and claim setup are approved. Never use `service_role` in the user-JWT adapter.
 4. Add real integration coverage using a Supabase-issued JWT and two tenants, proving that cross-tenant read, update, and outcome attempts are rejected by RLS.
 5. Run the complete repository test suite and CI on the intended branch. No workflow run is currently recorded for the latest commits.
-6. Verify the browser login, token refresh, logout, and Content Security Policy in a real hosted HTTPS environment; the source-level UI contract tests have been added but not run.
+6. Verify browser login, token refresh, logout, and Content Security Policy in a real hosted HTTPS environment. Source-level tests exist for the auth proxy, UI route contract, rate limiting, and tenant readiness, but have not been executed.
 7. Only after those checks, separately review deployment and a safe remote smoke test. No Render service has been created and no deployment has been performed.
 
 ## Explicitly not done
