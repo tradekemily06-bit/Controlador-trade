@@ -11,9 +11,10 @@
 <style>
 :root{font-family:Inter,system-ui,sans-serif;color:#f4f6f8;background:#090b10}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(circle at 20% 0%,#182033,#090b10 42%);min-height:100vh;position:relative}.app{position:relative;z-index:1}.app{max-width:1100px;position:relative;z-index:1;margin:auto;padding:18px 14px 100px}.top,.row{display:flex;justify-content:space-between;gap:12px;align-items:center}.brand{font-weight:800;font-size:20px}.sub,.muted{color:#8f99aa;font-size:13px;line-height:1.45}.pill{border:1px solid #263044;border-radius:999px;padding:7px 10px;font-size:11px;color:#aab5c8;background:#101521}.hero,.card{border:1px solid #20283a;border-radius:18px;background:#0f141e;padding:15px}.hero{margin-top:18px;background:linear-gradient(145deg,#111725,#0d111a)}.chart-card{margin-top:12px}.chart-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.chart-wrap{margin-top:10px;border:1px solid #20283a;border-radius:14px;background:#080b11;overflow:hidden;min-height:300px}.chart-svg{display:block;width:100%;height:min(52vw,430px);min-height:260px}.chart-empty{min-height:260px;display:grid;place-items:center;padding:24px;text-align:center}.market-meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}.hero h1{font-size:30px;margin:6px 0}.label{font-size:11px;color:#7f899b;text-transform:uppercase;letter-spacing:.08em}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}.wide{grid-column:1/-1}.value{font-size:24px;font-weight:800;margin-top:6px}.signal{font-size:30px}.buy{color:#58d68d}.sell{color:#ff7676}.wait{color:#ffd166}.bar{height:9px;background:#20283a;border-radius:99px;overflow:hidden;margin:12px 0}.bar i{display:block;height:100%;width:50%;background:#e9edf2;border-radius:99px}.controls{display:grid;gap:10px;margin-top:12px}.controls label{font-size:13px;color:#b9c2d0}.controls input,.controls select{width:100%;background:#0a0e15;color:#f4f6f8;border:1px solid #293246;border-radius:12px;padding:11px}.check{display:flex;gap:8px;align-items:center}.check input{width:auto}.btn{width:100%;border:0;border-radius:13px;padding:13px;font-weight:800;background:#f2f4f7;color:#0b0e13;cursor:pointer}.btn.alt{background:#20283a;color:#f4f6f8}.btn.small{width:auto;padding:7px 9px;font-size:11px}.list{display:grid;gap:8px;margin-top:10px}.item{padding:10px;border:1px solid #20283a;border-radius:12px;background:#0a0e15}.status{display:flex;align-items:center;gap:7px;font-size:12px;margin-top:12px}.dot{width:8px;height:8px;border-radius:50%;background:#58d68d}.danger{color:#ff9b9b}.ok{color:#58d68d}.section{margin-top:24px;font-size:14px;font-weight:800;color:#dfe4ec;scroll-margin-top:12px}.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}.chip{border:1px solid #293246;border-radius:999px;padding:7px 9px;color:#b9c2d0;background:#0a0e15;font-size:11px}.module-title{font-size:16px;font-weight:800;margin-bottom:5px}.metric{font-size:18px;font-weight:800}.nav{position:fixed;bottom:0;left:0;right:0;background:#0a0d13ee;border-top:1px solid #20283a;backdrop-filter:blur(12px);padding:9px;display:flex;justify-content:center;gap:5px;z-index:10;overflow-x:auto}.nav a{font-size:11px;color:#9099aa;padding:7px;text-decoration:none;white-space:nowrap}.nav a.active{color:#fff;background:#20283a;border-radius:10px}.workspace-hidden{display:none!important}.nav a{flex:0 0 auto}.runtime{margin-top:10px;border:1px solid #263044;border-radius:14px;background:#0a0e15;padding:10px}.runtime strong{font-size:12px}.runtime.critical{border-color:#7b3030;background:#211013}.runtime.warning{border-color:#6d5526;background:#1d180c}.runtime.ok{border-color:#2b5b43;background:#0c1711}.runtime-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.runtime-badge{border:1px solid #39445a;border-radius:999px;padding:5px 8px;font-size:10px;font-weight:800}.alert{margin-top:8px;padding:8px;border-radius:10px;border:1px solid #633033;font-size:12px}.hidden{display:none!important}.watermark{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;z-index:0;overflow:hidden}.watermark-brand{display:flex;align-items:center;justify-content:center;gap:clamp(8px,1.8vw,20px);max-width:calc(100vw - 32px);opacity:.035;color:#6f9ee8;user-select:none;text-align:left}.watermark-mark{width:clamp(32px,5vw,64px);height:auto;flex:none}.watermark span{font-size:clamp(18px,3.8vw,42px);font-weight:850;letter-spacing:.08em;line-height:1.05;white-space:normal;overflow-wrap:anywhere;color:currentColor}.mt5-toggle{position:fixed;right:14px;top:82px;z-index:30;border:1px solid #34415a;border-radius:999px;background:#111827;color:#edf2fa;padding:9px 12px;font-size:11px;font-weight:800;cursor:pointer;box-shadow:0 8px 24px #0005}.mt5-sidepanel{position:fixed;right:14px;top:124px;z-index:29;width:min(260px,calc(100vw - 28px));max-height:min(380px,calc(100vh - 150px));overflow:auto;border:1px solid #2a3549;border-radius:16px;background:#0c111bed;backdrop-filter:blur(14px);box-shadow:0 16px 42px #0007;padding:12px}.mt5-sidepanel[hidden]{display:none!important}.mt5-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.mt5-panel-title{font-size:12px;font-weight:850;letter-spacing:.04em}.mt5-panel-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid #20283a;font-size:11px}.mt5-panel-row span{color:#8f99aa}.mt5-panel-row b{text-align:right;overflow-wrap:anywhere;max-width:60%;font-size:11px}.mt5-panel-foot{font-size:10px;color:#8792a5;line-height:1.4;margin-top:8px}@media(max-width:719px){.mt5-toggle{top:74px;right:10px}.mt5-sidepanel{top:114px;right:10px;width:calc(100vw - 20px);max-height:42vh}.app{padding-top:18px}.top{padding-right:112px}.watermark-brand{max-width:calc(100vw - 24px)}}
 .app{position:relative;z-index:1}@media(min-width:720px){.app{padding-top:28px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.wide{grid-column:span 2}}
-</style>
+.remote-auth{margin:12px 0 18px}.remote-auth .controls{max-width:460px}.remote-auth input{width:100%;background:#0a0e15;color:#f4f6f8;border:1px solid #293246;border-radius:12px;padding:11px}.remote-auth-status{margin-top:9px;font-size:12px;color:#aab5c8}.remote-auth-status.error{color:#ff9b9b}.remote-auth-status.ok{color:#58d68d}.remote-session{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.remote-mode #grafico,.remote-mode #modo,.remote-mode #real,.remote-mode #operacao,.remote-mode #laboratorio,.remote-mode #risco,.remote-mode #noticias,.remote-mode #config,.remote-mode #conexoes{display:none!important}.remote-mode .mt5-toggle,.remote-mode .mt5-sidepanel{display:none!important}.remote-mode .nav a[href="#laboratorio"],.remote-mode .nav a[href="#noticias"],.remote-mode .nav a[href="#config"]{display:none!important}.remote-mode .top .sub{max-width:680px}</style>
 </head>
 <body><button class="mt5-toggle" id="mt5PanelToggle" type="button" aria-controls="mt5SidePanel" aria-expanded="true">MT5 · OCULTAR</button><aside class="mt5-sidepanel" id="mt5SidePanel" aria-label="Estado do MetaTrader 5"><div class="mt5-panel-head"><div class="mt5-panel-title">MT5 · ESTADO DEMO</div><span class="runtime-badge" id="mt5PanelBadge">CONSULTANDO</span></div><div class="mt5-panel-row"><span>Ecossistema</span><b id="mt5PanelHealth">CONSULTANDO</b></div><div class="mt5-panel-row"><span>Motor de decisão</span><b id="mt5PanelEngine">CONSULTANDO</b></div><div class="mt5-panel-row"><span>Conexão MT5</span><b id="mt5PanelConnection">NÃO CONFIRMADA</b></div><div class="mt5-panel-row"><span>Execução REAL</span><b id="mt5PanelReal">BLOQUEADA</b></div><div class="mt5-panel-foot">Indicadores baseados no estado informado pelo runtime. Sem confirmação, o painel não presume conexão nem autorização.</div></aside><div class="watermark" aria-hidden="true"><div class="watermark-brand"><svg class="watermark-mark" viewBox="0 0 100 100"><path d="M12 82V56h16v26H12zm26 0V39h16v43H38zm26 0V21h16v61H64z" fill="currentColor"/><path d="M9 47 34 34 52 43 84 13" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M67 13h17v17" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>CONTROLADOR<br>TRADING</span></div></div><main class="app">
+<section class="card remote-auth hidden" id="remoteAuthPanel" aria-label="Acesso remoto seguro"><div class="module-title">Acesso à sua conta</div><p class="muted">Entre com sua conta para consultar e registrar seu histórico privado. A sessão fica somente na memória desta aba; não gravamos tokens no armazenamento do navegador. Este acesso não habilita operações na corretora.</p><form id="remoteLoginForm" class="controls"><label>E-mail<input id="remoteLoginEmail" type="email" autocomplete="username" required maxlength="320" placeholder="seu@email.com"></label><label>Senha<input id="remoteLoginPassword" type="password" autocomplete="current-password" required maxlength="1024" placeholder="Senha da conta"></label><button class="btn" id="remoteLoginButton" type="submit">ENTRAR COM SEGURANÇA</button></form><div class="remote-session hidden" id="remoteSessionInfo"><span class="muted" id="remoteSessionUser"></span><button class="btn small alt" id="remoteLogoutButton" type="button">SAIR</button></div><div class="remote-auth-status" id="remoteAuthStatus" role="status">Verificando autenticação...</div></section>
 <header class="top"><div><div class="brand">Controlador Trading</div><div class="sub">Ecossistema de análise, decisão, risco, memória e execução • celular + notebook</div></div><div class="pill" id="modeBadge">DEMO / SIMULAÇÃO</div></header>
 <section class="card chart-card" id="grafico"><div class="chart-head"><div><div class="label">Mercado / gráfico</div><div class="module-title" id="chartTitle">EURUSD · 5m</div><div class="muted" id="chartSource">Aguardando candles do runtime.</div></div><button class="btn small alt" id="refreshChart">ATUALIZAR</button></div><div class="market-meta"><span class="chip" id="marketState">Mercado: consultando</span><span class="chip" id="marketAssets">Ativos: consultando</span><span class="chip">DEMO • leitura real do MT5</span></div><div class="chart-wrap" id="chartWrap"><div class="chart-empty muted">O gráfico será alimentado pelos mesmos candles usados pelo runtime de análise.</div></div></section><section class="hero" id="painel"><div class="label">Painel operacional</div><h1 id="headline" class="signal wait">AGUARDAR</h1><p id="reason">Aguardando confirmação no fechamento.</p><div class="status"><i id="engineDot" class="dot"></i><span id="engineStatus">Motor de decisão online</span></div><div class="chips"><span class="chip">COMPRA / VENDA / AGUARDAR</span><span class="chip">DEMO VALIDADO</span></div><div id="runtimeStatus" class="runtime ok"><div class="runtime-row"><strong id="runtimeHealth">SAÚDE: VERIFICANDO</strong><span id="runtimeBadge" class="runtime-badge">CONSULTANDO</span></div><div id="runtimeReason" class="muted">Verificando saúde do ecossistema, Risk Gate e estado de execução.</div><div id="runtimeAlerts" class="hidden"></div></div></section>
 <div class="section" id="modo">Modo de operação</div><section class="grid"><article class="card wide"><div class="module-title">Escolha do modo</div><div class="muted">Esta escolha é sincronizada no runtime. Ela define o modo desejado, mas <b>não concede autorização para enviar ordens REAL</b>. REAL continua dependente das barreiras, credenciais e confirmação humana.</div><div class="controls"><label>Modo<select id="operationMode"><option value="DEMO">DEMO / SIMULAÇÃO</option><option value="REAL">REAL</option></select></label><button class="btn alt" id="saveOperationMode">SALVAR MODO</button><div id="operationModeStatus" class="muted">Carregando modo sincronizado...</div></div></article></section><div class="section">Visão geral</div><section class="grid">
@@ -117,7 +118,117 @@ $('tfInput').addEventListener('change',async()=>{await persistWorkspacePreferenc
 window.addEventListener('hashchange',()=>applyDefaultView((location.hash||'#painel').slice(1)));
 const mt5Toggle=$('mt5PanelToggle'),mt5Panel=$('mt5SidePanel');mt5Toggle.onclick=()=>{const hide=!mt5Panel.hidden;mt5Panel.hidden=hide;mt5Toggle.setAttribute('aria-expanded',String(!hide));mt5Toggle.textContent=hide?'MT5 · MOSTRAR':'MT5 · OCULTAR';};
 applyDefaultView((location.hash||'#painel').slice(1));
+
+let remoteTenantMode=false;
+let remoteTenantSession=null;
+function remoteSessionSet(session){
+ if(!session||typeof session.access_token!=='string'||typeof session.refresh_token!=='string')throw Error('Sessão inválida retornada pelo provedor.');
+ remoteTenantSession={access_token:session.access_token,refresh_token:session.refresh_token,expires_at:Date.now()+Math.max(1,Number(session.expires_in)||3600)*1000,user:session.user||{}};
+ $('remoteSessionUser').textContent='Conectado: '+String(remoteTenantSession.user.email||'conta autenticada');
+ $('remoteLoginForm').classList.add('hidden');
+ $('remoteSessionInfo').classList.remove('hidden');
+ $('remoteAuthStatus').textContent='Sessão ativa nesta aba. Histórico e resultados estão isolados por conta.';
+ $('remoteAuthStatus').className='remote-auth-status ok';
+}
+function remoteSessionClear(message){
+ remoteTenantSession=null;
+ $('remoteLoginForm').classList.remove('hidden');
+ $('remoteSessionInfo').classList.add('hidden');
+ $('remoteAuthStatus').textContent=message||'Entre para acessar seu histórico privado.';
+ $('remoteAuthStatus').className='remote-auth-status';
+}
+async function remoteAuthPost(path,payload){
+ const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})});
+ let data={};try{data=await response.json()}catch(_){}
+ if(!response.ok)throw Error(data.error||'Falha na autenticação.');
+ return data;
+}
+async function remoteRefreshSession(){
+ if(!remoteTenantSession?.refresh_token)throw Error('Sessão expirada. Entre novamente.');
+ const data=await remoteAuthPost('/api/auth/refresh',{refresh_token:remoteTenantSession.refresh_token});
+ remoteSessionSet(data.session);
+}
+async function remoteEnsureSession(){
+ if(!remoteTenantSession)throw Error('Entre na sua conta para continuar.');
+ if(remoteTenantSession.expires_at<Date.now()+45000)await remoteRefreshSession();
+}
+async function remoteApi(path,options){
+ await remoteEnsureSession();
+ const send=()=>fetch(path,{...options,headers:{...(options?.headers||{}),'Authorization':'Bearer '+remoteTenantSession.access_token}});
+ let response=await send();
+ if(response.status===401&&remoteTenantSession?.refresh_token){await remoteRefreshSession();response=await send()}
+ let data={};try{data=await response.json()}catch(_){}
+ if(!response.ok)throw Error(data.error||'Falha na API remota.');
+ return data;
+}
+function remoteOutcomeActions(record){
+ const id=esc(record.decision_id||'');
+ if(!id)return '';
+ return '<div class="row" style="flex-wrap:wrap;margin-top:8px"><span class="muted">Resultado: '+esc(record.outcome||'OPEN')+'</span><div class="row" style="flex-wrap:wrap;justify-content:flex-end">'+['WIN','LOSS','DRAW','OPEN','VOID'].map(v=>'<button class="btn small alt" data-remote-outcome="'+v+'" data-id="'+id+'">'+v+'</button>').join('')+'</div></div>';
+}
+async function remoteLoadDecisions(){
+ const data=await remoteApi('/api/tenant/decisions?limit=500');
+ const records=Array.isArray(data.records)?data.records:[];
+ $('total').textContent=String(records.length);
+ $('actionable').textContent=String(records.filter(x=>x.confirmed===true&&['COMPRA','VENDA'].includes(x.signal)).length);
+ const closed=records.filter(x=>['WIN','LOSS'].includes(String(x.outcome||'').toUpperCase()));
+ const wins=closed.filter(x=>String(x.outcome).toUpperCase()==='WIN').length;
+ $('winrate').textContent=closed.length?((wins/closed.length)*100).toFixed(1)+'%':'—';
+ $('dailyCount').textContent=records.length+' decisões';$('weeklyCount').textContent=records.length+' decisões';$('monthlyCount').textContent=records.length+' decisões';
+ $('dailyRate').textContent='Histórico privado da conta';$('weeklyRate').textContent='Histórico privado da conta';$('monthlyRate').textContent='Histórico privado da conta';
+ $('memory').innerHTML=records.length?records.slice().reverse().map(x=>'<div class="item"><b>'+esc(x.signal)+'</b> • '+esc(x.score)+'/100<br><span class="muted">'+esc(x.symbol||'—')+' · '+esc(x.timeframe||'—')+' · '+esc(x.reason||'—')+'</span></div>').join(''):'<div class="muted">Nenhuma decisão registrada nesta conta.</div>';
+ $('outcomeResult').innerHTML=records.length?records.slice().reverse().map(x=>'<div class="item"><b>'+esc(x.decision_id||'Decisão')+'</b> · '+esc(x.signal)+' · '+esc(x.symbol||'—')+' · '+esc(x.timeframe||'—')+'<br><span class="muted">'+esc(x.reason||'—')+'</span>'+remoteOutcomeActions(x)+'</div>').join(''):'<div class="muted">Nenhuma decisão disponível para resultado.</div>';
+ document.querySelectorAll('[data-remote-outcome]').forEach(button=>button.onclick=async()=>{
+  try{await remoteApi('/api/tenant/outcome',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision_id:button.dataset.id,outcome:button.dataset.remoteOutcome})});$('outcomeResult').innerHTML='<div class="ok">Resultado de estudo registrado.</div>';await remoteLoadDecisions()}
+  catch(error){$('outcomeResult').innerHTML='<div class="danger">Não foi possível registrar: '+esc(error.message)+'</div>'}
+ });
+}
+async function remoteAnalyze(){
+ const button=$('analyze');button.disabled=true;button.textContent='ANALISANDO...';
+ try{
+  const data=await remoteApi('/api/tenant/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol:$('symbolInput').value.trim()||'EURUSD',timeframe:$('tfInput').value,score:0,confirmed:false,filters_ok:false})});
+  render(data);
+  $('analysisResult').innerHTML='<b>'+esc(data.signal||'AGUARDAR')+'</b> · '+esc(data.score)+'/100<br><span class="muted">'+esc(data.reason||'—')+'</span><br><span class="muted">Registro privado salvo. Sem cotação verificada, o sinal não é acionável.</span>';
+  await remoteLoadDecisions();
+ }catch(error){$('analysisResult').innerHTML='<span class="danger">Análise indisponível: '+esc(error.message)+'</span>'}
+ finally{button.disabled=false;button.textContent='ANALISAR'}
+}
+async function bootstrapRemoteTenant(){
+ let status;
+ try{status=await getJson('/api/auth/status')}catch(_){return false}
+ if(!status.remote_access_required)return false;
+ remoteTenantMode=true;document.body.classList.add('remote-mode');
+ $('remoteAuthPanel').classList.remove('hidden');
+ $('engineStatus').textContent='Acesso remoto protegido por conta';
+ $('reason').textContent='Entre para consultar seu histórico privado. A análise remota permanece em AGUARDAR enquanto não houver fonte de mercado verificada.';
+ $('headline').textContent='AGUARDAR';$('headline').className='signal wait';
+ $('executionState').textContent='DESABILITADA';$('executionReason').textContent='Este painel remoto não autoriza execução financeira.';
+ $('remoteLoginForm').onsubmit=async event=>{
+  event.preventDefault();const button=$('remoteLoginButton');button.disabled=true;
+  $('remoteAuthStatus').textContent='Validando credenciais com o provedor seguro...';$('remoteAuthStatus').className='remote-auth-status';
+  try{const data=await remoteAuthPost('/api/auth/login',{email:$('remoteLoginEmail').value,password:$('remoteLoginPassword').value});remoteSessionSet(data.session);$('remoteLoginPassword').value='';await remoteLoadDecisions()}
+  catch(error){$('remoteAuthStatus').textContent=error.message;$('remoteAuthStatus').className='remote-auth-status error'}
+  finally{button.disabled=false}
+ };
+ $('remoteLogoutButton').onclick=async()=>{
+  const token=remoteTenantSession?.access_token;
+  try{if(token)await fetch('/api/auth/logout',{method:'POST',headers:{'Authorization':'Bearer '+token}})}catch(_){}
+  remoteSessionClear('Sessão encerrada. Entre novamente quando desejar.');
+  $('memory').innerHTML='<div class="muted">Entre para consultar o histórico privado.</div>';
+  $('outcomeResult').innerHTML='<div class="muted">Nenhuma decisão disponível.</div>';
+ };
+ $('analyze').onclick=remoteAnalyze;
+ if(!status.supabase_auth_configured||!status.tenant_api_available){
+  $('remoteAuthStatus').textContent='A autenticação remota ainda não está configurada no servidor. O painel permanece bloqueado até a configuração aprovada do Supabase.';
+  $('remoteAuthStatus').className='remote-auth-status error';$('remoteLoginButton').disabled=true;
+ }else{
+  remoteSessionClear('Entre para acessar seu histórico privado.');
+ }
+ document.querySelectorAll('.nav a').forEach(a=>{if(['#painel','#analise','#memoria'].includes(a.getAttribute('href')))a.onclick=()=>applyDefaultView(a.getAttribute('href').slice(1))});
+ return true;
+}
 (async function bootstrapWorkspace(){
+ if(await bootstrapRemoteTenant())return;
  await Promise.all([loadPrefs(),refreshMode(),refreshReal()]);
  await refreshMarketAssets().catch(()=>{});
  // The first successful analysis writes the observed MT5 candles into runtime
