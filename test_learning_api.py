@@ -1,5 +1,6 @@
 import io
 import json
+from unittest.mock import patch
 
 from app import application
 
@@ -19,8 +20,10 @@ def request(path, method="GET", payload=None):
         "CONTENT_LENGTH": str(len(body)),
         "wsgi.input": io.BytesIO(body),
         "REMOTE_ADDR": "127.0.0.1",
+        "HTTP_HOST": "localhost",
     }
-    result = b"".join(application(environ, start_response))
+    with patch.dict("os.environ", {"CONTROLADOR_LOCAL_MUTATIONS_ALLOWED": "true"}, clear=False):
+        result = b"".join(application(environ, start_response))
     return captured["status"], json.loads(result)
 
 
