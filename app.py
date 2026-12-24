@@ -375,15 +375,15 @@ def application(environ, start_response):
             return _json_response(start_response, HTTPStatus.OK, {"session": session, "execution_allowed": False}, request_id, environ)
         if path == "/api/auth/refresh" and method == "POST":
             data = _read_json(environ)
-            if not _remote_auth_enabled():
-                raise SupabaseAuthError("Autenticação remota não está habilitada.")
+            if not _tenant_api_ready():
+                raise SupabaseAuthError("A autenticação e a persistência remotas ainda não estão prontas.")
             session = refresh_session(data.get("refresh_token", ""))
             return _json_response(start_response, HTTPStatus.OK, {"session": session, "execution_allowed": False}, request_id, environ)
         if path == "/api/auth/logout" and method == "POST":
             authorization = str(environ.get("HTTP_AUTHORIZATION", ""))
             token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
-            if not _remote_auth_enabled():
-                raise SupabaseAuthError("Autenticação remota não está habilitada.")
+            if not _tenant_api_ready():
+                raise SupabaseAuthError("A autenticação e a persistência remotas ainda não estão prontas.")
             sign_out(token)
             return _json_response(start_response, HTTPStatus.OK, {"signed_out": True, "execution_allowed": False}, request_id, environ)
         if path == "/api/tenant/decisions" and method == "GET":
