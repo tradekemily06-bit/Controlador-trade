@@ -210,7 +210,22 @@ async function remoteAnalyze(){
 }
 async function bootstrapRemoteTenant(){
  let status;
- try{status=await getJson('/api/auth/status')}catch(_){return false}
+ try{status=await getJson('/api/auth/status')}catch(_){
+  // If the access mode cannot be verified, never fall back to the legacy
+  // operational UI. Keep the page in a non-actionable, fail-closed state.
+  remoteTenantMode=true;document.body.classList.add('remote-mode');
+  $('remoteAuthPanel').classList.remove('hidden');
+  $('engineStatus').textContent='Verificação de acesso indisponível';
+  $('reason').textContent='Não foi possível confirmar o modo de acesso. Atualize a página quando a conexão estiver restabelecida.';
+  $('headline').textContent='AGUARDAR';$('headline').className='signal wait';
+  $('modeBadge').textContent='ACESSO NÃO VERIFICADO';
+  $('runtimeStatus').className='runtime warning';$('runtimeHealth').textContent='ACESSO NÃO VERIFICADO';$('runtimeBadge').textContent='BLOQUEADO';
+  $('runtimeReason').textContent='A interface operacional foi ocultada porque não foi possível verificar a autenticação.';
+  $('executionState').textContent='DESABILITADA';$('executionReason').textContent='Nenhuma operação pode ser iniciada sem verificar o modo de acesso.';
+  remoteSessionClear('Não foi possível verificar o acesso remoto. Atualize a página antes de entrar.');
+  $('remoteLoginButton').disabled=true;
+  return true;
+ }
  if(!status.remote_access_required)return false;
  remoteTenantMode=true;document.body.classList.add('remote-mode');
  $('remoteAuthPanel').classList.remove('hidden');
