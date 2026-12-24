@@ -433,6 +433,24 @@ class AppSecurityTests(unittest.TestCase):
         self.assertNotIn("anon", body.decode().lower())
         self.assertNotIn("project-ref", body.decode())
 
+    def test_tenant_api_readiness_requires_remote_oidc_and_storage_flags(self):
+        settings = {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true",
+            "CONTROLADOR_TENANT_STORAGE_READY": "true",
+            "CONTROLADOR_OIDC_ISSUER": "https://project-ref.supabase.co/auth/v1",
+            "CONTROLADOR_OIDC_AUDIENCE": "authenticated",
+            "CONTROLADOR_OIDC_JWKS_URL": "https://project-ref.supabase.co/auth/v1/.well-known/jwks.json",
+            "SUPABASE_URL": "https://project-ref.supabase.co",
+            "SUPABASE_ANON_KEY": "public-anon-key",
+        }
+        with patch.dict(os.environ, settings, clear=False):
+            status, _, body = self.request("/api/auth/status", remote="10.0.0.25")
+        self.assertEqual(status, "200 OK")
+        payload = json.loads(body)
+        self.assertTrue(payload["oidc_verifier_configured"])
+        self.assertTrue(payload["tenant_storage_ready"])
+        self.assertTrue(payload["tenant_api_available"])
+
     def test_password_login_has_a_separate_five_attempt_rate_limit(self):
         from app import AUTH_LOGIN_SECURITY
 
