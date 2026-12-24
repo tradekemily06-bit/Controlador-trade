@@ -22,6 +22,13 @@ from security_guard import MAX_BODY_BYTES, SECURITY
 from security.oidc_auth import verify_bearer_identity, VerifiedIdentity
 from security.request_context import require_production_context
 from integration.tenant_decision_service_factory import build_request_scoped_tenant_decision_service
+from security.supabase_auth_proxy import (
+    SupabaseAuthError,
+    is_supabase_auth_configured,
+    refresh_session,
+    sign_in_with_password,
+    sign_out,
+)
 from security_audit import AUDIT
 
 ROOT = Path(__file__).resolve().parent
@@ -152,6 +159,8 @@ def _is_allowed_local_request(environ) -> bool:
 
 
 TENANT_API_PATHS = {"/api/tenant/decisions", "/api/tenant/analyze", "/api/tenant/outcome"}
+PUBLIC_AUTH_GET_PATHS = {"/api/auth/status"}
+PUBLIC_AUTH_POST_PATHS = {"/api/auth/login", "/api/auth/refresh", "/api/auth/logout"}
 
 
 def _authorize_tenant_request(environ) -> tuple[bool, str]:
@@ -260,7 +269,7 @@ def application(environ, start_response):
     if not is_local_health_probe and not SECURITY.allow(environ):
         return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Limite de requisições excedido", "request_id": request_id}, request_id, environ)
 
-    if method == "GET" and path.startswith("/api/") and path != "/api/health/live":
+    if method == "GET" and path.startswith("/api/") and path not in {"/api/health/live", *PUBLIC_AUTH_GET_PATHS}:
         authorize = _authorize_tenant_request if path in TENANT_API_PATHS else _authorize_remote_read
         authorized, reason = authorize(environ)
         if not authorized:
@@ -283,7 +292,7 @@ def application(environ, start_response):
                 environ,
             )
 
-    if method == "POST" and path != "/api/updates":
+    if method == "POST" and path != "/api/updates" and path not in PUBLIC_AUTH_POST_PATHS:
         raw_length = environ.get("CONTENT_LENGTH")
         try:
             declared_length = int(raw_length) if raw_length not in (None, "") else 0
@@ -305,6 +314,27 @@ def application(environ, start_response):
                 )
 
     try:
+        if path == "/api/auth/status" and method == "GET":
+            remote_enabled = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+            return _json_response(start_response, HTTPStatus.OK, {
+                "remote_access_required": remote_enabled,
+                "supabase_auth_configured": is_supabase_auth_configured(),
+                "tenant_api_available": remote_enabled and is_supabase_auth_configured(),
+                "execution_allowed": False,
+            }, request_id, environ)
+        if path == "/api/auth/login" and method == "POST":
+            data = _read_json(environ)
+            session = sign_in_with_password(data.get("email", ""), data.get("password", ""))
+            return _json_response(start_response, HTTPStatus.OK, {"session": session, "execution_allowed": False}, request_id, environ)
+        if path == "/api/auth/refresh" and method == "POST":
+            data = _read_json(environ)
+            session = refresh_session(data.get("refresh_token", ""))
+            return _json_response(start_response, HTTPStatus.OK, {"session": session, "execution_allowed": False}, request_id, environ)
+        if path == "/api/auth/logout" and method == "POST":
+            authorization = str(environ.get("HTTP_AUTHORIZATION", ""))
+            token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+            sign_out(token)
+            return _json_response(start_response, HTTPStatus.OK, {"signed_out": True, "execution_allowed": False}, request_id, environ)
         if path == "/api/tenant/decisions" and method == "GET":
             context = _tenant_request_context(environ)
             service = _tenant_decision_service(environ)
@@ -740,6 +770,9 @@ def application(environ, start_response):
             return _file_response(start_response, WEB_DIR / "index.html", "text/html; charset=utf-8", request_id, environ)
         if path == "/manifest.webmanifest" and method == "GET":
             return _file_response(start_response, WEB_DIR / "manifest.webmanifest", "application/manifest+json; charset=utf-8", request_id, environ)
+    except SupabaseAuthError as exc:
+        status = HTTPStatus(exc.status_code)
+        return _json_response(start_response, status, {"error": str(exc), "request_id": request_id, "execution_allowed": False}, request_id, environ)
     except PermissionError as exc:
         return _json_response(start_response, HTTPStatus.FORBIDDEN, {"error": str(exc), "request_id": request_id}, request_id, environ)
     except RuntimeError:
