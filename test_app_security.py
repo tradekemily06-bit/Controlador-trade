@@ -272,6 +272,89 @@ class AppSecurityTests(unittest.TestCase):
             else:
                 os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
+    def test_tenant_analyze_route_uses_request_scoped_service_and_never_authorizes_execution(self):
+        from analysis.decision_record import DecisionRecord
+        from security.oidc_auth import VerifiedIdentity
+
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        identity = VerifiedIdentity(subject="user-123", tenant_id="tenant-abc", claims={})
+        record = DecisionRecord(
+            decision_id="d-analysis",
+            created_at="2026-12-24T12:00:00+00:00",
+            symbol="EURUSD",
+            timeframe="5m",
+            signal="AGUARDAR",
+            score=0,
+            confirmed=False,
+            reason="Fonte de mercado ainda não verificada.",
+        )
+        service = SimpleNamespace(analyze=lambda payload, **kwargs: record)
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            with patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
+                status, _, body = self.request(
+                    "/api/tenant/analyze",
+                    method="POST",
+                    payload={"score": 99, "confirmed": True, "tenant_id": "attacker-tenant"},
+                    remote="10.0.0.25",
+                    headers={"HTTP_AUTHORIZATION": "Bearer signed-token"},
+                )
+            self.assertEqual(status, "200 OK")
+            payload = json.loads(body)
+            self.assertEqual(payload["decision_id"], "d-analysis")
+            self.assertEqual(payload["signal"], "AGUARDAR")
+            self.assertFalse(payload["execution_allowed"])
+            self.assertTrue(payload["tenant_scoped"])
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+    def test_tenant_outcome_route_uses_verified_request_context(self):
+        from analysis.decision_record import DecisionRecord
+        from security.oidc_auth import VerifiedIdentity
+
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        identity = VerifiedIdentity(subject="user-123", tenant_id="tenant-abc", claims={})
+        record = DecisionRecord(
+            decision_id="d-outcome",
+            created_at="2026-12-24T12:00:00+00:00",
+            symbol="EURUSD",
+            timeframe="5m",
+            signal="AGUARDAR",
+            score=0,
+            confirmed=False,
+            reason="Somente estudo.",
+            outcome="WIN",
+        )
+        calls = {}
+        def record_outcome(decision_id, outcome, **kwargs):
+            calls.update(decision_id=decision_id, outcome=outcome, context=kwargs["context"])
+            return record
+        service = SimpleNamespace(record_outcome=record_outcome)
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            with patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
+                status, _, body = self.request(
+                    "/api/tenant/outcome",
+                    method="POST",
+                    payload={"decision_id": "d-outcome", "outcome": "WIN"},
+                    remote="10.0.0.25",
+                    headers={"HTTP_AUTHORIZATION": "Bearer signed-token"},
+                )
+            self.assertEqual(status, "200 OK")
+            payload = json.loads(body)
+            self.assertEqual(payload["outcome"], "WIN")
+            self.assertFalse(payload["execution_allowed"])
+            self.assertEqual(calls["decision_id"], "d-outcome")
+            self.assertEqual(calls["context"].tenant_id, "tenant-abc")
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
     def test_tenant_decision_history_route_uses_request_scoped_service(self):
         from security.oidc_auth import VerifiedIdentity
 
