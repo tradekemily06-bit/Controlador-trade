@@ -82,7 +82,7 @@ function applyDefaultView(view){
  let current='painel';
  // Each heading and the content that follows it belong to one workspace.
  for(const node of Array.from(main.children)){
-   if(node.tagName==='HEADER')continue;
+   if(node.tagName==='HEADER'||node.id==='remoteAuthPanel')continue;
    if(node.classList.contains('section')){
      const id=node.id||'';
      if(['modo','real','risco','config','conexoes'].includes(id))current='config';
