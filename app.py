@@ -18,7 +18,7 @@ from core.real_runtime_controller import RealRuntimeController
 from core.runtime_process_lock import RuntimeProcessLock
 from integration.ecosystem_configuration_runtime import ConfiguredEcosystemService
 from integration.execution_provider import build_demo_execution_port
-from security_guard import MAX_BODY_BYTES, SECURITY
+from security_guard import MAX_BODY_BYTES, SECURITY, SecurityGuard
 from security.oidc_auth import verify_bearer_identity, VerifiedIdentity
 from security.request_context import require_production_context
 from integration.tenant_decision_service_factory import build_request_scoped_tenant_decision_service
@@ -46,6 +46,7 @@ SERVICE = ConfiguredEcosystemService(
 )
 REAL_RUNTIME = RealRuntimeController(runtime=OPERATIONAL_RUNTIME, root=RUNTIME_DIR, symbol=EXECUTION_SYMBOL)
 ONBOARDING = EcosystemOnboarding()
+AUTH_LOGIN_SECURITY = SecurityGuard(limit=5, window=300)
 
 
 def _audit(environ, request_id: str, status: int) -> None:
@@ -265,6 +266,9 @@ def application(environ, start_response):
     # O supervisor local precisa consultar o health com frequência. Esse probe é
     # somente leitura e só pode ser isento do rate limit quando vem do loopback.
     # O limite continua valendo para health remoto e para toda a API restante.
+    if method == "POST" and path == "/api/auth/login" and not AUTH_LOGIN_SECURITY.allow(environ):
+        return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Muitas tentativas de login. Aguarde alguns minutos.", "request_id": request_id}, request_id, environ)
+
     is_local_health_probe = (
         method == "GET"
         and path in {"/api/health", "/api/health/live"}
