@@ -30,7 +30,12 @@ def build_request_scoped_tenant_decision_service(
             "configured analysis service is missing required safety components: "
             + ", ".join(missing)
         )
-    store = build_request_scoped_supabase_decision_store(environ, identity)
+    try:
+        store = build_request_scoped_supabase_decision_store(environ, identity)
+    except ValueError:
+        # Missing or invalid deployment configuration is an operational outage,
+        # not a malformed user request. The HTTP boundary maps this to 503.
+        raise RuntimeError("Supabase decision storage is not configured") from None
     repository = ProductionTenantDecisionRepository(store)
     return TenantConfiguredDecisionService(
         repository,
