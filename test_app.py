@@ -1,5 +1,6 @@
 import io
 import json
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -20,9 +21,11 @@ def call_app(path, method="GET", payload=None):
         "REQUEST_METHOD": method,
         "CONTENT_LENGTH": str(len(body)),
         "REMOTE_ADDR": "127.0.0.1",
+        "HTTP_HOST": "localhost",
         "wsgi.input": io.BytesIO(body),
     }
-    result = b"".join(application(environ, start_response))
+    with patch.dict("os.environ", {"CONTROLADOR_LOCAL_MUTATIONS_ALLOWED": "true"}, clear=False):
+        result = b"".join(application(environ, start_response))
     return captured["status"], json.loads(result)
 
 
@@ -179,4 +182,4 @@ def test_remote_mutation_is_blocked_without_trusted_identity():
     }
     result = b"".join(application(environ, start_response))
     assert captured["status"].startswith("503")
-    assert json.loads(result)["error"] == "trusted remote identity provider is not configured"
+    assert json.loads(result)["error"] == "remote access is not explicitly enabled"
