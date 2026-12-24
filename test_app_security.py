@@ -232,6 +232,24 @@ class AppSecurityTests(unittest.TestCase):
                 os.environ["CONTROLADOR_LOCAL_MUTATIONS_ALLOWED"] = old_local
 
 
+    def test_expired_tenant_bearer_token_returns_401_for_browser_refresh(self):
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            with patch("app.verify_bearer_identity", return_value=(None, "bearer access token is invalid or could not be verified")):
+                status, _, body = self.request(
+                    "/api/tenant/decisions",
+                    remote="10.0.0.25",
+                    headers={"HTTP_AUTHORIZATION": "Bearer expired-token"},
+                )
+            self.assertEqual(status, "401 Unauthorized")
+            self.assertIn(b"bearer access token", body)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
     def test_tenant_api_requires_verified_oidc_identity_and_remote_flag(self):
         from app import _authorize_tenant_request
         from security.oidc_auth import VerifiedIdentity
