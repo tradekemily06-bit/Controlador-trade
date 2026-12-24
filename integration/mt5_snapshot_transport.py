@@ -73,12 +73,12 @@ def verify_readonly_mt5_snapshot(
         raise MT5SnapshotTransportError("snapshot must be a JSON object")
 
     required = {
-        "provider", "broker_server", "connected", "demo",
-        "symbol", "bid", "ask", "quote_time_utc",
+        "provider", "brokerServer", "connected", "demo",
+        "symbol", "bid", "ask", "quoteTimeUtc",
     }
     if set(payload) != required:
         raise MT5SnapshotTransportError("unexpected or missing snapshot fields")
-    if payload["provider"] != "mt5" or payload["broker_server"] != "ICMarketsSC-Demo":
+    if payload["provider"] != "mt5" or payload["brokerServer"] != "ICMarketsSC-Demo":
         raise MT5SnapshotTransportError("provider or broker server is not authorized")
     if payload["connected"] is not True or payload["demo"] is not True:
         raise MT5SnapshotTransportError("only a connected DEMO account is accepted")
@@ -91,7 +91,7 @@ def verify_readonly_mt5_snapshot(
             or bid <= 0 or ask < bid):
         raise MT5SnapshotTransportError("invalid bid/ask")
     try:
-        quote_time = datetime.fromisoformat(str(payload["quote_time_utc"]).replace("Z", "+00:00"))
+        quote_time = datetime.fromisoformat(str(payload["quoteTimeUtc"]).replace("Z", "+00:00"))
     except ValueError as exc:
         raise MT5SnapshotTransportError("invalid quote timestamp") from exc
     if quote_time.tzinfo is None:
