@@ -102,10 +102,6 @@ class TenantConfiguredDecisionServiceTests(unittest.TestCase):
         self.assertFalse(self.gate.called)
 
     def test_outcome_cannot_cross_tenant_boundary(self):
-        record = self.service.analyze(
-            {"score": 70},
-            context=self.context,
-        ) if False else None
         from analysis.decision_record import DecisionRecord
         seed = DecisionRecord(
             decision_id="private-decision",
