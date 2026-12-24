@@ -17,6 +17,17 @@ class RemoteTenantUiContractTests(unittest.TestCase):
         self.assertNotIn("sessionStorage", self.remote_script)
         self.assertIn("não gravamos tokens no armazenamento do navegador", self.html)
 
+    def test_session_clear_removes_previous_account_data_from_visible_dashboard(self):
+        clear_block = self.remote_script[
+            self.remote_script.index("function remoteSessionClear"):
+            self.remote_script.index("async function remoteAuthPost")
+        ]
+        self.assertIn("remoteTenantSession=null", clear_block)
+        self.assertIn("$('memory').innerHTML", clear_block)
+        self.assertIn("$('outcomeResult').innerHTML", clear_block)
+        self.assertIn("$('total').textContent='0'", clear_block)
+        self.assertIn("A sessão não é mais válida", self.remote_script)
+
     def test_remote_dashboard_uses_only_tenant_scoped_private_routes(self):
         self.assertIn("/api/tenant/decisions?limit=500", self.remote_script)
         self.assertIn("/api/tenant/analyze", self.remote_script)
