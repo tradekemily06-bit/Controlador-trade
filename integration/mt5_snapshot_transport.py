@@ -29,7 +29,7 @@ def snapshot_signature(secret: bytes, timestamp: str, nonce: str, raw_body: byte
     """Return HMAC-SHA256 over timestamp, nonce and the exact transmitted body."""
     if not isinstance(secret, bytes) or len(secret) < 32:
         raise MT5SnapshotTransportError("transport secret must contain at least 32 bytes")
-    message = timestamp.encode("ascii") + b"\\n" + nonce.encode("ascii") + b"\\n" + raw_body
+    message = timestamp.encode("ascii") + b"\n" + nonce.encode("ascii") + b"\n" + raw_body
     return hmac.new(secret, message, hashlib.sha256).hexdigest()
 
 
