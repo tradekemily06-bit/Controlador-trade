@@ -134,6 +134,13 @@ O cliente:
 
 O branch Lovable está cinco commits à frente de `main`, contendo somente os dois arquivos acima. Nenhum merge, publicação ou alteração no banco foi feito. Não há execução de CI registrada para esse branch; os testes estão escritos, mas ainda não foram executados em runner.
 
+
+### Gerenciador de sessão em memória (preparado, não ativado)
+
+Foi adicionado em branch isolada o arquivo `src/lib/controlador-session.ts`, com testes em `src/lib/controlador-session.test.ts`. O gerenciador mantém access/refresh tokens apenas na memória do módulo, renova a sessão perto do vencimento, compartilha uma renovação entre requests concorrentes, limpa a sessão quando o refresh falha e impede que uma resposta de login/refresh antiga restaure uma sessão já encerrada. Não usa timers nem armazenamento persistente.
+
+O código está isolado e ainda não substitui a sessão Supabase existente. A conexão React e a decisão de migração de autenticação exigem auditoria dos consumidores atuais de `supabase.auth`, rotas de login e callbacks, para evitar quebra de sessão ou duas autoridades de autenticação.
+
 ## 7. Plano de integração incremental
 
 1. **Higiene do repositório Lovable:** classificar o `.env`, verificar histórico e remover arquivo rastreado em branch de correção; adicionar `.env.example` sem valores reais; validar `.gitignore` e CI.
