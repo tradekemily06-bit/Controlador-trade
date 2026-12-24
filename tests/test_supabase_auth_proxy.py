@@ -104,6 +104,15 @@ class SupabaseAuthProxyTests(unittest.TestCase):
         self.assertNotIn("private provider detail", str(caught.exception))
         self.assertNotIn("bad-password", str(caught.exception))
 
+    def test_provider_rate_limit_is_returned_without_leaking_response(self):
+        def opener(request, timeout):
+            raise HTTPError(request.full_url, 429, "too many", {}, io.BytesIO(b'{"detail":"private rate limit metadata"}'))
+
+        with self.assertRaises(SupabaseAuthError) as caught:
+            sign_in_with_password("user@example.com", "password", environ=self.ENV, opener=opener)
+        self.assertEqual(caught.exception.status_code, 429)
+        self.assertNotIn("private rate limit metadata", str(caught.exception))
+
     def test_invalid_session_response_is_rejected(self):
         with self.assertRaisesRegex(SupabaseAuthError, "sessão válida"):
             sign_in_with_password("user@example.com", "password", environ=self.ENV, opener=lambda *a, **k: FakeResponse(b'{"user":{}}'))
