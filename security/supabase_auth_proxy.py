@@ -17,13 +17,17 @@ from urllib.request import Request, urlopen
 class SupabaseAuthError(RuntimeError):
     """Safe, user-facing authentication failure without upstream secrets."""
 
+    def __init__(self, message: str, status_code: int = 503):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def _configuration(environ=None) -> tuple[str, str]:
     settings = os.environ if environ is None else environ
     base_url = str(settings.get("SUPABASE_URL", "")).strip().rstrip("/")
     anon_key = str(settings.get("SUPABASE_ANON_KEY", "")).strip()
     parsed = urlparse(base_url)
-    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
         raise SupabaseAuthError("Autenticação remota não configurada com HTTPS.")
     if not anon_key:
         raise SupabaseAuthError("Autenticação remota ainda não foi configurada.")
@@ -55,7 +59,7 @@ def _request(path: str, payload: dict, *, environ=None, opener: Callable = urlop
             raw = response.read(256 * 1024)
     except HTTPError as exc:
         # Do not relay provider details, which may include account or policy data.
-        raise SupabaseAuthError("Credenciais inválidas ou sessão recusada pelo provedor.") from None
+        raise SupabaseAuthError("Credenciais inválidas ou sessão recusada pelo provedor.", 401) from None
     except (URLError, TimeoutError, OSError):
         raise SupabaseAuthError("Provedor de autenticação indisponível no momento.") from None
     try:
@@ -97,9 +101,9 @@ def sign_in_with_password(email: str, password: str, *, environ=None, opener: Ca
     normalized_email = str(email or "").strip()
     secret = str(password or "")
     if not normalized_email or len(normalized_email) > 320 or "@" not in normalized_email:
-        raise SupabaseAuthError("Informe um e-mail válido.")
+        raise SupabaseAuthError("Informe um e-mail válido.", 400)
     if not secret or len(secret) > 1024:
-        raise SupabaseAuthError("Informe a senha da conta.")
+        raise SupabaseAuthError("Informe a senha da conta.", 400)
     result = _request(
         "token?grant_type=password",
         {"email": normalized_email, "password": secret},
