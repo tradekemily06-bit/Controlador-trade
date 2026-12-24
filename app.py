@@ -6,7 +6,7 @@ import os
 from dataclasses import asdict
 from http import HTTPStatus
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIServer, make_server
 
@@ -168,11 +168,24 @@ def _remote_auth_enabled() -> bool:
     return os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
 
 
+def _tenant_storage_ready() -> bool:
+    return os.environ.get("CONTROLADOR_TENANT_STORAGE_READY", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _oidc_verifier_configured() -> bool:
+    issuer = os.environ.get("CONTROLADOR_OIDC_ISSUER", "").strip()
+    audience = os.environ.get("CONTROLADOR_OIDC_AUDIENCE", "").strip()
+    jwks_url = os.environ.get("CONTROLADOR_OIDC_JWKS_URL", "").strip()
+    return bool(audience and urlparse(issuer).scheme == "https" and urlparse(jwks_url).scheme == "https")
+
+
 def _authorize_tenant_request(environ) -> tuple[bool, str]:
     """Allow only the explicitly tenant-scoped decision API after OIDC verification."""
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
     if not remote_access_required:
         return False, "remote access is not explicitly enabled"
+    if not _tenant_storage_ready():
+        return False, "tenant storage readiness has not been explicitly approved"
     identity, reason = verify_bearer_identity(environ)
     if identity is None:
         return False, reason
@@ -331,7 +344,9 @@ def application(environ, start_response):
             return _json_response(start_response, HTTPStatus.OK, {
                 "remote_access_required": remote_enabled,
                 "supabase_auth_configured": is_supabase_auth_configured(),
-                "tenant_api_available": remote_enabled and is_supabase_auth_configured(),
+                "oidc_verifier_configured": _oidc_verifier_configured(),
+                "tenant_storage_ready": _tenant_storage_ready(),
+                "tenant_api_available": remote_enabled and is_supabase_auth_configured() and _oidc_verifier_configured() and _tenant_storage_ready(),
                 "execution_allowed": False,
             }, request_id, environ)
         if path == "/api/auth/login" and method == "POST":
