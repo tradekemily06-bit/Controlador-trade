@@ -83,6 +83,32 @@ class OidcJwtVerificationTests(unittest.TestCase):
         self.assertIsNone(identity)
         self.assertIn("authenticated user role", reason)
 
+    def test_user_metadata_tenant_is_not_accepted_as_server_managed_claim(self):
+        identity, reason = self.verify(
+            self.token(app_metadata={}, user_metadata={"tenant_id": "tenant-abc"})
+        )
+        self.assertIsNone(identity)
+        self.assertIn("tenant claim", reason)
+
+    def test_hs256_algorithm_is_rejected_before_jwks_lookup(self):
+        now = int(time.time())
+        token = jwt.encode(
+            {
+                "iss": self.issuer,
+                "aud": self.audience,
+                "sub": "user-123",
+                "role": "authenticated",
+                "app_metadata": {"tenant_id": "tenant-abc"},
+                "iat": now,
+                "exp": now + 300,
+            },
+            "test-secret",
+            algorithm="HS256",
+        )
+        identity, reason = self.verify(token)
+        self.assertIsNone(identity)
+        self.assertIn("algorithm", reason)
+
     def test_wrong_signature_is_rejected(self):
         other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         now = int(time.time())
