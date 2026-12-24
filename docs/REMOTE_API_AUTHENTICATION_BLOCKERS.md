@@ -11,7 +11,7 @@ A first request-scoped tenant decision API is now wired in `app.py`:
 
 A same-origin Supabase Auth proxy and restricted remote UI have also been added:
 - `GET /api/auth/status` reports only non-secret readiness flags.
-- `POST /api/auth/login`, `/api/auth/refresh`, and `/api/auth/logout` proxy to the configured HTTPS Supabase Auth service. Login attempts have a separate five-attempt-per-client-and-account-per-five-minute throttle (the account identifier is hashed in memory); provider error bodies are never relayed.
+- `POST /api/auth/login`, `/api/auth/refresh`, and `/api/auth/logout` proxy to the configured HTTPS Supabase Auth service, but issue/refresh/revoke sessions only when remote access, Supabase, OIDC, and the explicit tenant-storage readiness switch are all enabled. Login attempts have a separate five-attempt-per-client-and-account-per-five-minute throttle (the account identifier is hashed in memory); provider error bodies are never relayed.
 - The browser holds access and refresh tokens in JavaScript memory only, never localStorage or sessionStorage. A page reload requires a new login. The remote UI calls only tenant-scoped decision routes and hides legacy runtime/REAL/broker controls.
 - `CONTROLADOR_TENANT_STORAGE_READY=true` is an additional fail-closed switch. It must remain unset until the migration, tenant claim, and RLS behavior have been reviewed and verified.
 
