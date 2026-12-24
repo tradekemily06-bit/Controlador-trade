@@ -50,6 +50,9 @@ class AppSecurityTests(unittest.TestCase):
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(headers["X-Frame-Options"], "DENY")
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        self.assertIn("style-src 'self' 'unsafe-inline'", headers["Content-Security-Policy"])
+        self.assertIn("script-src 'self' 'nonce-", headers["Content-Security-Policy"])
+        self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"].split("script-src ", 1)[1].split(";", 1)[0])
 
     def test_oversized_json_is_rejected(self):
         payload = {"value": "x" * (MAX_BODY_BYTES + 1)}
