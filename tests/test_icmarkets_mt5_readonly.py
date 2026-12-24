@@ -6,6 +6,7 @@ import pytest
 from execution.icmarkets_mt5_readonly import (
     ICMarketsMT5ReadOnlyProbe,
     MT5ReadOnlyError,
+    ICMarketsReadOnlyConfig,
 )
 
 
@@ -81,10 +82,8 @@ def test_probe_fails_closed_for_wrong_environment_or_stale_data(kwargs):
 
 def test_probe_uses_explicit_terminal_path_when_configured():
     fake = FakeMT5()
-    config = __import__(
-        "execution.icmarkets_mt5_readonly", fromlist=["ICMarketsReadOnlyConfig"]
-    ).ICMarketsReadOnlyConfig(terminal_path=r"C:\\ICMarkets\\terminal64.exe")
+    config = ICMarketsReadOnlyConfig(terminal_path=r"C:\ICMarkets\terminal64.exe")
     result = ICMarketsMT5ReadOnlyProbe(config=config, mt5_module=fake).read_snapshot()
     assert result.demo is True
-    assert fake.initialized_path == r"C:\\ICMarkets\\terminal64.exe"
+    assert fake.initialized_path == r"C:\ICMarkets\terminal64.exe"
     assert fake.closed == 1
