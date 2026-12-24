@@ -173,10 +173,14 @@ def _tenant_storage_ready() -> bool:
 
 
 def _oidc_verifier_configured() -> bool:
-    issuer = os.environ.get("CONTROLADOR_OIDC_ISSUER", "").strip()
+    issuer = urlparse(os.environ.get("CONTROLADOR_OIDC_ISSUER", "").strip())
     audience = os.environ.get("CONTROLADOR_OIDC_AUDIENCE", "").strip()
-    jwks_url = os.environ.get("CONTROLADOR_OIDC_JWKS_URL", "").strip()
-    return bool(audience and urlparse(issuer).scheme == "https" and urlparse(jwks_url).scheme == "https")
+    jwks_url = urlparse(os.environ.get("CONTROLADOR_OIDC_JWKS_URL", "").strip())
+    return bool(
+        audience
+        and issuer.scheme == "https" and issuer.netloc and not issuer.username and not issuer.password and not issuer.query and not issuer.fragment
+        and jwks_url.scheme == "https" and jwks_url.netloc and not jwks_url.username and not jwks_url.password and not jwks_url.query and not jwks_url.fragment
+    )
 
 
 def _authorize_tenant_request(environ) -> tuple[bool, str]:
