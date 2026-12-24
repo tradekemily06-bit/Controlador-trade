@@ -132,6 +132,19 @@ class TenantConfiguredDecisionServiceTests(unittest.TestCase):
         self.assertFalse(record.execution_allowed)
         self.assertFalse(self.gate.called)
 
+    def test_invalid_score_is_normalized_in_safe_wait_record(self):
+        with patch(
+            "integration.tenant_configured_decision_service.SeniorAnalysisBoundary.build_input",
+            side_effect=ValueError("contexto ausente"),
+        ):
+            for invalid_score in ("not-a-number", float("nan"), float("inf"), 101, True):
+                record = self.service.analyze(
+                    {"score": invalid_score},
+                    context=self.context,
+                )
+                self.assertEqual(record.signal, Signal.AGUARDAR.value)
+                self.assertEqual(record.score, 0.0)
+
     def test_outcome_cannot_cross_tenant_boundary(self):
         from analysis.decision_record import DecisionRecord
         seed = DecisionRecord(
