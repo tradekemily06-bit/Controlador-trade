@@ -493,7 +493,7 @@ class AppSecurityTests(unittest.TestCase):
             "token_type": "bearer",
             "user": {"id": "user-1", "email": "user@example.com"},
         }
-        with patch("app.sign_in_with_password", return_value=session) as sign_in:
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_in_with_password", return_value=session) as sign_in:
             status, _, body = self.request(
                 "/api/auth/login",
                 method="POST",
@@ -512,7 +512,7 @@ class AppSecurityTests(unittest.TestCase):
             "token_type": "bearer",
             "user": {"id": "user-1", "email": "user@example.com"},
         }
-        with patch("app.refresh_session", return_value=session) as refresh:
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.refresh_session", return_value=session) as refresh:
             status, _, body = self.request(
                 "/api/auth/refresh",
                 method="POST",
@@ -523,7 +523,7 @@ class AppSecurityTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["session"], session)
         refresh.assert_called_once_with("old-refresh")
 
-        with patch("app.sign_out") as signout:
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_out") as signout:
             status, _, body = self.request(
                 "/api/auth/logout",
                 method="POST",
@@ -538,7 +538,7 @@ class AppSecurityTests(unittest.TestCase):
     def test_auth_proxy_failure_returns_safe_status_without_credentials(self):
         from security.supabase_auth_proxy import SupabaseAuthError
 
-        with patch("app.sign_in_with_password", side_effect=SupabaseAuthError("Credenciais inválidas.", 401)):
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_in_with_password", side_effect=SupabaseAuthError("Credenciais inválidas.", 401)):
             status, _, body = self.request(
                 "/api/auth/login",
                 method="POST",
