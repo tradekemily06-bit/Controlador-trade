@@ -1,5 +1,18 @@
 # Remote API authentication review — blocking findings (2026-12-23)
 
+## Latest CI evidence — 2026-12-24
+
+The feature branch CI completed successfully on commit `c99695b0c6910a363a6aa84957ad85492f6f8a18`:
+- P1.9 robustness tests: 17 passed.
+- Full repository suite: 1,487 passed, plus 8 subtests.
+- Dependency audit: no known vulnerabilities found.
+- Python compileall: passed.
+- Production container build and health smoke test: passed.
+- Windows PowerShell deployment-script parsing: passed.
+- Required commit status contexts `CI` and `test`: success.
+
+This verifies the code and container build in GitHub Actions only. It does not verify the live Supabase migration, two-tenant RLS behavior, OIDC claims on real accounts, Render hosting, persistent remote operation, or a 7-day PC-off test.
+
 ## Implementation status update
 
 The feature branch contains a cryptographic Supabase/OIDC verifier in `security/oidc_auth.py`. It validates a Bearer token's signature, issuer, audience, expiry, issued-at time, subject, algorithm (ES256 or RS256), Supabase user role (`authenticated`), and server-managed `app_metadata.tenant_id` claim. Issuer and JWKS endpoints must use HTTPS.
@@ -17,7 +30,7 @@ A same-origin Supabase Auth proxy and restricted remote UI have also been added:
 
 These are the only remote private routes allowed by the new tenant gate. Existing legacy routes (including `/api/preferences`, `/api/memory`, `/api/runtime/*`, and all broker/runtime mutation routes) remain blocked remotely. Tenant service instances and user JWT-bound stores are created per request, not cached globally. The adapter uses the user's access token and Supabase anon/public key so Postgres RLS remains in force; it does not use `service_role`.
 
-**Not yet production-ready:** the SQL migration creating `public.decision_records` is prepared but not applied; the required server-managed tenant claim and Supabase/JWT environment settings have not been configured; the real Supabase end-to-end path and CI tests have not been run; deployment settings have not been changed. If the table or configuration is missing, the new API must fail closed with service unavailable. Do not enable public exposure yet.
+**Not yet production-ready:** the SQL migration creating `public.decision_records` is prepared but not applied; the required server-managed tenant claim and Supabase/JWT environment settings have not been configured; the real Supabase end-to-end path has not been run; deployment settings have not been changed. CI on the feature branch passed as recorded above. If the table or configuration is missing, the new API must fail closed with service unavailable. Do not enable public exposure yet.
 
 Required settings, only after explicit review and authorization:
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
@@ -48,8 +61,8 @@ The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled
 2. Establish and verify the server-managed `app_metadata.tenant_id` claim for the intended user accounts. User-editable metadata and request payloads must never define tenant identity.
 3. Configure the OIDC issuer, audience, JWKS URL, Supabase URL, and anon/public key only after the database and claim setup are approved. Never use `service_role` in the user-JWT adapter.
 4. Add real integration coverage using a Supabase-issued JWT and two tenants, proving that cross-tenant read, update, and outcome attempts are rejected by RLS.
-5. Run the complete repository test suite and CI on the intended branch. No workflow run is currently recorded for the latest commits.
-6. Verify browser login, token refresh, logout, and Content Security Policy in a real hosted HTTPS environment. Source-level tests exist for the auth proxy, UI route contract, rate limiting, and tenant readiness, but have not been executed.
+5. The complete repository test suite and CI passed on the recorded feature-branch commit. Repeat CI after subsequent code changes and before any merge or release.
+6. Source-level tests for the auth proxy, UI route contract, rate limiting, tenant readiness, and strict CSP passed in CI. Browser login, token refresh, logout, and CSP still require verification in a real hosted HTTPS environment.
 7. Only after those checks, separately review deployment and a safe remote smoke test. No Render service has been created and no deployment has been performed.
 
 ## Explicitly not done
