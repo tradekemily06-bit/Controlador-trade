@@ -223,5 +223,71 @@ class AppSecurityTests(unittest.TestCase):
                 os.environ["CONTROLADOR_LOCAL_MUTATIONS_ALLOWED"] = old_local
 
 
+    def test_tenant_api_requires_verified_oidc_identity_and_remote_flag(self):
+        from app import _authorize_tenant_request
+        from security.oidc_auth import VerifiedIdentity
+
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        identity = VerifiedIdentity(subject="user-123", tenant_id="tenant-abc", claims={})
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            environ = {"REMOTE_ADDR": "10.0.0.25", "HTTP_AUTHORIZATION": "Bearer signed-token"}
+            with patch("app.verify_bearer_identity", return_value=(identity, "verified")):
+                allowed, _ = _authorize_tenant_request(environ)
+            self.assertTrue(allowed)
+            self.assertIs(environ["controlador.verified_identity"], identity)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+    def test_verified_identity_only_opens_tenant_decision_routes(self):
+        from app import _authorize_tenant_request, _authorize_remote_read
+        from security.oidc_auth import VerifiedIdentity
+
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        identity = VerifiedIdentity(subject="user-123", tenant_id="tenant-abc", claims={})
+        environ = {"REMOTE_ADDR": "10.0.0.25", "HTTP_AUTHORIZATION": "Bearer signed-token"}
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            with patch("app.verify_bearer_identity", return_value=(identity, "verified")):
+                tenant_allowed, _ = _authorize_tenant_request(dict(environ))
+                legacy_allowed, legacy_reason = _authorize_remote_read(dict(environ))
+            self.assertTrue(tenant_allowed)
+            self.assertFalse(legacy_allowed)
+            self.assertIn("tenant-scoped storage", legacy_reason)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+    def test_tenant_decision_history_route_uses_request_scoped_service(self):
+        from security.oidc_auth import VerifiedIdentity
+
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        identity = VerifiedIdentity(subject="user-123", tenant_id="tenant-abc", claims={})
+        service = SimpleNamespace(memory_view=lambda **kwargs: [{"decision_id": "d-1"}])
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            with patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
+                status, _, body = self.request(
+                    "/api/tenant/decisions",
+                    remote="10.0.0.25",
+                    headers={"HTTP_AUTHORIZATION": "Bearer signed-token"},
+                )
+            self.assertEqual(status, "200 OK")
+            payload = json.loads(body)
+            self.assertTrue(payload["tenant_scoped"])
+            self.assertFalse(payload["execution_allowed"])
+            self.assertEqual(payload["records"][0]["decision_id"], "d-1")
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+
 if __name__ == "__main__":
     unittest.main()
