@@ -79,7 +79,7 @@ class SecurityGuard:
             ("X-Frame-Options", "DENY"),
             ("Referrer-Policy", "no-referrer"),
             ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
-            ("Content-Security-Policy", f"default-src 'self'; script-src {script_policy}; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+            ("Content-Security-Policy", f"default-src 'self'; script-src {script_policy}; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
             ("Cache-Control", "no-store"),
         ]
 
