@@ -45,7 +45,7 @@ The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled
 
 ## Explicitly not done
 
-No Supabase migration was applied, no tenant claim was changed, no environment secret was configured, no Render resource was created, no deployment or publication occurred, and no PR or merge was made. No broker connection, order, or external DEMO position was touched. REAL execution remains disabled.
+No Supabase migration was applied, no tenant claim was changed, no environment secret was configured, no Render resource was created, no deployment or publication occurred, and no PR or merge was made. The container now defaults to `0.0.0.0` when `PORT` is present (as in a hosted container) and retains loopback binding for local runs; this is code preparation only, not a Render deployment. No broker connection, order, or external DEMO position was touched. REAL execution remains disabled.
 
 ## References
 
