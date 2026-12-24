@@ -33,7 +33,7 @@ class RemoteTenantUiContractTests(unittest.TestCase):
     def test_remote_mode_relabels_runtime_as_protected_and_disables_execution(self):
         self.assertIn("ACESSO REMOTO · SOMENTE LEITURA", self.remote_script)
         self.assertIn("Histórico isolado por conta.", self.remote_script)
-        self.assertIn("executionState").replace("executionState", "executionState") if False else None
+        self.assertIn("$('executionState').textContent='DESABILITADA'", self.remote_script)
 
     def test_remote_auth_panel_is_not_hidden_by_workspace_navigation(self):
         self.assertIn("node.id==='remoteAuthPanel'", self.html)
