@@ -1,5 +1,6 @@
 import io
 import json
+from unittest.mock import patch
 
 from app import application
 
@@ -18,11 +19,14 @@ def call_app(path, method="GET", payload=None, authorization=None):
         "QUERY_STRING": "",
         "CONTENT_TYPE": "application/json" if payload is not None else "",
         "CONTENT_LENGTH": str(len(body)),
+        "REMOTE_ADDR": "127.0.0.1",
+        "HTTP_HOST": "localhost",
         "wsgi.input": io.BytesIO(body),
     }
     if authorization is not None:
         environ["HTTP_AUTHORIZATION"] = authorization
-    result = b"".join(application(environ, start_response))
+    with patch.dict("os.environ", {"CONTROLADOR_LOCAL_MUTATIONS_ALLOWED": "true"}, clear=False):
+        result = b"".join(application(environ, start_response))
     return captured["status"], json.loads(result)
 
 
