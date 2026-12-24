@@ -353,7 +353,7 @@ class AppSecurityTests(unittest.TestCase):
         service = SimpleNamespace(record_outcome=record_outcome)
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
-            with patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
+            with patch("app._tenant_storage_ready", return_value=True), patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
                 status, _, body = self.request(
                     "/api/tenant/outcome",
                     method="POST",
@@ -381,7 +381,7 @@ class AppSecurityTests(unittest.TestCase):
         service = SimpleNamespace(memory_view=lambda **kwargs: [{"decision_id": "d-1"}])
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
-            with patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
+            with patch("app._tenant_storage_ready", return_value=True), patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
                 status, _, body = self.request(
                     "/api/tenant/decisions",
                     remote="10.0.0.25",
