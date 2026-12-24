@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from unittest.mock import patch
 
 from app import application
 
@@ -22,9 +23,12 @@ class WebInterfaceSmokeTests(unittest.TestCase):
             "QUERY_STRING": "",
             "CONTENT_TYPE": "application/json" if payload is not None else "",
             "CONTENT_LENGTH": str(len(body)),
+            "REMOTE_ADDR": "127.0.0.1",
+            "HTTP_HOST": "localhost",
             "wsgi.input": io.BytesIO(body),
         }
-        response = b"".join(application(environ, start_response))
+        with patch.dict("os.environ", {"CONTROLADOR_LOCAL_MUTATIONS_ALLOWED": "true"}, clear=False):
+            response = b"".join(application(environ, start_response))
         return captured["status"], captured["headers"], response
 
     def test_dashboard_serves_html(self):
