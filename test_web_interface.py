@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +31,19 @@ class WebInterfaceSmokeTests(unittest.TestCase):
         with patch.dict("os.environ", {"CONTROLADOR_LOCAL_MUTATIONS_ALLOWED": "true"}, clear=False):
             response = b"".join(application(environ, start_response))
         return captured["status"], captured["headers"], response
+
+    def test_dashboard_styles_and_scripts_use_strict_request_nonces(self):
+        status, headers, body = self.request("/")
+        self.assertEqual(status, "200 OK")
+        html = body.decode("utf-8")
+        match = re.search(r'<script nonce="([^"]+)"', html)
+        self.assertIsNotNone(match)
+        nonce = match.group(1)
+        self.assertIn(f'<style nonce="{nonce}">', html)
+        policy = headers["Content-Security-Policy"]
+        self.assertIn(f"script-src 'self' 'nonce-{nonce}'", policy)
+        self.assertIn(f"style-src 'self' 'nonce-{nonce}'", policy)
+        self.assertNotIn("unsafe-inline", policy)
 
     def test_dashboard_serves_html(self):
         status, headers, body = self.request("/")
