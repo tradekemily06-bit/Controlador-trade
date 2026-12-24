@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from math import isfinite
 
 from analysis.decision_record import DecisionRecord
 from core.senior_analysis_gate import SeniorAnalysisGate
@@ -56,9 +57,16 @@ class TenantConfiguredDecisionService:
         except ValueError as exc:
             from core.models import AnalysisResult, Signal
 
+            raw_score = payload.get("score", 0)
+            try:
+                safe_score = float(raw_score) if not isinstance(raw_score, bool) else 0.0
+            except (TypeError, ValueError, OverflowError):
+                safe_score = 0.0
+            if not isfinite(safe_score) or not 0 <= safe_score <= 100:
+                safe_score = 0.0
             safe_result = AnalysisResult(
                 signal=Signal.AGUARDAR,
-                score=float(payload.get("score", 0)),
+                score=safe_score,
                 reason=f"Análise sênior não pode ser concluída: {exc}.",
                 confirmed=False,
                 symbol=payload.get("symbol"),
