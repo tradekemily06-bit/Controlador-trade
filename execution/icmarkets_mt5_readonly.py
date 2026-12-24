@@ -6,6 +6,8 @@ It is a first connectivity proof only; it must not be wired to execution routes.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import argparse
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -101,3 +103,40 @@ class ICMarketsMT5ReadOnlyProbe:
             )
         finally:
             mt5.shutdown()
+
+
+def main() -> int:
+    """Run a local, read-only DEMO connectivity check without printing account values."""
+    parser = argparse.ArgumentParser(description="Verificação somente leitura do MT5 IC Markets DEMO")
+    parser.add_argument("--terminal-path", default=None, help="Caminho opcional do terminal64.exe")
+    parser.add_argument("--symbol", default="EURUSD", help="Símbolo a consultar (padrão: EURUSD)")
+    args = parser.parse_args()
+    try:
+        snapshot = ICMarketsMT5ReadOnlyProbe(
+            config=ICMarketsReadOnlyConfig(
+                expected_server="ICMarketsSC-Demo",
+                symbol=args.symbol,
+                terminal_path=args.terminal_path,
+            )
+        ).read_snapshot()
+    except MT5ReadOnlyError as exc:
+        print(json.dumps({"connected": False, "demo": False, "reason": str(exc)}, ensure_ascii=False))
+        return 1
+    print(json.dumps({
+        "connected": snapshot.connected,
+        "demo": snapshot.demo,
+        "server": snapshot.broker_server,
+        "account_currency": snapshot.account_currency,
+        "account_values_available": snapshot.balance >= 0 and snapshot.equity >= 0,
+        "symbol": snapshot.symbol,
+        "bid": snapshot.bid,
+        "ask": snapshot.ask,
+        "quote_time_utc": snapshot.quote_time_utc.isoformat(),
+        "quote_age_seconds": round(snapshot.quote_age_seconds, 2),
+        "execution": "DISABLED",
+    }, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
