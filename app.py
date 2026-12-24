@@ -352,7 +352,7 @@ def application(environ, start_response):
 
     try:
         if path == "/api/auth/status" and method == "GET":
-            remote_enabled = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+            # A hosted/non-loopback request must never receive the legacy operational UI\n            # merely because the remote-access feature flag was omitted. Treat every\n            # non-local deployment as remote and keep the browser in fail-closed mode.\n            remote_enabled = _remote_auth_enabled() or not _is_allowed_local_request(environ)
             return _json_response(start_response, HTTPStatus.OK, {
                 "remote_access_required": remote_enabled,
                 "supabase_auth_configured": is_supabase_auth_configured(),
