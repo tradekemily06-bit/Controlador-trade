@@ -59,7 +59,13 @@ def _request(path: str, payload: dict, *, environ=None, opener: Callable = urlop
             raw = response.read(256 * 1024)
     except HTTPError as exc:
         # Do not relay provider details, which may include account or policy data.
-        raise SupabaseAuthError("Credenciais inválidas ou sessão recusada pelo provedor.", 401) from None
+        if exc.code in {400, 401}:
+            status_code, message = 401, "Credenciais inválidas ou sessão recusada pelo provedor."
+        elif exc.code == 429:
+            status_code, message = 429, "O provedor limitou tentativas. Aguarde antes de tentar novamente."
+        else:
+            status_code, message = 503, "Provedor de autenticação indisponível no momento."
+        raise SupabaseAuthError(message, status_code) from None
     except (URLError, TimeoutError, OSError):
         raise SupabaseAuthError("Provedor de autenticação indisponível no momento.") from None
     try:
