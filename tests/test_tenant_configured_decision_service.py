@@ -23,7 +23,11 @@ class FakeRepository:
 
 
 class FakeEngine:
+    def __init__(self):
+        self.calls = []
+
     def evaluate(self, **kwargs):
+        self.calls.append(dict(kwargs))
         return AnalysisResult(
             signal=Signal.COMPRA,
             score=80,
@@ -88,6 +92,33 @@ class TenantConfiguredDecisionServiceTests(unittest.TestCase):
         self.assertEqual(record.signal, Signal.AGUARDAR.value)
         self.assertIs(self.repository.load(record.decision_id, tenant_id="tenant-1"), record)
         self.assertIsNone(self.repository.load(record.decision_id, tenant_id="tenant-other"))
+
+    def test_unverified_client_market_data_cannot_confirm_an_actionable_signal(self):
+        engine = FakeEngine()
+        service = TenantConfiguredDecisionService(
+            self.repository,
+            engine=engine,
+            senior_context=FakeSeniorContext(),
+            operational_risk_bridge=FakeRiskBridge(),
+            senior_analysis_gate=self.gate,
+        )
+        with patch(
+            "integration.tenant_configured_decision_service.SeniorAnalysisBoundary.build_input",
+            return_value="validated-context-input",
+        ):
+            service.analyze(
+                {
+                    "score": 95,
+                    "confirmed": True,
+                    "filters_ok": True,
+                    "symbol": "EURUSD",
+                    "timeframe": "5m",
+                },
+                context=self.context,
+            )
+
+        self.assertFalse(engine.calls[0]["confirmed"])
+        self.assertFalse(engine.calls[0]["filters_ok"])
 
     def test_invalid_senior_input_persists_safe_wait_record(self):
         with patch(
