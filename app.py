@@ -267,7 +267,6 @@ def _file_response(start_response, path: Path, content_type: str, request_id: st
     body = path.read_bytes()
     script_nonce = SECURITY.script_nonce() if content_type.startswith("text/html") else None
     if script_nonce:
-        nonce = script_nonce.encode("ascii")
         body = body.replace(b"<script>", f'<script nonce="{script_nonce}">'.encode("ascii"), 1)
         body = body.replace(b"<style>", f'<style nonce="{script_nonce}">'.encode("ascii"), 1)
         if path == WEB_DIR / "index.html":
