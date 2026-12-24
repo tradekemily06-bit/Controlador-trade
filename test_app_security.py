@@ -170,7 +170,7 @@ class AppSecurityTests(unittest.TestCase):
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
             status, _, body = self.request("/api/preferences", method="DELETE", remote="10.0.0.25")
             self.assertEqual(status, "503 Service Unavailable")
-            self.assertIn(b"bearer access token", body)
+            self.assertIn(b"OIDC", body)
         finally:
             if old is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
@@ -183,7 +183,7 @@ class AppSecurityTests(unittest.TestCase):
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
             status, _, body = self.request("/api/preferences", remote="10.0.0.25")
             self.assertEqual(status, "503 Service Unavailable")
-            self.assertIn(b"bearer access token", body)
+            self.assertIn(b"OIDC", body)
         finally:
             if old is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
