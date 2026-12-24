@@ -119,7 +119,7 @@ class AppSecurityTests(unittest.TestCase):
             missing_identity_denied, _ = _authorize_remote_mutation({"REMOTE_ADDR": "10.0.0.25"})
             self.assertFalse(forged_header_denied)
             self.assertFalse(missing_identity_denied)
-            self.assertIn("bearer access token", reason)
+            self.assertIn("OIDC", reason)
         finally:
             if old_required is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
@@ -143,22 +143,21 @@ class AppSecurityTests(unittest.TestCase):
         public_host_allowed, _ = _authorize_remote_read({"REMOTE_ADDR": "127.0.0.1", "HTTP_HOST": "controlador.example.com"})
         self.assertFalse(public_host_allowed)
 
-    def test_verified_remote_identity_is_attached_to_request_for_reads_and_writes(self):
+    def test_verified_remote_identity_stays_blocked_on_legacy_reads_and_writes(self):
         from app import _authorize_remote_mutation, _authorize_remote_read
-        identity = SimpleNamespace(subject="user-123", tenant_id="tenant-abc")
+        from security.oidc_auth import VerifiedIdentity
+        identity = VerifiedIdentity(subject="user-123", tenant_id="tenant-abc", claims={})
         environ = {"REMOTE_ADDR": "10.0.0.25", "HTTP_AUTHORIZATION": "Bearer signed-token"}
         old_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
             with patch("app.verify_bearer_identity", return_value=(identity, "verified")):
-                read_allowed, _ = _authorize_remote_read(environ)
-                self.assertTrue(read_allowed)
-                self.assertIs(environ["controlador.verified_identity"], identity)
-
-                write_environ = dict(environ)
-                write_allowed, _ = _authorize_remote_mutation(write_environ)
-                self.assertTrue(write_allowed)
-                self.assertEqual(write_environ["controlador.verified_identity"].tenant_id, "tenant-abc")
+                read_allowed, read_reason = _authorize_remote_read(dict(environ))
+                write_allowed, write_reason = _authorize_remote_mutation(dict(environ))
+            self.assertFalse(read_allowed)
+            self.assertFalse(write_allowed)
+            self.assertIn("tenant-scoped storage", read_reason)
+            self.assertIn("tenant-scoped storage", write_reason)
         finally:
             if old_required is None:
                 os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
