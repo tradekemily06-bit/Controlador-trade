@@ -5,7 +5,7 @@ import unittest
 class RemoteTenantUiContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = (Path(__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
+        cls.html = (Path(__file__).parent.parent / "web" / "index.html").read_text(encoding="utf-8")
         cls.remote_script = cls.html[cls.html.index("let remoteTenantMode"):cls.html.index("(async function bootstrapWorkspace()")]
 
     def test_remote_login_and_session_are_memory_only(self):
