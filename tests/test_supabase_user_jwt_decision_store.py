@@ -86,5 +86,34 @@ class SupabaseUserJwtDecisionStoreTests(unittest.TestCase):
             )
 
 
+    def test_rejects_legacy_service_role_key(self):
+        import base64
+        payload = base64.urlsafe_b64encode(json.dumps({"role": "service_role"}).encode()).decode().rstrip("=")
+        with self.assertRaisesRegex(ValueError, "never service_role"):
+            SupabaseUserJwtDecisionStore(
+                access_token="jwt", identity=self.identity,
+                supabase_url="https://example.supabase.co",
+                anon_key=f"header.{payload}.signature",
+            )
+
+    def test_accepts_legacy_anon_key(self):
+        import base64
+        payload = base64.urlsafe_b64encode(json.dumps({"role": "anon"}).encode()).decode().rstrip("=")
+        store = SupabaseUserJwtDecisionStore(
+            access_token="jwt", identity=self.identity,
+            supabase_url="https://example.supabase.co",
+            anon_key=f"header.{payload}.signature",
+        )
+        self.assertEqual(store.identity.tenant_id, "tenant-abc")
+
+    def test_rejects_secret_key_format(self):
+        with self.assertRaisesRegex(ValueError, "secret key"):
+            SupabaseUserJwtDecisionStore(
+                access_token="jwt", identity=self.identity,
+                supabase_url="https://example.supabase.co",
+                anon_key="sb_secret_do_not_use",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
