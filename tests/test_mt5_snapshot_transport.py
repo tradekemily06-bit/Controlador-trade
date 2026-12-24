@@ -65,6 +65,17 @@ def test_accepts_signed_fresh_icmarkets_demo_snapshot_without_execution():
     assert result["symbol"] == "EURUSD"
 
 
+def test_rejects_legacy_snake_case_payload_instead_of_wire_contract():
+    raw, timestamp, nonce, _ = make_request()
+    payload = json.loads(raw)
+    payload["broker_server"] = payload.pop("brokerServer")
+    payload["quote_time_utc"] = payload.pop("quoteTimeUtc")
+    legacy_raw = json.dumps(payload, separators=(",", ":")).encode()
+    signature = snapshot_signature(SECRET, timestamp, nonce, legacy_raw)
+    with pytest.raises(MT5SnapshotTransportError, match="fields"):
+        verify((legacy_raw, timestamp, nonce, signature), NonceStore())
+
+
 def test_rejects_replayed_nonce():
     store = NonceStore()
     request = make_request()
