@@ -58,3 +58,22 @@ A failed check prints a reason and exits non-zero. Do not change account/server 
 - It does not authorize or execute trades.
 
 After the local read-only proof, a separate authenticated bridge transport and server-side freshness/identity checks are required. No credentials should be copied into source files, chat, logs, or browser storage.
+
+
+## Send one quote to the hosted app (after the receiver is deployed)
+
+The sender is now available as `execution/icmarkets_mt5_snapshot_sender.py`. It performs the same read-only MT5 probe, signs only the reduced quote snapshot, and posts it to the dedicated app endpoint. It does not read positions or account balances and never submits orders.
+
+Do not run this hosted-send step until the app's matching receiver route and database migration have been reviewed and deployed. The isolated frontend branch is not deployed yet.
+
+Required Windows environment variables (values are provisioned by the app; do not paste them into chat or source files):
+- `CONTROLADOR_MT5_BRIDGE_SECRET`: one-time secret displayed by the authenticated app flow.
+- `CONTROLADOR_MT5_SNAPSHOT_URL`: full HTTPS URL for `/api/public/mt5-readonly/{connectionId}`.
+
+Then run:
+
+```powershell
+python -m execution.icmarkets_mt5_snapshot_sender
+```
+
+The command prints only whether the server confirmed receipt, the HTTP status, and the execution-disabled state. It never prints the secret, login, balance, equity, or positions. A 202 response is the first end-to-end snapshot receipt; it is not permission to trade.
