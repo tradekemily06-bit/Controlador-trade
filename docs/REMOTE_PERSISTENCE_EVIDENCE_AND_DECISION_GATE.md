@@ -43,3 +43,14 @@ This record is on an isolated feature branch. The companion SQL migration remain
 - Supabase JWTs: https://supabase.com/docs/guides/auth/jwts
 - Supabase migrations: https://supabase.com/docs/guides/deployment/database-migrations
 - Render services: https://render.com/docs/services
+
+## User-JWT key boundary
+
+The request-scoped PostgREST adapter must accept only a public/anon API key alongside
+the verified user's bearer token. It rejects Supabase secret-key formats and legacy
+JWT keys whose payload role is not `anon`. This is defense in depth: the user JWT
+remains the authorization identity and RLS boundary; a service-role credential must
+never be placed in the browser-facing or request-scoped user store configuration.
+
+Automated tests cover legacy anon acceptance, service-role rejection, secret-key
+rejection, and cross-tenant rejection before any network request.
