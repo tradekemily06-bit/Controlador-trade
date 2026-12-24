@@ -141,6 +141,16 @@ Foi adicionado em branch isolada o arquivo `src/lib/controlador-session.ts`, com
 
 O código está isolado e ainda não substitui a sessão Supabase existente. A conexão React e a decisão de migração de autenticação exigem auditoria dos consumidores atuais de `supabase.auth`, rotas de login e callbacks, para evitar quebra de sessão ou duas autoridades de autenticação.
 
+## 6.2 Auditoria de compatibilidade da sessão atual
+
+A auditoria de leitura em `docs/LOVABLE_AUTH_SESSION_COMPATIBILITY_AUDIT.md` concluiu que a interface atual autentica por Supabase (senha/cadastro) e Google OAuth, acompanha `onAuthStateChange`, e configura `persistSession: true` com armazenamento brokered/localStorage. O gerenciador de sessão em memória preparado anteriormente ainda não substitui nem consome esse fluxo. Não ativar duas autoridades de sessão nem remover o login atual.
+
+Antes de integrar a primeira tela:
+- comprovar compatibilidade do JWT Supabase/Lovable com issuer, audience, JWKS, role e claim tenant esperados pelo backend;
+- decidir formalmente se o token atual será usado em requests backend ou se haverá BFF com cookies HttpOnly/SameSite e proteção CSRF;
+- preservar login por senha, cadastro, Google OAuth, refresh, logout e recuperação;
+- definir uma única autoridade de sessão e testes de expiração, tenant ausente e isolamento entre dois tenants.
+
 ## 7. Plano de integração incremental
 
 1. **Higiene do repositório Lovable:** classificar o `.env`, verificar histórico e remover arquivo rastreado em branch de correção; adicionar `.env.example` sem valores reais; validar `.gitignore` e CI.
