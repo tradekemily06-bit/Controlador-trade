@@ -34,6 +34,16 @@ This is a public URL, not a secret. The UI calls only
 `GET /api/auth/status`. It does not send the user's Supabase token to this
 public status endpoint.
 
+## Interpreting the public status response
+
+The `tenant_storage_ready` field currently reflects the explicit
+`CONTROLADOR_TENANT_STORAGE_READY` environment flag. It is an operator
+assertion, not a live database connectivity, migration, or RLS probe. Likewise,
+`oidc_verifier_configured` confirms that the issuer, audience, and JWKS URL
+settings have valid HTTPS-shaped values; it does not prove that the remote
+JWKS endpoint is reachable or that a real token validates. Treat these fields
+as configuration indicators only, not production-readiness evidence.
+
 ## Before enabling protected API calls
 
 This status integration does not configure OIDC, Postgres, RLS, or tenant
