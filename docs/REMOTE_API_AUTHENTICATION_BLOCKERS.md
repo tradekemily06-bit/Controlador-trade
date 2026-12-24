@@ -23,37 +23,33 @@ Required settings, only after explicit review and authorization:
 
 The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled identity header. Do not put a Supabase `service_role` key in this user-JWT data path. Local bypasses remain restricted to loopback and an allowlisted local Host; local mutation additionally requires `CONTROLADOR_LOCAL_MUTATIONS_ALLOWED=true`.
 
-## Scope
 
-Read-only review of `app.py` on `feat/supabase-tenant-decision-storage-contract`. No endpoint was invoked and no production data was accessed.
+## Current security boundary
 
-## Finding 1 — configured identity header is not authentication
+- The tenant API is the only remote private API exception and requires a verified Bearer JWT with a server-managed tenant claim.
+- Every tenant service and Supabase store is created inside the request; the access token is not cached globally.
+- The Supabase adapter uses the user's JWT and public anon key. RLS is expected to enforce the same tenant claim at the database.
+- All legacy private routes remain denied remotely. This includes preferences, notifications, memory, status, market/runtime, replay, learning, and broker operation routes.
+- The public liveness endpoint remains the only API route exempt from private authentication.
+- The decision record is analysis/learning history only; it never authorizes or submits a broker order.
 
-`_authorize_remote_mutation()` reads the environment variable `CONTROLADOR_TRUSTED_IDENTITY_HEADER`, then checks only whether the corresponding request header is non-empty. It does not validate a JWT signature, issuer, audience, expiry, subject, JWKS, or a trusted tenant claim.
+## Remaining gates before enabling or exposing the hosted API
 
-If an operator configures this header name and exposes the service remotely, a caller may be able to supply an arbitrary value and pass this gate. A header name is not a cryptographic identity boundary.
+1. Review and explicitly approve applying the prepared migration to the canonical Lovable-managed Supabase database. It has not been applied.
+2. Establish and verify the server-managed `app_metadata.tenant_id` claim for the intended user accounts. User-editable metadata and request payloads must never define tenant identity.
+3. Configure the OIDC issuer, audience, JWKS URL, Supabase URL, and anon/public key only after the database and claim setup are approved. Never use `service_role` in the user-JWT adapter.
+4. Add real integration coverage using a Supabase-issued JWT and two tenants, proving that cross-tenant read, update, and outcome attempts are rejected by RLS.
+5. Run the complete repository test suite and CI on the intended branch. No workflow run is currently recorded for the latest commits.
+6. Wire the hosted UI's login/session token to these new endpoints; the current existing UI routes still use legacy endpoints and are not thereby made remotely accessible.
+7. Only after those checks, separately review deployment and a safe remote smoke test. No Render service has been created and no deployment has been performed.
 
-## Finding 2 — GET API routes do not call a remote-read authorization gate
+## Explicitly not done
 
-The request dispatcher handles GET routes such as `/api/preferences`, `/api/notifications`, `/api/status`, and `/api/runtime/real/status` without a verified remote-read identity check in the inspected code. The only visible early remote authorization block applies to POST requests (except the separate update route).
-
-This must be reviewed before exposing the Python service publicly. Some responses may disclose user-specific configuration or operational state.
-
-## Required remediation before remote exposure
-
-1. Add a real OIDC/JWT verifier using configured issuer, audience, JWKS, signature algorithm allowlist, expiry/not-before, subject, and trusted tenant claim.
-2. Reject all remote reads and writes by default unless that verifier succeeds; allow only the explicitly public liveness probe.
-3. Never treat an arbitrary proxy header as verified identity unless the proxy is itself a documented, authenticated trust boundary and strips caller-supplied copies.
-4. Add negative tests for forged headers, missing/expired/wrong-issuer/wrong-audience tokens, missing tenant claims, cross-tenant reads/writes, and public route exposure.
-5. Verify that credential and webhook-secret tables remain server-only.
-6. Only then wire the verified tenant identity into the production storage adapter.
-
-## Safety boundary
-
-Do not set `CONTROLADOR_TRUSTED_IDENTITY_HEADER` as a workaround. Do not expose the service publicly until remediation is implemented and tested. No code was changed in this review; no database migration, secret change, deployment, broker operation, or real execution was performed.
+No Supabase migration was applied, no tenant claim was changed, no environment secret was configured, no Render resource was created, no deployment or publication occurred, and no PR or merge was made. No broker connection, order, or external DEMO position was touched. REAL execution remains disabled.
 
 ## References
 
-- Supabase JWT verification guidance: https://supabase.com/docs/guides/auth/jwts
-- Supabase RLS guidance: https://supabase.com/docs/guides/database/postgres/row-level-security
+- Supabase JWT verification: https://supabase.com/docs/guides/auth/jwts
+- Supabase Row Level Security: https://supabase.com/docs/guides/database/postgres/row-level-security
+- Supabase API keys: https://supabase.com/docs/guides/api/api-keys
 - OWASP API Security Top 10: https://owasp.org/API-Security/editions/2023/en/0x11-t10/
