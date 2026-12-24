@@ -40,6 +40,18 @@ class TenantDecisionServiceFactoryTests(unittest.TestCase):
         self.assertIs(service.operational_risk_bridge, ConfiguredService.operational_risk_bridge)
         self.assertIs(service.senior_analysis_gate, ConfiguredService.senior_analysis_gate)
 
+    def test_missing_supabase_configuration_is_an_operational_failure(self):
+        with patch(
+            "integration.tenant_decision_service_factory.build_request_scoped_supabase_decision_store",
+            side_effect=ValueError("SUPABASE_ANON_KEY is required"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "not configured"):
+                build_request_scoped_tenant_decision_service(
+                    self.environ,
+                    self.identity,
+                    ConfiguredService(),
+                )
+
     def test_factory_fails_closed_when_existing_safety_gate_is_missing(self):
         configured = ConfiguredService()
         configured.senior_analysis_gate = None
