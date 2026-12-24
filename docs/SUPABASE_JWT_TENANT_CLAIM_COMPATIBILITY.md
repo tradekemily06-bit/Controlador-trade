@@ -22,6 +22,10 @@ The current product schema is single-user per workspace: application records are
 - No Custom Access Token Hook or custom tenant claim is needed for this single-user model.
 - If multiple users later share a workspace, this mapping must be replaced with a server-managed organization-membership model. Do not simply let a client choose a tenant ID.
 
+## Migration ownership and prepared database change
+
+The canonical Supabase database belongs to the Lovable frontend project, so the deployable migration is staged in the frontend repository at `drizzle/migrations/0009_tenant_decision_records.sql` and registered in its Drizzle journal. The similarly named SQL file in this backend branch is a design/test artifact only; do not apply both copies. Neither migration has been applied to the hosted database.
+
 ## Prepared code changes in this branch
 
 - `security/oidc_auth.py`: derives tenant ID from the cryptographically verified subject after validating the authenticated role.
@@ -38,7 +42,7 @@ The current product schema is single-user per workspace: application records are
 5. Set backend issuer/audience/JWKS environment variables to the proven values. The documented standard audience is `authenticated`; do not assume a custom audience.
 6. Run backend CI and frontend CI. The frontend still has existing Prettier/Lint failures that must be handled separately.
 7. Only after those checks, connect the existing Supabase token adapter to read-only backend screens and verify that the same account can read its own records while a second account cannot.
-8. Before applying the migration, take and verify a recoverable backup and inspect the live schema. The migration is prepared only.
+8. Before applying the frontend Drizzle migration, take and verify a recoverable backup and inspect the live schema. The migration is prepared only.
 
 ## Explicit non-actions
 
