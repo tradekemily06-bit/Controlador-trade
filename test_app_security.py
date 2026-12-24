@@ -412,6 +412,40 @@ class AppSecurityTests(unittest.TestCase):
         self.assertNotIn("anon", body.decode().lower())
         self.assertNotIn("project-ref", body.decode())
 
+    def test_password_login_has_a_separate_five_attempt_rate_limit(self):
+        from app import AUTH_LOGIN_SECURITY
+
+        AUTH_LOGIN_SECURITY._buckets.clear()
+        session = {
+            "access_token": "access",
+            "refresh_token": "refresh",
+            "expires_in": 3600,
+            "token_type": "bearer",
+            "user": {"id": "user-1", "email": "user@example.com"},
+        }
+        try:
+            with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_in_with_password", return_value=session):
+                statuses = []
+                for _ in range(5):
+                    status, _, _ = self.request(
+                        "/api/auth/login",
+                        method="POST",
+                        payload={"email": "user@example.com", "password": "secret"},
+                        remote="198.51.100.77",
+                    )
+                    statuses.append(status)
+                blocked, _, body = self.request(
+                    "/api/auth/login",
+                    method="POST",
+                    payload={"email": "user@example.com", "password": "secret"},
+                    remote="198.51.100.77",
+                )
+            self.assertEqual(statuses, ["200 OK"] * 5)
+            self.assertEqual(blocked, "429 Too Many Requests")
+            self.assertIn(b"tentativas", body)
+        finally:
+            AUTH_LOGIN_SECURITY._buckets.clear()
+
     def test_auth_login_is_unavailable_until_remote_access_is_enabled(self):
         old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         try:
