@@ -35,9 +35,10 @@ Allow the Controlador-trade to monitor MT5, TradingView, and IQ Option as distin
 
 ### Stage 1 — read-only MT5 proof
 - Establish terminal connectivity without calling any order-mutating function.
-- Read terminal/account metadata, account currency, balance/equity, symbol metadata, current tick, and positions.
-- Compare the environment with DEMO and verify freshness/clock.
-- Do not modify, close, or otherwise interact with any existing position.
+- Read only terminal/account metadata, account currency, and the explicitly selected symbol's current tick.
+- Do not call `positions_get`; existing positions are outside the scope of this first proof and must remain untouched.
+- Compare the environment with DEMO and verify quote freshness/clock.
+- Do not modify, close, copy, or otherwise interact with any existing position.
 
 ### Stage 2 — TradingView webhook proof
 - Provision a per-connection random secret through a secure server-side flow.
@@ -83,4 +84,4 @@ A read-only first-probe implementation now exists at:
 - `execution/icmarkets_mt5_readonly.py`
 - `tests/test_icmarkets_mt5_readonly.py`
 
-It checks terminal connectivity, exact server, DEMO trade mode, account currency/balance/equity, and a fresh EURUSD bid/ask. It does not call order_check, order_send, positions_get, or any position mutation method. It is not wired to the app or remote runtime yet. A passing unit test with a fake MT5 module is not proof of a real broker connection.
+It checks terminal connectivity, exact server, DEMO trade mode, account metadata, and a fresh EURUSD bid/ask. The CLI reports only whether account values are available; it does not print balance or equity. It does not call order_check, order_send, positions_get, or any position mutation method. It is not wired to the app or remote runtime yet. A passing unit test with a fake MT5 module is not proof of a real broker connection.
