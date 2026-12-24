@@ -24,7 +24,7 @@ def _jwks_client(jwks_url: str):
 
 
 def verify_bearer_identity(environ: dict[str, Any]) -> tuple[VerifiedIdentity | None, str]:
-    """Verify a Supabase/OIDC access token and its server-managed tenant claim."""
+    """Verify a Supabase token; for the single-user model, subject is the tenant."""
     issuer = os.environ.get("CONTROLADOR_OIDC_ISSUER", "").strip().rstrip("/")
     audience = os.environ.get("CONTROLADOR_OIDC_AUDIENCE", "").strip()
     jwks_url = os.environ.get("CONTROLADOR_OIDC_JWKS_URL", "").strip()
@@ -63,13 +63,17 @@ def verify_bearer_identity(environ: dict[str, Any]) -> tuple[VerifiedIdentity | 
         return None, "bearer access token is invalid or could not be verified"
 
     subject = claims.get("sub")
-    app_metadata = claims.get("app_metadata")
-    tenant_id = app_metadata.get("tenant_id") if isinstance(app_metadata, dict) else None
     if claims.get("role") != "authenticated":
         return None, "verified token does not have the authenticated user role"
     if not isinstance(subject, str) or not subject.strip():
         return None, "verified token is missing subject"
-    if not isinstance(tenant_id, str) or not tenant_id.strip():
-        return None, "verified token is missing server-managed tenant claim"
 
-    return VerifiedIdentity(subject=subject.strip(), tenant_id=tenant_id.strip(), claims=claims), "verified"
+    # Existing Lovable data is partitioned by user_id = auth.uid().
+    # A verified Supabase sub is therefore the canonical per-account tenant key.
+    # Never allow user_metadata or app_metadata to override this identity mapping.
+    canonical_subject = subject.strip()
+    return VerifiedIdentity(
+        subject=canonical_subject,
+        tenant_id=canonical_subject,
+        claims=claims,
+    ), "verified"
