@@ -73,13 +73,14 @@ class SecurityGuard:
     @staticmethod
     def headers(request_id: str, script_nonce: str | None = None) -> list[tuple[str, str]]:
         script_policy = "'self'" if not script_nonce else f"'self' 'nonce-{script_nonce}'"
+        style_policy = "'self'" if not script_nonce else f"'self' 'nonce-{script_nonce}'"
         return [
             ("X-Request-ID", request_id),
             ("X-Content-Type-Options", "nosniff"),
             ("X-Frame-Options", "DENY"),
             ("Referrer-Policy", "no-referrer"),
             ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
-            ("Content-Security-Policy", f"default-src 'self'; script-src {script_policy}; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+            ("Content-Security-Policy", f"default-src 'self'; script-src {script_policy}; style-src {style_policy}; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
             ("Cache-Control", "no-store"),
         ]
 
