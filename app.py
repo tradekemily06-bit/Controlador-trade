@@ -163,6 +163,10 @@ PUBLIC_AUTH_GET_PATHS = {"/api/auth/status"}
 PUBLIC_AUTH_POST_PATHS = {"/api/auth/login", "/api/auth/refresh", "/api/auth/logout"}
 
 
+def _remote_auth_enabled() -> bool:
+    return os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+
+
 def _authorize_tenant_request(environ) -> tuple[bool, str]:
     """Allow only the explicitly tenant-scoped decision API after OIDC verification."""
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
@@ -324,15 +328,21 @@ def application(environ, start_response):
             }, request_id, environ)
         if path == "/api/auth/login" and method == "POST":
             data = _read_json(environ)
+            if not _remote_auth_enabled():
+                raise SupabaseAuthError("Autenticação remota não está habilitada.")
             session = sign_in_with_password(data.get("email", ""), data.get("password", ""))
             return _json_response(start_response, HTTPStatus.OK, {"session": session, "execution_allowed": False}, request_id, environ)
         if path == "/api/auth/refresh" and method == "POST":
             data = _read_json(environ)
+            if not _remote_auth_enabled():
+                raise SupabaseAuthError("Autenticação remota não está habilitada.")
             session = refresh_session(data.get("refresh_token", ""))
             return _json_response(start_response, HTTPStatus.OK, {"session": session, "execution_allowed": False}, request_id, environ)
         if path == "/api/auth/logout" and method == "POST":
             authorization = str(environ.get("HTTP_AUTHORIZATION", ""))
             token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+            if not _remote_auth_enabled():
+                raise SupabaseAuthError("Autenticação remota não está habilitada.")
             sign_out(token)
             return _json_response(start_response, HTTPStatus.OK, {"signed_out": True, "execution_allowed": False}, request_id, environ)
         if path == "/api/tenant/decisions" and method == "GET":
