@@ -117,6 +117,23 @@ BUY/SELL/WAIT devem manter os estados visuais acordados (verde/vermelho/amarelo)
 - Confirmar backup, restore e recuperação antes de aplicar migrations em ambiente persistente.
 - O arquivo `.env` rastreado no repositório Lovable deve ser removido do controle de versão em uma mudança isolada e substituído por um `.env.example` contendo somente nomes de variáveis e placeholders. Primeiro classificar valores, verificar histórico e avaliar necessidade de rotação; nunca copiar valores para issues, logs ou documentação.
 
+## 6.1 Cliente HTTP da interface (preparado em branch separada)
+
+O repositório Lovable `tradekemily06-bit/sinal-verde-investidor` recebeu, em branch isolada `integration/controlador-api-client-20261224`, um primeiro cliente HTTP em `src/lib/controlador-api.ts` e testes em `src/lib/controlador-api.test.ts`.
+
+O cliente:
+- usa `VITE_CONTROLADOR_API_URL` como endereço explícito do backend;
+- exige HTTPS fora de localhost;
+- recebe o token por callback `getAccessToken`, sem ler nem gravar `localStorage`, `sessionStorage` ou IndexedDB;
+- implementa leitura de `/api/auth/status`, login, refresh, logout, histórico de decisões, análise e registro de resultado;
+- envia Bearer token apenas nas rotas privadas e usa `credentials: omit`, `cache: no-store` e `redirect: error`;
+- valida `tenant_scoped=true` e `execution_allowed=false` nas respostas privadas;
+- valida os campos obrigatórios da sessão retornada pelo proxy de autenticação.
+
+**Limite atual:** o cliente ainda não está ligado aos componentes React nem a um gerenciador de sessão em memória. A interface existente ainda usa a configuração de sessão Supabase descrita neste documento. Não definir `VITE_CONTROLADOR_API_URL` nem habilitar tráfego de produção até o backend remoto estar hospedado, com TLS, secrets e claims revisados, e até o ciclo de sessão em memória estar implementado e testado.
+
+O branch Lovable está cinco commits à frente de `main`, contendo somente os dois arquivos acima. Nenhum merge, publicação ou alteração no banco foi feito. Não há execução de CI registrada para esse branch; os testes estão escritos, mas ainda não foram executados em runner.
+
 ## 7. Plano de integração incremental
 
 1. **Higiene do repositório Lovable:** classificar o `.env`, verificar histórico e remover arquivo rastreado em branch de correção; adicionar `.env.example` sem valores reais; validar `.gitignore` e CI.
