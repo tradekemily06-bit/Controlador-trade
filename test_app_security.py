@@ -420,6 +420,10 @@ class AppSecurityTests(unittest.TestCase):
     def test_auth_status_is_public_and_does_not_expose_supabase_keys(self):
         with patch.dict(os.environ, {
             "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true",
+            "CONTROLADOR_TENANT_STORAGE_READY": "false",
+            "CONTROLADOR_OIDC_ISSUER": "",
+            "CONTROLADOR_OIDC_AUDIENCE": "",
+            "CONTROLADOR_OIDC_JWKS_URL": "",
             "SUPABASE_URL": "https://project-ref.supabase.co",
             "SUPABASE_ANON_KEY": "public-anon-key",
         }, clear=False):
