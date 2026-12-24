@@ -33,7 +33,7 @@
     const card = document.createElement("article");
     card.className = "card wide";
     card.id = "onboardingReopenControl";
-    card.innerHTML = '<div class="module-title">Modo de Usar</div><div class="muted">Reabra o guia de primeira utilização quando quiser. Ele é apenas educativo e não autoriza execução.</div><button class="btn small alt" id="onboardingReopen" type="button" style="margin-top:10px">ABRIR MODO DE USAR</button>';
+    card.innerHTML = '<div class="module-title">Modo de Usar</div><div class="muted">Reabra o guia de primeira utilização quando quiser. Ele é apenas educativo e não autoriza execução.</div><button class="btn small alt" id="onboardingReopen" type="button" class="mt-10">ABRIR MODO DE USAR</button>';
     grid.appendChild(card);
     document.getElementById("onboardingReopen")?.addEventListener("click", () => refresh(true));
   }
