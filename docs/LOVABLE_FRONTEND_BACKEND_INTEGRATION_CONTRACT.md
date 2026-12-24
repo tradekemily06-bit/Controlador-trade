@@ -1,0 +1,151 @@
+# Contrato de integração: interface Lovable + backend Controlador-trade
+
+**Status:** proposta técnica preparada em branch isolada; não implantada.  
+**Branch:** `integration/lovable-ui-contract-20261224`  
+**Base:** `feat/supabase-tenant-decision-storage-contract`  
+**Data:** 2026-12-24
+
+## 1. Objetivo e limites
+
+Manter a interface React/TypeScript do projeto Lovable `sinal-verde-investidor` e usar o backend Python do repositório `Controlador-trade` como autoridade para autenticação de requests, análise, decisões e regras de risco.
+
+Este documento define a integração futura. Ele **não** conecta os repositórios, não faz merge, não publica o app, não altera banco ou secrets e não autoriza execução financeira.
+
+Até aprovação e validação explícitas, o sistema permanece em modo de leitura/simulação:
+- `execution_allowed=false`
+- `REAL_MISSION_ENABLED=False`
+- `READ_ONLY_MISSION=True`
+- nenhuma inicialização MT5 ou operação de ordem pode ser introduzida por esta integração;
+- posições DEMO externas existentes devem permanecer intocadas.
+
+## 2. Responsabilidades
+
+### Interface Lovable (React/TypeScript)
+- Apresentação, navegação e estado visual das sete áreas oficiais.
+- Coleta de parâmetros de análise e exibição de resultados recebidos do backend.
+- Exibição explícita de estados indisponíveis, sessão expirada e dados desatualizados.
+- Não calcular nem afirmar como confiável um sinal executável usando apenas dados enviados pelo navegador.
+- Não armazenar access tokens, refresh tokens, chaves de broker ou credenciais em `localStorage`, `sessionStorage`, IndexedDB, URLs ou logs.
+
+### Backend Controlador-trade (Python)
+- Autoridade para validar JWT, issuer, audience, expiração, subject e tenant.
+- Aplicação das regras de risco, filtros de confirmação e estado fail-closed.
+- Geração de análises e decisões com contexto de tenant obtido exclusivamente da identidade verificada.
+- Persistência tenant-scoped pelo repositório Supabase user-JWT; nunca usar `service_role` em requests do navegador.
+- Rejeitar chamadas remotas privadas quando auth, tenant ou storage não estiverem configurados e verificados.
+
+### Supabase
+- Banco canônico definido para a implementação atual: Supabase gerenciado pelo Lovable.
+- RLS e políticas por tenant devem ser validadas antes de habilitar persistência remota.
+- O projeto Supabase separado `controlador-comércio` não deve receber dual writes nem ser tratado como banco canônico nesta etapa.
+- Nenhuma migration deste contrato está autorizada a ser aplicada automaticamente.
+
+## 3. Fluxo de autenticação exigido
+
+1. Usuário autentica-se pelo fluxo Supabase aprovado no projeto Lovable.
+2. O cliente obtém a sessão de forma compatível com a política de armazenamento segura do produto; não persiste tokens em armazenamento web acessível a scripts.
+3. Para cada request privado, a interface envia o access token atual no cabeçalho `Authorization: Bearer <JWT>` por HTTPS.
+4. O backend valida assinatura usando JWKS, algoritmo permitido, issuer, audience, `exp`, `iat`, `sub`, role autenticada e `app_metadata.tenant_id`.
+5. O backend deriva o tenant da identidade verificada. Não aceita `tenant_id` fornecido pelo body, query string ou cabeçalho customizado como fonte de autorização.
+6. Se qualquer etapa falhar, a interface mostra estado bloqueado/não acionável. Não deve cair em modo legado, local ou permissivo.
+
+Configuração necessária no ambiente do backend (valores somente em secret manager, nunca neste repositório):
+- `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
+- `OIDC_ISSUER`
+- `OIDC_AUDIENCE=controlador-postgres-rls`
+- `OIDC_JWKS_URL` (HTTPS)
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY` ou publishable key compatível com o store
+- demais variáveis de runtime/storage documentadas pelo backend após validação.
+
+A presença dessas variáveis não prova que a configuração está correta; validar issuer/audience/JWKS/claims com tokens reais de teste antes de liberar qualquer endpoint.
+
+## 4. API de integração inicial
+
+As únicas rotas tenant-scoped atualmente preparadas no backend são:
+
+| Método | Rota | Uso |
+|---|---|---|
+| GET | `/api/tenant/decisions` | Ler decisões do tenant autenticado |
+| POST | `/api/tenant/analyze` | Solicitar análise; resposta não é ordem |
+| POST | `/api/tenant/outcome` | Registrar resultado associado ao tenant |
+
+Regras comuns:
+- HTTPS obrigatório fora do ambiente local.
+- JWT verificado em todas as rotas.
+- Tenant obtido do JWT verificado; nunca confiado ao cliente.
+- Sem JWT válido, tenant ausente ou configuração incompleta: negar acesso (fail-closed).
+- Payloads devem ser validados por schema, com limites de tamanho e campos permitidos.
+- Dados de mercado enviados pelo cliente são não verificados. Até existir provider de servidor validado, resultado deve permanecer não acionável/WAIT; não apresentar preço do cliente como cotação confirmada.
+- Não ampliar a allowlist remota para endpoints legados durante esta integração.
+
+Rotas legadas e rotas mutadoras de runtime não fazem parte deste contrato. Não chamar `/api/runtime/cycle`, `/api/runtime/close`, `/api/runtime/reconcile`, rotas de preparação/confirmação REAL ou qualquer endpoint que possa modificar posições.
+
+## 5. Contrato de dados e UI
+
+### Requisição de análise
+A interface envia somente os parâmetros de análise permitidos pelo schema do backend (por exemplo, símbolo, timeframe e contexto explicitamente suportado). Campos de autorização, tenant, identidade, confiança de mercado ou permissões de execução não podem ser definidos pelo cliente.
+
+### Resposta de análise
+A interface deve distinguir claramente:
+- decisão/sinal informativo;
+- score técnico (não é probabilidade de ganho sem calibração estatística);
+- dados de mercado verificados ou não verificados;
+- timestamp e fonte;
+- estado acionável ou não acionável;
+- níveis sugeridos de stop-loss/take-profit como simulação/recomendação, nunca ordem enviada.
+
+BUY/SELL/WAIT devem manter os estados visuais acordados (verde/vermelho/amarelo), mas cor nunca substitui texto acessível nem estado de segurança.
+
+### Erros
+- `401`: sessão ausente, inválida ou expirada; pedir novo login.
+- `403`: identidade autenticada sem tenant/escopo permitido.
+- `503`: backend remoto ou persistência não configurados/indisponíveis; mostrar indisponível, sem fallback local.
+- Erro de rede: manter tela não acionável e não simular sucesso.
+
+## 6. Persistência e segurança de dados
+
+- A interface não deve gravar diretamente decisões tenant-scoped em tabelas Supabase; usar as rotas do backend até revisão específica dos consumidores existentes.
+- Não usar `service_role` no bundle, build args, código client-side ou requests do navegador.
+- Não expor credenciais de corretora, webhook secrets ou tokens de integração.
+- Rever grants de tabelas, sequences e functions/RPC separadamente; RLS sozinho não protege contra privilégios como TRUNCATE.
+- Validar políticas com dois tenants distintos e provar que um não lê nem altera dados do outro.
+- Confirmar backup, restore e recuperação antes de aplicar migrations em ambiente persistente.
+- O arquivo `.env` rastreado no repositório Lovable deve ser removido do controle de versão em uma mudança isolada e substituído por um `.env.example` contendo somente nomes de variáveis e placeholders. Primeiro classificar valores, verificar histórico e avaliar necessidade de rotação; nunca copiar valores para issues, logs ou documentação.
+
+## 7. Plano de integração incremental
+
+1. **Higiene do repositório Lovable:** classificar o `.env`, verificar histórico e remover arquivo rastreado em branch de correção; adicionar `.env.example` sem valores reais; validar `.gitignore` e CI.
+2. **Sessão segura:** substituir a persistência atual de tokens no browser por fluxo compatível com a política aprovada; documentar renovação e logout; testar expiração e falha de rede.
+3. **Cliente API:** criar módulo único para chamadas ao backend com Bearer JWT, timeout, validação de resposta e tratamento 401/403/503.
+4. **Primeira tela integrada:** ligar somente leitura de decisões e análise em modo não acionável; manter dados simulados claramente identificados quando o backend não estiver disponível.
+5. **Tenant isolation:** testes de integração com dois tenants, tokens inválidos/expirados e claims ausentes.
+6. **Persistência:** confirmar migration, grants, RLS, backup e rollback; somente depois executar testes com banco de teste.
+7. **Validação hospedada:** provar health, autenticação, persistência após reinício, recuperação, monitoramento e funcionamento com PC local desligado.
+8. **Aprovação de publicação:** exigir aprovação explícita separada para merge, secrets, migrations e deploy.
+
+## 8. Critérios de aceite
+
+- [ ] Interface Lovable permanece visualmente reconhecível e responsiva (320–1920 px).
+- [ ] Nenhum token ou segredo persistido em armazenamento web acessível a scripts.
+- [ ] JWT validado no backend com issuer, audience, assinatura, expiração e tenant.
+- [ ] Tenant sempre derivado da identidade verificada.
+- [ ] Dois tenants isolados em testes automatizados.
+- [ ] Ausência de auth/storage/provider resulta em bloqueio seguro, sem fallback operacional.
+- [ ] Dados de mercado não verificados nunca geram sinal acionável.
+- [ ] Nenhuma rota de execução REAL/MT5 é chamada.
+- [ ] Migrações e grants testados com backup e rollback em ambiente não produtivo.
+- [ ] CI completo passa na branch de integração.
+- [ ] Deploy remoto independente do PC comprovado por teste prático de 7 dias.
+
+## 9. Limitações conhecidas e decisões pendentes
+
+- Os dois repositórios continuam independentes; Git Sync do Lovable aponta para `sinal-verde-investidor`, não para `Controlador-trade`.
+- A integração não deve ser feita por cópia integral de um repositório sobre o outro. O acoplamento será por API HTTPS.
+- O Lovable workspace ficou sem créditos em verificação anterior; não depender de chamadas de IA do Lovable nem solicitar compra de créditos para esta etapa.
+- Render ainda não tem serviço ou Postgres criado; não criar recursos pagos ou potencialmente faturáveis sem autorização.
+- O banco Supabase gerenciado pelo Lovable continua canônico para a implementação atual, mas grants/RLS/migrations ainda exigem auditoria e aprovação antes de qualquer mudança persistente.
+
+## 10. Registro de segurança
+
+Esta branch contém somente este documento de contrato. Nenhum código de runtime, configuração de produção, secret, banco, posição DEMO ou repositório Lovable foi alterado por este commit.
