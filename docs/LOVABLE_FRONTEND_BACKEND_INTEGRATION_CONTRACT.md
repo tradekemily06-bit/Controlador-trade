@@ -42,23 +42,24 @@ Até aprovação e validação explícitas, o sistema permanece em modo de leitu
 
 ## 3. Fluxo de autenticação exigido
 
-1. Usuário autentica-se pelo fluxo Supabase aprovado no projeto Lovable.
-2. O cliente obtém a sessão de forma compatível com a política de armazenamento segura do produto; não persiste tokens em armazenamento web acessível a scripts.
-3. Para cada request privado, a interface envia o access token atual no cabeçalho `Authorization: Bearer <JWT>` por HTTPS.
-4. O backend valida assinatura usando JWKS, algoritmo permitido, issuer, audience, `exp`, `iat`, `sub`, role autenticada e `app_metadata.tenant_id`.
-5. O backend deriva o tenant da identidade verificada. Não aceita `tenant_id` fornecido pelo body, query string ou cabeçalho customizado como fonte de autorização.
-6. Se qualquer etapa falhar, a interface mostra estado bloqueado/não acionável. Não deve cair em modo legado, local ou permissivo.
+1. A interface autentica por HTTPS nas rotas proxy do backend: `POST /api/auth/login`, `POST /api/auth/refresh` e `POST /api/auth/logout`; não deve criar um segundo fluxo de login Supabase independente sem revisão.
+2. O backend usa `SUPABASE_URL` e `SUPABASE_ANON_KEY` para falar com Supabase Auth. Login recebe `{email, password}`; refresh recebe `{refresh_token}`; logout recebe o access token no Bearer.
+3. O cliente mantém access/refresh tokens somente em memória durante a sessão da página, salvo se uma política de armazenamento seguro diferente for formalmente aprovada. Não persistir tokens em `localStorage`, `sessionStorage`, IndexedDB, URLs ou logs.
+4. Para cada request privado, a interface envia o access token atual no cabeçalho `Authorization: Bearer <JWT>` por HTTPS.
+5. O backend valida assinatura usando JWKS, algoritmo permitido, issuer, audience, `exp`, `iat`, `sub`, role autenticada e `app_metadata.tenant_id`.
+6. O backend deriva o tenant da identidade verificada. Não aceita `tenant_id` fornecido pelo body, query string ou cabeçalho customizado como fonte de autorização.
+7. Se qualquer etapa falhar, a interface mostra estado bloqueado/não acionável. Não deve cair em modo legado, local ou permissivo.
 
 Configuração necessária no ambiente do backend (valores somente em secret manager, nunca neste repositório):
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
-- `OIDC_ISSUER`
-- `OIDC_AUDIENCE=controlador-postgres-rls`
-- `OIDC_JWKS_URL` (HTTPS)
+- `CONTROLADOR_TENANT_STORAGE_READY=true` somente após revisão e aprovação explícitas
+- `CONTROLADOR_OIDC_ISSUER` (HTTPS)
+- `CONTROLADOR_OIDC_AUDIENCE=controlador-postgres-rls`
+- `CONTROLADOR_OIDC_JWKS_URL` (HTTPS)
 - `SUPABASE_URL`
-- `SUPABASE_ANON_KEY` ou publishable key compatível com o store
-- demais variáveis de runtime/storage documentadas pelo backend após validação.
+- `SUPABASE_ANON_KEY` (chave pública anon; nunca service_role ou secret key)
 
-A presença dessas variáveis não prova que a configuração está correta; validar issuer/audience/JWKS/claims com tokens reais de teste antes de liberar qualquer endpoint.
+A presença dessas variáveis não prova que a configuração está correta; validar issuer/audience/JWKS/claims com tokens reais de teste antes de liberar qualquer endpoint. No estado atual, esses gates não estão habilitados em hospedagem.
 
 ## 4. API de integração inicial
 
@@ -66,9 +67,12 @@ As únicas rotas tenant-scoped atualmente preparadas no backend são:
 
 | Método | Rota | Uso |
 |---|---|---|
-| GET | `/api/tenant/decisions` | Ler decisões do tenant autenticado |
-| POST | `/api/tenant/analyze` | Solicitar análise; resposta não é ordem |
-| POST | `/api/tenant/outcome` | Registrar resultado associado ao tenant |
+| POST | `/api/auth/login` | Login proxy; body `{email, password}`; retorna `session` e `execution_allowed=false` |
+| POST | `/api/auth/refresh` | Renovação proxy; body `{refresh_token}`; retorna `session` |
+| POST | `/api/auth/logout` | Logout proxy; Bearer access token; retorna `signed_out=true` |
+| GET | `/api/tenant/decisions?limit=50` | Ler decisões do tenant autenticado; limite aceito de 1 a 500 |
+| POST | `/api/tenant/analyze` | Body JSON validado pelo `SeniorAnalysisBoundary`; resposta inclui registro, tenant scope e `execution_allowed=false` |
+| POST | `/api/tenant/outcome` | Body `{decision_id, outcome}`; registra resultado manual do próprio tenant |
 
 Regras comuns:
 - HTTPS obrigatório fora do ambiente local.
@@ -98,7 +102,7 @@ A interface deve distinguir claramente:
 BUY/SELL/WAIT devem manter os estados visuais acordados (verde/vermelho/amarelo), mas cor nunca substitui texto acessível nem estado de segurança.
 
 ### Erros
-- `401`: sessão ausente, inválida ou expirada; pedir novo login.
+- `401`: sessão ausente, inválida ou expirada; pedir novo login. O login/refresh deve usar as rotas proxy `/api/auth/*`.
 - `403`: identidade autenticada sem tenant/escopo permitido.
 - `503`: backend remoto ou persistência não configurados/indisponíveis; mostrar indisponível, sem fallback local.
 - Erro de rede: manter tela não acionável e não simular sucesso.
