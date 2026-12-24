@@ -2,18 +2,26 @@
 
 ## Implementation status update
 
-The feature branch now contains a first cryptographic Supabase/OIDC verifier in `security/oidc_auth.py`. It validates a Bearer token's signature, issuer, audience, expiry, issued-at time, subject, algorithm (ES256 or RS256), Supabase user role (`authenticated`), and server-managed `app_metadata.tenant_id` claim. Issuer and JWKS endpoints must use HTTPS. The verified subject and tenant are attached to the WSGI request environment as `controlador.verified_identity`. **Important: the application deliberately continues to deny all remote private reads and writes after successful token verification**, because tenant-scoped data access is not yet wired. This prevents a valid login from exposing data across tenants.
+The feature branch contains a cryptographic Supabase/OIDC verifier in `security/oidc_auth.py`. It validates a Bearer token's signature, issuer, audience, expiry, issued-at time, subject, algorithm (ES256 or RS256), Supabase user role (`authenticated`), and server-managed `app_metadata.tenant_id` claim. Issuer and JWKS endpoints must use HTTPS.
 
-Expected settings after tenant isolation and end-to-end validation are complete (do not configure to enable access yet):
+A first request-scoped tenant decision API is now wired in `app.py`:
+- `GET /api/tenant/decisions` — lists only the authenticated tenant's decision history.
+- `POST /api/tenant/analyze` — applies the existing senior-context, signal, operational-risk, and senior-analysis gates, then persists through the JWT-bound Supabase adapter.
+- `POST /api/tenant/outcome` — records a manual learning outcome only for a decision in the authenticated tenant.
+
+These are the only remote private routes allowed by the new tenant gate. Existing legacy routes (including `/api/preferences`, `/api/memory`, `/api/runtime/*`, and all broker/runtime mutation routes) remain blocked remotely. Tenant service instances and user JWT-bound stores are created per request, not cached globally. The adapter uses the user's access token and Supabase anon/public key so Postgres RLS remains in force; it does not use `service_role`.
+
+**Not yet production-ready:** the SQL migration creating `public.decision_records` is prepared but not applied; the required server-managed tenant claim and Supabase/JWT environment settings have not been configured; the real Supabase end-to-end path and CI tests have not been run; deployment settings have not been changed. If the table or configuration is missing, the new API must fail closed with service unavailable. Do not enable public exposure yet.
+
+Required settings, only after explicit review and authorization:
 - `CONTROLADOR_REMOTE_ACCESS_REQUIRED=true`
 - `CONTROLADOR_OIDC_ISSUER=https://<project-ref>.supabase.co/auth/v1`
 - `CONTROLADOR_OIDC_AUDIENCE=authenticated`
 - `CONTROLADOR_OIDC_JWKS_URL=https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`
+- `SUPABASE_URL=https://<project-ref>.supabase.co`
+- `SUPABASE_ANON_KEY=<public-anon-key>`
 
-The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled identity header. Local bypasses require both loopback address and an allowlisted local Host; local mutation additionally requires `CONTROLADOR_LOCAL_MUTATIONS_ALLOWED=true`.
-
-**Not yet production-ready:** the verified tenant identity is not yet wired into the data repositories; tenant-scoped Supabase persistence, end-to-end tests against a real Supabase-issued token, CI confirmation, and deployment configuration are still outstanding. No deployment settings or secrets have been changed.
-
+The verifier dependency is `PyJWT[crypto]`. Do not configure a caller-controlled identity header. Do not put a Supabase `service_role` key in this user-JWT data path. Local bypasses remain restricted to loopback and an allowlisted local Host; local mutation additionally requires `CONTROLADOR_LOCAL_MUTATIONS_ALLOWED=true`.
 
 ## Scope
 
