@@ -420,7 +420,7 @@ class AppSecurityTests(unittest.TestCase):
                 os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
 
-    def test_auth_status_is_public_and_does_not_expose_supabase_keys(self):
+    def test_auth_status_forces_remote_mode_for_non_loopback_host_when_flag_is_missing(self):\n        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")\n        try:\n            os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)\n            status, _, body = self.request("/api/auth/status", remote="10.0.0.25")\n            self.assertEqual(status, "200 OK")\n            payload = json.loads(body)\n            self.assertTrue(payload["remote_access_required"])\n            self.assertFalse(payload["tenant_api_available"])\n        finally:\n            if old is None:\n                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)\n            else:\n                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old\n\n    def test_auth_status_is_public_and_does_not_expose_supabase_keys(self):
         with patch.dict(os.environ, {
             "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true",
             "CONTROLADOR_TENANT_STORAGE_READY": "false",
