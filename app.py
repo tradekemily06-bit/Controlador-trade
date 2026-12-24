@@ -761,8 +761,17 @@ class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     block_on_close = False
 
 
+def _default_bind_host(environ=None) -> str:
+    """Bind loopback for local runs and all interfaces inside hosted containers."""
+    settings = os.environ if environ is None else environ
+    configured = str(settings.get("CONTROLADOR_BIND_HOST", "")).strip()
+    if configured:
+        return configured
+    return "0.0.0.0" if settings.get("PORT") else "127.0.0.1"
+
+
 def run(host: str | None = None, port: int | None = None) -> None:
-    selected_host = host or os.environ.get("CONTROLADOR_BIND_HOST", "127.0.0.1")
+    selected_host = host or _default_bind_host()
     selected_port = port or int(os.environ.get("PORT", "8000"))
     lock = RuntimeProcessLock(RUNTIME_DIR / "controlador-runtime.lock")
     with lock:
