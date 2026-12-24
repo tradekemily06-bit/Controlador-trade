@@ -184,6 +184,15 @@ def _oidc_verifier_configured() -> bool:
     )
 
 
+def _tenant_api_ready() -> bool:
+    return bool(
+        _remote_auth_enabled()
+        and is_supabase_auth_configured()
+        and _oidc_verifier_configured()
+        and _tenant_storage_ready()
+    )
+
+
 def _authorize_tenant_request(environ) -> tuple[bool, str]:
     """Allow only the explicitly tenant-scoped decision API after OIDC verification."""
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
@@ -348,13 +357,13 @@ def application(environ, start_response):
                 "supabase_auth_configured": is_supabase_auth_configured(),
                 "oidc_verifier_configured": _oidc_verifier_configured(),
                 "tenant_storage_ready": _tenant_storage_ready(),
-                "tenant_api_available": remote_enabled and is_supabase_auth_configured() and _oidc_verifier_configured() and _tenant_storage_ready(),
+                "tenant_api_available": _tenant_api_ready(),
                 "execution_allowed": False,
             }, request_id, environ)
         if path == "/api/auth/login" and method == "POST":
             data = _read_json(environ)
-            if not _remote_auth_enabled():
-                raise SupabaseAuthError("Autenticação remota não está habilitada.")
+            if not _tenant_api_ready():
+                raise SupabaseAuthError("A autenticação e a persistência remotas ainda não estão prontas.")
             email_key = hashlib.sha256(
                 f"{SECURITY.client_key(environ)}|{str(data.get('email', '')).strip().lower()}".encode("utf-8")
             ).hexdigest()
