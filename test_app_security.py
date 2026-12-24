@@ -232,6 +232,24 @@ class AppSecurityTests(unittest.TestCase):
                 os.environ["CONTROLADOR_LOCAL_MUTATIONS_ALLOWED"] = old_local
 
 
+    def test_tenant_api_stays_closed_until_storage_readiness_is_approved(self):
+        from app import _authorize_tenant_request
+
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            environ = {"REMOTE_ADDR": "10.0.0.25", "HTTP_AUTHORIZATION": "Bearer signed-token"}
+            with patch("app._tenant_storage_ready", return_value=False), patch("app.verify_bearer_identity") as verifier:
+                allowed, reason = _authorize_tenant_request(environ)
+            self.assertFalse(allowed)
+            self.assertIn("storage readiness", reason)
+            verifier.assert_not_called()
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
     def test_expired_tenant_bearer_token_returns_401_for_browser_refresh(self):
         old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         try:
