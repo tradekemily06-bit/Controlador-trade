@@ -42,7 +42,6 @@ class OidcJwtVerificationTests(unittest.TestCase):
             "aud": self.audience,
             "sub": "user-123",
             "role": "authenticated",
-            "app_metadata": {"tenant_id": "tenant-abc"},
             "iat": now,
             "exp": now + 300,
         }
@@ -54,11 +53,25 @@ class OidcJwtVerificationTests(unittest.TestCase):
         with patch("security.oidc_auth._jwks_client", return_value=self.jwks):
             return verify_bearer_identity(environ)
 
-    def test_valid_supabase_access_token_returns_subject_and_tenant(self):
+    def test_valid_supabase_access_token_uses_verified_subject_as_tenant(self):
         identity, reason = self.verify(self.token())
         self.assertEqual(reason, "verified")
         self.assertEqual(identity.subject, "user-123")
-        self.assertEqual(identity.tenant_id, "tenant-abc")
+        self.assertEqual(identity.tenant_id, "user-123")
+
+    def test_app_metadata_cannot_override_canonical_tenant(self):
+        identity, reason = self.verify(
+            self.token(app_metadata={"tenant_id": "attacker-selected-tenant"})
+        )
+        self.assertEqual(reason, "verified")
+        self.assertEqual(identity.tenant_id, "user-123")
+
+    def test_user_metadata_cannot_override_canonical_tenant(self):
+        identity, reason = self.verify(
+            self.token(user_metadata={"tenant_id": "attacker-selected-tenant"})
+        )
+        self.assertEqual(reason, "verified")
+        self.assertEqual(identity.tenant_id, "user-123")
 
     def test_wrong_issuer_is_rejected(self):
         identity, _ = self.verify(self.token(iss="https://attacker.example/"))
@@ -73,22 +86,15 @@ class OidcJwtVerificationTests(unittest.TestCase):
         identity, _ = self.verify(self.token(exp=now - 60, iat=now - 600))
         self.assertIsNone(identity)
 
-    def test_missing_server_managed_tenant_claim_is_rejected(self):
-        identity, reason = self.verify(self.token(app_metadata={}))
+    def test_missing_subject_is_rejected(self):
+        identity, reason = self.verify(self.token(sub=""))
         self.assertIsNone(identity)
-        self.assertIn("tenant claim", reason)
+        self.assertIn("subject", reason)
 
     def test_service_role_token_is_rejected(self):
         identity, reason = self.verify(self.token(role="service_role"))
         self.assertIsNone(identity)
         self.assertIn("authenticated user role", reason)
-
-    def test_user_metadata_tenant_is_not_accepted_as_server_managed_claim(self):
-        identity, reason = self.verify(
-            self.token(app_metadata={}, user_metadata={"tenant_id": "tenant-abc"})
-        )
-        self.assertIsNone(identity)
-        self.assertIn("tenant claim", reason)
 
     def test_hs256_algorithm_is_rejected_before_jwks_lookup(self):
         now = int(time.time())
@@ -98,7 +104,6 @@ class OidcJwtVerificationTests(unittest.TestCase):
                 "aud": self.audience,
                 "sub": "user-123",
                 "role": "authenticated",
-                "app_metadata": {"tenant_id": "tenant-abc"},
                 "iat": now,
                 "exp": now + 300,
             },
@@ -118,7 +123,6 @@ class OidcJwtVerificationTests(unittest.TestCase):
                 "aud": self.audience,
                 "sub": "user-123",
                 "role": "authenticated",
-                "app_metadata": {"tenant_id": "tenant-abc"},
                 "iat": now,
                 "exp": now + 300,
             },
