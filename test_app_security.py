@@ -467,7 +467,7 @@ class AppSecurityTests(unittest.TestCase):
             "user": {"id": "user-1", "email": "user@example.com"},
         }
         try:
-            with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_in_with_password", return_value=session):
+            with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app._tenant_api_ready", return_value=True), patch("app.sign_in_with_password", return_value=session):
                 statuses = []
                 for _ in range(5):
                     status, _, _ = self.request(
@@ -507,6 +507,18 @@ class AppSecurityTests(unittest.TestCase):
             else:
                 os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
+    def test_login_does_not_issue_session_before_tenant_storage_is_ready(self):
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app._tenant_api_ready", return_value=False), patch("app.sign_in_with_password") as sign_in:
+            status, _, body = self.request(
+                "/api/auth/login",
+                method="POST",
+                payload={"email": "user@example.com", "password": "secret"},
+                remote="192.0.2.45",
+            )
+        self.assertEqual(status, "503 Service Unavailable")
+        self.assertIn(b"persist", body)
+        sign_in.assert_not_called()
+
     def test_remote_login_is_narrow_public_route_and_returns_session(self):
         session = {
             "access_token": "access",
@@ -534,7 +546,7 @@ class AppSecurityTests(unittest.TestCase):
             "token_type": "bearer",
             "user": {"id": "user-1", "email": "user@example.com"},
         }
-        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.refresh_session", return_value=session) as refresh:
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app._tenant_api_ready", return_value=True), patch("app.refresh_session", return_value=session) as refresh:
             status, _, body = self.request(
                 "/api/auth/refresh",
                 method="POST",
@@ -545,7 +557,7 @@ class AppSecurityTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["session"], session)
         refresh.assert_called_once_with("old-refresh")
 
-        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_out") as signout:
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app._tenant_api_ready", return_value=True), patch("app.sign_out") as signout:
             status, _, body = self.request(
                 "/api/auth/logout",
                 method="POST",
@@ -560,7 +572,7 @@ class AppSecurityTests(unittest.TestCase):
     def test_auth_proxy_failure_returns_safe_status_without_credentials(self):
         from security.supabase_auth_proxy import SupabaseAuthError
 
-        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_in_with_password", side_effect=SupabaseAuthError("Credenciais inválidas.", 401)):
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app._tenant_api_ready", return_value=True), patch("app.sign_in_with_password", side_effect=SupabaseAuthError("Credenciais inválidas.", 401)):
             status, _, body = self.request(
                 "/api/auth/login",
                 method="POST",
