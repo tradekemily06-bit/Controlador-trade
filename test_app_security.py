@@ -33,6 +33,16 @@ class AppSecurityTests(unittest.TestCase):
         response = b"".join(application(environ, start_response))
         return captured["status"], captured["headers"], response
 
+    def test_bind_host_defaults_to_loopback_locally_and_all_interfaces_with_port(self):
+        from app import _default_bind_host
+
+        self.assertEqual(_default_bind_host({}), "127.0.0.1")
+        self.assertEqual(_default_bind_host({"PORT": "7860"}), "0.0.0.0")
+        self.assertEqual(
+            _default_bind_host({"PORT": "7860", "CONTROLADOR_BIND_HOST": "127.0.0.1"}),
+            "127.0.0.1",
+        )
+
     def test_security_headers_and_request_id_are_returned(self):
         status, headers, _ = self.request("/api/health", remote="127.0.0.1")
         self.assertEqual(status, "200 OK")
