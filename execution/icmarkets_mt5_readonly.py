@@ -19,6 +19,7 @@ class ICMarketsReadOnlyConfig:
     expected_server: str = "ICMarketsSC-Demo"
     symbol: str = "EURUSD"
     max_quote_age_seconds: int = 30
+    terminal_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,8 @@ class ICMarketsMT5ReadOnlyProbe:
 
     def read_snapshot(self) -> MT5ReadOnlySnapshot:
         mt5 = self._module()
-        if not mt5.initialize():
+        initialized = mt5.initialize(path=self.config.terminal_path) if self.config.terminal_path else mt5.initialize()
+        if not initialized:
             raise MT5ReadOnlyError(f"Terminal MT5 indisponível: {mt5.last_error()}")
         try:
             terminal = mt5.terminal_info()
