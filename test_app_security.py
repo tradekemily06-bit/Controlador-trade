@@ -236,7 +236,7 @@ class AppSecurityTests(unittest.TestCase):
         old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
-            with patch("app.verify_bearer_identity", return_value=(None, "bearer access token is invalid or could not be verified")):
+            with patch("app._tenant_storage_ready", return_value=True), patch("app.verify_bearer_identity", return_value=(None, "bearer access token is invalid or could not be verified")):
                 status, _, body = self.request(
                     "/api/tenant/decisions",
                     remote="10.0.0.25",
@@ -259,7 +259,7 @@ class AppSecurityTests(unittest.TestCase):
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
             environ = {"REMOTE_ADDR": "10.0.0.25", "HTTP_AUTHORIZATION": "Bearer signed-token"}
-            with patch("app.verify_bearer_identity", return_value=(identity, "verified")):
+            with patch("app._tenant_storage_ready", return_value=True), patch("app.verify_bearer_identity", return_value=(identity, "verified")):
                 allowed, _ = _authorize_tenant_request(environ)
             self.assertTrue(allowed)
             self.assertIs(environ["controlador.verified_identity"], identity)
@@ -278,7 +278,7 @@ class AppSecurityTests(unittest.TestCase):
         environ = {"REMOTE_ADDR": "10.0.0.25", "HTTP_AUTHORIZATION": "Bearer signed-token"}
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
-            with patch("app.verify_bearer_identity", return_value=(identity, "verified")):
+            with patch("app._tenant_storage_ready", return_value=True), patch("app.verify_bearer_identity", return_value=(identity, "verified")):
                 tenant_allowed, _ = _authorize_tenant_request(dict(environ))
                 legacy_allowed, legacy_reason = _authorize_remote_read(dict(environ))
             self.assertTrue(tenant_allowed)
@@ -309,7 +309,7 @@ class AppSecurityTests(unittest.TestCase):
         service = SimpleNamespace(analyze=lambda payload, **kwargs: record)
         try:
             os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
-            with patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
+            with patch("app._tenant_storage_ready", return_value=True), patch("app.verify_bearer_identity", return_value=(identity, "verified")), patch("app._tenant_decision_service", return_value=service):
                 status, _, body = self.request(
                     "/api/tenant/analyze",
                     method="POST",
@@ -408,7 +408,10 @@ class AppSecurityTests(unittest.TestCase):
             status, _, body = self.request("/api/auth/status", remote="10.0.0.25")
         self.assertEqual(status, "200 OK")
         payload = json.loads(body)
-        self.assertTrue(payload["tenant_api_available"])
+        self.assertTrue(payload["supabase_auth_configured"])
+        self.assertFalse(payload["oidc_verifier_configured"])
+        self.assertFalse(payload["tenant_storage_ready"])
+        self.assertFalse(payload["tenant_api_available"])
         self.assertNotIn("anon", body.decode().lower())
         self.assertNotIn("project-ref", body.decode())
 
