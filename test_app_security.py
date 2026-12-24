@@ -394,6 +394,24 @@ class AppSecurityTests(unittest.TestCase):
         self.assertNotIn("anon", body.decode().lower())
         self.assertNotIn("project-ref", body.decode())
 
+    def test_auth_login_is_unavailable_until_remote_access_is_enabled(self):
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "false"
+            status, _, body = self.request(
+                "/api/auth/login",
+                method="POST",
+                payload={"email": "user@example.com", "password": "secret"},
+                remote="10.0.0.25",
+            )
+            self.assertEqual(status, "503 Service Unavailable")
+            self.assertNotIn(b"secret", body)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
     def test_remote_login_is_narrow_public_route_and_returns_session(self):
         session = {
             "access_token": "access",
