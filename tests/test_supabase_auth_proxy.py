@@ -82,6 +82,19 @@ class SupabaseAuthProxyTests(unittest.TestCase):
         with self.assertRaises(SupabaseAuthError):
             sign_in_with_password("user@example.com", "password", environ={**self.ENV, "SUPABASE_URL": "https://user:pass@project.supabase.co"})
 
+    def test_supabase_url_rejects_embedded_paths_queries_and_fragments(self):
+        for invalid_url in (
+            "https://project.supabase.co/untrusted",
+            "https://project.supabase.co?override=1",
+            "https://project.supabase.co#fragment",
+        ):
+            with self.subTest(url=invalid_url), self.assertRaises(SupabaseAuthError):
+                sign_in_with_password(
+                    "user@example.com",
+                    "password",
+                    environ={**self.ENV, "SUPABASE_URL": invalid_url},
+                )
+
     def test_invalid_credentials_and_upstream_error_do_not_leak_provider_body(self):
         def opener(request, timeout):
             raise HTTPError(request.full_url, 400, "bad credentials", {}, io.BytesIO(b'{"error_description":"private provider detail"}'))
