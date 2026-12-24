@@ -420,7 +420,42 @@ class AppSecurityTests(unittest.TestCase):
                 os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
 
-    def test_auth_status_forces_remote_mode_for_non_loopback_host_when_flag_is_missing(self):\n        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")\n        try:\n            os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)\n            status, _, body = self.request("/api/auth/status", remote="10.0.0.25")\n            self.assertEqual(status, "200 OK")\n            payload = json.loads(body)\n            self.assertTrue(payload["remote_access_required"])\n            self.assertFalse(payload["tenant_api_available"])\n        finally:\n            if old is None:\n                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)\n            else:\n                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old\n\n    def test_auth_status_is_public_and_does_not_expose_supabase_keys(self):
+    def test_auth_status_forces_remote_mode_for_non_loopback_host_when_flag_is_missing(self):
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            status, _, body = self.request("/api/auth/status", remote="10.0.0.25")
+            self.assertEqual(status, "200 OK")
+            payload = json.loads(body)
+            self.assertTrue(payload["remote_access_required"])
+            self.assertFalse(payload["tenant_api_available"])
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+    def test_auth_status_keeps_allowlisted_loopback_local_but_treats_public_host_as_remote(self):
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            local_status, _, local_body = self.request("/api/auth/status", remote="127.0.0.1")
+            self.assertEqual(local_status, "200 OK")
+            self.assertFalse(json.loads(local_body)["remote_access_required"])
+
+            proxied_status, _, proxied_body = self.request(
+                "/api/auth/status", remote="127.0.0.1",
+                headers={"HTTP_HOST": "controlador.example.com"},
+            )
+            self.assertEqual(proxied_status, "200 OK")
+            self.assertTrue(json.loads(proxied_body)["remote_access_required"])
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+    def test_auth_status_is_public_and_does_not_expose_supabase_keys(self):
         with patch.dict(os.environ, {
             "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true",
             "CONTROLADOR_TENANT_STORAGE_READY": "false",
