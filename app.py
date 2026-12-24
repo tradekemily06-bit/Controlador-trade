@@ -19,7 +19,9 @@ from core.runtime_process_lock import RuntimeProcessLock
 from integration.ecosystem_configuration_runtime import ConfiguredEcosystemService
 from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY
-from security.oidc_auth import verify_bearer_identity
+from security.oidc_auth import verify_bearer_identity, VerifiedIdentity
+from security.request_context import require_production_context
+from integration.tenant_decision_service_factory import build_request_scoped_tenant_decision_service
 from security_audit import AUDIT
 
 ROOT = Path(__file__).resolve().parent
@@ -149,6 +151,35 @@ def _is_allowed_local_request(environ) -> bool:
     return bool(host and host in local_hosts)
 
 
+TENANT_API_PATHS = {"/api/tenant/decisions", "/api/tenant/analyze", "/api/tenant/outcome"}
+
+
+def _authorize_tenant_request(environ) -> tuple[bool, str]:
+    """Allow only the explicitly tenant-scoped decision API after OIDC verification."""
+    remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
+    if not remote_access_required:
+        return False, "remote access is not explicitly enabled"
+    identity, reason = verify_bearer_identity(environ)
+    if identity is None:
+        return False, reason
+    environ["controlador.verified_identity"] = identity
+    return True, "verified tenant identity"
+
+
+def _tenant_request_context(environ):
+    identity = environ.get("controlador.verified_identity")
+    if not isinstance(identity, VerifiedIdentity):
+        raise PermissionError("verified tenant identity is required")
+    return require_production_context(subject_id=identity.subject, tenant_id=identity.tenant_id)
+
+
+def _tenant_decision_service(environ):
+    identity = environ.get("controlador.verified_identity")
+    if not isinstance(identity, VerifiedIdentity):
+        raise PermissionError("verified tenant identity is required")
+    return build_request_scoped_tenant_decision_service(environ, identity, SERVICE)
+
+
 def _authorize_remote_mutation(environ) -> tuple[bool, str]:
     """Authorize local explicitly enabled mutations or verified remote OIDC identities."""
     remote_access_required = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED", "").strip().lower() in {"1", "true", "yes"}
@@ -230,7 +261,8 @@ def application(environ, start_response):
         return _json_response(start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "Limite de requisições excedido", "request_id": request_id}, request_id, environ)
 
     if method == "GET" and path.startswith("/api/") and path != "/api/health/live":
-        authorized, reason = _authorize_remote_read(environ)
+        authorize = _authorize_tenant_request if path in TENANT_API_PATHS else _authorize_remote_read
+        authorized, reason = authorize(environ)
         if not authorized:
             return _json_response(
                 start_response,
@@ -261,7 +293,8 @@ def application(environ, start_response):
             # Let _read_json return the canonical 400 validation response.
             pass
         else:
-            authorized, reason = _authorize_remote_mutation(environ)
+            authorize = _authorize_tenant_request if path in TENANT_API_PATHS else _authorize_remote_mutation
+            authorized, reason = authorize(environ)
             if not authorized:
                 return _json_response(
                     start_response,
@@ -272,6 +305,39 @@ def application(environ, start_response):
                 )
 
     try:
+        if path == "/api/tenant/decisions" and method == "GET":
+            context = _tenant_request_context(environ)
+            service = _tenant_decision_service(environ)
+            return _json_response(start_response, HTTPStatus.OK, {
+                "records": service.memory_view(context=context, limit=_query_limit(environ, 50, maximum=500)),
+                "tenant_scoped": True,
+                "execution_allowed": False,
+            }, request_id, environ)
+        if path == "/api/tenant/analyze" and method == "POST":
+            data = _read_json(environ)
+            context = _tenant_request_context(environ)
+            service = _tenant_decision_service(environ)
+            record = service.analyze(data, context=context)
+            return _json_response(start_response, HTTPStatus.OK, {
+                **record.to_dict(),
+                **serialize_decision_record(record),
+                "tenant_scoped": True,
+                "execution_allowed": False,
+            }, request_id, environ)
+        if path == "/api/tenant/outcome" and method == "POST":
+            data = _read_json(environ)
+            context = _tenant_request_context(environ)
+            service = _tenant_decision_service(environ)
+            record = service.record_outcome(
+                str(data.get("decision_id", "")),
+                str(data.get("outcome", "")),
+                context=context,
+            )
+            return _json_response(start_response, HTTPStatus.OK, {
+                **record.to_dict(),
+                "tenant_scoped": True,
+                "execution_allowed": False,
+            }, request_id, environ)
         if path == "/api/health/live" and method == "GET":
             # Liveness only: do not query broker, database, risk or observability.
             return _json_response(
@@ -676,6 +742,8 @@ def application(environ, start_response):
             return _file_response(start_response, WEB_DIR / "manifest.webmanifest", "application/manifest+json; charset=utf-8", request_id, environ)
     except PermissionError as exc:
         return _json_response(start_response, HTTPStatus.FORBIDDEN, {"error": str(exc), "request_id": request_id}, request_id, environ)
+    except RuntimeError:
+        return _json_response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "serviço de persistência indisponível ou não configurado", "request_id": request_id, "execution_allowed": False}, request_id, environ)
     except (TypeError, ValueError, json.JSONDecodeError):
         return _json_response(start_response, HTTPStatus.BAD_REQUEST, {"error": "Entrada inválida", "request_id": request_id}, request_id, environ)
 
