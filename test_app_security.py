@@ -527,7 +527,7 @@ class AppSecurityTests(unittest.TestCase):
             "token_type": "bearer",
             "user": {"id": "user-1", "email": "user@example.com"},
         }
-        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app.sign_in_with_password", return_value=session) as sign_in:
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app._tenant_api_ready", return_value=True), patch("app.sign_in_with_password", return_value=session) as sign_in:
             status, _, body = self.request(
                 "/api/auth/login",
                 method="POST",
@@ -537,6 +537,28 @@ class AppSecurityTests(unittest.TestCase):
         self.assertEqual(status, "200 OK")
         self.assertEqual(json.loads(body)["session"], session)
         sign_in.assert_called_once_with("user@example.com", "secret")
+
+    def test_refresh_and_logout_stay_blocked_until_tenant_storage_is_ready(self):
+        with patch.dict(os.environ, {"CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true"}, clear=False), patch("app._tenant_api_ready", return_value=False), patch("app.refresh_session") as refresh, patch("app.sign_out") as signout:
+            refresh_status, _, refresh_body = self.request(
+                "/api/auth/refresh",
+                method="POST",
+                payload={"refresh_token": "refresh-token"},
+                remote="10.0.0.25",
+            )
+            logout_status, _, logout_body = self.request(
+                "/api/auth/logout",
+                method="POST",
+                payload={},
+                remote="10.0.0.25",
+                headers={"HTTP_AUTHORIZATION": "Bearer access-token"},
+            )
+        self.assertEqual(refresh_status, "503 Service Unavailable")
+        self.assertEqual(logout_status, "503 Service Unavailable")
+        self.assertIn(b"persist", refresh_body)
+        self.assertIn(b"persist", logout_body)
+        refresh.assert_not_called()
+        signout.assert_not_called()
 
     def test_auth_refresh_uses_only_refresh_token_and_logout_requires_bearer(self):
         session = {
