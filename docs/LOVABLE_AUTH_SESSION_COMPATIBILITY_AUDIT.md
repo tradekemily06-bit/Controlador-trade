@@ -26,7 +26,7 @@
 
 ## Decisão recomendada
 
-**Não substituir nem duplicar o login atual nesta etapa.** Manter o login Supabase/Google atual sem alteração enquanto se especifica um adaptador seguro que:
+**Não substituir nem duplicar o login atual nesta etapa.** O adaptador de token e a fábrica opt-in já foram preparados em branch isolada. Manter o login Supabase/Google atual sem alteração enquanto se comprova que:
 1. consuma a sessão já autenticada de forma controlada;
 2. passe o access token diretamente à API Controlador sem copiar refresh tokens para outro armazenamento;
 3. prove compatibilidade do JWT com o verificador Python (issuer, audience, JWKS, role e tenant claim);
@@ -50,7 +50,7 @@ A implementação do cliente Supabase confirma que o app usa uma chave pública/
 
 ## Próximas provas necessárias
 
-- Obter claims decodificados de um JWT de teste sem registrar ou publicar o token completo nem dados pessoais.
+- Obter claims decodificados de um JWT de teste sem registrar ou publicar o token completo nem dados pessoais. A fábrica do cliente já consome a sessão Supabase existente, mas ainda não foi conectada a nenhuma tela.
 - Confirmar issuer, audience, JWKS URL, role e `app_metadata.tenant_id` emitidos pelo projeto Supabase/Lovable.
 - Executar testes com usuário sem tenant, tenant válido, token expirado e segundo tenant.
 - Definir uma única autoridade de sessão e documentar o comportamento do login Google.
