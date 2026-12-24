@@ -381,5 +381,100 @@ class AppSecurityTests(unittest.TestCase):
                 os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
 
 
+    def test_auth_status_is_public_and_does_not_expose_supabase_keys(self):
+        with patch.dict(os.environ, {
+            "CONTROLADOR_REMOTE_ACCESS_REQUIRED": "true",
+            "SUPABASE_URL": "https://project-ref.supabase.co",
+            "SUPABASE_ANON_KEY": "public-anon-key",
+        }, clear=False):
+            status, _, body = self.request("/api/auth/status", remote="10.0.0.25")
+        self.assertEqual(status, "200 OK")
+        payload = json.loads(body)
+        self.assertTrue(payload["tenant_api_available"])
+        self.assertNotIn("anon", body.decode().lower())
+        self.assertNotIn("project-ref", body.decode())
+
+    def test_remote_login_is_narrow_public_route_and_returns_session(self):
+        session = {
+            "access_token": "access",
+            "refresh_token": "refresh",
+            "expires_in": 3600,
+            "token_type": "bearer",
+            "user": {"id": "user-1", "email": "user@example.com"},
+        }
+        with patch("app.sign_in_with_password", return_value=session) as sign_in:
+            status, _, body = self.request(
+                "/api/auth/login",
+                method="POST",
+                payload={"email": "user@example.com", "password": "secret"},
+                remote="10.0.0.25",
+            )
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(json.loads(body)["session"], session)
+        sign_in.assert_called_once_with("user@example.com", "secret")
+
+    def test_auth_refresh_uses_only_refresh_token_and_logout_requires_bearer(self):
+        session = {
+            "access_token": "new-access",
+            "refresh_token": "new-refresh",
+            "expires_in": 3600,
+            "token_type": "bearer",
+            "user": {"id": "user-1", "email": "user@example.com"},
+        }
+        with patch("app.refresh_session", return_value=session) as refresh:
+            status, _, body = self.request(
+                "/api/auth/refresh",
+                method="POST",
+                payload={"refresh_token": "old-refresh"},
+                remote="10.0.0.25",
+            )
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(json.loads(body)["session"], session)
+        refresh.assert_called_once_with("old-refresh")
+
+        with patch("app.sign_out") as signout:
+            status, _, body = self.request(
+                "/api/auth/logout",
+                method="POST",
+                payload={},
+                remote="10.0.0.25",
+                headers={"HTTP_AUTHORIZATION": "Bearer access-token"},
+            )
+        self.assertEqual(status, "200 OK")
+        self.assertTrue(json.loads(body)["signed_out"])
+        signout.assert_called_once_with("access-token")
+
+    def test_auth_proxy_failure_returns_safe_status_without_credentials(self):
+        from security.supabase_auth_proxy import SupabaseAuthError
+
+        with patch("app.sign_in_with_password", side_effect=SupabaseAuthError("Credenciais inválidas.", 401)):
+            status, _, body = self.request(
+                "/api/auth/login",
+                method="POST",
+                payload={"email": "user@example.com", "password": "never-echo-this"},
+                remote="10.0.0.25",
+            )
+        self.assertEqual(status, "401 Unauthorized")
+        self.assertNotIn(b"never-echo-this", body)
+
+    def test_other_remote_post_routes_remain_blocked_without_tenant_authorization(self):
+        old = os.environ.get("CONTROLADOR_REMOTE_ACCESS_REQUIRED")
+        try:
+            os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = "true"
+            status, _, body = self.request(
+                "/api/preferences",
+                method="POST",
+                payload={"selected_mode": "REAL"},
+                remote="10.0.0.25",
+            )
+            self.assertEqual(status, "503 Service Unavailable")
+            self.assertIn(b"OIDC", body)
+        finally:
+            if old is None:
+                os.environ.pop("CONTROLADOR_REMOTE_ACCESS_REQUIRED", None)
+            else:
+                os.environ["CONTROLADOR_REMOTE_ACCESS_REQUIRED"] = old
+
+
 if __name__ == "__main__":
     unittest.main()
