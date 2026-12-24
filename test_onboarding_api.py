@@ -15,6 +15,8 @@ def call_app(path):
         "PATH_INFO": path,
         "REQUEST_METHOD": "GET",
         "CONTENT_LENGTH": "0",
+        "REMOTE_ADDR": "127.0.0.1",
+        "HTTP_HOST": "localhost",
         "wsgi.input": io.BytesIO(b""),
     }
     result = b"".join(application(environ, start_response))
