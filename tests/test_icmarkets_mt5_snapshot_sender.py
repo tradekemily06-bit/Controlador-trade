@@ -96,3 +96,56 @@ def test_post_snapshot_returns_safe_error_without_response_body(monkeypatch):
     )
     assert status == 401
     assert result == {"accepted": False, "reason": "server_rejected_snapshot"}
+
+
+
+def test_post_snapshot_builds_signed_https_request(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        status = 202
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, limit):
+            assert limit == 4096
+            return b'{"received":true}'
+
+    def accept(request, timeout):
+        captured["url"] = request.full_url
+        captured["method"] = request.get_method()
+        captured["headers"] = {key.lower(): value for key, value in request.header_items()}
+        captured["body"] = request.data
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(sender.urllib.request, "urlopen", accept)
+    secret = "s" * 40
+    status, result = sender._post_snapshot(
+        "https://example.invalid/mt5/snapshot",
+        secret,
+        {"provider": "mt5", "demo": True},
+    )
+
+    assert status == 202
+    assert result == {"received": True}
+    assert captured["url"] == "https://example.invalid/mt5/snapshot"
+    assert captured["method"] == "POST"
+    assert captured["timeout"] == 10
+    headers = captured["headers"]
+    assert headers["content-type"] == "application/json"
+    assert headers["cache-control"] == "no-store"
+    timestamp = headers["x-controlador-timestamp"]
+    nonce = headers["x-controlador-nonce"]
+    signature = headers["x-controlador-signature"]
+    assert len(nonce) >= 16
+    assert signature == sender.snapshot_signature(
+        sender.hashlib.sha256(secret.encode("utf-8")).digest(),
+        timestamp,
+        nonce,
+        captured["body"],
+    )
