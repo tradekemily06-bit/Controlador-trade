@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/supabase-tenant-decision-storage-contract, integration/lovable-ui-contract-20261224]
+    branches: [main, feat/supabase-tenant-decision-storage-contract, integration/lovable-ui-contract-20261224, fix/per-account-tenant-from-supabase-sub-20261224]
   pull_request:
 
 permissions:

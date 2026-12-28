@@ -1,9 +1,12 @@
 -- Controlador-trade: tenant-scoped decision memory.
--- Prepared migration only: do not apply to the hosted project until identity claims,
+-- Prepared migration only: do not apply to the hosted project until identity,
 -- backup/recovery, and deployment configuration have been reviewed and approved.
 --
--- Tenant identity is read exclusively from the verified JWT app_metadata claim.
--- Never populate tenant_id from request JSON, query parameters, or user-editable metadata.
+-- The existing Lovable application scopes user-owned rows with user_id = auth.uid().
+-- For the current single-user workspace model, tenant_id is the authenticated
+-- Supabase subject (auth.uid()), not a client-supplied or metadata-supplied value.
+-- If shared workspaces are introduced later, replace this mapping with a
+-- server-managed organization membership model before enabling shared access.
 
 create table if not exists public.decision_records (
     tenant_id text not null,
@@ -30,7 +33,7 @@ create policy "decision_records_select_own_tenant"
     for select
     to authenticated
     using (
-        tenant_id = (select auth.jwt() -> 'app_metadata' ->> 'tenant_id')
+        tenant_id = (select auth.uid()::text)
     );
 
 create policy "decision_records_insert_own_tenant"
@@ -38,7 +41,7 @@ create policy "decision_records_insert_own_tenant"
     for insert
     to authenticated
     with check (
-        tenant_id = (select auth.jwt() -> 'app_metadata' ->> 'tenant_id')
+        tenant_id = (select auth.uid()::text)
     );
 
 create policy "decision_records_update_own_tenant"
@@ -46,10 +49,10 @@ create policy "decision_records_update_own_tenant"
     for update
     to authenticated
     using (
-        tenant_id = (select auth.jwt() -> 'app_metadata' ->> 'tenant_id')
+        tenant_id = (select auth.uid()::text)
     )
     with check (
-        tenant_id = (select auth.jwt() -> 'app_metadata' ->> 'tenant_id')
+        tenant_id = (select auth.uid()::text)
     );
 
 comment on table public.decision_records is

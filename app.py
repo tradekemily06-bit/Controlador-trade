@@ -22,6 +22,7 @@ from integration.execution_provider import build_demo_execution_port
 from security_guard import MAX_BODY_BYTES, SECURITY, SecurityGuard
 from security.oidc_auth import verify_bearer_identity, VerifiedIdentity
 from security.request_context import require_production_context
+from security.public_status_cors import public_status_cors_headers
 from integration.tenant_decision_service_factory import build_request_scoped_tenant_decision_service
 from security.supabase_auth_proxy import (
     SupabaseAuthError,
@@ -58,6 +59,11 @@ def _json_response(start_response, status: HTTPStatus, payload: dict, request_id
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))]
     headers.extend(SECURITY.headers(request_id))
+    if environ is not None:
+        headers.extend(public_status_cors_headers(
+            environ,
+            os.environ.get("CONTROLADOR_STATUS_ALLOWED_ORIGINS", ""),
+        ))
     start_response(f"{status.value} {status.phrase}", headers)
     if environ is not None:
         _audit(environ, request_id, status.value)
