@@ -74,7 +74,7 @@ def test_post_snapshot_rejects_non_https_and_embedded_credentials():
 
 
 def test_post_snapshot_rejects_short_secret():
-    with pytest.raises(ValueError, match="segredo"):
+    with pytest.raises(ValueError, match="[Ss]egredo"):
         sender._post_snapshot("https://example.invalid/mt5", "short", {"provider": "mt5"})
 
 
