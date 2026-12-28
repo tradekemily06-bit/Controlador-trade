@@ -149,3 +149,26 @@ def test_post_snapshot_builds_signed_https_request(monkeypatch):
         nonce,
         captured["body"],
     )
+
+def test_main_never_sends_when_readonly_probe_rejects_account(monkeypatch, capsys):
+    class RejectedProbe:
+        def __init__(self, config):
+            assert config.expected_server == "ICMarketsSC-Demo"
+
+        def read_snapshot(self):
+            raise sender.MT5ReadOnlyError("A conta não foi confirmada como DEMO.")
+
+    def forbidden_post(*_args, **_kwargs):
+        pytest.fail("A cotação não pode ser enviada quando a leitura DEMO falha.")
+
+    monkeypatch.setattr(sender, "ICMarketsMT5ReadOnlyProbe", RejectedProbe)
+    monkeypatch.setattr(sender, "_post_snapshot", forbidden_post)
+    monkeypatch.setenv("CONTROLADOR_MT5_BRIDGE_SECRET", "x" * 40)
+    monkeypatch.setenv("CONTROLADOR_MT5_SNAPSHOT_URL", "https://example.invalid/mt5/snapshot")
+    monkeypatch.setattr("sys.argv", ["sender", "--symbol", "EURUSD"])
+
+    assert sender.main() == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["sent"] is False
+    assert output["execution"] == "DISABLED"
+    assert "DEMO" in output["reason"]
