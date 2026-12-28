@@ -1,0 +1,100 @@
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from urllib.error import URLError
+
+import pytest
+
+from execution import icmarkets_mt5_snapshot_sender as sender
+
+
+def _snapshot():
+    return SimpleNamespace(
+        broker_server="ICMarketsSC-Demo",
+        account_currency="USD",
+        balance=10_000.0,
+        equity=10_100.0,
+        symbol="EURUSD",
+        bid=1.1,
+        ask=1.1002,
+        quote_time_utc=datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc),
+        quote_age_seconds=1.0,
+        connected=True,
+        demo=True,
+    )
+
+
+def test_main_sends_only_demo_quote_fields_and_never_account_values(monkeypatch, capsys):
+    captured = {}
+
+    class FakeProbe:
+        def __init__(self, config):
+            assert config.expected_server == "ICMarketsSC-Demo"
+
+        def read_snapshot(self):
+            return _snapshot()
+
+    def fake_post(url, secret, payload):
+        captured.update(payload)
+        assert url == "https://example.invalid/mt5/snapshot"
+        assert secret == "x" * 40
+        return 202, {"received": True}
+
+    monkeypatch.setattr(sender, "ICMarketsMT5ReadOnlyProbe", FakeProbe)
+    monkeypatch.setattr(sender, "_post_snapshot", fake_post)
+    monkeypatch.setenv("CONTROLADOR_MT5_BRIDGE_SECRET", "x" * 40)
+    monkeypatch.setenv("CONTROLADOR_MT5_SNAPSHOT_URL", "https://example.invalid/mt5/snapshot")
+    monkeypatch.setattr("sys.argv", ["sender", "--symbol", "EURUSD"])
+
+    assert sender.main() == 0
+    assert set(captured) == {
+        "provider",
+        "brokerServer",
+        "connected",
+        "demo",
+        "symbol",
+        "bid",
+        "ask",
+        "quoteTimeUtc",
+    }
+    assert captured["demo"] is True
+    assert captured["brokerServer"] == "ICMarketsSC-Demo"
+    assert "balance" not in captured
+    assert "equity" not in captured
+    assert "account_currency" not in captured
+    output = json.loads(capsys.readouterr().out)
+    assert output["server_confirmed"] is True
+    assert output["execution"] == "DISABLED"
+
+
+def test_post_snapshot_rejects_non_https_and_embedded_credentials():
+    payload = {"provider": "mt5"}
+    with pytest.raises(ValueError, match="HTTPS"):
+        sender._post_snapshot("http://example.invalid/mt5", "x" * 40, payload)
+    with pytest.raises(ValueError, match="HTTPS"):
+        sender._post_snapshot("https://user:pass@example.invalid/mt5", "x" * 40, payload)
+
+
+def test_post_snapshot_rejects_short_secret():
+    with pytest.raises(ValueError, match="segredo"):
+        sender._post_snapshot("https://example.invalid/mt5", "short", {"provider": "mt5"})
+
+
+def test_post_snapshot_returns_safe_error_without_response_body(monkeypatch):
+    def reject(_request, timeout):
+        raise sender.urllib.error.HTTPError(
+            "https://example.invalid/mt5",
+            401,
+            "unauthorized",
+            hdrs=None,
+            fp=None,
+        )
+
+    monkeypatch.setattr(sender.urllib.request, "urlopen", reject)
+    status, result = sender._post_snapshot(
+        "https://example.invalid/mt5",
+        "x" * 40,
+        {"provider": "mt5"},
+    )
+    assert status == 401
+    assert result == {"accepted": False, "reason": "server_rejected_snapshot"}
