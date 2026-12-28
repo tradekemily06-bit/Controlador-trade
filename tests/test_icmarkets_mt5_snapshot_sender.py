@@ -1,8 +1,6 @@
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from urllib.error import URLError
-
 import pytest
 
 from execution import icmarkets_mt5_snapshot_sender as sender
